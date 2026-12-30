@@ -717,8 +717,8 @@ func TestLine8AHomeThatWasCutOffAsItFirstOpened(t *testing.T) {
 	}
 	free()
 	b.comes(id, store.TransferClaimed)
-	eventually(t, "its own file is there", func() bool { _, err := os.Stat(filepath.Join(own, "generation")); return err == nil }, b)
-	if _, err := os.Stat(filepath.Join(own, "generation")); err != nil || b.state(home) != store.Moving {
+	eventually(t, "its own file is there", func() bool { _, err := os.Stat(filepath.Join(own, "home.db")); return err == nil }, b)
+	if _, err := os.Stat(filepath.Join(own, "home.db")); err != nil || b.state(home) != store.Moving {
 		t.Fatalf("it is %s, with a file of its own: %v", b.state(home), err)
 	}
 	b.stops()

@@ -63,8 +63,6 @@ type Homes interface {
 	Receive(ctx context.Context, id, standby string, bundle []byte, is store.Custody) error
 	Holds(ctx context.Context, id string) (store.Custody, error)
 	Opening(id string) bool
-	// Empties has nothing be left of the own files of one that has yet to answer here.
-	Empties(ctx context.Context, id string) error
 	Claim(ctx context.Context, id, version string) error
 	Settle(id string) error
 	Withdraw(ctx context.Context, id string) error
@@ -304,7 +302,7 @@ func (e *Standbys) once(t *under) error {
 	switch {
 	case row.State.Finished():
 		return nil // Somebody ended it meanwhile.
-	case row.Restored:
+	case row.Restored == store.Before:
 		err = e.settles(e.ctx, t, row, false)
 	case row.Primary == e.self:
 		err = e.has(e.ctx, t, row)
@@ -971,7 +969,7 @@ func (e *Standbys) opens(ctx context.Context, t *under, row store.Stand, version
 	// It is this node's by its claim, and nothing of it is placed anywhere before this. It was
 	// taken over after the opening that the row has (needs), which changes no more by then.
 	err := e.Book.Takes(ctx, row.Home, row.Primary, row.Covers, false)
-	if row.Restored && errors.Is(err, replica.ErrPutBack) {
+	if row.Restored != 0 && errors.Is(err, replica.ErrPutBack) {
 		// It was this node's own word already, as it took the home over before.
 		err = e.Book.Adds(ctx, row.Home)
 	}
@@ -981,7 +979,7 @@ func (e *Standbys) opens(ctx context.Context, t *under, row store.Stand, version
 	if err := e.Homes.Settle(row.Home); err != nil {
 		return err
 	}
-	row.State, row.Pinned, row.Restored = store.StandbyTaken, "", false
+	row.State, row.Pinned, row.Restored = store.StandbyTaken, "", 0
 	if err := e.ends(t, row, "this node took the home over"); err != nil {
 		return err
 	}

@@ -68,8 +68,9 @@ type Stand struct {
 	Pinned string
 	// Started is when it began, in Unix milliseconds.
 	Started int64
-	// Restored is as a Transfer has it.
-	Restored bool
+	// Restored is as a Transfer has it: Known is of a takeover that this node's operator said is
+	// this node's own, since hostd.db was put back, and that is gone on with.
+	Restored Restored
 }
 
 // Current is whether the node has what the home's teller keeps now, as far as it

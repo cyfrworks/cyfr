@@ -171,6 +171,75 @@ func TestAHomeThatArrivesIsMovingUntilItIsOpen(t *testing.T) {
 	}, ends(78), ends(75), ends(76), lives)
 }
 
+// behind ends as a home does that refuses the file of its own that is here.
+func behind(p *fake) {
+	p.said = "cyfrd: the home's file has less than object storage was told of it: it was put back without saying so"
+	p.ends(78)
+}
+
+// A home that has yet to answer here opens with the file that is here. That is set aside where the
+// home refuses it for being behind, and for nothing else that ends with 78, and is deleted once the
+// home is open. A home that opens without it never misses it.
+func TestAFileThatIsBehindIsSetAside(t *testing.T) {
+	for _, state := range []store.State{store.Moving, store.Standby} {
+		opens := func(b bench) error {
+			if state == store.Standby {
+				return b.node.Claim(b.Context(), "one", "")
+			}
+			return b.node.Arrive(b.Context(), "one")
+		}
+		full := func(p *fake) {
+			p.said = "cyfrd: the disk has no room to open this home: 5 bytes have to be free"
+			p.ends(78)
+		}
+		row := "row " + string(state) + " 0"
+		goes(t, state, settled, func(b bench) {
+			if err := opens(b); err == nil || !strings.Contains(err.Error(), "no room") {
+				t.Errorf("%s: it is open: %v", state, err)
+			}
+			b.did("start replicated", row)
+			if err := opens(b); err != nil {
+				t.Errorf("%s: %v", state, err)
+			}
+			b.did("start replicated", row, "sets aside", "start replicated", "row open act", "drops")
+		}, full, behind, lives)
+		// It does not open for something else then: the file is aside, and is asked for nowhere.
+		goes(t, state, settled, func(b bench) {
+			if err := opens(b); err == nil || !strings.Contains(err.Error(), "ended with 75") {
+				t.Errorf("%s: it is open: %v", state, err)
+			}
+			b.did("start replicated", row, "sets aside", "start replicated", row)
+			// And it is there again for a home that this node has by its operator's word after all.
+			if err := b.node.Reclaim(b.Context(), "one", Barred, func(from, to store.State) error { b.deeds.did("row %s", to); return nil }); err != nil {
+				t.Errorf("%s: %v", state, err)
+			}
+			b.did("returns", "row barred")
+			b.is(store.Barred)
+		}, behind, ends(75), lives)
+		// Where there is no file nothing is set aside, whatever the home says.
+		goes(t, state, settled, func(b bench) {
+			b.machine.lacks = true
+			if err := opens(b); err == nil || !strings.Contains(err.Error(), "has less than") {
+				t.Errorf("%s: it is open: %v", state, err)
+			}
+			b.did("start replicated", row)
+		}, behind)
+	}
+}
+
+// Of a home that is here, and has answered, a file that is behind is its operator's to see to.
+func TestAFileOfAHomeThatIsHereIsNotSetAside(t *testing.T) {
+	goes(t, store.Closed, settled, func(b bench) {
+		if err := b.node.Open(b.Context(), "one"); err == nil || !strings.Contains(err.Error(), "has less than") {
+			t.Errorf("it is open: %v", err)
+		}
+		if b.machine.aside {
+			t.Error("its file is set aside")
+		}
+		b.take()
+	}, behind)
+}
+
 // The node stops while a home arrives: the home is moving for the next one.
 func TestAHomeThatArrivesAsTheNodeStopsIsMovingStill(t *testing.T) {
 	goes(t, store.Moving, settled, func(b bench) {

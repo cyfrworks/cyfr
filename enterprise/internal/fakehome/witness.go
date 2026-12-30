@@ -25,7 +25,7 @@ import (
 // witness for both before it opens, and tells it of both, as cyfrd does
 // (contracts/vectors/witness_wire.json), and is refused by what cyfrd is.
 const (
-	generationFile = "generation"
+	generationFile = "home.db"
 	authorityFile  = "authority"
 	// authorityKey is where a home that is kept in object storage has the second
 	// too, for whichever node has the home next.

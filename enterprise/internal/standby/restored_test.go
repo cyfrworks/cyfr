@@ -6,7 +6,6 @@ package standby
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
-	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -114,7 +112,7 @@ func TestLine1AStandbyGoesOn(t *testing.T) {
 	is := a.is()
 	hearsOf(t, a, b, home, is.Generation)
 	keeps(t, a, b, home)
-	if row := a.stand(home); row.State != store.StandbyNamed || row.Restored {
+	if row := a.stand(home); row.State != store.StandbyNamed || row.Restored != 0 {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
@@ -268,7 +266,7 @@ func TestLine10TheNodeThatStandsByGoesOn(t *testing.T) {
 	back()
 	hearsOf(t, a, b, home, is.Generation)
 	keeps(t, a, b, home)
-	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored {
+	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored != 0 {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
@@ -306,16 +304,6 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 				b.wraps = func(is Homes) Homes { return claims{is, func() { as = b.stand(home).State }} }
 				b.again()
 				b.says(home, "standby takeover "+home)
-				// One that does not open is listed with why, as after any other takeover.
-				free := holds(bucket, func(method, key string, _ []byte) bool {
-					return method == http.MethodPut && strings.HasSuffix(key, "/claim")
-				})
-				err := b.Standbys.TakeOver(t.Context(), home)
-				if err == nil {
-					t.Fatal("it is open with nothing written")
-				}
-				b.says(home, "it did not open as that was typed again: "+letters.Printed(err.Error()), "standby takeover "+home)
-				free()
 				if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 					t.Fatal(err)
 				}
@@ -358,7 +346,7 @@ func TestLine11AHomeThatWasCutOffAsItWasTakenOver(t *testing.T) {
 	if err := b.Standbys.TakeOver(t.Context(), home); err == nil {
 		t.Fatal("it says that it is open")
 	}
-	if _, err := os.Stat(filepath.Join(own, "generation")); err != nil || b.state(home) != store.Standby {
+	if _, err := os.Stat(filepath.Join(own, "home.db")); err != nil || b.state(home) != store.Standby {
 		t.Fatalf("it is %s, with a file of its own: %v", b.state(home), err)
 	}
 	b.stops()

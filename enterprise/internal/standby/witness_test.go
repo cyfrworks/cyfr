@@ -158,7 +158,7 @@ func TestAHomeWhoseStorageHasLessThanItsWitnessKnewIsNotTakenOver(t *testing.T) 
 	if is := b.kept(home); is != before {
 		t.Errorf("its witness has %+v, and had %+v", is, before)
 	}
-	for _, name := range []string{"generation", "authority"} {
+	for _, name := range []string{"home.db", "authority"} {
 		if _, err := os.Lstat(filepath.Join(b.root, "homes", home, "home", name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("its %s is there: %v", name, err)
 		}

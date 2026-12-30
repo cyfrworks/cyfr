@@ -9,6 +9,7 @@ package control
 
 import (
 	"fmt"
+	"strings"
 	"syscall"
 )
 
@@ -55,6 +56,16 @@ func (e Exit) String() string {
 		return "by signal: " + e.Signal.String()
 	}
 	return fmt.Sprintf("with %d", e.Code)
+}
+
+// behind is in the last line of a home that refuses the file of its own that is here: object storage
+// was told of more than that has, and nothing was written. The contract has these words.
+const behind = "the home's file has less than object storage was told of it"
+
+// Behind is whether the home ended for that, by what it said last. 78 is what it ends with for much
+// else that its operator has to see to.
+func (e Exit) Behind(said string) bool {
+	return e.Signal == 0 && e.Code == 78 && strings.Contains(said, behind)
 }
 
 // Then is what becomes of a home that has ended.

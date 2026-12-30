@@ -296,7 +296,7 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		done()
 		return ErrNone
 	}
-	if row.Restored {
+	if row.Restored != 0 {
 		if err := e.settles(ctx, t, row, true); err != nil || e.row(t).State.Finished() {
 			done()
 			return err
@@ -385,7 +385,7 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 	if row.State.Finished() {
 		return ErrNone
 	}
-	if row.Restored {
+	if row.Restored == store.Before {
 		return e.again(ctx, t, row)
 	}
 	if row.State == store.StandbyTaking {

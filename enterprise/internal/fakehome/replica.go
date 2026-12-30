@@ -133,7 +133,7 @@ func (h *home) claims() (*claimed, string, error) {
 			fetched = &has
 		case undeclared != nil && at != nil && had < at.Generation:
 			// Its own is not fetched where a file is here, whatever that has.
-			return nil, "rolled_back", errors.New("the home's file has less than object storage was told of it")
+			return nil, "behind", errors.New(h.contract.Says("behind") + ": it was put back without saying so")
 		}
 	}
 	if err := h.comes(fetched); err != nil {

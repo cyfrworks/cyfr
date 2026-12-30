@@ -85,6 +85,12 @@ type Machine interface {
 	Whose(context.Context, store.Home) (is restored.Is, unasked bool, err error)
 	// Empties takes the home's own files away, and leaves its teller's.
 	Empties(store.Home) error
+	// SetsAside has the home's file be out of the way, if one is here, and is whether one was.
+	// Returns has it be in its place again unless another is there, and Drops deletes it. Each
+	// does nothing where none is aside.
+	SetsAside(store.Home) (bool, error)
+	Returns(store.Home) error
+	Drops(store.Home) error
 	// Lacks is whether there is no file of the home's here.
 	Lacks(store.Home) bool
 	// Usage is how many bytes the home's folders have on the disk, and Part

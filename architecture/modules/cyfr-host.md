@@ -99,7 +99,7 @@ Contradictions are refused by name: a `proxy` listener without trusted proxy add
 | 70 | Runtime fault: escalated panic, watchdog stall, unfollowed release (`release_unfollowed`), or detected corruption | Restart with backoff |
 | 75 | Transient failure: another opening holds the lease, Teller or the rollback witness did not answer, or the object storage a home is kept in did not answer, or did not acknowledge a commit within 15 s | Retry |
 | 76 | Claim lost: the claim in object storage names another node ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
-| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, a file behind its floor or its witness, a witness of another home's, a file behind its claim, a claim over its size limit, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act |
+| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, a file behind its floor or its witness, a witness of another home's, a file behind its claim, a claim over its size limit, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act. A hosting node goes by one of these itself: `host_control.json` pins the words by which it knows that the file is behind the claim (`behind`, [enterprise.md](enterprise.md) §4.7) |
 
 Exit code `78` matches the code pinned by `restore_barrier.json`.
 

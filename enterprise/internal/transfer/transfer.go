@@ -69,10 +69,8 @@ type Homes interface {
 	Gone(ctx context.Context, id string, written func(from store.State) error) error
 	Rests(ctx context.Context, id string, do func(context.Context) error) error
 	Arrive(ctx context.Context, id string) error
-	// Empties has nothing be left of the own files of a home that comes here and has yet to
-	// answer here, and Renews of one that comes back, whose restore was declared here. Keys fails
-	// unless its teller has here what opens it.
-	Empties(ctx context.Context, id string) error
+	// Renews has nothing be left of the files of a home that comes back, whose restore was
+	// declared here. Keys fails unless its teller has here what opens it.
 	Renews(ctx context.Context, id string) error
 	Keys(ctx context.Context, id string) error
 	// Withdraw is of a home that does not come here after all, and Depart of one that has

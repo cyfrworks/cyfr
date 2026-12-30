@@ -170,13 +170,6 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 		// The node that sent it has it back.
 		return NotHere, e.stops(ctx, t, next, true, "its operator has it not come")
 	case !word && (has || sent != nil && row.KID != "" && sent.KID == row.KID):
-		if mine && here == store.Moving {
-			// It was claimed, and has not answered here. Its own file is from then: with one here
-			// nothing is fetched of a home that is this node's, and one that is behind is refused.
-			if err := e.Homes.Empties(ctx, row.Home); err != nil {
-				return "", err
-			}
-		}
 		// The next step finds what is left to do, by the claim.
 		if has {
 			next.State = store.TransferHandedOff

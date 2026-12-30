@@ -359,3 +359,21 @@ func TestASecretIsWrittenAndNeverPrinted(t *testing.T) {
 		t.Errorf("it prints as %s", shown)
 	}
 }
+
+// What a home says that refuses its own file for being behind is known by the contract's words, and
+// by nothing else that it ends for.
+func TestAFileThatIsBehindIsKnownByTheContractsWords(t *testing.T) {
+	c := contract(t)
+	says := c.Says("behind")
+	for _, end := range c.Ends {
+		is := control.Exit{Code: end.Code}.Behind("cyfrd: " + end.Says + ": and why")
+		if is != (end.Why == "behind") {
+			t.Errorf("%s: %t", end.Why, is)
+		}
+	}
+	for _, exit := range []control.Exit{{Code: 70}, {Code: 0}, {Signal: 9, Code: 78}} {
+		if exit.Behind("cyfrd: " + says) {
+			t.Errorf("%v", exit)
+		}
+	}
+}

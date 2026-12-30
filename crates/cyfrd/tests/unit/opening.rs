@@ -388,7 +388,13 @@ fn whoever_starts_it_is_told_whether_to_again() {
         let (why, code) = (text(&end["why"]), integer(&end["code"]));
         codes.insert(code);
         match stop(why) {
-            Some(stop) => assert_eq!(u64::from(stop.code()), code, "{why}"),
+            Some(stop) => {
+                assert_eq!(u64::from(stop.code()), code, "{why}");
+                // What somebody goes by is said in these words.
+                if let Some(says) = end.get("says") {
+                    assert!(stop.to_string().contains(text(says)), "{why}: {stop}");
+                }
+            }
             None => clean.push((why, code)),
         }
     }

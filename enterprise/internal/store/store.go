@@ -90,7 +90,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 10
+const layout = 11
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -174,7 +174,7 @@ CREATE TABLE standbys (
 	witness_seq INTEGER NOT NULL DEFAULT 0 CHECK (witness_seq >= 0),
 	pinned_version TEXT NOT NULL DEFAULT '' CHECK ((state = 'taking') = (pinned_version <> '')),
 	started_at INTEGER NOT NULL,
-	restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1))
+	restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1, 2))
 ) STRICT;
 CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');
 CREATE TABLE credentials (
@@ -200,7 +200,7 @@ CREATE TABLE run (
 	misses INTEGER NOT NULL DEFAULT 0 CHECK (misses IN (0, 1))
 ) STRICT;
 INSERT INTO run (one, number) VALUES (1, '');
-PRAGMA user_version = 10;`
+PRAGMA user_version = 11;`
 
 // theirs is Home.Theirs of a row of homes. One of which something is left, as it was to
 // be taken away, is whose it was until then. One that is moving by a transfer that is preparing

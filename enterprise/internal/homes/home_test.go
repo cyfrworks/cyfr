@@ -168,6 +168,8 @@ type machine struct {
 	// lacks is a home that has no file here, and keeps one whose programs keep
 	// something. free is how much room there is.
 	lacks bool
+	// aside is whether its file is out of the way, and not deleted yet.
+	aside bool
 	keeps func(closed bool) (bool, error)
 	free  int64
 	// custody is what the teller does as a home moves, or nil where it does it all.
@@ -241,6 +243,31 @@ func (m *machine) Whose(_ context.Context, home store.Home) (restored.Is, bool, 
 }
 
 func (m *machine) Empties(store.Home) error { m.did("empties"); return nil }
+
+func (m *machine) SetsAside(store.Home) (bool, error) {
+	if m.lacks {
+		return false, nil
+	}
+	m.did("sets aside")
+	m.lacks, m.aside = true, true
+	return true, nil
+}
+
+func (m *machine) Returns(store.Home) error {
+	if m.aside {
+		m.did("returns")
+		m.lacks, m.aside = false, false
+	}
+	return nil
+}
+
+func (m *machine) Drops(store.Home) error {
+	if m.aside {
+		m.did("drops")
+		m.aside = false
+	}
+	return nil
+}
 
 func (m *machine) Make(_ context.Context, home store.Home) error {
 	m.did("make %s %d %d", home.Folder[:len("/srv/homes/")], home.UIDCyfrd, home.UIDTeller)
