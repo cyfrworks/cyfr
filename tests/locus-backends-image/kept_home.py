@@ -24,6 +24,8 @@ requests signed as CYFR signs them (harness.py):
   is on the PATH of their others and of no one else's: another person's
   program has a /work of its own, empty of it, under another uid, and finds
   neither the person's home nor their disk.
+- A session opened apart has its home alone: nothing of the person's /work,
+  on its PATH or off it, and what it installs lands in that home.
 - A `node` of the person's own runs in place of the image's, and a
   `cyfr-stub` of theirs never in place of CYFR's; `--namesakes` proves this
   alone, on an image of either architecture.
@@ -235,6 +237,14 @@ def main():
         expect(used["stdout"].startswith("shared-tool\n/work/.local/bin/their-tool\n/opt/cyfr/bin:")
                and f":{home_of(OWNER, OWN)}/.local/bin:/work/.local/bin:" in used["stdout"],
                "the person's other program finds the tool on its PATH, after its own home's", used)
+        c.mcp(OWNER, "probe", key="apart", home_id=SHARED).opening = {"apart": True}
+        alone = sh(c, OWNER, 'echo "$NPM_CONFIG_PREFIX $XDG_BIN_HOME"; command -v their-tool || echo none; '
+                             'find /work -mindepth 1 2>/dev/null | head -n 1; '
+                             '(: > /work/left) 2>/dev/null && echo wrote || echo "no /work"; '
+                             'test -s "$HOME/kept.txt" && echo home', key="apart", home_id=SHARED)
+        own_local = f"{home_of(OWNER, SHARED)}/.local"
+        expect(alone["stdout"] == f"{own_local} {own_local}/bin\nnone\nno /work\nhome\n",
+               "a session apart has its home, and nothing of the person's /work", alone)
         theirs = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
         expect(theirs["uid"] != a["uid"] and KEPT_FIRST <= theirs["uid"] <= KEPT_LAST
                and theirs["home"] == home_of(NEIGHBOUR, THEIRS),

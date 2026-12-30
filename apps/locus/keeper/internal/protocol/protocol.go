@@ -19,7 +19,7 @@
 //	{"v":19,"type":"drop","place":…}
 //	{"v":19,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
 //	{"v":19,"type":"rest","place":…,"rests":…}
-//	{"v":19,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":19,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
 //	{"v":19,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
 //	{"v":19,"type":"resize","spawn_id":…,"rows":…,"cols":…}
 //	{"v":19,"type":"release","spawn_id":…,"grace_ms":…}
@@ -232,7 +232,8 @@
 // `shared`: a kept spawn that carries it true is in one network with every
 // other such spawn of its person and sees their one /tmp and /var/tmp, from
 // the first of them to the last one's end, unless it names `hosts`, which
-// keep it in a network of its own. A
+// keep it in a network of its own. So is `apart`, which goes with neither
+// `shared` nor `packs`: such a spawn sees its home and no work folder. A
 // spawn's `pty` asks for a pseudo-terminal of its `rows` and `cols`,
 // exactly those two members, each 1..MaxPtySize; absent, the spawn has
 // none. The `home_make`, `home_measure`, `home_reset` and `home_retire`
@@ -251,8 +252,8 @@
 // anything else of the home is looked at, and nothing of it is touched. A
 // keeper given no --kept-homes refuses every home request and every kept
 // spawn as CodeUnavailable. The keeper runs a kept spawn under its disk's
-// uid in its home, with the disk's work folder at /work and no other home
-// in sight, and takes no uid of the pool for it; one naming a home no disk
+// uid in its home, with the disk's work folder at /work unless it is
+// `apart`, and no other home in sight, and takes no uid of the pool for it; one naming a home no disk
 // holds is refused as CodeHomeAbsent, and one whose home already holds
 // home_max_bytes as CodeHomeOverCap. A `pty`
 // spawn's stdin, stdout and stderr are a pseudo-terminal of the size it
