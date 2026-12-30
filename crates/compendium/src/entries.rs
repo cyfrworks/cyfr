@@ -368,7 +368,7 @@ impl Entries {
             }
         });
         let (held, blob, source) = read.await?;
-        let forks = move |artifact, built: Option<Vec<u8>>| {
+        let forks = move |artifact: Vec<u8>, built: Option<Vec<u8>>| -> Result<_, Refusal> {
             let fork = Fork::of(&held, &into, artifact)?;
             let tree = fork.tree(built.as_deref())?;
             Ok((fork, tree.map(|files| bundle::write(&files))))
