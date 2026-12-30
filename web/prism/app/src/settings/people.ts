@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Who may use this CYFR: its people, its invitations and its rules.
+
+import { el } from "../dom.ts";
+import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
+
+export function people(ground: Ground, page: Page): void {
+  const { kernel } = ground;
+  const list = page.list(
+    async (after) => {
+      const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
+      if (!("people" in answer)) return { items: [] };
+      return { items: answer.people.people, next: answer.people.more ? answer.people.people.at(-1)?.account : undefined };
+    },
+    ({ account, administrator, state, bytes: kept }, again) =>
+      row(
+        account,
+        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
+        administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again),
+        state === "live" ? page.act("door.deny", { account }, again) : page.act("athanor.erase", { account }, again),
+      ),
+    "No people here yet.",
+  );
+  const rules = page.list(
+    async (after) => {
+      const answer = await kernel.call("door.list", { show: "rules", ...(after ? { after } : {}) });
+      if (!("rules" in answer)) return { items: [] };
+      return { items: answer.rules.rules, next: answer.rules.more ? answer.rules.rules.at(-1)?.account : undefined };
+    },
+    ({ account, rule }, again) => row(account, rule === "allow" ? "may come in" : "may not come in", rule === "deny" && page.act("door.allow", { account }, again)),
+    "No access rules have been set.",
+  );
+  const invitations = page.list(
+    async (after) => {
+      const answer = await kernel.call("door.list", { show: "invitations", ...(after ? { after } : {}) });
+      if (!("invitations" in answer)) return { items: [] };
+      return { items: answer.invitations.invitations, next: answer.invitations.more ? answer.invitations.invitations.at(-1)?.invitation : undefined };
+    },
+    ({ invitation, label, expires_at }, again) => row(label, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
+    "No invitations are waiting to be used.",
+  );
+  page.add(
+    part("People here", list.element),
+    part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
+    part("Access rules", rules.element, page.form("door.allow", [{ name: "account" }], ({ account }) => ({ account }), () => rules.again())),
+  );
+}

@@ -54,7 +54,6 @@ On Windows, run it in a Unix shell such as Git Bash. The script downloads `cyfr`
 |---|---|
 | `CYFR_VERSION` | Installs this version. Without it, the newest release, or the newest pre-release while there is no other |
 | `CYFR_INSTALL_DIR` | Installs into this folder |
-| `CYFR_ALLOW_UNVERIFIED=1` | Installs without cosign, on the checksum alone |
 
 ### 2. Start CYFR
 
@@ -373,7 +372,7 @@ The commands, on the same machine as root:
 
 ## Verifying releases
 
-The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch. `CYFR_INSECURE_SKIP_VERIFY=1` makes the install script skip both, which is not recommended.
+The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch.
 
 To verify a download by hand:
 
