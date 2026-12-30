@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -417,7 +418,7 @@ func newKeeperOfPool(t *testing.T, poolName, reach string) *keeper {
 		ledger:    admission.New(testWork, true),
 		runner:    admission.Processors[admission.Runner],
 	}
-	s.roots = searched(s.roots, s.cfg, s.accounts)
+	s.roots = searched(s.roots, []string{homes}, s.cfg, s.accounts)
 	c := testClient(os.NewFile(uintptr(fds[0]), "channel"), spec, Account{UID: 65534, GID: 65534, Name: "nobody"})
 	c.role.homeRoot = homes
 	k := &keeper{s: s, c: c, channel: protocol.NewLineReader(theirs), ln: ln, attach: attach, homes: homes, helper: helper}
@@ -823,6 +824,10 @@ func TestWhatOthersKeepKeepsNoSpawnFromStarting(t *testing.T) {
 			packs := filepath.Join(kept.Of(theirHome).Root, home.PacksDir)
 			return packs, 0, []string{packs}
 		},
+		"a person's disk, a mount of its own": func(k *keeper, kept home.Kept) (string, int, []string) {
+			disk := kept.DiskPath("ath_a")
+			return disk, kept.First, []string{disk}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bound := residue.MaxVisited
@@ -845,7 +850,7 @@ func TestWhatOthersKeepKeepsNoSpawnFromStarting(t *testing.T) {
 			if err := os.Chown(dir, owner, owner); err != nil {
 				t.Fatal(err)
 			}
-			k.s.roots = searched(residue.Roots{Dirs: append(k.s.roots.Dirs, mounts...)}, Config{Kept: &kept}, k.s.accounts)
+			k.s.roots = searched(residue.Roots{Dirs: append(k.s.roots.Dirs, mounts...)}, []string{k.homes}, Config{Kept: &kept}, k.s.accounts)
 			spawnID, uid, _ := k.spawn(t, "1", "sleep 60", map[string]string{}, true)
 			if uid != testPoolFirst {
 				t.Errorf("uid %d was drawn: the look before it set others aside", uid)
@@ -859,6 +864,69 @@ func TestWhatOthersKeepKeepsNoSpawnFromStarting(t *testing.T) {
 				t.Fatalf("%d uids are set aside: %+v", st.Quarantined, st)
 			}
 		})
+	}
+}
+
+// Whatever layout the keeper starts on, what a uid left in a role's homes is
+// found, once, and the uid is not lent: whoever owns the folder the homes are
+// in, and whether that is a mount, a folder of one, or holds the homes' own.
+func TestNoLayoutHidesWhatAUIDLeftInARolesHomes(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to create folders owned by other uids")
+	}
+	const left, next, free, person = 1400001, 1400002, 1400003, 1400004
+	accounts := map[int]Account{left: {UID: left, GID: left}, next: {UID: next, GID: next}, free: {UID: free, GID: free}}
+	cfg := Config{Kept: &home.Kept{Root: "/nowhere/kept", First: person, Last: person}}
+	for whose, owner := range map[string]int{"root's": 0, "a person's": person, "another pooled uid's": next} {
+		for layout, mounted := range map[string]func(base, homes, runtime string) []string{
+			"a mount":                   func(_, homes, _ string) []string { return []string{homes} },
+			"a folder of a mount":       func(base, _, _ string) []string { return []string{base} },
+			"with the homes' own in it": func(base, _, runtime string) []string { return []string{base, runtime} },
+		} {
+			t.Run(whose+", "+layout, func(t *testing.T) {
+				base, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				homes := filepath.Join(base, "homes")
+				runtime := filepath.Join(homes, "runtime")
+				old := filepath.Join(runtime, "old")
+				if err := os.MkdirAll(old, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(runtime, home.RootMode.Perm()|os.ModeSticky); err != nil {
+					t.Fatal(err)
+				}
+				for path, uid := range map[string]int{homes: owner, old: left} {
+					if err := os.Chown(path, uid, uid); err != nil {
+						t.Fatal(err)
+					}
+				}
+				mounts := []residue.Mount{{Point: "/", FSType: "overlay"}, {Point: "/dev/mqueue", FSType: "mqueue"}}
+				for _, at := range mounted(base, homes, runtime) {
+					mounts = append(mounts, residue.Mount{Point: at, FSType: "tmpfs", Writable: true})
+				}
+				if err := home.CheckRoot(runtime); err != nil {
+					t.Fatal(err)
+				}
+				err = residue.CheckMounts(mounts, []string{runtime}, "", PoolAccounts(accounts))
+				if refused := owner == next && layout == "a mount"; refused != (err != nil) {
+					t.Fatalf("the keeper's start on it: %v", err)
+				} else if refused {
+					return
+				}
+				roots := residue.RootsOf(mounts)
+				roots.Queues = ""
+				s := &server{log: logx.NewWriter(os.Stderr, "cyfr-locus", false), roots: searched(roots, []string{runtime}, cfg, accounts)}
+				if found, err := residue.Find(s.roots, left); err != nil || !slices.Equal(found.Paths, []string{old}) {
+					t.Errorf("found %+v, %v, want the old home, once", found, err)
+				}
+				p := pool.New(pool.Spec{Name: "runner", First: left, Last: free, Reach: pool.ReachRelay})
+				if uid, ok := s.drawPooled(p); !ok || uid == left || !slices.Contains(p.Quarantined(), left) {
+					t.Errorf("uid %d is lent (%t), %v set aside", uid, ok, p.Quarantined())
+				}
+			})
+		}
 	}
 }
 

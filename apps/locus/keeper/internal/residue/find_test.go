@@ -107,24 +107,24 @@ func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
 		}
 	}
 	me := os.Getuid()
+	lent := func(uid int) bool { return uid == me }
+	apart := func(path string) bool { return path == many }
 	for name, c := range map[string]struct {
 		roots Roots
 		whole bool
 	}{
-		"a folder of another uid the keeper lends": {Roots{Lent: func(uid int) bool { return uid == me }}, true},
-		"a folder the keeper alone writes":         {Roots{Keepers: func(path string) bool { return path == many }}, true},
-		"any other folder is searched":             {Roots{Lent: func(uid int) bool { return uid > me }, Keepers: func(path string) bool { return path == filepath.Join(root, "another") }}, false},
+		"in a folder of another uid the keeper lends": {Roots{Dirs: []string{root}, Lent: lent}, true},
+		"in a folder set apart":                       {Roots{Dirs: []string{root}, Apart: apart}, true},
+		"in a mount set apart":                        {Roots{Dirs: []string{root, many}, Apart: apart}, true},
+		"in a mount in a folder set apart":            {Roots{Dirs: []string{root, deep}, Apart: apart}, true},
+		"in any other folder":                         {Roots{Dirs: []string{root}, Lent: func(uid int) bool { return uid > me }, Apart: func(path string) bool { return path == filepath.Join(root, "another") }}, false},
 	} {
-		// The folder on its mount, a mount of its own there, and one under it.
-		for _, mounts := range [][]string{{root}, {root, many}, {root, filepath.Join(many, "deep")}} {
-			c.roots.Dirs = mounts
-			found, err := Find(c.roots, me+1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if found.Empty() != c.whole || found.Truncated == c.whole {
-				t.Errorf("%s, mounts %v: found %+v", name, mounts, found)
-			}
+		found, err := Find(c.roots, me+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found.Empty() != c.whole || found.Truncated == c.whole {
+			t.Errorf("many files %s: found %+v", name, found)
 		}
 	}
 	found, err := Find(Roots{Dirs: []string{root}, Lent: func(uid int) bool { return uid == me }}, me)
@@ -142,10 +142,10 @@ func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
 	}
 }
 
-// What a uid left on a mount is found whoever owns the folders it is mounted
-// in, the read-only image's or another writable mount's: a role's homes are
-// every spawn's of it. The keeper's own folder and the excepted one leave out
-// what is mounted in them, at any depth.
+// What a uid left on a mount or in a shared folder is found, once, whoever owns
+// the folders that is in, the read-only image's or another writable mount's. A
+// folder set apart and the excepted one leave out what is mounted in them, at
+// any depth, but no shared folder.
 func TestFindSearchesAMountWhoeverOwnsWhatItIsIn(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("needs root to create entries owned by other uids")
@@ -164,7 +164,7 @@ func TestFindSearchesAMountWhoeverOwnsWhatItIsIn(t *testing.T) {
 		}
 	}
 	lent := func(uid int) bool { return uid == left || uid == other }
-	keepers := func(path string) bool { return path == theirs }
+	apart := func(path string) bool { return path == theirs }
 	for name, c := range map[string]struct {
 		roots  Roots
 		except string
@@ -172,7 +172,9 @@ func TestFindSearchesAMountWhoeverOwnsWhatItIsIn(t *testing.T) {
 	}{
 		"in the image's folder":           {Roots{Dirs: []string{runtime}, Lent: lent}, "", []string{home}},
 		"in a folder of a writable mount": {Roots{Dirs: []string{base, runtime}, Lent: lent}, "", []string{home}},
-		"in the keeper's own folder":      {Roots{Dirs: []string{base, runtime}, Lent: lent, Keepers: keepers}, "", nil},
+		"in another's own mount":          {Roots{Dirs: []string{theirs, runtime}, Lent: lent}, "", []string{home}},
+		"that is a shared folder":         {Roots{Dirs: []string{base, runtime}, Shared: []string{runtime}, Lent: lent, Apart: apart}, "", []string{home}},
+		"in a folder set apart":           {Roots{Dirs: []string{base, runtime}, Lent: lent, Apart: apart}, "", nil},
 		"in the excepted folder":          {Roots{Dirs: []string{base, runtime}, Lent: lent}, theirs, nil},
 	} {
 		found, err := FindExcept(c.roots, left, c.except)

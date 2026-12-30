@@ -200,11 +200,12 @@ func (k Kept) PacksOf(athanor string) string {
 	return filepath.Join(in.Root, PacksDir, Person(local))
 }
 
-// Keepers is whether path is a folder of a kept root of k's that the keeper
-// alone writes: its disks' records, or its people's packs.
-func (k Kept) Keepers(path string) bool {
+// Apart is whether path is, by its place, a folder of a kept root of k's that no
+// spawn but its person's own has any part of: a person's disk, or the disks'
+// records or the people's packs, which the keeper alone writes.
+func (k Kept) Apart(path string) bool {
 	name := filepath.Base(path)
-	return (name == DisksDir || name == PacksDir) && k.Holds(filepath.Dir(path))
+	return (name == DisksDir || name == PacksDir || personPattern.MatchString(name)) && k.Holds(filepath.Dir(path))
 }
 
 // HomePath is the home id on the disk of athanor.

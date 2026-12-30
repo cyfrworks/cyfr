@@ -341,9 +341,10 @@ func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
 	}
 }
 
-// The keeper's own folders are its records' and its packs', in the root and in
-// each home's folder there: nothing of that name elsewhere, and no disk.
-func TestTheKeepersOwnFoldersOfAKeptRoot(t *testing.T) {
+// What is set apart in a kept root is its records', its packs' and each
+// person's disk, in the root and in each home's folder there, and nothing of
+// that name elsewhere.
+func TestWhatIsSetApartInAKeptRoot(t *testing.T) {
 	const theirs = "abcdefghijklmnop"
 	k := Kept{Root: "/kept", First: 1, Last: 2}
 	of := k.Of(theirs)
@@ -352,10 +353,11 @@ func TestTheKeepersOwnFoldersOfAKeptRoot(t *testing.T) {
 	}
 	for path, want := range map[string]bool{
 		k.Root + "/.packs": true, k.Root + "/.disks": true, of.Root + "/.packs": true, of.Root + "/.disks": true,
-		of.Root: false, k.DiskPath("ath_a"): false, k.DiskPath("ath_a") + "/.packs": false, of.Root + "/.packs/.packs": false, "/other/.packs": false,
+		k.DiskPath("ath_a"): true, of.DiskPath("ath_a"): true,
+		of.Root: false, k.DiskPath("ath_a") + "/.packs": false, "/other/" + Person("ath_a"): false, of.Root + "/.packs/.packs": false, "/other/.packs": false,
 	} {
-		if k.Keepers(path) != want {
-			t.Errorf("%s is the keeper's own folder: %v, want %v", path, !want, want)
+		if k.Apart(path) != want {
+			t.Errorf("%s is set apart: %v, want %v", path, !want, want)
 		}
 	}
 }

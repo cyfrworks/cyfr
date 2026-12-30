@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,7 +187,7 @@ func Main(args []string) int {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
-	roots = searched(roots, cfg, accounts)
+	roots = searched(roots, homeRoots, cfg, accounts)
 	keptRoot := ""
 	if cfg.Kept != nil {
 		if err := home.CheckKeptRoot(cfg.Kept.Root, heldGID(cfg, roleAccounts, accounts)); err != nil {
@@ -1772,16 +1773,19 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 	return sp, ""
 }
 
-// searched is roots less what no spawn of another uid's has any part of: the
-// folders that the pooled uids and the disks' own, and the keeper's in the
-// kept-homes root.
-func searched(roots residue.Roots, cfg Config, accounts map[int]Account) residue.Roots {
+// searched is roots with the folders that spawns share, the roles' homes at
+// homeRoots and the kept-homes root, and less what no spawn of another uid's has
+// any part of: the folders that the pooled uids and the disks' own, and what is
+// set apart in the kept-homes root.
+func searched(roots residue.Roots, homeRoots []string, cfg Config, accounts map[int]Account) residue.Roots {
+	roots.Shared = slices.Clone(homeRoots)
 	roots.Lent = func(uid int) bool {
 		_, pooled := accounts[uid]
 		return pooled || cfg.Kept != nil && cfg.Kept.Contains(uid)
 	}
 	if cfg.Kept != nil {
-		roots.Keepers = cfg.Kept.Keepers
+		roots.Shared = append(roots.Shared, cfg.Kept.Root)
+		roots.Apart = cfg.Kept.Apart
 	}
 	return roots
 }

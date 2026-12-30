@@ -47,7 +47,8 @@ func (f Found) Empty() bool {
 // reads with the calling process's permissions
 // and never follows a symbolic link or leaves the mount it walks; a
 // directory it cannot open is not searched, and a pooled uid cannot search
-// it either; nor is another account's, or the keeper's own (Roots).
+// it either; nor is another account's, the keeper's own or a person's disk
+// (Roots). Each entry is reported once.
 func Find(roots Roots, uid int) (Found, error) {
 	return FindExcept(roots, uid, "")
 }
@@ -58,8 +59,13 @@ func Find(roots Roots, uid int) (Found, error) {
 func FindExcept(roots Roots, uid int, except string) (Found, error) {
 	var found Found
 	w := &walker{roots: roots, uid: uid, found: &found, except: except}
+	for _, dir := range roots.Shared {
+		if err := w.root(dir); err != nil {
+			return Found{}, err
+		}
+	}
 	for _, dir := range roots.Dirs {
-		if w.leftOut(dir) {
+		if contains(roots.Shared, dir) || w.leftOut(dir) {
 			continue
 		}
 		if err := w.root(dir); err != nil {
@@ -139,7 +145,8 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 		}
 		w.visited++
 		child := filepath.Join(path, name)
-		if child == w.except {
+		// A shared folder and a mount each have a walk of their own.
+		if child == w.except || contains(w.roots.Shared, child) || contains(w.roots.Dirs, child) {
 			continue
 		}
 		var st unix.Stat_t
@@ -182,34 +189,23 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 // elsewhere is whether the folder at path, which owner owns, is one that no
 // space of the uid's has any part of.
 func (w *walker) elsewhere(path string, owner int) bool {
-	return w.anothers(owner) || w.keepers(path)
+	return owner != w.uid && w.roots.Lent != nil && w.roots.Lent(owner) || w.apart(path)
 }
 
-// anothers is whether owner is another uid that the keeper starts spawns under.
-func (w *walker) anothers(owner int) bool {
-	return owner != w.uid && w.roots.Lent != nil && w.roots.Lent(owner)
+// apart is whether the folder at path is the keeper's own or a person's disk.
+func (w *walker) apart(path string) bool {
+	return w.roots.Apart != nil && w.roots.Apart(path)
 }
 
-// keepers is whether the folder at path is one that the keeper alone writes.
-func (w *walker) keepers(path string) bool {
-	return w.roots.Keepers != nil && w.roots.Keepers(path)
-}
-
-// leftOut is whether the mount at dir is not walked: it is, or is under, the
-// keeper's own folder or the excepted one, or it is another uid's folder itself.
-// Every other is a place to search by itself, whoever owns the folders it is
-// mounted in: a role's homes are root's (home.CheckRoot) and every spawn's of it.
+// leftOut is whether the mount at dir is, or is under, the excepted folder or
+// one set apart: a mount has a walk of its own, which would go through it.
 func (w *walker) leftOut(dir string) bool {
-	for path := dir; ; path = filepath.Dir(path) {
-		if path == w.except || w.keepers(path) {
+	for path := dir; path != filepath.Dir(path); path = filepath.Dir(path) {
+		if path == w.except || w.apart(path) {
 			return true
 		}
-		if path == filepath.Dir(path) {
-			break
-		}
 	}
-	var st unix.Stat_t
-	return unix.Lstat(dir, &st) == nil && w.anothers(int(st.Uid))
+	return false
 }
 
 // readNames lists the directory open as fd, once.
