@@ -9,14 +9,17 @@
 #
 # IMAGE is a repository, VERSION the release's version (a tag name, never
 # latest) and DIGEST the manifest scripts/ci/merge-image.sh printed, which
-# release.json names by now. The version is moved to it and read back, and
-# only when VERSION is a bare release version, MAJOR.MINOR.PATCH, is :latest
-# moved to it too, by the digest, whatever the version names by then. Any
-# other VERSION, a pre-release's, leaves :latest where it was. A run that is
-# repeated ends where the first one would have.
+# release.json names by now. The version is moved to it and read back.
 #
-# Exit status: 0 each names it, 1 one does not, 64 usage, 69 docker buildx or
-# jq missing.
+# :latest goes forward only. It is moved to the digest too when VERSION is the
+# highest there is of the published releases that are not pre-releases
+# (scripts/ci/published-releases.sh). So a pre-release leaves it where it was,
+# and so does a release whose names are given again, or only then, after a
+# later one was published. One publication runs at a time (release.yml), so no
+# other release is published between the reading and the move.
+#
+# Exit status: 0 each names it, 1 one does not or the releases could not be
+# read, 64 usage, 69 docker buildx or jq missing.
 set -euo pipefail
 # Byte by byte: under another locale a range can admit characters outside
 # ASCII.
@@ -56,6 +59,12 @@ name_it() {
 }
 
 name_it "$version"
-if [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+release='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+[[ "$version" =~ $release ]] || exit 0
+published=$("$(dirname "$0")/published-releases.sh") || { echo "$0: the published releases could not be read, so $image:latest stays" >&2; exit 1; }
+highest=$(printf '%s\n' "$version" $published | grep -E "$release" | sort -V | tail -n 1)
+if [ "$highest" = "$version" ]; then
   name_it latest
+else
+  echo "$image:latest stays where it is: $highest is published, and later than $version" >&2
 fi

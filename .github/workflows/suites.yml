@@ -14,8 +14,11 @@ name: Suites
 #
 # The images they run on are this tree's, built here. A release's are the ones
 # its run has built and pushed, by their digests, which it says with
-# `candidate`: then none is built here, and what is proved is what is published
-# (tests/ci-release-graph.py holds each job that runs one to it).
+# `candidate`: then none is built here, each program of ours that a job runs is
+# one of theirs, and what is proved is what is published
+# (tests/ci-release-graph.py holds each job that runs one to it). The test
+# builds some of them cannot do without are listed in
+# architecture/VERIFICATION.md §8.
 #
 #   workspace   every crate, and a release's own build of them
 #   parts       the formatting, the licence headers, the retired names and the
@@ -336,10 +339,12 @@ jobs:
       - name: Test the keeper
         run: go test -count=1 ./...
 
-  # The home's image, built or pulled once for every suite below that runs it.
+  # The home's image, built once for every suite below that runs it. A
+  # release's each of them pulls itself, by its digest, which an archive of it
+  # would not keep.
   home-image:
     name: The home's image
-    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ')
+    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ') || contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -352,19 +357,14 @@ jobs:
           image: cyfr
           write: 'false'
 
-      - name: Set out the release's home image
-        if: inputs.candidate
-        uses: ./.github/actions/candidate-image
-        with:
-          image: cyfr
-          tag: cyfr:ci
-
       - name: Set the image in an archive
+        if: ${{ !inputs.candidate }}
         run: |
           set -euo pipefail
           docker save cyfr:ci | zstd -T0 -3 -o "$RUNNER_TEMP/image.tar.zst"
 
       - name: Set the archive out for the jobs that run it
+        if: ${{ !inputs.candidate }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: image-cyfr-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
@@ -375,10 +375,11 @@ jobs:
           overwrite: true
 
   # What each job below runs is what ships: the runner as a release builds it,
-  # and the test build of the role that starts it, built once here.
+  # and a release's own where these are its suites; and the test build of the
+  # role that starts it, built once here.
   locus-bins:
     name: The runner's binaries
-    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ')
+    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -402,6 +403,19 @@ jobs:
           go-version-file: apps/locus/keeper/go.mod
           cache-dependency-path: apps/locus/keeper/go.sum
 
+      - &locus-candidate
+        name: Set out the release's Locus image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
+        with:
+          image: cyfr-locus
+          tag: cyfr-locus:ci
+
+      - name: Set out the release's runner
+        if: inputs.candidate
+        run: scripts/runner.sh take cyfr-locus:ci
+
+      # The runner only where it is not there. The role is a test build always.
       - name: Compile the binaries and their stamps
         run: scripts/locus-bins.sh build
 
@@ -417,7 +431,7 @@ jobs:
           name: locus-bins-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
           path: ${{ runner.temp }}/locus-bins.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
           overwrite: true
 
       # A pull request's would be read by no other.
@@ -755,7 +769,16 @@ jobs:
 
       - &home-image-here
         name: Set out the home's image
+        if: ${{ !inputs.candidate }}
         uses: ./.github/actions/built-image
+        with:
+          image: cyfr
+          tag: cyfr:ci
+
+      - &home-candidate
+        name: Set out the release's home image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
         with:
           image: cyfr
           tag: cyfr:ci
@@ -811,6 +834,7 @@ jobs:
 
   custody:
     name: A secret's custody, with two users
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' stack ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
@@ -818,8 +842,11 @@ jobs:
       - *checkout
       - *rust
 
+      - *home-image-here
+      - *home-candidate
+
       - name: Test that no secret is in the home's memory or in what any part wrote
-        run: python3 -I crates/teller/tests/custody-proof/proof.py --runs 1
+        run: python3 -I crates/teller/tests/custody-proof/proof.py --runs 1 --image cyfr:ci
 
   rings:
     name: Prism's rings, in three browsers
@@ -854,13 +881,7 @@ jobs:
           image: locus
           write: 'false'
 
-      - &locus-candidate
-        name: Set out the release's Locus image
-        if: inputs.candidate
-        uses: ./.github/actions/candidate-image
-        with:
-          image: cyfr-locus
-          tag: cyfr-locus:ci
+      - *locus-candidate
 
       - name: Test the runtime role's kills, bounds, settlement and cleanup
         run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
@@ -901,6 +922,7 @@ jobs:
       - *locus-candidate
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test a home with its Locus and its guard
         run: scripts/stack-smoke.sh --image cyfr:ci --locus cyfr-locus:ci
@@ -932,6 +954,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test cyfr-link and tunnel admission on cyfrd
         env:
@@ -963,6 +986,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test Compose bind
         env:
@@ -1013,6 +1037,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test Compose modes
         env:
@@ -1078,6 +1103,7 @@ jobs:
       - *locus-candidate
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test Compose runtime and kept homes
         env:
@@ -1312,6 +1338,7 @@ jobs:
       - *locus-candidate
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test backends end to end with cyfrd and teller
         env:
@@ -1320,18 +1347,15 @@ jobs:
 
   slice:
     name: The slice, whole
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - *checkout
+      # What writes a home before it is opened, which is in no image.
       - *rust
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/locus/keeper/go.mod
-          cache-dependency-path: apps/locus/keeper/go.sum
+      - *cargo-cache
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1342,12 +1366,20 @@ jobs:
       - name: Set up Prism's packages
         run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
 
+      - *home-image-here
+      - *home-candidate
+      - *locus-bins-here
+
       - name: Test the slice
         run: node tests/slice-proof/proof.mjs
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
 
-      # Of the programs and the Locus the slice built.
       - name: Test a home of the release proofs with a Locus beside it
         run: tests/release-boot/locus.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   # Each takes the programs out of the home's image, and Locus's runner and role
   # from locus-bins. What writes a home before it is opened is built here, since
@@ -1371,6 +1403,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test credential custody in a running home
@@ -1392,6 +1425,7 @@ jobs:
       - *backend-node
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test sharing a thread
@@ -1413,6 +1447,7 @@ jobs:
       - *backend-node
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test four chat platforms
@@ -1434,6 +1469,7 @@ jobs:
       - *backend-node
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test system cards and restore
@@ -1464,6 +1500,7 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
       # What writes a home before it is opened, which is in no image.
       - *rust
@@ -1504,6 +1541,7 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
       - &hosting-go
         name: Set up Go
@@ -1568,6 +1606,7 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
       - *hosting-go
 
@@ -1594,6 +1633,7 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
       - *hosting-go
       - *hosting-node
@@ -1684,7 +1724,7 @@ jobs:
           path: ${{ runner.temp }}/cyfr-old/image.tar.zst
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
           overwrite: true
 
       # A pull request reads main's and leaves none.
@@ -1734,7 +1774,7 @@ jobs:
           path: ${{ runner.temp }}/locus-old/image.tar.zst
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
           overwrite: true
 
   update:
@@ -1755,6 +1795,7 @@ jobs:
         run: sudo scripts/ci/containerd-image-store.sh
 
       - *home-image-here
+      - *home-candidate
 
       - name: Set out the older home's image
         if: needs.update-plan.outputs.is_this != 'true'

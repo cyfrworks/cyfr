@@ -54,7 +54,9 @@
 #            the new release, one refused before the stop for its schema, one
 #            whose new release does not start and is put back by the command it
 #            prints, and one interrupted while the stack is stopped and while
-#            the new release starts.
+#            the new release starts. The new release is of the very images the
+#            run was given, but for the one that does not start; the old one is
+#            of a home's image made on that.
 #
 # proof.Caddyfile is Caddyfile with its site address made plain HTTP, so that
 # Caddy needs no certificate and forwards as the shipped file has it; the run
@@ -961,7 +963,10 @@ update_releases() {
   versions="$(candidate_versions "$RUN" "$TREE_VERSION")" || exit 1
   read -r OLD_VERSION NEW_VERSION <<<"$versions"
   step "candidate releases from $TREE_VERSION: $OLD_VERSION and $NEW_VERSION"
-  release_tag "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" "$IMAGE"
+  release_build "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" <<DOCKERFILE
+FROM $IMAGE
+LABEL org.opencontainers.image.version=$OLD_VERSION
+DOCKERFILE
   if [ "$CASE" = update-fail ]; then
     # cyfrd is FROM scratch: overriding CMD to a missing description lets
     # `cyfrd admin schema` succeed while `serve` immediately logs `cyfrd: ...`
@@ -971,10 +976,7 @@ FROM $IMAGE
 CMD ["serve", "--description", "/srv/cyfr/home/missing.json"]
 DOCKERFILE
   else
-    release_build "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" <<DOCKERFILE
-FROM $IMAGE
-LABEL org.opencontainers.image.version=$NEW_VERSION
-DOCKERFILE
+    release_tag "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" "$IMAGE"
   fi
   for v in "$OLD_VERSION" "$NEW_VERSION"; do
     release_tag "ghcr.io/cyfrworks/cyfr-locus:$v" "$LOCUS_IMAGE"
@@ -983,6 +985,8 @@ DOCKERFILE
   NEW_DIGEST="$(store_digest "ghcr.io/cyfrworks/cyfr:$NEW_VERSION")" || exit 1
   LOCUS_DIGEST="$(store_digest "ghcr.io/cyfrworks/cyfr-locus:$NEW_VERSION")" || exit 1
   [ "$OLD_DIGEST" != "$NEW_DIGEST" ] || fail "new release image digest equals old: $OLD_DIGEST"
+  [ "$CASE" = update-fail ] || [ "$NEW_DIGEST" = "$(image_digest "$IMAGE")" ] || fail "the new release is of $NEW_DIGEST, which is not the image the run was given"
+  [ "$LOCUS_DIGEST" = "$(image_digest "$LOCUS_IMAGE")" ] || fail "the new release's Locus is $LOCUS_DIGEST, which is not the image the run was given"
 
   mkdir -p "$RELEASES/$TREE_VERSION" "$RELEASES/$NEW_VERSION"
   "$ROOT/scripts/release/scaffold.sh" "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" "$OLD_VERSION" "$OLD_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||

@@ -7,8 +7,8 @@
 #
 # A release is made in this order, and each part of it needs the one before:
 #
-#   version    the commit is on main, its own run of full.yml is green, and
-#              the tag is the version it declares
+#   version    the commit is on main, the run of full.yml that its push there
+#              started is green, and the tag is the version it declares
 #   images     the home's and the Locus image (cyfr, cyfr-locus), and then the
 #   hosting    hosting machine's on the home's (cyfr-enterprise), each built
 #              once for each architecture on that architecture's own runner,
@@ -47,12 +47,13 @@ on:
 permissions:
   contents: read
 
-# A second run of one tag waits for the first instead of cancelling it, so
-# a publication is never cut off between its pushes and its manifest.
-# GitHub keeps one pending run per group: a pending run is cancelled when a
-# newer one queues behind it.
+# One publication runs at a time, whatever its version, so that what one
+# reads of the releases before it holds until it ends, and none is cut off
+# between its pushes and its manifest. GitHub keeps one run that waits per
+# group: a second one takes its place, and the first is run again by hand. A
+# candidate publishes nothing and keeps nobody waiting.
 concurrency:
-  group: publish-${{ github.ref }}
+  group: ${{ github.event_name == 'push' && 'publish' || format('candidate-{0}', github.ref) }}
   cancel-in-progress: false
 
 env:
@@ -287,6 +288,8 @@ jobs:
           LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
         run: python3 tests/locus-backends-image/browser.py --first-start "$LOADED"
 
+      # Kept for as long as GitHub lets a run's failed jobs be run again, as is
+      # each artifact of this run that a later job reads.
       - &image-digest
         name: Upload the digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -294,7 +297,7 @@ jobs:
           name: digest-${{ matrix.image }}-${{ matrix.arch }}
           path: digest/${{ matrix.arch }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
 
   # The hosting machine's image, which such a machine pulls in the home's
   # place: the home's image of the same architecture, by the digest this run
@@ -434,7 +437,7 @@ jobs:
           name: merged-${{ matrix.image }}
           path: merged/digest
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
 
   # The CLI's release and its provenance, and the release's signed manifest:
   # release.json names the three merged images, the Caddy and Tailscale images
@@ -584,7 +587,8 @@ jobs:
   # the last job, once release.json is signed and published with the CLI. A
   # `cyfr` pulls by the digests release.json names, so nothing it does waits
   # for this. It names what is there and makes nothing, so where it fails,
-  # the run's failed jobs are run again.
+  # the run's failed jobs are run again, also once a later release is out:
+  # :latest goes forward only.
   tags:
     needs: [merge, release, provenance, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
@@ -615,5 +619,6 @@ jobs:
 
       - name: Name the image
         env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
         run: scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)"
