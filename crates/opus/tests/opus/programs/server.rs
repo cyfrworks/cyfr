@@ -988,6 +988,50 @@ async fn a_program_that_ends_before_it_may_begin_is_not_started_again() {
     }
 }
 
+/// Nor is one that ended by itself before the service had said that it runs,
+/// whoever asks: it is told of after one start, and by no word of how often it
+/// ended before.
+#[tokio::test]
+async fn a_program_that_ends_as_it_is_opened_is_started_once() {
+    for exit in [0, 1] {
+        for is_used in [true, false] {
+            let how = format!("exit {exit}, used: {is_used}");
+            let (home, starts) = (Home::open().await, Arc::new(Mutex::new(0)));
+            let plays = |home: &Home| {
+                let starts = starts.clone();
+                home.backends.plays("the-server", move || {
+                    let starts = starts.clone();
+                    move |heard: Heard<'_>| match heard {
+                        Heard::Started(_) => {
+                            *starts.lock().unwrap() += 1;
+                            vec![Does::Exits(exit)]
+                        }
+                        _ => Vec::new(),
+                    }
+                });
+            };
+            if is_used {
+                Told::default().plays(&home);
+            } else {
+                plays(&home);
+            }
+            home.creates(&server()).await.unwrap();
+            home.connects().await.unwrap();
+            if is_used {
+                home.uses(json!({})).await.unwrap();
+                home.backends.starts_again();
+                plays(&home);
+                let why = home.uses(json!({ "a": 1 })).await.unwrap_err();
+                assert_eq!(refused(&why).1, "tool_server_program_ended", "{how}");
+            } else {
+                let said = home.checks().await.unwrap();
+                assert_eq!(said["checked"]["state"], "failing", "{how}");
+            }
+            assert_eq!(*starts.lock().unwrap(), 1, "{how}");
+        }
+    }
+}
+
 /// However long a program takes to start, a call waits for it no longer than
 /// it waits for anything, and the next finds it as far as it came: it is
 /// started once, and greeted once.

@@ -131,6 +131,25 @@ fn claimed(live: &Live) -> (PersonId, Execution) {
     (live.person, claim)
 }
 
+/// Why a session was not opened, and what it ended by, where it had begun and
+/// somebody found that.
+pub(super) struct NotOpened {
+    pub(super) why: Refusal,
+    pub(super) ended: Option<Over>,
+}
+
+impl From<Refusal> for NotOpened {
+    fn from(why: Refusal) -> Self {
+        Self { why, ended: None }
+    }
+}
+
+impl From<NotOpened> for Refusal {
+    fn from(not: NotOpened) -> Self {
+        not.why
+    }
+}
+
 /// A session somebody asks for.
 pub(super) struct Wants {
     /// The program, as its person calls it.
@@ -364,7 +383,7 @@ impl Opus {
     ///
     /// It is whoever's asks, from before anything of it is written down:
     /// wherever they stop waiting for this, it is over.
-    pub(super) async fn opens(&self, wants: Wants, enter: Enter) -> Result<Holds, Refusal> {
+    pub(super) async fn opens(&self, wants: Wants, enter: Enter) -> Result<Holds, NotOpened> {
         // Taken before anything is entered, so that no end of the right is
         // missed.
         let right = self.sanctum.watch_execution(wants.person, wants.standing);
@@ -447,11 +466,14 @@ impl Opus {
         let live = Holds::new(live.await?, wanted);
         match self.process(&live).await {
             Ok(_) => Ok(live),
-            Err(why) if live.over().is_some() => Err(why),
+            Err(why) if live.over().is_some() => {
+                let ended = live.over().cloned();
+                Err(NotOpened { why, ended })
+            }
             Err(_) if live.asked().is_some() => Ok(live),
             Err(why) => {
                 self.ends(&live, Over::refused("unavailable")).await;
-                Err(why)
+                Err(why.into())
             }
         }
     }

@@ -54,8 +54,8 @@ const KEY: &str = "mcp";
 /// How long a program may take from when it is asked for to its first answer,
 /// over however many calls that wait for it.
 const STARTS_WITHIN: Duration = Duration::from_secs(300);
-/// How often one call has a program started that ended meanwhile by no fault
-/// of its own.
+/// How often one greeting has a program started that ended meanwhile by no
+/// fault of its own.
 const STARTS: usize = 3;
 /// The most requests of a program's own that wait to be turned down. Nothing
 /// more is read of what it says until one of them was.
@@ -340,6 +340,11 @@ impl Unstarted {
             why => why,
         }
     }
+
+    /// The same where nothing is known but that it `ended`.
+    fn of(ended: &Over) -> Self {
+        Self::by(Self::Refused(unanswered(ended)), ended)
+    }
 }
 
 /// Everybody who waits for a start is a guest of what it comes to, from its
@@ -453,7 +458,7 @@ impl Opus {
             // Whoever waits for it may have come once it was over: nobody comes
             // from here on.
             told = told.and_then(|guest: Arc<Guest>| match guest.0.live.over() {
-                Some(ended) => Err(Unstarted::by(Unstarted::Refused(unanswered(ended)), ended)),
+                Some(ended) => Err(Unstarted::of(ended)),
                 None => Ok(guest),
             });
         }
@@ -480,12 +485,14 @@ impl Opus {
             greeting: (id, text),
         } = greets;
         let live = timeout_at(until, self.opens(wants, enter)).await;
-        let live =
-            live.unwrap_or(Err(SILENT))
-                .map_err(|why| match why.reason == SESSION_OVER.reason {
-                    true => Unstarted::Ended,
-                    false => Unstarted::Unopened(why),
-                })?;
+        let live = live.unwrap_or(Err(SILENT.into())).map_err(|not| {
+            if not.why.reason != SESSION_OVER.reason {
+                return Unstarted::Unopened(not.why);
+            }
+            // Where nobody found what it ended by it is made again.
+            let ended = not.ended.as_ref().map(Unstarted::of);
+            ended.unwrap_or(Unstarted::Ended)
+        })?;
         let mut written = Written::of(self, &live);
         let greeted = timeout_at(until, async {
             self.process(&live).await.map_err(Unstarted::Refused)?;
