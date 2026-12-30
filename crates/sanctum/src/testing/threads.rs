@@ -15,7 +15,7 @@ use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadStat
 use crate::settings::Settings;
 use crate::shared_threads::{
     Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated,
-    changes, drawn, seat_changed, unseat_everywhere,
+    changes, drawn, rises_for, seat_changed, unseat_everywhere,
 };
 use crate::tables::paired;
 
