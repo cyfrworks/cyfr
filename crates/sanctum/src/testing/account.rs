@@ -230,16 +230,41 @@ impl Account {
     /// The account's log with one more entry, in which its recovery key
     /// recovers it and lists the very keys it had.
     pub fn recovered(&self) -> Vec<String> {
+        self.log_with([self.recovery_of_all()])
+    }
+
+    /// The account's log with one more entry, in which its device's key alone
+    /// adds another device, as a directory once took it.
+    pub fn changed_by_its_device(&self) -> Vec<String> {
+        let kid = Digest::of(self.device.verifying_key().as_bytes());
+        let other = ed25519_dalek::SigningKey::from_bytes(&seed("stranger"));
+        let key = Key::Device {
+            public: other.verifying_key().to_bytes(),
+        };
+        let mut log = self.log.clone();
+        let change = Change::AddKey { key, aaguid: None };
+        log.push(signed(&log, Signer::Key(kid), &self.device, change));
+        log
+    }
+
+    /// The same with one more, in which its recovery key recovers it and lists
+    /// the very keys it had before.
+    pub fn mended(&self) -> Vec<String> {
+        let mut changed = self.clone();
+        changed.log = self.changed_by_its_device();
+        changed.recovered()
+    }
+
+    fn recovery_of_all(&self) -> Change {
         let (_, credential_id, point) = passkey();
         let passkey = Key::Passkey {
             point,
             credential_id,
         };
-        let change = Change::Recover {
+        Change::Recover {
             keys: vec![passkey, self.device_key()],
             recovery: vec![self.recovery.verifying_key().to_bytes()],
-        };
-        self.log_with([change])
+        }
     }
 
     fn device_key(&self) -> Key {
@@ -250,22 +275,33 @@ impl Account {
 
     /// The account's log with `changes` after it, signed by its recovery key.
     fn log_with<const N: usize>(&self, changes: [Change; N]) -> Vec<String> {
+        let signer = Signer::Recovery(Digest::of(self.recovery.verifying_key().as_bytes()));
         let mut log = self.log.clone();
         for change in changes {
-            let mut entry = Entry {
-                prev: log.last().map(|last| hash_of(last)),
-                seq: log.len() as u64,
-                at: 1_790_000_003_000,
-                signer: Signer::Recovery(Digest::of(self.recovery.verifying_key().as_bytes())),
-                change,
-                signature: None,
-            };
-            let signed = self.recovery.sign(entry.signing_bytes().as_bytes());
-            entry.signature = Some(Signature::Ed25519(signed.to_bytes()));
-            log.push(json::write(&entry.to_json()));
+            log.push(signed(&log, signer, &self.recovery, change));
         }
         log
     }
+}
+
+/// The entry after `log` that makes `change`, signed by `key` as `signer`.
+fn signed(
+    log: &[String],
+    signer: Signer,
+    key: &ed25519_dalek::SigningKey,
+    change: Change,
+) -> String {
+    let mut entry = Entry {
+        prev: log.last().map(|last| hash_of(last)),
+        seq: log.len() as u64,
+        at: 1_790_000_003_000,
+        signer,
+        change,
+        signature: None,
+    };
+    let signature = key.sign(entry.signing_bytes().as_bytes());
+    entry.signature = Some(Signature::Ed25519(signature.to_bytes()));
+    json::write(&entry.to_json())
 }
 
 /// The request a fragment carries.

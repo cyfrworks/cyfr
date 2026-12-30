@@ -37,7 +37,9 @@
 #     with an entry naming a passkey's maker (`aaguid`) is posted entry by
 #     entry, and its last entry is accepted, or refused with the field the
 #     chain names, and so is every chain of who changes an account, whatever a
-#     device's key signs refused; none of them turns on a signature;
+#     device's key signs refused; none of them turns on a signature. A log
+#     that a device changed before takes a recovery and nothing else, and the
+#     registry nothing that a device's key signs;
 #   - a route the stand-in does not own: a GET answers 404 and any other
 #     method 405;
 #   - a stop on SIGTERM, a restart from the state file, and a refusal to
@@ -542,6 +544,41 @@ def identity_checks():
         standin.stop()
 
 
+def spoiled_checks():
+    """A log that has an entry of a device's from before, as a directory of the
+    rule before took it: it takes a recovery and nothing else."""
+    entries = {name: entry["entry"] for name, entry in IDENTITY["entries"].items()}
+    log = [entries[n] for n in ("alice_genesis", "alice_add_device_1", "add_key_of_a_passkey_by_a_device", "add_key_by_a_passkey_a_device_added")]
+    hashes = ["sha256:" + hashlib.sha256(jcs(entry).encode()).hexdigest() for entry in log]
+    identifier = "per_" + hashes[0].removeprefix("sha256:")
+    spoiled = StandIn("spoiled", "--directory", IDENTITY["directory"])
+    spoiled.request("POST", "/directory/v1/register", log[0])
+    spoiled.request("POST", "/directory/v1/%s/append" % identifier, log[1])
+    spoiled.stop()
+    state = json.load(open(spoiled.state, encoding="utf-8"))
+    state["logs"][identifier] = {"entries": [jcs(entry) for entry in log], "hashes": hashes,
+                                 "kids": [entry["key"]["kid"] for entry in log[1:]]}
+    with open(spoiled.state, "w", encoding="utf-8") as file:
+        json.dump(state, file)
+    spoiled = StandIn("spoiled-again", "--directory", IDENTITY["directory"], state=spoiled.state)
+    append = lambda entry: spoiled.request("POST", "/directory/v1/%s/append" % identifier, entry)[:2]
+    on_top = lambda entry: dict(entry, prev=hashes[-1], seq=len(log))
+    for name in ("add_recovery_after_a_passkey_a_device_added", "alice_add_passkey_2_by_passkey", "remove_key_of_a_passkey_by_a_device"):
+        status, text = append(on_top(entries[name]))
+        check(status == 422 and json.loads(text) == {"error": "unverified", "reason": "wrong_signer"},
+              "a log that a device changed takes no " + name, (status, text))
+    status, text = append(entries["recover_after_a_passkey_a_device_added"])
+    check(status == 200 and json.loads(text)["result"] == "accepted", "it takes a recovery", (status, text))
+    status, text = append(entries["add_key_by_a_device_after_a_recovery"])
+    check(status == 422, "and nothing of a device's after that", (status, text))
+    # Nor does the registry take a device's signature, of a device it lists or did.
+    for operation, path, body in (("policy.accept", "/v1/legal/accept", {"policy_version": "v1"}), ("handle.claim", "/v1/namespaces/personal/claim", {"handle": "alice"})):
+        request = dict(unsigned("dir.test", operation, identifier, body), signer=log[1]["key"]["kid"])
+        status, text, _ = spoiled.request("POST", path, request)
+        check(status == 401 and code_of(text) == "BAD_SIGNATURE", "the registry takes no %s from a device" % operation, (status, text))
+    spoiled.stop()
+
+
 # ---- routes it does not own ----------------------------------------------------
 
 def unowned_checks():
@@ -661,6 +698,7 @@ try:
     grammar_checks()
     name_checks()
     identity_checks()
+    spoiled_checks()
     unowned_checks()
     page_checks()
     tls_checks()

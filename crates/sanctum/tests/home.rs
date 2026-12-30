@@ -2908,11 +2908,14 @@ async fn a_log_that_lost_entries_or_goes_another_way_is_not_believed() {
     // Shorter than what the home read before: her passkey is in it, and it
     // is refused all the same.
     let shorter = alice.log[..2].to_vec();
-    assert_eq!(refused(shorter.clone()).await.as_str(), "signature_refused");
+    assert_eq!(
+        refused(shorter.clone()).await.as_str(),
+        "account_unfollowed"
+    );
     // As long, with another entry where the last one was.
     let mut forked = shorter;
     forked.push(alice.without_its_passkey().pop().unwrap());
-    assert_eq!(refused(forked).await.as_str(), "signature_refused");
+    assert_eq!(refused(forked).await.as_str(), "account_unfollowed");
     // The log it read, and the same log grown, are believed.
     home.directory.serve(&alice.identifier, alice.log.clone());
     assert!(home.signs_in(&alice).await.is_ok());

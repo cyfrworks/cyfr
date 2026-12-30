@@ -689,6 +689,107 @@
       "entries": [
         "alice_genesis",
         "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_key_by_a_device_once_more"
+      ],
+      "error": {
+        "index": 3,
+        "reason": "wrong_signer"
+      },
+      "name": "a log that a device changed twice"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_key_by_a_passkey_a_device_added"
+      ],
+      "error": {
+        "index": 2,
+        "reason": "wrong_signer"
+      },
+      "name": "a log that a passkey a device added goes on with"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_recovery_after_a_passkey_a_device_added"
+      ],
+      "error": {
+        "index": 2,
+        "reason": "wrong_signer"
+      },
+      "name": "a log that a second recovery key goes on with after a passkey a device added"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_key_at_no_head_after_a_passkey_a_device_added"
+      ],
+      "error": {
+        "index": 3,
+        "reason": "broken_link"
+      },
+      "name": "a log broken after a passkey a device added"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_key_by_a_passkey_a_device_added",
+        "recover_after_a_passkey_a_device_added"
+      ],
+      "name": "a log mended by a recovery after a passkey a device added",
+      "state": {
+        "directory": "https://directory.example",
+        "head": "sha256:882bd4031d2e4fb3c6a17cb6e658c35ff3fdce4871e575b5c29fa9d515aea1d3",
+        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+        "keys": [
+          {
+            "alg": "ed25519",
+            "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
+            "kind": "device",
+            "pub": "VP3B-iiYDoaT7a03y1zBwzbVo5PlYYN-h4cW1ZuqaTI"
+          },
+          {
+            "alg": "es256",
+            "credential_id": "-DwZuyKDuhoUanQXuUNiHw",
+            "kid": "sha256:90536cacfa8672157599f6dd36c2c3dce193843adce2d895e6ae0a6b59dde141",
+            "kind": "passkey",
+            "pub": "BNFTOpjuFFZ8jlup53BbIHcIpI_V3HKp2QDPYGT68yxUhQ9aQz1aHNx8CyEaG-tlQ5rTlYUCwtKFbJ3ne0bCiAU"
+          }
+        ],
+        "recovery": [
+          "PZ_DpudLvry3tgRfnI9P6_ymOxGC3xMB-Tfo0fNXsmY"
+        ],
+        "seq": 4
+      }
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_key_by_a_passkey_a_device_added",
+        "recover_after_a_passkey_a_device_added",
+        "add_key_by_a_device_after_a_recovery"
+      ],
+      "error": {
+        "index": 5,
+        "reason": "wrong_signer"
+      },
+      "name": "a log mended by a recovery and changed by a device again"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
         "add_key_by_a_key_the_log_never_listed"
       ],
       "error": {
@@ -1118,6 +1219,20 @@
         "alice_genesis",
         "alice_add_device_1",
         "alice_add_passkey_1",
+        "remove_key_of_a_device_by_itself",
+        "recover_after_a_device_removed_itself"
+      ],
+      "error": {
+        "index": 3,
+        "reason": "wrong_signer"
+      },
+      "name": "a log that a device removed itself from, which no recovery mends"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "alice_add_passkey_1",
         "remove_key_by_the_key_it_removes"
       ],
       "error": {
@@ -1311,7 +1426,7 @@
       "name": "add key with a maker with a trailing LF"
     }
   ],
-  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. A listed passkey and the recovery key change an account, and a device's key nothing: an entry it signs is wrong_signer. A log that holds such an entry from before is refused as a whole, at that entry, whatever follows it: a reader holds every entry to the rule, not the newest alone. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. A signer of null was altered after signing or is not signed by any key the vectors hold.",
+  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. A listed passkey and the recovery key change an account, and a device's key nothing. An add_key or a remove_key that a listed device's key signs, but for its own removal, follows and spoils the log: a log is refused as a whole, as wrong_signer at the last such entry, where no recover came after it, and is good again from a later recover on, which replaces every key. What stands between is read as any entry is, so that the recover is reached, and one that does not follow is refused at its own place and never mended. A directory takes an entry where the log with it is good: none of a device's, and for a log that has one from before a recover alone. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. A signer of null was altered after signing or is not signed by any key the vectors hold.",
   "directory": "https://directory.example",
   "entries": {
     "a_device_signature_in_passkey_form": {
@@ -1619,6 +1734,25 @@
       "hash": "sha256:515d947f1bd842f53c64f2df8f4977d15d8a60984b71f668789aa0664c2b0824",
       "signer": "kit_a"
     },
+    "add_key_at_no_head_after_a_passkey_a_device_added": {
+      "entry": {
+        "at": 1790000003000,
+        "key": {
+          "alg": "ed25519",
+          "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
+          "kind": "device",
+          "pub": "VP3B-iiYDoaT7a03y1zBwzbVo5PlYYN-h4cW1ZuqaTI"
+        },
+        "kind": "add_key",
+        "prev": "sha256:b6ad440c6fcc7066673b335db00c512e8d33ff3f36bd24d3cc6a062c658bcf18",
+        "protocol": "cyfr-identity/v2",
+        "seq": 3,
+        "sig": "HiX2osTfnThXz57ni1WZMOD2SG36U1cEOIrue8GZGUmj_Vxr5gxzVDsdWH_-u8N3BdBchm7D4Y-Z2Sd1yoH8Dg",
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+      },
+      "hash": "sha256:36dfe485a46ba3fdc3cdf182437e1461d63fc5bdd5b90700245a249ebb84be69",
+      "signer": "kit_a"
+    },
     "add_key_at_the_wrong_position": {
       "entry": {
         "at": 1790000002000,
@@ -1637,6 +1771,44 @@
       },
       "hash": "sha256:23c4c3ac6528c2688aa52cbe21a663595be08b802b052b958daa89d478ea9818",
       "signer": "kit_a"
+    },
+    "add_key_by_a_device_after_a_recovery": {
+      "entry": {
+        "at": 1790000005000,
+        "key": {
+          "alg": "ed25519",
+          "kid": "sha256:c0b457972c5e2d262fe3f8a8ea495800ae605955b6710523d210262b47f5b48d",
+          "kind": "device",
+          "pub": "8MBz5mklPDZUpYsQoWez2DDS4Ro2Nm6xubOYctoU3fk"
+        },
+        "kind": "add_key",
+        "prev": "sha256:882bd4031d2e4fb3c6a17cb6e658c35ff3fdce4871e575b5c29fa9d515aea1d3",
+        "protocol": "cyfr-identity/v2",
+        "seq": 5,
+        "sig": "WuDhb4MW8kNNDrLeoqAgk0AykyHCgZbLpNsVYO00pA4ily3_zvfzvOhdjXMMP0r3zhOGUDBNw96IuxNonBF1Ag",
+        "signer": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4"
+      },
+      "hash": "sha256:494f782c5b8ec3d35f6f8028360b589e019460463c485295537e293e87db8259",
+      "signer": "device_2"
+    },
+    "add_key_by_a_device_once_more": {
+      "entry": {
+        "at": 1790000003000,
+        "key": {
+          "alg": "ed25519",
+          "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
+          "kind": "device",
+          "pub": "VP3B-iiYDoaT7a03y1zBwzbVo5PlYYN-h4cW1ZuqaTI"
+        },
+        "kind": "add_key",
+        "prev": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+        "protocol": "cyfr-identity/v2",
+        "seq": 3,
+        "sig": "iwKgqnZpVWNjn6H4HY5XqnNl8dhgch1nKrqr7A8Dp7p_1AqaAPMy7S8wv7zUlK_upGJVGm93JIaMJLhIxlihBw",
+        "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
+      },
+      "hash": "sha256:f65cdd5dd2f77642f3ae04fd010fda8fe37023c846378b9baf5eeb4592ae4971",
+      "signer": "device_1"
     },
     "add_key_by_a_key_the_log_never_listed": {
       "entry": {
@@ -1678,6 +1850,29 @@
         "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
       },
       "hash": "sha256:8ced79bbb3e4c589517ef1f7bf42745395d3ad67e5dcc079bec1f0761854dcf8",
+      "signer": "passkey_1"
+    },
+    "add_key_by_a_passkey_a_device_added": {
+      "entry": {
+        "at": 1790000003000,
+        "key": {
+          "alg": "ed25519",
+          "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
+          "kind": "device",
+          "pub": "VP3B-iiYDoaT7a03y1zBwzbVo5PlYYN-h4cW1ZuqaTI"
+        },
+        "kind": "add_key",
+        "prev": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+        "protocol": "cyfr-identity/v2",
+        "seq": 3,
+        "sig": {
+          "authenticator_data": "RoGqFkEODMYMrmFSRO0D3FE2MjlemGhulIRX3sgiGvwFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNjlJeVdNMHI1M2VpcmJiM3FkeTY1bkJQUmhHR0U0b183b1kyWTBfc0pIRSIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyZWN0b3J5LmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEYCIQCCkfYifkMEO5nksdnFftXWCfR8BljjvAxVt3pDTEk1tAIhAOt7EioEPEY9uGoOVzlCLWDBEjIl5pP9SBcBOn8lQ5qA"
+        },
+        "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
+      },
+      "hash": "sha256:905ef90e7883bd2fe91157b9b71195ba94b48b82378cdd1c9dba3f1bccca3b1b",
       "signer": "passkey_1"
     },
     "add_key_by_a_recovery_key_the_log_does_not_list": {
@@ -2099,6 +2294,23 @@
       },
       "hash": "sha256:e7ff447f1e21b0d1e5ec224da4250d21d70e8ca5722ce55bd42553656a433a21",
       "signer": "device_1"
+    },
+    "add_recovery_after_a_passkey_a_device_added": {
+      "entry": {
+        "at": 1790000003000,
+        "kind": "add_recovery",
+        "prev": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+        "protocol": "cyfr-identity/v2",
+        "recovery": [
+          "Bzg7XuOrzaXGs9_VyThVhQuqNAdDmKJVLFHvJNC2AbI",
+          "PZ_DpudLvry3tgRfnI9P6_ymOxGC3xMB-Tfo0fNXsmY"
+        ],
+        "seq": 3,
+        "sig": "xcUk3D7RYEyJ5_4pI9_ViuJqq3IouVOEgFpcZhlipKeiSMC0xHKfk5jyj8_3f4k3JKwQB2-DBpLmjwgNrXrsCw",
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+      },
+      "hash": "sha256:aaf6433a0b1611034ae9299aeb546c573c07a8970881a6e9112fd702a2c53fd4",
+      "signer": "kit_a"
     },
     "add_recovery_by_a_device": {
       "entry": {
@@ -2641,6 +2853,62 @@
       },
       "hash": "sha256:28b90116c1e270e0fed7257ad5200ba3d9c5063ec8723639bef22e10eed26abb",
       "signer": null
+    },
+    "recover_after_a_device_removed_itself": {
+      "entry": {
+        "at": 1790000004000,
+        "keys": [
+          {
+            "alg": "es256",
+            "credential_id": "-DwZuyKDuhoUanQXuUNiHw",
+            "kid": "sha256:90536cacfa8672157599f6dd36c2c3dce193843adce2d895e6ae0a6b59dde141",
+            "kind": "passkey",
+            "pub": "BNFTOpjuFFZ8jlup53BbIHcIpI_V3HKp2QDPYGT68yxUhQ9aQz1aHNx8CyEaG-tlQ5rTlYUCwtKFbJ3ne0bCiAU"
+          }
+        ],
+        "kind": "recover",
+        "prev": "sha256:6e04991f77a06a5c843aca05fc03c35d964edfc4578b16825e358ad5ec00f811",
+        "protocol": "cyfr-identity/v2",
+        "recovery": [
+          "PZ_DpudLvry3tgRfnI9P6_ymOxGC3xMB-Tfo0fNXsmY"
+        ],
+        "seq": 4,
+        "sig": "JDTsgesMupH0pfqvd1yjMK4tgXA9V8h2SCAFbEGvvh9NJ7gxzfgS7oQfRdNhqZPyITSFsa-f52DPBA9uCvH7Dw",
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+      },
+      "hash": "sha256:90fc4708b056f6a0454f2a43830f4ab4d953cfe572fa5985e448b59d6b8296ab",
+      "signer": "kit_a"
+    },
+    "recover_after_a_passkey_a_device_added": {
+      "entry": {
+        "at": 1790000004000,
+        "keys": [
+          {
+            "alg": "ed25519",
+            "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
+            "kind": "device",
+            "pub": "VP3B-iiYDoaT7a03y1zBwzbVo5PlYYN-h4cW1ZuqaTI"
+          },
+          {
+            "alg": "es256",
+            "credential_id": "-DwZuyKDuhoUanQXuUNiHw",
+            "kid": "sha256:90536cacfa8672157599f6dd36c2c3dce193843adce2d895e6ae0a6b59dde141",
+            "kind": "passkey",
+            "pub": "BNFTOpjuFFZ8jlup53BbIHcIpI_V3HKp2QDPYGT68yxUhQ9aQz1aHNx8CyEaG-tlQ5rTlYUCwtKFbJ3ne0bCiAU"
+          }
+        ],
+        "kind": "recover",
+        "prev": "sha256:905ef90e7883bd2fe91157b9b71195ba94b48b82378cdd1c9dba3f1bccca3b1b",
+        "protocol": "cyfr-identity/v2",
+        "recovery": [
+          "PZ_DpudLvry3tgRfnI9P6_ymOxGC3xMB-Tfo0fNXsmY"
+        ],
+        "seq": 4,
+        "sig": "AX_pU18JPMA8KKUP6Gkgg-7Rao8d107MFdQwqUcQ8VMQUuiZ9RJ4yu4lGaEuGfNwkZ5-2sj5jZdwksGBGXkCAg",
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+      },
+      "hash": "sha256:882bd4031d2e4fb3c6a17cb6e658c35ff3fdce4871e575b5c29fa9d515aea1d3",
+      "signer": "kit_a"
     },
     "recover_by_a_device": {
       "entry": {
