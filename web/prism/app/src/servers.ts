@@ -39,7 +39,7 @@ export function servers(ground: Ground, page: Page): void {
       const change = () => {
         // Which credential it takes is not said back: a server changed here is told anew.
         const [url, program, ...rest] = FIELDS as [(typeof FIELDS)[number], (typeof FIELDS)[number]];
-        const form = page.form("toolserver.update", ["url" in reached ? { ...url, value: reached.url } : url, "program" in reached ? { ...program, value: reached.program } : program, ...rest], (filled) => ({ server, seen: revision, at: atOf(filled), ...toolsOf(filled) }), () => (shown.replaceChildren(), again()), `Change ${server}`, undefined, { of: server });
+        const form = page.form("toolserver.update", ["url" in reached ? { ...url, value: reached.url } : url, "program" in reached ? { ...program, value: reached.program } : program, ...rest], (filled) => ({ server, seen: revision, at: atOf(filled), ...toolsOf(filled) }), () => (shown.replaceChildren(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shown.replaceChildren(form);
       };
@@ -78,7 +78,7 @@ export function servers(ground: Ground, page: Page): void {
       returned.hidden = false;
       returned.textContent = `${failed ? "Tool call failed:\n" : ""}${content}${cut ? "\n…" : ""}`;
     }, undefined, undefined, {
-      of: `${server} ${tool}`,
+      of: () => `${server} ${tool}`,
       ended: ({ returned }) => (returned.failed ? "The tool was called, and it failed." : "The tool was called, and it answered."),
     });
     form.setAttribute("open", "");
