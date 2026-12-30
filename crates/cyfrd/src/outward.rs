@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Asking somebody outside something over HTTP, once: the account directory,
-//! and the servers of its people's tools that take no credential. One that
-//! takes one is asked by the teller. Nobody is followed to where they say.
+//! and the registries and the servers of its people's tools that are asked
+//! without a credential. One that is asked with one is asked by the teller.
+//! Nobody is followed to where they say.
 
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
@@ -17,7 +18,7 @@ use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::client::conn::http1;
 use hyper::header::{ACCEPT_ENCODING, CONNECTION, HOST, HeaderName, HeaderValue};
 use hyper::{HeaderMap, Method, Request, StatusCode, Uri};
-use opus::{EgressPolicy, OutwardHttp, Unattached};
+use opus::EgressPolicy;
 use prima::dest;
 use prima::net::FRAMING_HEADERS;
 use prima::task::BoxFuture;
@@ -25,7 +26,8 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::{Addresses, Attached, Items, Source};
+use sanctum::outward::{CUT, ELSEWHERE};
+use sanctum::{ANSWER_TOO_LARGE, Addresses, Attached, Items, OutwardHttp, Source, Unattached};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
@@ -39,11 +41,6 @@ const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// longer.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 
-const ELSEWHERE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("outward_address_refused"),
-    "The server is at an address CYFR does not send to.",
-);
 const UNSENT: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("outward_unreachable"),
@@ -53,16 +50,6 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("outward_uncertain"),
     "The request may or may not have been sent.",
-);
-const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_too_long"),
-    "The server answered more than CYFR reads.",
-);
-const CUT: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_cut"),
-    "The server's answer broke off.",
 );
 
 /// Who is taken for who they say they are: whoever the public authorities
@@ -212,7 +199,7 @@ impl Items<Result<Vec<u8>, Refusal>> for Bounded {
             let next = match next.unwrap_or(Some(Err(Unanswered::Lost)))? {
                 Err(_) => Err(CUT),
                 Ok(bytes) => match self.left.checked_sub(bytes.len() as u64) {
-                    None => Err(TOO_LONG),
+                    None => Err(ANSWER_TOO_LARGE),
                     Some(left) => {
                         self.left = left;
                         Ok(bytes.to_vec())

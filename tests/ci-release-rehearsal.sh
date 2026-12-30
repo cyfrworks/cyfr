@@ -9,7 +9,8 @@
 # run:
 #
 #   summed   checksums.txt names exactly the CLI's five archives (none for
-#            an Intel Mac), the scaffold and the browser kernel by digest
+#            an Intel Mac), the scaffold, the browser kernel and the archive of
+#            the schema by digest
 #   version  the cyfr in this machine's own archive says that it is of the
 #            release's version
 #   missing  without the scaffold, GoReleaser fails naming it, and writes no
@@ -45,6 +46,7 @@ printf 'the scaffold stand-in\n' > "$CODEX/cyfr-scaffold.tar.gz"
 printf '{}\n' > "$RUN/manifest/release.json"
 printf '{}\n' > "$RUN/manifest/release.json.sigstore.json"
 printf 'the browser kernel stand-in\n' > "$RUN/manifest/prism-kernel.js"
+printf 'the schema stand-in\n' > "$RUN/manifest/cyfr-schema.tar.gz"
 
 release() {
   (cd "$CODEX" && RELEASE_MANIFEST_DIR="$RUN/manifest" GITHUB_TOKEN=unused \
@@ -56,7 +58,7 @@ archives=("${archives[@]/#/cyfr_${VERSION}_}")
 if ! out=$(release); then
   fail "summed: GoReleaser failed: ${out: -2000}"
 else
-  want=$(printf '%s\n' "${archives[@]}" cyfr-scaffold.tar.gz prism-kernel.js | sort)
+  want=$(printf '%s\n' "${archives[@]}" cyfr-scaffold.tar.gz prism-kernel.js cyfr-schema.tar.gz | sort)
   got=$(awk '{print $2}' "$CODEX/dist/checksums.txt" | sort)
   if [ "$got" != "$want" ]; then
     fail "summed: checksums.txt names [$(echo $got)], not [$(echo $want)]"
@@ -65,11 +67,11 @@ else
     for name in $want; do
       file=$CODEX/dist/$name
       [ "$name" != cyfr-scaffold.tar.gz ] || file=$CODEX/$name
-      [ "$name" != prism-kernel.js ] || file=$RUN/manifest/$name
+      [ ! -e "$RUN/manifest/$name" ] || file=$RUN/manifest/$name
       grep -qx "$(sha256sum "$file" | cut -d' ' -f1)  $name" "$CODEX/dist/checksums.txt" || wrong="$wrong $name"
     done
     if [ -n "$wrong" ]; then fail "summed: checksums.txt's digests are not the files' for:$wrong"
-    else pass "summed: checksums.txt names the five archives, the scaffold and the browser kernel by their digests"; fi
+    else pass "summed: checksums.txt names the five archives, the scaffold, the browser kernel and the schema by their digests"; fi
   fi
 
   # The archive of this machine's own system, whose program runs here.

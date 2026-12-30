@@ -53,7 +53,7 @@ pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
     RECORDS_KEPT, Reaction, RecordKind, unheard,
 };
-pub use replica::{Replica, Upkeep};
+pub use replica::{CopyStatus, Replica, Upkeep};
 pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,

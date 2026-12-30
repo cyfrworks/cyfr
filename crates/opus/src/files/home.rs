@@ -183,7 +183,13 @@ pub(crate) async fn shipped_home() -> Home {
     let mut home = live_home().await;
     let (sanctum, builds) = (home.opus.sanctum.clone(), Arc::new(FakeBuilds::default()));
     let quota = Arc::new(testing::NoQuota);
-    let compendium = Arc::new(Compendium::new(sanctum, builds, quota, Vec::new()));
+    let compendium = Arc::new(Compendium::new(
+        sanctum,
+        builds,
+        Arc::new(testing::Outside::default()),
+        quota,
+        Vec::new(),
+    ));
     let filled = fill(&compendium, athanor_of(home.sender), shipped());
     filled.await.unwrap();
     home.opus = Opus {
@@ -208,7 +214,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let locus = Arc::new(LocusClient::new(sanctum.store().home(), None));
     let quota = Arc::new(rooms.clone());
-    let outward = Arc::new(crate::testkit::Outside::default());
+    let outward = Arc::new(testing::Outside::default());
     let opus = Opus::new(
         sanctum,
         compendium,
@@ -299,7 +305,7 @@ impl Home {
         args: serde_json::Value,
     ) -> Result<serde_json::Value, GateRejection> {
         // However often a test does.
-        testing::unhurried(&self.opus.sanctum).await;
+        testing::unhurried(&self.opus.sanctum);
         let (gate, opus) = (self.opus.sanctum.gate(), self.opus.clone());
         let raw = RawCall::new(to_raw_value(&args).unwrap().into());
         macro_rules! by {

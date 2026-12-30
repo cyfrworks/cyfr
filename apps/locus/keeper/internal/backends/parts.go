@@ -222,7 +222,7 @@ func (s *Service) hears(ctx context.Context, home string) (homekeys.Known, error
 	switch {
 	case p == nil:
 	case errors.Is(err, homekeys.ErrUnknown):
-		p.t.ends(p.t.goesBy(), homekeys.Gone)
+		p.t.ends(p.t.goesBy(), homekeys.WhyUnknown(err))
 	case err == nil && !p.mark.Equal(markOf(known.Key)):
 		p.t.ends(p.t.goesBy(), homekeys.Another)
 	}

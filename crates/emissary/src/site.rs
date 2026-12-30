@@ -41,6 +41,9 @@ pub struct Site {
     /// The names it answers to on each listener. A request for any other is
     /// somebody else's.
     pub hosts: Vec<(Ingress, Vec<String>)>,
+    /// The most connections each listener takes of one peer: behind a proxy,
+    /// of everyone.
+    pub of_a_peer: usize,
     /// What the link service opens its control channel with. None for a home
     /// the link is off for: nothing opens one there.
     pub link_secret: Option<LinkSecret>,
@@ -345,6 +348,7 @@ mod tests {
     fn site() -> Site {
         let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         Site {
+            of_a_peer: 512,
             hosts: vec![
                 (Ingress::Loopback, names(&["localhost", "127.0.0.1"])),
                 (Ingress::HomeSocket, names(&["home.example"])),

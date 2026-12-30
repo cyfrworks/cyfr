@@ -10,8 +10,8 @@ use arca::{HomeTx, StoreError, WriteTx};
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::locus::host_api::{
-    Callback, End, MAX_ANSWER_BYTES, Uncertain, read_attach, read_fetch_artifact, read_outcome,
-    read_renew, read_runner_exited,
+    Callback, End, MAX_ANSWER_BYTES, MemoryEnd, RunnerExited, Uncertain, read_attach,
+    read_fetch_artifact, read_outcome, read_renew, read_runner_exited,
 };
 use prima::locus::worker::{Assignment, Token, TokenRefusal};
 use prima::seal::sealed_len;
@@ -25,7 +25,8 @@ use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, now_ms, read_attempt_id};
 use crate::rows::{CloseAnswer, Known};
 use crate::runs::{
-    Ending, LEASE_MS, RUN_EVENTS, RUNNER_EXITED, RunEnd, UncertainPost, settle, settle_anywhere,
+    Ending, LEASE_MS, MEMORY_LIMIT_MET, MEMORY_RAN_OUT, REFUSED_BY_LOCUS, RUN_EVENTS,
+    RUN_TOO_LARGE, RUNNER_EXITED, RunEnd, UncertainPost, settle, settle_anywhere,
 };
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
@@ -320,6 +321,7 @@ impl Opus {
             return read_report_events(args).map(drop).ok_or("malformed");
         }
         let exited = read_runner_exited(args).ok_or(LOST)?;
+        let why = why_gone(&exited);
         let (store, sanctum) = (self.sanctum.store().clone(), self.sanctum.clone());
         let (loci, locus) = (self.loci.clone(), locus.clone());
         let ended = self.write(move |tx| {
@@ -339,13 +341,26 @@ impl Opus {
                         && runner.is_none_or(|runner| *runner == exited.runner)
                 });
                 if its {
-                    let end = RunEnd::Failed(RUNNER_EXITED);
+                    let end = RunEnd::Failed(why.clone());
                     settle_anywhere(&sanctum, tx, run, &end, Ending::GONE)?;
                 }
             }
             Ok(Ok(()))
         });
         ended.await.map_err(|_| "unavailable")?
+    }
+}
+
+/// Why a run failed whose runner is gone, as its worker service reports it. A
+/// runner the keeper refused never ran it: that is what a start refused at once
+/// is told.
+fn why_gone(exited: &RunnerExited) -> Refusal {
+    match (exited.refusal, exited.memory) {
+        (Some(_), _) => REFUSED_BY_LOCUS,
+        (None, Some(MemoryEnd::Cap)) => RUN_TOO_LARGE,
+        (None, Some(MemoryEnd::Machine)) => MEMORY_RAN_OUT,
+        (None, Some(MemoryEnd::Either)) => MEMORY_LIMIT_MET,
+        (None, None) => RUNNER_EXITED,
     }
 }
 

@@ -110,6 +110,7 @@ impl Prepared {
             ],
             site: Site {
                 hosts: hosts.collect(),
+                of_a_peer: d.limits.of_a_peer,
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 link_secret: d.link_secret.take(),
@@ -228,6 +229,7 @@ pub(crate) fn home(
     let compendium = Arc::new(Compendium::new(
         sanctum.clone(),
         builds,
+        prepared.outward.clone(),
         quota.clone(),
         shipped,
     ));

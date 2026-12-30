@@ -704,6 +704,7 @@ operations:
         additionalProperties: false
         required: [run]
         properties: { run: { $ref: "#/$defs/Run" } }
+    comes_to: { started: done }
     words: { title: Run }
 $defs:
   Run: { type: string, minLength: 1, maxLength: 41 }

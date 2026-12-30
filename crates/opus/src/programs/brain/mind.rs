@@ -28,6 +28,7 @@ use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 use crate::programs::held::Holds;
 use crate::programs::output::Line;
+use crate::programs::queue;
 use crate::programs::rows::Session as Row;
 use crate::programs::sessions::{Enter, over};
 use crate::programs::{BROKEN, NOT_KNOWN};
@@ -41,8 +42,8 @@ const WAITS: Waits = Waits {
     running_ms: 4 * 60 * MINUTE,
     rest_ms: 2 * MINUTE,
 };
-/// The most bytes of what a program says that are held here for whoever does
-/// not ask for them.
+/// The most bytes that what a program says is held in here for whoever does
+/// not ask for it.
 const MAX_HELD_BYTES: usize = 16 * 1_048_576;
 /// How often what surely was not written is written again, and how long
 /// after.
@@ -118,6 +119,39 @@ impl Out {
     }
 }
 
+/// What a program said that nobody asked for yet.
+#[derive(Default)]
+struct Unheard {
+    kept: VecDeque<BrainSaid>,
+    /// What it is held in beside its places.
+    beside: usize,
+}
+
+impl Unheard {
+    /// Keeps `said` past the others, unless it and the places it takes are
+    /// more than is held: whether it was kept. One that was not is gone.
+    fn keeps(&mut self, said: BrainSaid) -> bool {
+        let beside = self.beside + said.held_bytes();
+        if queue::places(&self.kept) * size_of::<BrainSaid>() + beside > MAX_HELD_BYTES {
+            return false;
+        }
+        self.beside = beside;
+        queue::keeps(&mut self.kept, said);
+        true
+    }
+
+    /// The first of it.
+    fn takes(&mut self) -> Option<BrainSaid> {
+        let said = self.kept.pop_front()?;
+        self.beside -= said.held_bytes();
+        // Its places go with the last that was in one.
+        if self.kept.is_empty() {
+            self.kept = VecDeque::new();
+        }
+        Some(said)
+    }
+}
+
 type Sending = BoxFuture<'static, Asked<Given>>;
 
 /// One process of a driver, with a program at a thread's work.
@@ -152,9 +186,7 @@ pub(super) struct Mind {
     /// Whether the service has it that the program waits.
     waits_there: bool,
     numbered: u64,
-    /// What it said that nobody asked for yet, and the bytes of it.
-    said: VecDeque<BrainSaid>,
-    said_bytes: usize,
+    said: Unheard,
     over: Option<BrainOver>,
 }
 
@@ -184,8 +216,7 @@ impl Mind {
             again_at: Instant::now(),
             waits_there: false,
             numbered: 0,
-            said: VecDeque::new(),
-            said_bytes: 0,
+            said: Unheard::default(),
             over: None,
         }
     }
@@ -224,11 +255,6 @@ impl Mind {
         on.map(|it| it.as_str().to_owned()).collect()
     }
 
-    /// Whether the program began something by itself that no turn has yet.
-    pub(super) fn has_woken(&self) -> bool {
-        self.session.woke()
-    }
-
     /// Whether it is at something though no turn has it: something of its
     /// own runs, it began something by itself, or it said something nobody
     /// has read. What runs is told by what it says last of that, so none of
@@ -236,7 +262,7 @@ impl Mind {
     pub(super) fn is_busy(&self) -> bool {
         let is_read = |said: &BrainSaid| matches!(said, BrainSaid::Background(_));
         let is_quiet = self.session.background().is_empty() && !self.session.woke();
-        !is_quiet || !self.said.iter().all(is_read)
+        !is_quiet || !self.said.kept.iter().all(is_read)
     }
 
     /// An id of the home's own for the next command.
@@ -247,11 +273,7 @@ impl Mind {
 
     /// The first that is kept.
     pub(super) fn kept(&mut self) -> Option<BrainSaid> {
-        let said = self.said.pop_front();
-        if self.said.is_empty() {
-            self.said_bytes = 0;
-        }
-        said
+        self.said.takes()
     }
 
     /// It is over, as `ended` says, or as it was found to have ended before.
@@ -317,7 +339,7 @@ impl Mind {
                     // Nobody asked it anything, and nobody says how it did.
                     Ok(Some(Event::Ending(Ending::Ended))) if is_at_rest => Over::GONE,
                     Ok(Some(Event::Ending(why))) => Over::driver(why.word()),
-                    Ok(Some(event)) => return self.takes(event, line.len()),
+                    Ok(Some(event)) => return self.takes(event),
                     Ok(None) => Over::driver(self.session.exited().word()),
                     Err(end) => Over::driver(end.word()),
                 }
@@ -327,8 +349,7 @@ impl Mind {
         Came::Over
     }
 
-    fn takes(&mut self, event: Event, bytes: usize) -> Came {
-        self.said_bytes = self.said_bytes.saturating_add(bytes);
+    fn takes(&mut self, event: Event) -> Came {
         let posted = match &event {
             Event::Accepted(_) => BrainPosted::Taken,
             Event::Later(_) => BrainPosted::Later,
@@ -367,10 +388,15 @@ impl Mind {
 
     /// Keeps what the program said for whoever asks for it next.
     pub(super) async fn keeps(&mut self, opus: &Opus, event: Event) {
-        if self.said_bytes > MAX_HELD_BYTES {
-            self.breaks(opus, Over::driver("too_large")).await;
-        } else if let Some(said) = self.says(opus, event).await {
-            self.said.push_back(said);
+        let said = self.says(opus, event).await;
+        self.holds(opus, said).await;
+    }
+
+    /// Holds what was `said`, if anything was. A program that says more than
+    /// is held is over.
+    async fn holds(&mut self, opus: &Opus, said: Option<BrainSaid>) {
+        if !said.is_none_or(|said| self.said.keeps(said)) {
+            self.breaks(opus, Over::TOO_LARGE).await;
         }
     }
 
@@ -404,7 +430,7 @@ impl Mind {
         enter: &Enter,
     ) -> Result<(), Refusal> {
         while let Some((out, posted)) = self.answered(opus).await? {
-            self.said.extend(out.unwaited(posted));
+            self.holds(opus, out.unwaited(posted)).await;
         }
         let is_brain = |_: &_, session: &Row| session.way == Way::Brain;
         let (id, by) = (self.live.id, Some(self.generation));
@@ -462,7 +488,7 @@ impl Mind {
         while self.waits_again().is_some_and(|it| *it != post.id) {
             self.gives_again(opus, enter).await;
             if let Some((out, posted)) = self.answered(opus).await? {
-                self.said.extend(out.unwaited(posted));
+                self.holds(opus, out.unwaited(posted)).await;
             }
         }
         let id = post.id.clone();
@@ -548,25 +574,38 @@ impl Mind {
 mod tests {
     use std::sync::Arc;
 
+    use prima::mask::MASK;
     use serde_json::{Value, json};
 
     use super::super::rests::tests::mind;
+    use super::super::words::{BrainCall, BrainRefused};
     use super::*;
-    use crate::locus::brain::VERSION;
-    use crate::locus::brain::command::{Config, Start};
+    use crate::locus::brain::command::{Config, Start, Work};
+    use crate::locus::brain::event::{Refusal, Refused};
+    use crate::locus::brain::value::{Detail, Id};
+    use crate::locus::brain::{MAX_DETAIL_BYTES, VERSION};
     use crate::programs::held::Held;
     use crate::programs::held::tests::person;
+
+    impl Unheard {
+        /// What all of it is held in, with the places nothing is in yet or
+        /// any more.
+        fn held_bytes(&self) -> usize {
+            self.kept.capacity() * size_of::<BrainSaid>() + self.beside
+        }
+    }
 
     /// Has `mind` read `line`, and keep what it says.
     fn hears(mind: &mut Mind, line: &Value) {
         let read = mind.session.read(line.to_string().as_bytes(), 0);
         let event = read.unwrap_or_else(|why| panic!("{line}: {why:?}"));
-        mind.said.extend(match event.unwrap() {
+        let said = match event.unwrap() {
             Event::Background(_) => Some(BrainSaid::Background(mind.background())),
             Event::Native { what, .. } => Some(BrainSaid::from(what)),
             Event::Woke => Some(BrainSaid::Woke),
             _ => None,
-        });
+        };
+        assert!(said.is_none_or(|said| mind.said.keeps(said)));
     }
 
     /// One that waits for its first work.
@@ -596,6 +635,120 @@ mod tests {
             &json!({ "t": "started", "session": "s", "fresh": true, "held": [] }),
         );
         mind
+    }
+
+    /// A line says little of what it is held in once it is read: a list of
+    /// short values takes many times what it was written in, and what says
+    /// nothing takes its place all the same.
+    #[test]
+    fn what_a_program_said_is_held_by_what_it_takes() {
+        let much = format!("[{}]", vec!["0"; 60_000].join(","));
+        let much = prima::json::read(much.as_bytes()).unwrap();
+        let calls = || {
+            BrainSaid::Calls(BrainCall {
+                call: "c".to_owned(),
+                tool: "t".to_owned(),
+                arguments: [("a".to_owned(), much.clone())].into(),
+            })
+        };
+        // Room that a text does not use is held as well.
+        let roomy = || {
+            let mut text = String::with_capacity(1 << 20);
+            text.push('x');
+            BrainSaid::Unasked(text)
+        };
+        let woke = || BrainSaid::Woke;
+        let place = size_of::<BrainSaid>();
+        for (says, least) in [
+            (
+                &calls as &dyn Fn() -> BrainSaid,
+                60_000 * size_of::<prima::json::Value>(),
+            ),
+            (&roomy, 1 << 20),
+            (&woke, place),
+        ] {
+            let mut held = Unheard::default();
+            for _ in 0..2 {
+                let kept = (0..).take_while(|_| held.keeps(says())).count();
+                assert!(
+                    kept > 0 && kept * least <= MAX_HELD_BYTES,
+                    "{kept} of {least}"
+                );
+                // What was past it is neither held nor handed out, what came
+                // before it is, and nothing is counted once it is all taken:
+                // there is as much room as at first.
+                assert!(held.held_bytes() <= MAX_HELD_BYTES);
+                let handed = std::iter::from_fn(|| held.takes()).count();
+                assert_eq!(handed, kept, "of {least}");
+                assert_eq!(held.held_bytes(), 0);
+            }
+            // What was let go of leaves places that are held until the last.
+            while held.keeps(woke()) && held.kept.len() < 10_000 {}
+            (0..9_000).for_each(|_| drop(held.takes()));
+            assert!(held.held_bytes() >= 10_000 * place);
+        }
+    }
+
+    /// The queue's own growth is counted before it grows: what would fit but
+    /// for the places it needs is refused, and leaves the queue as it was.
+    #[test]
+    fn a_queue_that_cannot_grow_keeps_what_it_has() {
+        let place = size_of::<BrainSaid>();
+        for (over, is_kept) in [(0, true), (1, false)] {
+            let mut held = Unheard::default();
+            (0..3).for_each(|_| assert!(held.keeps(BrainSaid::Woke)));
+            // It leaves room for eight places, or a byte less. Four are full.
+            let text = String::with_capacity(MAX_HELD_BYTES - 8 * place - 32 + over);
+            assert!(held.keeps(BrainSaid::Unasked(text)));
+            let before = held.held_bytes();
+            assert_eq!(held.keeps(BrainSaid::Woke), is_kept);
+            let grown = if is_kept { 4 * place } else { 0 };
+            assert_eq!(held.held_bytes(), before + grown);
+            let handed = std::iter::from_fn(|| held.takes()).count();
+            assert_eq!(handed, 4 + usize::from(is_kept));
+        }
+    }
+
+    /// A credential that is masked in a program's words can make them longer than
+    /// its driver may write. The session goes on, and whoever reads them reads
+    /// the mask.
+    #[test]
+    fn words_that_a_mask_made_longer_are_read_and_the_session_goes_on() {
+        let kept = "x".repeat(MAX_DETAIL_BYTES - "It failed: ".len() - 2);
+        let words = format!("It failed: {MASK} {kept}");
+        assert!(words.len() > MAX_DETAIL_BYTES);
+        let mut mind = started();
+        let work = Command::Work(Work {
+            id: Id::new("w").unwrap(),
+            work: Id::new("t").unwrap(),
+        });
+        for answer in [
+            json!({ "t": "refused", "id": "w", "reason": words }),
+            json!({ "t": "accepted", "id": "w" }),
+        ] {
+            mind.session.write(&work, 0).unwrap();
+            hears(&mut mind, &answer);
+        }
+        hears(
+            &mut mind,
+            &json!({ "t": "error", "gen": 1, "work": "t", "type": "provider_error",
+                "message": words }),
+        );
+        let Some(BrainSaid::Failed { says, .. }) = mind.kept() else {
+            panic!("it said why it failed");
+        };
+        assert!(says.starts_with("It failed: [REDACTED] x"), "{says}");
+        assert!(says.len() <= MAX_DETAIL_BYTES);
+        let refused = Refused {
+            id: Id::new("r").unwrap(),
+            reason: Detail::new(words.clone()).unwrap(),
+            how: Refusal::Uncertain,
+        };
+        assert_eq!(BrainRefused::from(&refused).says, says);
+        hears(&mut mind, &json!({ "t": "woke" }));
+        assert!(matches!(mind.kept(), Some(BrainSaid::Woke)));
+        // A mask lets no more be said beside it.
+        assert!(Detail::new(words + "x").is_none());
     }
 
     /// What it has running, what it began by itself and what it said that

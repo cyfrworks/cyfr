@@ -60,6 +60,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { written: done, changed: nothing, asked: asked }
     words:
       title: Write this source
       labels: { entry: Entry, path: File, content: Content, remove: Remove }

@@ -43,22 +43,37 @@ pub mod program {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
             if let Some(value) = &self.environment {
                 ::prima::op::check_len("environment", value.len(), 0, 14)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "environment",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("environment", item)?;
+                        Ok(())
+                    },
+                )?;
             }
-            ::prima::op::Bounded::check(&self.folder)?;
+            ::prima::op::check_within("folder", &self.folder)?;
             if let Some(value) = &self.hosts {
                 ::prima::op::check_len("hosts", value.len(), 0, 12)?;
-                for item in value {
-                    ::prima::op::check_text("hosts", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "hosts",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("hosts", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.keys {
                 ::prima::op::check_len("keys", value.len(), 0, 3)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "keys",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("keys", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             Ok(())
@@ -114,6 +129,10 @@ pub mod program {
         };
         type Args = ProgramCreateArgs;
         type Answer = ProgramCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -180,6 +199,10 @@ pub mod program {
         };
         type Args = ProgramDeleteArgs;
         type Answer = ProgramDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -322,7 +345,7 @@ pub mod program {
     }
     impl ::prima::op::Bounded for ProgramSessionArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.act)?;
+            ::prima::op::check_within("act", &self.act)?;
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             Ok(())
         }
@@ -369,6 +392,10 @@ pub mod program {
         };
         type Args = ProgramSessionArgs;
         type Answer = ProgramSessionAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -413,22 +440,37 @@ pub mod program {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
             if let Some(value) = &self.environment {
                 ::prima::op::check_len("environment", value.len(), 0, 14)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "environment",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("environment", item)?;
+                        Ok(())
+                    },
+                )?;
             }
-            ::prima::op::Bounded::check(&self.folder)?;
+            ::prima::op::check_within("folder", &self.folder)?;
             if let Some(value) = &self.hosts {
                 ::prima::op::check_len("hosts", value.len(), 0, 12)?;
-                for item in value {
-                    ::prima::op::check_text("hosts", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "hosts",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("hosts", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.keys {
                 ::prima::op::check_len("keys", value.len(), 0, 3)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "keys",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("keys", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             ::prima::op::check_integer(
@@ -490,6 +532,10 @@ pub mod program {
         };
         type Args = ProgramUpdateArgs;
         type Answer = ProgramUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -559,16 +605,16 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Open(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("open", held)?;
                 }
                 Self::Write(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("write", held)?;
                 }
                 Self::Resize(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("resize", held)?;
                 }
                 Self::Close(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("close", held)?;
                 }
             }
             Ok(())
@@ -671,10 +717,10 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Scratch(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("scratch", held)?;
                 }
                 Self::Kept(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("kept", held)?;
                 }
             }
             Ok(())
@@ -729,9 +775,14 @@ pub mod program {
             )?;
             if let Some(value) = &self.warnings {
                 ::prima::op::check_len("warnings", value.len(), 0, 65)?;
-                for item in value {
-                    ::prima::op::check_text("warnings", item, 1, 512)?;
-                }
+                ::prima::op::check_each(
+                    "warnings",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("warnings", item, 1, 512)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -758,9 +809,14 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.arguments {
                 ::prima::op::check_len("arguments", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::check_text("arguments", item, 0, 4096)?;
-                }
+                ::prima::op::check_each(
+                    "arguments",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("arguments", item, 0, 4096)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_integer("columns", i128::from(self.columns), 1, 1000)?;
             ::prima::op::check_integer("rows", i128::from(self.rows), 1, 1000)?;
@@ -796,18 +852,33 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
             ::prima::op::check_len("ended", self.ended.len(), 0, 4)?;
-            for item in &self.ended {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "ended",
+                &self.ended,
+                |item| {
+                    ::prima::op::check_within("ended", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_len("environment", self.environment.len(), 0, 14)?;
-            for item in &self.environment {
-                ::prima::op::check_text("environment", item, 1, 64)?;
-            }
-            ::prima::op::Bounded::check(&self.folder)?;
+            ::prima::op::check_each(
+                "environment",
+                &self.environment,
+                |item| {
+                    ::prima::op::check_text("environment", item, 1, 64)?;
+                    Ok(())
+                },
+            )?;
+            ::prima::op::check_within("folder", &self.folder)?;
             ::prima::op::check_len("hosts", self.hosts.len(), 0, 12)?;
-            for item in &self.hosts {
-                ::prima::op::check_text("hosts", item, 1, 255)?;
-            }
+            ::prima::op::check_each(
+                "hosts",
+                &self.hosts,
+                |item| {
+                    ::prima::op::check_text("hosts", item, 1, 255)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_len("keys", self.keys.len(), 0, 3)?;
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             ::prima::op::check_integer(
@@ -817,9 +888,14 @@ pub mod program {
                 9007199254740991,
             )?;
             ::prima::op::check_len("sessions", self.sessions.len(), 0, 16)?;
-            for item in &self.sessions {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "sessions",
+                &self.sessions,
+                |item| {
+                    ::prima::op::check_within("sessions", item)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
@@ -989,7 +1065,7 @@ pub mod program {
                     ::prima::op::check_text("text", held, 0, 400)?;
                 }
                 Self::Credential(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("credential", held)?;
                 }
             }
             Ok(())
@@ -1009,7 +1085,7 @@ pub mod program {
     }
     impl ::prima::op::Bounded for Variable {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.is)?;
+            ::prima::op::check_within("is", &self.is)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             Ok(())
         }
@@ -1107,7 +1183,7 @@ pub mod program {
                     )?;
                 }
                 Self::Ended(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("ended", held)?;
                 }
             }
             Ok(())
