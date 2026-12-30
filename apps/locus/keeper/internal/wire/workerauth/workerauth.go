@@ -125,8 +125,10 @@ func readAttempt(named string) (macenvelope.Message, bool) {
 	if !ok {
 		return nil, false
 	}
-	wire, err := wirejson.Object(raw)
-	if err != nil || len(wire) != len(attemptFieldList) {
+	// It is read before the seal says whose it is.
+	read, err := wirejson.ReadWithin(raw, 4*len(attemptFieldList))
+	wire, isObject := read.(map[string]any)
+	if err != nil || !isObject || len(wire) != len(attemptFieldList) {
 		return nil, false
 	}
 	attempt := make(macenvelope.Message, len(attemptFieldList))

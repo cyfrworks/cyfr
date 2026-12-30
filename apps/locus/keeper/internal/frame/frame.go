@@ -53,6 +53,9 @@ const (
 	HeaderSize = 5
 	// MaxPayload bounds one frame's payload; writers split larger data.
 	MaxPayload = 64 << 10
+	// OwnPayload is the most the relay sends of a spawn's control and relay streams in one
+	// frame: what a role holds of each of its runners, twice.
+	OwnPayload = 16 << 10
 )
 
 var (
@@ -91,6 +94,18 @@ func Write(w io.Writer, stream byte, payload []byte) error {
 	return err
 }
 
+// Begins is the stream and the payload's length that a frame's header names.
+func Begins(header [HeaderSize]byte) (stream byte, n int, err error) {
+	if stream = header[0]; !validStream(stream) {
+		return 0, 0, ErrUnknownStream
+	}
+	length := binary.BigEndian.Uint32(header[1:])
+	if length > MaxPayload {
+		return 0, 0, ErrTooLarge
+	}
+	return stream, int(length), nil
+}
+
 // Read reads one frame from r into buf, which must hold MaxPayload bytes.
 // The returned payload aliases buf. A clean end of input before a header
 // is io.EOF; an end inside a frame is io.ErrUnexpectedEOF.
@@ -102,13 +117,9 @@ func Read(r io.Reader, buf []byte) (byte, []byte, error) {
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return 0, nil, err
 	}
-	stream := header[0]
-	if !validStream(stream) {
-		return 0, nil, ErrUnknownStream
-	}
-	n := binary.BigEndian.Uint32(header[1:])
-	if n > MaxPayload {
-		return 0, nil, ErrTooLarge
+	stream, n, err := Begins(header)
+	if err != nil {
+		return 0, nil, err
 	}
 	if _, err := io.ReadFull(r, buf[:n]); err != nil {
 		if err == io.EOF {

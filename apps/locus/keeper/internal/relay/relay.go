@@ -183,9 +183,9 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 	}
 
 	outputs := make(chan error, 4)
-	pump := func(r io.Reader, stream byte) {
-		buf := make([]byte, frame.MaxPayload)
-		out := make([]byte, 0, frame.HeaderSize+frame.MaxPayload)
+	pump := func(r io.Reader, stream byte, most int) {
+		buf := make([]byte, most)
+		out := make([]byte, 0, frame.HeaderSize+most)
 		for {
 			n, err := r.Read(buf)
 			if n > 0 {
@@ -201,11 +201,11 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 		}
 	}
 	open := 2
-	go pump(stdout, frame.StreamStdout)
-	go pump(stderr, frame.StreamStderr)
+	go pump(stdout, frame.StreamStdout, frame.MaxPayload)
+	go pump(stderr, frame.StreamStderr, frame.MaxPayload)
 	if control != nil {
 		open++
-		go pump(control, frame.StreamControl)
+		go pump(control, frame.StreamControl, frame.OwnPayload)
 	}
 
 	// relayStarted closes on the client's first frame on the relay stream;
@@ -265,7 +265,7 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 	startRelay := func() {
 		relayStarted = nil
 		open++
-		go pump(relay, frame.StreamRelay)
+		go pump(relay, frame.StreamRelay, frame.OwnPayload)
 	}
 	for {
 		if open == 0 {

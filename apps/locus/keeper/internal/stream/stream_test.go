@@ -78,7 +78,7 @@ func text(n int, seed uint64) []byte {
 // where it is asked to.
 func echo(a *Asked) {
 	ctx := context.Background()
-	b, _, err := a.Question(ctx, 1<<30)
+	b, err := a.Question(ctx, func() {})
 	if err != nil {
 		return
 	}
@@ -393,7 +393,7 @@ func TestAQuestionNobodyWaitsForIsNotReadShort(t *testing.T) {
 	_, theirs, _ := raw(t, func(a *Asked) {
 		<-goes
 		<-a.Gone()
-		_, _, err := a.Question(context.Background(), 100)
+		_, err := a.Question(context.Background(), func() {})
 		read <- err
 	})
 	go func() { _, _ = io.Copy(io.Discard, theirs) }()
@@ -526,11 +526,8 @@ func TestGuestsLeaveTheReservedExchangesFree(t *testing.T) {
 	asks.Wait()
 }
 
-func TestAQuestionPastItsBoundIsAnsweredUnread(t *testing.T) {
+func TestAQuestionIsAnsweredUnread(t *testing.T) {
 	h, _ := pair(t, nil, func(a *Asked) {
-		if _, fits, err := a.Question(context.Background(), 1000); fits || err != nil {
-			t.Errorf("a question past its bound: %v, %v", fits, err)
-		}
 		_ = a.Answer(context.Background(), 413, []byte("too long"))
 	})
 	ctx := within(t, 20*time.Second)

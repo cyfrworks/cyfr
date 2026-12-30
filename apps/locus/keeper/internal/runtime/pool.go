@@ -62,6 +62,8 @@ type PoolOptions struct {
 	IdleTTL time.Duration
 	// Log is the service's log.
 	Log Logger
+	// Shared is what each runner's relay has a part in with the service.
+	Shared *Shared
 
 	// The tests' own: the retirement bound (retireBound when 0), the clock
 	// an idle runner's time is read on (time.Now when nil), and what shapes
@@ -337,7 +339,7 @@ func StartPool(ctx context.Context, o PoolOptions) (*Pool, error) {
 		o.clock = time.Now
 	}
 	p := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
-	s := &poolState{p: p, o: o, ctx: ctx, shared: NewShared(), uids: size.Size, backoff: refillBackoff}
+	s := &poolState{p: p, o: o, ctx: ctx, uids: size.Size, backoff: refillBackoff}
 	go s.run()
 	return p, nil
 }
@@ -439,8 +441,6 @@ type poolState struct {
 	p   *Pool
 	o   PoolOptions
 	ctx context.Context
-	// shared is what its runners' relays share.
-	shared *Shared
 
 	uids     int
 	runners  []*pooled // in the order they were spawned
@@ -1145,7 +1145,7 @@ func (s *poolState) refill() {
 func (s *poolState) spawn() *pooled {
 	o := HandleOptions{
 		ID: newRunnerID(), ServiceID: s.o.ServiceID, Boot: s.o.Boot, Keeper: s.o.Keeper,
-		Command: s.o.Command, Owner: s.put, Events: s.o.Events, Shared: s.shared,
+		Command: s.o.Command, Owner: s.put, Events: s.o.Events, Shared: s.o.Shared,
 		WatchdogGrace: s.o.WatchdogGrace, Log: s.o.Log,
 	}
 	if s.o.handle != nil {

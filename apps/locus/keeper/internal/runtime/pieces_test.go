@@ -387,7 +387,7 @@ func TestWhatARunnerDoesNotTakeStaysWithItsHome(t *testing.T) {
 	r := fetchRigOn(t, host)
 	var asked, gone atomic.Int64
 	reach(t, openingOf(t, host), answers(func(a *stream.Asked) {
-		_, _, _ = a.Question(a.Context(), hostapi.MaxBodyBytes)
+		_, _ = a.Question(a.Context(), func() {})
 		body := bytes.Repeat([]byte("r"), each)
 		if asked.Add(1)%2 == 0 {
 			_ = a.Begin(200, nil)
@@ -575,7 +575,7 @@ func TestWhatAFetchAskedWithIsLetGoOnceItWasSent(t *testing.T) {
 	long := func(o *runtimetest.AttemptOptions) { o.Timeout = 10 * time.Minute }
 	direct, attached := fetchRigOn(t, host, long), fetchRigOn(t, runtimetest.Start(t), long)
 	reach(t, openingOf(t, attached.host), answers(func(a *stream.Asked) {
-		_, _, _ = a.Question(a.Context(), hostapi.MaxBodyBytes)
+		_, _ = a.Question(a.Context(), func() {})
 		came.Add(1)
 		<-never
 	}))

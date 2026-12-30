@@ -4,7 +4,6 @@
 package keeperclient
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -869,10 +868,13 @@ func (w *writer) refuse() {
 // Its end, a fault among the ways, is the connection's, after what came
 // before it.
 func (s *Spawn) readLoop(conn net.Conn) {
-	buf := make([]byte, frame.HeaderSize+frame.MaxPayload)
-	scratch := make([]byte, frame.MaxPayload)
-	var held []byte // read and not yet handed: whole frames, then part of one
-	var end error   // the read that ended the connection, after held
+	// The frame that comes: its header, and its payload once that is in, of which came
+	// is there. The payload is made as long as it is and handed as it is, so a connection
+	// holds one frame that comes and one that its owner has.
+	var header [frame.HeaderSize]byte
+	var stream byte
+	var payload []byte
+	begun, came := 0, 0
 	for {
 		s.mu.Lock()
 		for s.owed > 0 && !s.draining && !s.done && !s.broken {
@@ -880,30 +882,47 @@ func (s *Spawn) readLoop(conn net.Conn) {
 			<-s.reader
 			s.mu.Lock()
 		}
-		draining, done := s.draining, s.done
+		done := s.done
 		s.mu.Unlock()
 		if done {
 			s.connGone(conn, false)
 			return
 		}
-		var handed, fault bool
-		held, handed, fault = s.take(held, scratch)
-		switch {
-		case fault:
-			s.connGone(conn, true)
-			return
-		case handed:
-			continue
-		case end != nil:
+		into := header[begun:]
+		if begun == len(header) {
+			into = payload[came:]
+		}
+		n, end := conn.Read(into)
+		if begun < len(header) {
+			if begun += n; begun == len(header) {
+				var length int
+				var err error
+				if stream, length, err = frame.Begins(header); err != nil {
+					s.connGone(conn, true)
+					return
+				}
+				payload, came = make([]byte, length), 0
+			}
+		} else {
+			came += n
+		}
+		if begun == len(header) && came == len(payload) {
+			if !s.take(stream, payload) {
+				s.connGone(conn, true)
+				return
+			}
+			begun, payload = 0, nil
+		}
+		if end != nil {
+			s.mu.Lock()
+			draining := s.draining
+			s.mu.Unlock()
 			if draining && errors.Is(end, os.ErrDeadlineExceeded) {
 				s.c.log.Warn("a released spawn's relay left its connection open past %v: it is closed, and what it had not read is lost", DrainBound)
 			}
 			s.connGone(conn, false)
 			return
 		}
-		n, err := conn.Read(buf)
-		held = append(held, buf[:n]...)
-		end = err
 	}
 }
 
@@ -935,53 +954,40 @@ func (s *Spawn) breakConn(conn net.Conn) {
 	s.kickReader()
 }
 
-// take hands the owner the first whole frame of data that carries a
-// stream's bytes, as one data event, after the ends of streams that come
-// before it, and answers what is left after it, whether it handed one, and
-// whether a frame was at fault, after what came before it. What is left of
-// a frame not yet whole is kept, copied.
-func (s *Spawn) take(data, scratch []byte) (rest []byte, handed, fault bool) {
-	r := bytes.NewReader(data)
+// take takes one whole frame of the spawn's: bytes for its owner are handed on, one event
+// that is owed for, and a stream's end is told. It answers false for one that the spawn may
+// not send.
+func (s *Spawn) take(stream byte, payload []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for {
-		at := len(data) - r.Len()
-		stream, payload, err := frame.Read(r, scratch)
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return append([]byte(nil), data[at:]...), false, false
+	switch {
+	case (stream == frame.StreamStdout || stream == frame.StreamStderr) && len(payload) == 0:
+	case stream == frame.StreamStdout || stream == frame.StreamStderr,
+		s.control && (stream == frame.StreamControl || stream == frame.StreamRelay) && len(payload) > 0:
+		s.pushLocked(Event{Kind: EventData, SpawnID: s.spawnID, Stream: stream, Data: payload})
+		s.owed++
+		if s.owingSince.IsZero() {
+			s.owingSince = time.Now()
 		}
-		if err != nil {
-			return nil, false, true
+	case s.control && stream == frame.StreamControl:
+		if s.controlOpen {
+			s.controlOpen = false
+			s.pushLocked(Event{Kind: EventControlClosed, SpawnID: s.spawnID})
 		}
-		switch {
-		case (stream == frame.StreamStdout || stream == frame.StreamStderr) && len(payload) == 0:
-		case stream == frame.StreamStdout || stream == frame.StreamStderr,
-			s.control && (stream == frame.StreamControl || stream == frame.StreamRelay) && len(payload) > 0:
-			s.pushLocked(Event{Kind: EventData, SpawnID: s.spawnID, Stream: stream, Data: append([]byte(nil), payload...)})
-			s.owed++
-			if s.owingSince.IsZero() {
-				s.owingSince = time.Now()
-			}
-			return data[len(data)-r.Len():], true, false
-		case s.control && stream == frame.StreamControl:
-			if s.controlOpen {
-				s.controlOpen = false
-				s.pushLocked(Event{Kind: EventControlClosed, SpawnID: s.spawnID})
-			}
-		case s.control && stream == frame.StreamTaken && len(payload) == 0:
-			select {
-			case s.taken <- struct{}{}:
-			default:
-			}
-		case s.control && stream == frame.StreamRelay:
-			if s.relayOpen {
-				s.relayOpen = false
-				s.pushLocked(Event{Kind: EventRelayClosed, SpawnID: s.spawnID})
-			}
+	case s.control && stream == frame.StreamTaken && len(payload) == 0:
+		select {
+		case s.taken <- struct{}{}:
 		default:
-			return nil, false, true
 		}
+	case s.control && stream == frame.StreamRelay:
+		if s.relayOpen {
+			s.relayOpen = false
+			s.pushLocked(Event{Kind: EventRelayClosed, SpawnID: s.spawnID})
+		}
+	default:
+		return false
 	}
+	return true
 }
 
 // connGone closes conn, the connection its reader has ended, and then ends

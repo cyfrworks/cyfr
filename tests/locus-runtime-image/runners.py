@@ -355,6 +355,18 @@ PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
 # smallRequest, pinAnswer), and what it has beside it, 3 kB and a stack, measured.
 CALL_BYTES = 4 * 1024 + 3 * 1024
 CALL_STACK = 4 * 1024
+# What the documents hold that the service reads at once, each of at most so many values
+# (relay.go, readsAtOnce; hostapi's MaxValues), a value 94 to 114 bytes measured.
+READING = 2 * 4096 * 128
+# What a runner's connection holds: a frame that comes, and one that its owner has not done
+# with (frame.go, OwnPayload); and its line that has not ended, at the longest, and what a
+# growing buffer has beyond it (handle.go, runnerLine).
+CONNECTION_BYTES = 2 * (16 * 1024 + 5)
+LINE_BYTES = 64 * 1024 + 20 * 1024
+# The places of homes' questions, of all homes together (asks.go): the starts that wait for
+# a runner, the kills, and what waits for its room. A start that has its runner is of that
+# one's part of the rest, some 3 MB: it has no call and no fetch open before its work.
+QUESTION_PLACES = 4 * (1024 + 16) * 1024 + 4 * 96 * 9 * 1024 + 4 * 16 * 16 * 1024
 # What the kernel may keep of a fetch's answer that nobody took, twice what it is asked for:
 # FAR_AT_ONCE of all fetches have the more (fetch.go: farBytes, nearBytes, farAtOnce).
 FAR_BYTES, NEAR_BYTES, FAR_AT_ONCE = 2 * 128 * 1024, 2 * 32 * 1024, 16
@@ -366,7 +378,7 @@ with open(os.path.join(ROOT, "contracts", "vectors", "locus_stream.json")) as _s
     UNREAD_BYTES = (MAX_CALLS + MAX_FETCHES) * json.load(_stream)["bounds"]["exchange_first"] + 192 * 1024
 # What the role may have beside what Go counts of its process: the two processes that
 # start it (the keeper's stage), the kernel's own of its group, and the program's file.
-BESIDE_GO = 12 * 1024 * 1024
+BESIDE_GO = 11 * 1024 * 1024
 # How long the head is of each answer that waits.
 HEAD_BYTES = 24 * 1024
 # What the pool is charged for each runner's relay, a process of the keeper's program
@@ -419,6 +431,9 @@ def at_the_fullest(idle):
         "their fetches": fetches * (FETCH_BYTES + FETCH_STACKS) + FAR_AT_ONCE * FAR_READS,
         "what they ask, on its way": MEMORY["bodies"],
         "their homes' streams, unread": RUNNERS * UNREAD_BYTES,
+        "what comes of them, and their lines that have not ended": RUNNERS * (CONNECTION_BYTES + LINE_BYTES),
+        "their homes' questions": QUESTION_PLACES,
+        "what is being read": READING,
         "the role idle": idle,
     }
 

@@ -76,6 +76,9 @@ const (
 	// placeMargin is how long past the keeper's own wait for room a place
 	// is waited for.
 	placeMargin = 5 * time.Second
+	// runnerLine is the longest line the service waits for of a runner: an exit's, with
+	// runnerwire.MaxOpen ids as CYFR gives them. Of a longer one nothing more is kept.
+	runnerLine = 64 << 10
 )
 
 // longestSubtree is the longest a subtree runs: no run's timeout passes the
@@ -925,10 +928,12 @@ func (s *handleState) lines() {
 	rest := s.buffer
 	for {
 		i := bytes.IndexByte(rest, '\n')
-		if i < 0 {
+		if i < 0 || i > runnerLine {
 			break
 		}
-		m, err := runnerwire.Decode(rest[:i])
+		var m runnerwire.Message
+		var err error
+		s.o.Shared.reading(func() { m, err = runnerwire.Decode(rest[:i]) })
 		rest = rest[i+1:]
 		switch {
 		case err != nil:
@@ -940,11 +945,13 @@ func (s *handleState) lines() {
 		}
 	}
 	switch {
-	case len(rest) > runnerwire.MaxLineBytes:
+	case len(rest) > runnerLine:
 		s.buffer = nil
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("protocol: oversize_line")})
 	case len(rest) == 0:
 		s.buffer = nil
+	case len(rest) == len(s.buffer):
+		// No line ended: it is kept as it is.
 	default:
 		s.buffer = append([]byte(nil), rest...)
 	}
