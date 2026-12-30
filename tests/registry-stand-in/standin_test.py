@@ -161,6 +161,11 @@ def registry_checks():
           "the account service's configuration names its own directory, itself as the registry and its policy",
           (status, text, want))
 
+    status, text, _ = own.request("GET", "/.well-known/cyfr-registry.json")
+    said = json.loads(text) if status == 200 else {}
+    check(said.get("registry") == "127.0.0.1" and said.get("push_token_format") == "cyfr_pt_",
+          "the registry says the host entries are published to, by its name alone", (status, text))
+
     claim = request_of("handle_claim")
     status, text, _ = own.request("POST", "/v1/namespaces/personal/claim", claim)
     check(status == 412 and code_of(text) == "POLICY_ACCEPTANCE_REQUIRED",

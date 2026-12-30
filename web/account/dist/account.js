@@ -905,6 +905,11 @@
     };
     return {
       host,
+      /** The host entries are published to and got from, which is not this one's: the registry says it in its discovery. Undefined where it does not say. */
+      async publishes() {
+        const { status, json } = await call(fetchFn, `${origin}/.well-known/cyfr-registry.json`).catch(() => ({}));
+        return status === 200 && isObject(json) && isHost(json.registry) ? json.registry : void 0;
+      },
       /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
       handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),
       /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
@@ -2091,6 +2096,10 @@
       return;
     }
     only(doc, "ask");
+    const { registry: registry2 } = keys2.place;
+    const placed = (said) => Object.entries(said).forEach(([id, text]) => $(doc, id).textContent = text);
+    placed({ "for-host": `the registry of ${registry2.host}`, "to-host": "of that registry", "to-address": "of that registry" });
+    registry2.publishes().then((host) => host && placed({ "for-host": host, "to-host": host, "to-address": `https://${host}` }));
     const label = $(doc, "label");
     const namespace = $(doc, "namespace");
     const look = $(doc, "look");

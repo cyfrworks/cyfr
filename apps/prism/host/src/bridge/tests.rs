@@ -496,9 +496,9 @@ fn what_is_told_is_in_the_envelope() {
     assert_eq!(json_of(&bridge.home(&says, None, None)), home);
     home["draft"] = "Hel".into();
     assert_eq!(json_of(&bridge.home(&says, Some("Hel"), None)), home);
-    home["page"] = "settings".into();
+    home["page"] = "settings.registries".into();
     assert_eq!(
-        json_of(&bridge.home(&says, Some("Hel"), Some(PageName::Settings))),
+        json_of(&bridge.home(&says, Some("Hel"), PageName::parse("settings.registries"))),
         home
     );
     let state = json!({"t": "sys_state", "open": true, "waiting": 2});

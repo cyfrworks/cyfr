@@ -27,6 +27,8 @@ export interface Ground {
   /** What a link and a copy ask the kernel for. */
   asks: Asks;
   go(place: Place): void;
+  /** What its person filled in for `op` and signed for, where the home then refused it, and why: kept until it is `taken`, by being opened again or let go. */
+  handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
 }
@@ -252,6 +254,14 @@ export class Page implements View {
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
   readonly #help = el("div", { class: "page-help", hidden: "" });
   readonly #body = el("div", { class: "body" });
+  /** Where the page says, before anything else of its own, that a change was signed for and not made. */
+  readonly #handed = el("div", { class: "handed", role: "status", hidden: "" });
+  /** What looks whether a call was handed back, for each this page says it of. */
+  readonly #hands: (() => void)[] = [];
+  /** The lists that were ever made for this page. */
+  readonly #lists: Listing[] = [];
+  /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
+  readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
   readonly #feedback = el("p", { class: "feedback", role: "status" });
 
@@ -263,6 +273,7 @@ export class Page implements View {
         el("div", { class: "page-title" }, el("h1", {}, title), this.#help, sentence !== "" && el("p", { class: "quiet" }, sentence)),
         this.#actions,
       ),
+      this.#handed,
       this.#trouble,
       this.#feedback,
       this.#body,
@@ -298,6 +309,13 @@ export class Page implements View {
     this.#feedback.textContent = sentence;
   }
 
+  /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight wherever on the page they pressed. */
+  arrived(sentence: string, on: HTMLElement): void {
+    this.feedback("");
+    this.#feedback.replaceChildren(`${sentence} `, on);
+    this.#feedback.scrollIntoView?.({ block: "nearest" });
+  }
+
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
   async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
     this.#feedback.textContent = "";
@@ -308,6 +326,66 @@ export class Page implements View {
       if (!(error instanceof Refused && this.refused?.(error))) say(failure(error, otherwise));
       return undefined;
     }
+  }
+
+  /**
+   * Says at the very top of the page that a call of `op` its person signed for was not made, and why, as the page opens
+   * or while it is open. `what` is what the call was to change. It opens nothing by itself and moves nothing: `opens` is
+   * what "Open it again" does, and resolves to why it could not just now, which is said here, or to nothing once the form
+   * stands open. Then, and where its person lets it go, it is taken. What it reads may come once nobody waits for it any
+   * more: from then on it `isWanted` no longer, and `opens` leaves the page as it is.
+   */
+  hands<Name extends Operation>(op: Name, what: (args: Args<Name>) => string, opens: (args: Args<Name>, isWanted: () => boolean) => Promise<string | undefined>): void {
+    const looks = (): void => {
+      const back = this.ground.handed(op);
+      if (back) this.#tells(what(back.args), back.why, (isWanted) => opens(back.args, isWanted), back.taken);
+    };
+    this.#hands.push(looks);
+    looks();
+  }
+  handed(): void {
+    this.#unsays();
+    for (const looks of this.#hands) looks();
+  }
+  /** Takes the line away, and ends an opening that goes on. */
+  #unsays(): void {
+    this.#opening();
+    this.#handed.replaceChildren();
+    this.#handed.hidden = true;
+  }
+  #tells(what: string, why: string, open: (isWanted: () => boolean) => Promise<string | undefined>, taken: () => void): void {
+    const said = el("p", {});
+    const ends = (): void => {
+      this.#unsays();
+      taken();
+    };
+    const again = button("Open it again", async () => {
+      said.textContent = "";
+      const isMine = this.#opening();
+      // Whoever left the page finds the line there as they come back.
+      const isWanted = () => isMine() && this.element.isConnected;
+      const unopened = await open(isWanted).catch((error: unknown) => failure(error, "It could not be read just now."));
+      if (!isWanted()) return;
+      if (unopened === undefined) ends();
+      else said.textContent = unopened;
+    });
+    this.#handed.replaceChildren(el("p", { class: "trouble" }, `Your change to ${what} was not made${why === "" ? "." : `: ${why}`}`), el("div", { class: "acts" }, again, button("Let it go", ends)), said);
+    this.#handed.hidden = false;
+  }
+
+  /**
+   * Has `form` stand open and brings it into view, as its person asked. `sent` is what they sent before, where the form
+   * is not filled in with it: it stands above as text, to take over by hand, until the form is closed.
+   */
+  again(form: Form, sent?: { why: string; was: HTMLElement }): Form {
+    form.setAttribute("open", "");
+    if (sent) {
+      const says = el("div", { class: "handed", role: "status" }, el("p", {}, `${sent.why} Nothing of it is filled in. This is what you sent, to take over by hand:`), sent.was);
+      (form.querySelector(".form-panel") ?? form).prepend(says);
+      form.addEventListener("toggle", () => void ((form as unknown as HTMLDetailsElement).open || says.remove()));
+    }
+    queueMicrotask(() => form.scrollIntoView?.({ block: "nearest" }));
+    return form;
   }
 
   /** A button that does `op`, and then what follows from what it answered. What ends something asks once more first, and so does whatever is told what `comes` of it. */
@@ -560,6 +638,12 @@ export class Page implements View {
     this.#lost = !live;
   }
 
+  anew(): boolean {
+    const there = this.#lists.filter(({ element }) => element.isConnected);
+    for (const { again } of there) void again();
+    return there.length > 0;
+  }
+
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
@@ -619,8 +703,10 @@ export class Page implements View {
     };
     const message = el("span", { role: "status" });
     const actions = el("div", { class: "list-actions" }, el("div", { class: "list-error" }, message, retry), more);
+    const made = { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
+    this.#lists.push(made);
     void read();
-    return { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
+    return made;
   }
 }
 

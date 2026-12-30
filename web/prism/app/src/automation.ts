@@ -8,11 +8,12 @@
 import { type View, button, el } from "./dom.ts";
 import type { Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, metadata, part, row, statePill, when } from "./parts.ts";
+import type { WebhookCreateArgs } from "./gen/webhook.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
-import { credentialChoices } from "./settings/credentials.ts";
+import { credentialChoices, listed } from "./settings/credentials.ts";
 import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
 import { ownChoices } from "./threads.ts";
 
@@ -180,17 +181,69 @@ export function automation(ground: Ground): View {
     "There are no webhooks.",
     ({ webhook, title }) => [webhook, title],
   );
-  const webhook = page.form(
-    "webhook.create",
-    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting(undefined, { receives: true })],
-    async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
-      const starts = started(rest);
-      const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
-      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
-    },
-    () => webhooks.again(),
-    "New webhook",
-  );
+  const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }];
+  /** The form of a new webhook, begun empty or filled in with what was `sent` before and handed back. */
+  const receiving = (sent?: WebhookCreateArgs) => {
+    /** The reagent the form shows, by the digest of what was read of it for that. */
+    let shownAs: string | undefined;
+    const receives = { receives: true, shown: true, seen: (digest: string | undefined) => void (shownAs = digest) } as const;
+    return page.form(
+      "webhook.create",
+      sent
+        ? [...filledIn(signed, { title: sent.title, signed_with: sent.signed_with, ...sent.sent }), ...("reagent" in sent.starts ? starting(sent.starts.reagent, receives) : filledIn(starting(undefined, receives), { ...sent.starts.thread }))]
+        : [...signed, ...starting(undefined, receives)],
+      async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
+        const starts = started(rest);
+        const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
+        // The digest that goes along is of what the form showed, and of nothing the home made of the reagent since.
+        if (looked.digest !== undefined && shownAs !== undefined && looked.digest !== shownAs) throw new Missing(`${"reagent" in starts ? starts.reagent.entry : "It"} is another by now than what is shown here. Choose it again, and look at what its function is given.`);
+        return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
+      },
+      () => webhooks.again(),
+      "New webhook",
+    );
+  };
+  /** The form of a new webhook, as it stands now. */
+  let webhook = receiving();
+  const receiver = el("div", {}, webhook);
+  /**
+   * Opens a webhook that was handed back, once its person asks for it. It is filled in as it was sent only where nothing
+   * moved: the function it starts is of the digest it was sent with, or its thread is still there, and its signing secret
+   * is still the very same. Anywhere else the form opens empty, and what was sent stands above it as text. Resolves to why
+   * it was not opened.
+   */
+  async function reopens(sent: WebhookCreateArgs, isWanted: () => boolean): Promise<string | undefined> {
+    const { starts } = sent;
+    const [all, own, looked] = await Promise.all([
+      listed(ground),
+      "thread" in starts ? ownChoices(ground) : undefined,
+      // A function the home would start no webhook with any more is another than the one this was sent for.
+      "reagent" in starts ? hears(kernel, starts.reagent).catch((error: unknown): Promise<undefined> | undefined => (error instanceof Missing ? undefined : Promise.reject(error))) : ({} as { digest?: string }),
+      // A secret and a thread are chosen in the form by what they are called, so the form's own lists are read too.
+      secrets.again(),
+      "thread" in starts ? threads.again() : undefined,
+    ]);
+    if (!isWanted()) return undefined;
+    if (secrets.state !== "whole" || ("thread" in starts && threads.state !== "whole")) return "What there is to choose from could not be read just now.";
+    // What was typed while that was read stays as it is.
+    if (webhook.hasAttribute("open")) return "New webhook is open, and what you filled in there is still there. Send or close it, and then open this again.";
+    const secret = all.find((one) => one.entry === sent.signed_with)?.name;
+    const thread = "thread" in starts ? own?.find(([id]) => id === starts.thread.thread)?.[1] : undefined;
+    const isAsSent = secret !== undefined && ("thread" in starts ? thread !== undefined : looked !== undefined && looked.digest === sent.digest);
+    webhook = isAsSent ? receiving(sent) : receiving();
+    receiver.replaceChildren(webhook);
+    const was = facts({
+      title: sent.title,
+      signed_with: secret ?? "a credential that cannot be read any more",
+      header: sent.sent.header,
+      ...(sent.sent.prefix ? { prefix: sent.sent.prefix } : {}),
+      delivery: sent.sent.delivery,
+      ...("thread" in starts ? { thread: thread ?? "a thread that cannot be read any more", note: starts.thread.note } : { reagent: starts.reagent.entry, function: starts.reagent.function, given: starts.reagent.input }),
+    });
+    page.again(webhook, isAsSent ? undefined : { why: secret === undefined ? "Its signing secret is not the same any more." : "thread" in starts ? "Its thread is not there any more." : `${starts.reagent.entry} is another by now than when you sent this.`, was });
+    return undefined;
+  }
+  page.hands("webhook.create", ({ title }) => title, reopens);
 
   schedule.classList.add("primary");
   page.actions(button("Refresh", () => Promise.all([ran, feeds, webhooks].map((list) => list.again()))), schedule);
@@ -201,12 +254,14 @@ export function automation(ground: Ground): View {
       { class: "page-columns split-even" },
       part("Schedules", schedules.element, changing.element),
       part("Feeds", feeds.element, refreshing.element, values, results.element, feed),
-      part("Webhooks", webhooks.element, webhook),
+      part("Webhooks", webhooks.element, receiver),
       programs(ground, page, ends),
     ),
   );
   return {
     element: page.element,
+    handed: () => page.handed(),
+    anew: () => page.anew(),
     end() {
       for (const end of ends) end();
     },

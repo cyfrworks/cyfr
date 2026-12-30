@@ -211,6 +211,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
       return tooOften(pathname, wait)
     }
     if (pathname === "/account/config.json") return json(200, {directory: ORIGIN, registry: ORIGIN, policy})
+    if (pathname === "/.well-known/cyfr-registry.json") return net.discovery ? json(200, net.discovery) : json(404, {error: "not_found"})
     if (pathname.startsWith("/v1/handles/")) {
       const name = decodeURIComponent(pathname.slice("/v1/handles/".length))
       const holder = handles.get(name)
@@ -382,6 +383,9 @@ describe("/account/sign", () => {
     const read = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")
     for (const page of ["sign", "recover"]) assert.doesNotMatch(read(`${page}.html`), /<dl class="facts"[^>]*>[^<]/, `${page}: white space is content`)
     assert.match(read("account.css"), /\.facts:empty \{\s*display: none;/)
+    // However long a label is, its values have three fifths of a line beside it, and all of one on a narrow page.
+    assert.match(read("account.css"), /\.facts \{[^}]*grid-template-columns: fit-content\(40%\) minmax\(0, 1fr\);/)
+    assert.match(read("account.css"), /@media \(max-width: 34rem\) \{\s*\.facts \{\s*grid-template-columns: minmax\(0, 1fr\);/)
   })
 
   // A change of any size a CYFR asks (its bound, the vector's
@@ -1536,6 +1540,22 @@ describe("/account/publishing", () => {
     const text = (node) => [node.textContent ?? "", node.value ?? "", ...(node.children ?? []).flatMap(text)]
     return doc.querySelectorAll().flatMap((section) => text(section)).join(" ") + ["key", "label", "list-error", "copy"].map((id) => text(doc.getElementById(id)).join(" ")).join(" ")
   }
+
+  // The registry's own host is another than the one that serves these pages: it says so itself, and nothing here guesses it.
+  test("beside a new key stands the registry it is for, as that says it, and no host where it says none", async () => {
+    const says = async (answer) => {
+      const {net, opened} = await publishing()
+      net.discovery = answer
+      const {at, make} = await opened()
+      await at("open").click()
+      await make("a key")
+      return [at("key").textContent !== "", ...["for-host", "to-host", "to-address"].map((id) => at(id).textContent)]
+    }
+    assert.deepEqual(await says({registry: `registry.${RP_ID}`, version: "v1", push_token_format: "cyfr_pt_"}), [true, `registry.${RP_ID}`, `registry.${RP_ID}`, `https://registry.${RP_ID}`])
+    for (const answer of [undefined, {}, {registry: 7}, {registry: "https://registry.example/x"}, {registry: "not a host"}]) {
+      assert.deepEqual(await says(answer), [true, `the registry of ${RP_ID}`, "of that registry", "of that registry"], JSON.stringify(answer))
+    }
+  })
 
   test("a key is made for the namespace chosen, shown once, and listed by its name alone from then on", async () => {
     const {net, prompts, opened, page, env, identifier} = await publishing({publishers: ["acme-corp.example.com"]})

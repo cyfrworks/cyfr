@@ -6,7 +6,7 @@
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
-import type { Home, Transport } from "./bridge.ts";
+import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
 import { type View, button, el, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
@@ -16,12 +16,28 @@ import { Kernel } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
 import { People } from "./people.ts";
-import type { Place } from "./places.ts";
+import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
+import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
 import { why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 
+const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
+const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
+/** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
+const FORMS: Record<string, [place: Place, called: string]> = {
+  "program.create": AUTOMATION,
+  "program.update": AUTOMATION,
+  "webhook.create": AUTOMATION,
+  "toolserver.create": SERVERS,
+  "toolserver.update": SERVERS,
+};
+/** The place that a page is by the name a host has of it. */
+const placeOf = (page: PageName): Place => {
+  const section = SECTIONS.find((name) => page === `settings.${name}`);
+  return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
+};
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
   ["Threads", "threads", { page: "thread" }],
   ["Entries", "entries", { page: "entries" }],
@@ -48,9 +64,23 @@ export function workspace(transport: Transport): void {
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
   let threadHere: string | undefined;
+  /** The call that was handed back, until its person opens it again or lets it go on the page of its form. */
+  let handed: Handed | undefined;
+  /** The session it is, by its epoch: a home that began again in it is the same. */
+  let session: number | undefined;
+  /** The page that is shown, and whether its person typed, chose or pressed anything there. */
+  let at: Place | undefined;
+  let isUsed = false;
   const kernel = new Kernel(transport, {
-    home(home, { draft, page, restarted }) {
+    home(home, { draft, page, entry, signed, refused, restarted }) {
       if (draft) drafts.restore(draft);
+      // A call that nobody took up is of the session it was handed back in, and goes with it.
+      if (handed && home.epoch !== session) {
+        if (first === FORMS[handed.op]?.[0]) first = { page: "thread" };
+        handed = undefined;
+        shown?.handed?.();
+      }
+      session = home.epoch;
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -68,8 +98,23 @@ export function workspace(transport: Transport): void {
       if (live && !wasLive && people.me) threads.back();
       if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
-      const was = PAGES.find(([, , place]) => place.page === page)?.[2];
-      if (was) first = was;
+      if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
+      // What its person signed for was answered: the page they are on is read anew, and where they typed or pressed something, only what can be without losing it, or the answer to it. A thread hears of what is new by itself.
+      if (signed && people.me && at && at.page !== "thread") {
+        if (!isUsed) go(at);
+        else if (!shown?.anew?.()) trouble.textContent = "This page may still show what was there before you signed. Open it again to see what is there now.";
+      }
+      // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
+      const from = refused && FORMS[refused.op];
+      if (!refused || !from) return;
+      handed = refused;
+      const [place, called] = from;
+      if (!people.me) first = place;
+      else if (!isAt(place) && !isUsed) go(place, true);
+      else {
+        shown?.handed?.();
+        if (!isAt(place)) trouble.textContent = `Your change was not made. It is kept at the top of ${called}.`;
+      }
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
@@ -81,6 +126,8 @@ export function workspace(transport: Transport): void {
   const drafts = new Drafts(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
+  // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
+  for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
   const people = new People(kernel);
   const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
   const ground: Ground = {
@@ -92,6 +139,11 @@ export function workspace(transport: Transport): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go: (place) => go(place, true),
+    handed(op) {
+      const kept = handed;
+      if (kept?.op !== op) return undefined;
+      return { args: kept.args as never, why: kept.why, taken: () => void (handed === kept && (handed = undefined)) };
+    },
     posture,
   };
   const threads = new Threads(ground, known);
@@ -124,7 +176,8 @@ export function workspace(transport: Transport): void {
     drawer(false);
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
-    kernel.page(place.page);
+    kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
+    [at, isUsed] = [place, false];
     shown = view(place);
     main.replaceChildren(shown.element);
     // What the page that was left said of anyone is let go of, with the page.
@@ -133,6 +186,12 @@ export function workspace(transport: Transport): void {
     threads.show(place);
     main.scrollTop = 0;
     if (focus) main.focus({ preventScroll: true });
+  }
+
+  /** Whether the page of the forms at `place` is the one that is shown. */
+  function isAt(place: Place): boolean {
+    if (at?.page === "settings") return place.page === "settings" && at.section === place.section;
+    return at?.page === "automation" && at.run === undefined && place.page === "automation";
   }
 
   function view(place: Place): View {

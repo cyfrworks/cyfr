@@ -7,10 +7,11 @@ import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, turns, when } from "./parts.ts";
+import { Refused } from "./kernel.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
-import { Stored, UNREAD, fitting, goesTo, hostOf, misfit } from "./settings/credentials.ts";
+import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
@@ -39,6 +40,8 @@ function askedBy({ way, command }: Runs): { providers: string[]; none?: string }
 }
 
 type Inspected = ProgramInspectAnswer["program"];
+/** What a program's form is filled in with: as the program is, or as it was sent and handed back. */
+type Written = Pick<ProgramCreateArgs, "command" | "environment" | "folder" | "hosts" | "keys"> & { way?: string | undefined };
 
 const HOSTS: NamedWords = { all: "Every public host", only: "Only these hosts", one: "A host", like: "api.example.com" };
 /** Said before one is stored from here. */
@@ -306,11 +309,13 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const size = { columns: 100, rows: 30 };
   const stored = new Stored(ground, page);
   ends.push(() => stored.end());
-  /** The form of a program, filled in as it `is`, and what is sent of it. */
-  const asks = (is?: Inspected) => {
-    const runs: Runs = { way: is?.way ?? ways[0]?.[0] ?? "", command: is?.command ?? "" };
+  /** The form of a program, filled in as it `is`, or with what was `filled` in before and handed back, and what is sent of it. */
+  const asks = (is?: Inspected, filled: Written | undefined = is) => {
+    const runs: Runs = { way: filled?.way ?? ways[0]?.[0] ?? "", command: filled?.command ?? "" };
     // The provider's own address is said by saying none.
-    const before = is?.keys.map(({ provider, entry, url }): Row => ({ provider, entry, url: url === PROVIDERS[provider]?.url ? "" : url })) ?? [];
+    const rowsOf = (keys: Keys = []) => keys.map(({ provider, entry, url }): Row => ({ provider, entry, url: url === PROVIDERS[provider]?.url ? "" : url }));
+    // What a key was is what the program has, and not what was filled in: only that is left unasked.
+    const before = rowsOf(is?.keys);
     /** Whether a key is as it was: then nothing is asked of where its credential goes. */
     const isLeft = (key: Row) => before.some((was) => isSameKey(key, was));
     /** Why a program that `now` runs so cannot have `key`, whose credential is `held` as far as that is known. */
@@ -318,7 +323,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (isLeft(key)) return now.command === is?.command ? undefined : untaken(key, now);
       return untaken(key, now) ?? (held && held !== "unread" ? misfit(held, posted(key)) : undefined);
     };
-    const given: ReturnType<typeof rows> = rows(keys(stored, runs), before, {
+    const given: ReturnType<typeof rows> = rows(keys(stored, runs), rowsOf(filled?.keys), {
       adds: "Add a key",
       none: () => askedBy(runs).none,
       wrong: (key) => wrong(key, runs, key.entry && !isLeft(key) ? stored.known(key.entry, () => given.follows()) : undefined),
@@ -330,10 +335,10 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     let reaches: (host: string) => void = () => {};
     const fields: Field[] = [
       { name: "command", exact: true, kind: /[\r\n]/.test(runs.command) ? "long" : "text", value: runs.command, typed: tells("command") },
-      { name: "environment", make: () => rows(variables(stored), environmentIs(is?.environment ?? []), { adds: "Add a variable" }) },
+      { name: "environment", make: () => rows(variables(stored), environmentIs(filled?.environment ?? []), { adds: "Add a variable" }) },
       { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
-      { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
-      named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all"), (names) => (reaches = names)),
+      { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: filled && "kept" in filled.folder ? filled.folder.kept.megabytes : 0 },
+      named("hosts", "May reach", HOSTS, filled && (filled.hosts ?? "all"), (names) => (reaches = names)),
     ];
     const sent = async ({ command, environment, keys, kept, hosts, way = runs.way }: Record<string, any>) => {
       const asked: Keys[number][] = [];
@@ -394,8 +399,70 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     changes = { program, revision: is.revision, form, reaches };
     if (to) adds(to.host);
   }
-  const adding = asks();
-  const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways, typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
+  /** The form that adds a program, begun empty or `filled` in with what was handed back, for a program of that name. */
+  const makes = (filled?: Written & { program: string }) => {
+    const adding = asks(undefined, filled);
+    return page.form("program.create", [{ name: "program", like: "claude", value: filled?.program ?? "" }, { name: "way", kind: "choice", options: ways, value: filled?.way ?? "", typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
+  };
+  /** The form that adds a program, as it stands now. */
+  let adding = makes();
+  const add = el("div", {}, adding);
+  /** What a credential is called, of those `all` there are: one that is not among them cannot be read any more. */
+  const calls = (all: readonly Listed[]) => (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that cannot be read any more";
+  /** What was sent of a program, as text to take over by hand: every credential by what it is called. */
+  const sentOf = ({ way, command, environment = [], keys = [], folder, hosts }: Written, called: (entry: string) => string, program?: string) =>
+    facts({
+      ...(program === undefined ? {} : { program }),
+      ...(way === undefined ? {} : { used: ways.find(([of]) => of === way)?.[1] ?? way }),
+      command,
+      environment: environment.map(({ name, is }) => `${name} = ${"text" in is ? is.text : `${called(is.credential.entry)}${is.credential.field ? `, ${is.credential.field}` : ""}`}`).join("; ") || "Nothing",
+      keys: keys.map(({ provider, entry, url }) => `${provider}: ${called(entry)}, at ${url}`).join("; ") || "None",
+      folder: "kept" in folder ? `${folder.kept.megabytes} megabytes kept` : "None kept",
+      may_reach: hosts ? hosts.join(", ") || "No host" : "Every public host",
+    });
+  /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
+  const unleft = (): string | undefined => {
+    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? `Change is open for ${changes.program}` : adding.hasAttribute("open") ? "Add this program is open" : undefined;
+    return open && `${open}, and what you filled in there is still there. Send or close it, and then open this again.`;
+  };
+  /**
+   * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
+   * program at the revision it was sent for, and every credential it names still the very same. Anywhere else the form
+   * opens on what is there now, and what was sent stands above it as text. Resolves to why it was not opened.
+   */
+  async function reopens(sent: Written & { program: string; seen?: number }, isWanted: () => boolean): Promise<string | undefined> {
+    const { program, seen, ...filled } = sent;
+    const names = [...(filled.environment ?? []).flatMap(({ is }) => ("credential" in is ? [is.credential.entry] : [])), ...(filled.keys ?? []).map(({ entry }) => entry)];
+    const isMine = chosen();
+    const [all, inspected] = await Promise.all([
+      listed(ground),
+      seen === undefined ? undefined : kernel.call("program.inspect", { program }).catch((error: unknown) => (error instanceof Refused && error.refusal.class === "not_found" ? undefined : Promise.reject(error))),
+    ]);
+    if (!isWanted()) return undefined;
+    // Whatever was opened or typed while that was read stays as it is.
+    const open = unleft();
+    if (open) return open;
+    if (!isMine()) return "Something else was opened meanwhile. Press Open it again.";
+    const called = calls(all);
+    const isHeld = names.every((entry) => all.some((one) => one.entry === entry));
+    const is = inspected && "program" in inspected ? inspected.program : undefined;
+    if (seen !== undefined && inspected && !is) return "It could not be read just now.";
+    if (is) {
+      const isAsSent = is.revision === seen && isHeld;
+      const { fields, sent: sends, reaches } = isAsSent ? asks(is, { ...filled, way: is.way }) : asks(is);
+      const form = page.form("program.update", fields, async (filled) => ({ ...(await sends(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
+      changing.replaceChildren(form);
+      changes = { program, revision: is.revision, form, reaches };
+      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `A credential you gave ${program} is not the same any more.` : `${program} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
+      return undefined;
+    }
+    const isAsSent = seen === undefined && isHeld;
+    adding = isAsSent ? makes({ ...filled, program }) : makes();
+    add.replaceChildren(adding);
+    page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it is not the same any more." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
+    return undefined;
+  }
+  for (const op of ["program.create", "program.update"] as const) page.hands(op, ({ program }) => program, reopens);
 
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const isMine = turn();

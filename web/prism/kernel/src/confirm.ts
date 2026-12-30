@@ -74,6 +74,8 @@ const HANDOFF = "cyfr.handoff";
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 /** Why what was signed is not used: its call was made in another session, is no longer kept, and is never made. */
 const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
+/** Why the home answers nothing yet to a call that is made again: the first is still at work. */
+export const AT_WORK = "call_in_progress";
 /** Why the home takes no answer for a card that is over, however it ended: its words say how. */
 export const OVER = "card_settled";
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */
@@ -117,6 +119,11 @@ export class Confirmations {
   /** `pages` is the address of the account's pages, and `leave` goes there. `anew` hears of a card that is asked in the place of one that was signed. `now` is this browser's time, by which nothing is refused. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void, anew: (card: string) => void, now: () => number = Date.now) {
     [this.#sync, this.#store, this.#pages, this.#leave, this.#anew, this.#now] = [sync, store, pages, leave, anew, now];
+  }
+
+  /** The host of the account service whose pages sign for this home. */
+  get accounts(): string {
+    return URL.canParse(this.#pages) ? new URL(this.#pages).hostname : "";
   }
 
   /** The home named the session this is. What the tab kept of another is dropped: it is not made under this one, whoever signs for it. */
@@ -260,6 +267,12 @@ export class Confirmations {
     this.#store.removeItem(HANDOFF);
     if (handoff?.kind === "confirm") this.#returning = handoff.card;
     return handoff;
+  }
+
+  /** The entry that the call kept for `card` publishes, and the application that asked for it, where it is one that does. */
+  publishes(card: string): { entry: string; from: string } | undefined {
+    const { op, args, from } = this.#asked(card) ?? {};
+    return op === "entry.publish" && typeof args?.entry === "string" && from !== undefined ? { entry: args.entry, from } : undefined;
   }
 
   /** Whether the call `card` was raised for is this tab's to make again. */

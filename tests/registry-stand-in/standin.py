@@ -58,6 +58,10 @@
 #                                      registry, and its policy, under its
 #                                      origin, which a first claim needs
 #                                      accepted
+#   GET  /.well-known/cyfr-registry.json
+#                                      the registry's discovery, as cyfr.run
+#                                      answers it: the host entries are
+#                                      published to and got from, here its own
 #   GET  /account/{name}               with --pages DIR, the account pages
 #                                      of that built bundle
 #                                      (web/account/dist): new, sign, add,
@@ -253,6 +257,15 @@ class StandIn:
             "directory": self.directory,
             "registry": self.origin,
             "policy": {"version": POLICY_VERSION, "url": self.origin + "/v1/legal/version"},
+        })
+
+    def discovery(self):
+        return 200, jcs({
+            "registry": urllib.parse.urlsplit(self.origin).hostname,
+            "version": "v1",
+            "push_token_format": "cyfr_pt_",
+            "name_grammar": "[a-z0-9]+(?:[._-][a-z0-9]+)*",
+            "moderation": {"contact_email": "contact@registry.example"},
         })
 
     # ---- the account pages --------------------------------------------------
@@ -572,6 +585,7 @@ class StandIn:
             return self.account("/".join(parts[1:]), headers)
         routes = {
             ("account", "config.json"): ("GET", self.config),
+            (".well-known", "cyfr-registry.json"): ("GET", self.discovery),
             ("v1", "legal", "version"): ("GET", lambda: (200, jcs({"policies": [], "policy_version": POLICY_VERSION}))),
             ("v1", "legal", "accept"): ("POST", lambda: self.accept(read_body())),
             ("v1", "namespaces", "personal", "claim"): ("POST", lambda: self.claim(read_body())),

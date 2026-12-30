@@ -52,6 +52,10 @@ export interface Starting {
   pins?: true;
   /** It may start something else in its place. */
   optional?: true;
+  /** What it is filled in as was not read of the home: it is sent only as it stands in the form, and never unseen. */
+  shown?: true;
+  /** Told what the reagent that is shown is, by the digest of all that was read of it, and that none is. */
+  seen?(digest: string | undefined): void;
 }
 
 /** Has a few to choose from be `options`, with the one of `value` chosen. */
@@ -139,6 +143,8 @@ interface Looked {
   examples: Record<string, { args?: Record<string, unknown> }[]>;
   /** The argument the home fills in. */
   fills?: string | undefined;
+  /** Of all that was read of it: another one is another reagent, whatever it is called. */
+  digest?: string | undefined;
 }
 
 /** Every function of `entry` a webhook may start, and the argument the home fills in, as long as it is what `digest` is of. Which take a delivery is the home's rule: it says so whatever is asked for. */
@@ -161,7 +167,7 @@ async function receiving(kernel: Ground["kernel"], entry: string, digest: string
 const READS = 4;
 
 /** The functions there are to start of `entry`, what each takes, and the version they are of: all of one definition of it. */
-async function functionsOf(kernel: Ground["kernel"], entry: string, receives: boolean): Promise<Pick<Looked, "functions" | "fills"> & { version: string }> {
+async function functionsOf(kernel: Ground["kernel"], entry: string, receives: boolean): Promise<Pick<Looked, "functions" | "fills" | "digest"> & { version: string }> {
   for (let read = 0; read < READS; read++) {
     const answer = await kernel.call("entry.inspect", { entry, functions: true });
     if (!("functions" in answer)) throw new Missing(`${entry} could not be read.`);
@@ -169,22 +175,22 @@ async function functionsOf(kernel: Ground["kernel"], entry: string, receives: bo
     const hook = receives ? await receiving(kernel, entry, digest) : undefined;
     if (receives && !hook) continue;
     const { functions = [] } = document as { functions?: Described[] };
-    return { version, functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))), fills: hook?.fills };
+    return { version, digest, functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))), fills: hook?.fills };
   }
   throw new Missing(`${entry} is another each time it is read.`);
 }
 
 async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
-  const [whole, { version, functions, fills }] = await Promise.all([kernel.call("entry.inspect", { entry }), functionsOf(kernel, entry, receives)]);
+  const [whole, { version, digest, functions, fills }] = await Promise.all([kernel.call("entry.inspect", { entry }), functionsOf(kernel, entry, receives)]);
   if (!("entry" in whole)) throw new Missing(`${entry} could not be read.`);
   const { versions, described } = whole.entry;
   // What another version shows is no hint for this one.
   const { examples = {} } = (described?.version === version ? described.manifest : {}) as { examples?: Looked["examples"] };
-  return { version: entry.split(":")[2] ?? version, versions: versions.map(({ version }) => version), functions, examples, fills };
+  return { version: entry.split(":")[2] ?? version, versions: versions.map(({ version }) => version), functions, examples, fills, digest };
 }
 
 /** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent, or of one version, is chosen of no other. */
-export const target = (ground: Ground, { used, receives, pins, optional }: Starting, is?: Reagent): Field => ({
+export const target = (ground: Ground, { used, receives, pins, optional, shown, seen }: Starting, is?: Reagent): Field => ({
   name: "reagent",
   label: optional ? "A function of a reagent" : "What it runs",
   ...(optional ? { optional } : {}),
@@ -201,10 +207,14 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
       args.replaceChildren(...(filled?.elements ?? []));
     };
     let reading = 0;
+    // Read once more as it is chosen: choosing the reagent again would take what it is given with it.
+    const unread = el("span", { class: "unread", hidden: "" }, button("Try again", () => read()));
     const read = async () => {
       const [mine, at] = [++reading, version.value];
       const of = entry.read();
       [looked, filled] = [undefined, undefined];
+      unread.hidden = true;
+      seen?.(undefined);
       args.replaceChildren();
       const kept = isAnew ? "" : (is?.function ?? "");
       const keeps: Choice[] = kept ? [[kept, kept]] : [];
@@ -214,6 +224,8 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
       // What comes late is of what is chosen no more.
       if (mine !== reading) return;
       looked = found;
+      seen?.(found?.digest);
+      unread.hidden = found !== undefined;
       offers(found?.versions ?? []);
       const isThere = found?.functions.some((one) => one.name === kept);
       const none = !found ? "This could not be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has none that takes a webhook's delivery" : "It has none to start";
@@ -236,6 +248,8 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
     clear();
     const chosen = (): Reagent | undefined => {
       const of = entry.read();
+      // What was handed back is no reading of the home's: while what it is given does not stand in the form, it is not sent.
+      if (is && !isAnew && !filled && shown) throw new Missing(`What ${is.function} is given could not be read, so it is not shown here and is not sent. Try again in a moment.`);
       if (is && !isAnew && (!filled || filled.isUntouched())) return is;
       if (of === undefined) return undefined;
       if (called.value === "") throw new Missing("Which function of the reagent it starts is missing.");
@@ -244,7 +258,7 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
       const at = version.value || (pins ? looked.version : undefined);
       return { entry: at ? `${of}:${at}` : of, function: called.value, input };
     };
-    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), labelled(receives ? "Function that takes the delivery" : "Function", called), args), read: chosen, clear };
+    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), labelled(receives ? "Function that takes the delivery" : "Function", called), unread, args), read: chosen, clear };
   },
 });
 

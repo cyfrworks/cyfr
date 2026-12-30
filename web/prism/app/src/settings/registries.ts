@@ -145,6 +145,12 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
     const defaultRows = defaults.registries.map((address, at) => {
       const others = defaults.registries.filter((one) => one !== address);
       const placed = defaults.namespaces.filter((one) => one.registry === address);
+      const its = taken("entry", () => address);
+      const uses = async (chosen: string) => {
+        const entry = await its.sent(chosen);
+        if (entry === undefined) throw new Missing("Choose a credential. What is public there is got without one.");
+        return { address, entry };
+      };
       return el("div", {},
         row(
           address,
@@ -152,6 +158,8 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
           runs && at > 0 && page.act("registry.defaults", everyones({ registries: [address, ...others] }), read, "Make first"),
           runs && placed.length === 0 && page.act("registry.defaults", everyones({ registries: others }), read, "Remove"),
         ),
+        // Of one that is its person's too, their own row has the choice.
+        !yours.includes(address) && page.form("registry.add", [its.field], ({ entry }) => uses(entry), read, "Choose its credential", `${address} is one of your own registries from then on, asked with this credential. A publishing key is for one namespace.`),
         runs && placed.length > 0 && page.form("registry.defaults", [elsewhere(others)], ({ to }) => everyones({ registries: others, namespaces: moved(defaults.namespaces, address, to) }), read, "Remove", comesFrom(placed)),
       );
     });
