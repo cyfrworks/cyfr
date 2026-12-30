@@ -879,7 +879,8 @@ test("whoever changes what an Aqua thinks with is sent as they chose, and nothin
   assert.deepEqual(await changes(model, { [Model]: "gpt-5.2" }), { model: { ...model.model, model: "gpt-5.2" } });
   assert.deepEqual(await changes(model, { [Thinks]: "program", [Program]: "claude" }), { program: { name: "claude" } });
   assert.deepEqual(await changes(program, { [Model]: "sonnet" }), { program: { ...program.program, model: "sonnet" } });
-  assert.deepEqual(await changes(program, { [Program]: "codex", [Model]: "" }), { program: { name: "codex" } });
+  assert.deepEqual(await changes(program, { [Program]: "codex" }), { program: { name: "codex" } });
+  assert.deepEqual(await changes(program, { [Program]: "codex", [Model]: "gpt-5.2" }), { program: { name: "codex", model: "gpt-5.2" } });
   assert.deepEqual(await changes(program, { [Thinks]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), model);
   // What was filled in for the one that is not chosen is asked about.
   assert.equal(await changes(program, { [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), "You named a reagent, and chose a program. Choose the model, or take the reagent out.");
