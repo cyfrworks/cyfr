@@ -212,7 +212,7 @@ async function slice() {
     return [dialog.open, dialog.matches(":modal"), dialog.querySelector("h2").textContent, document.activeElement?.className];
   };
   const loaded = () => page.call(APP, () => performance.timeOrigin);
-  const before = await loaded();
+  const since = await loaded();
   for (let press = 1; press <= 3; press++) {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await sleep(60);
@@ -225,7 +225,7 @@ async function slice() {
   await page.call(KERNEL, click, "dialog.system button", "Allow once");
   assert.equal(await within(kept, "the card's answer at the home"), "allow_once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
-  assert.equal(await loaded(), before, "the application, which the browser gives the focus back between the two, is the one there was");
+  assert.equal(await loaded(), since, "the application, which the browser gives the focus back between the two, is the one there was");
   step("Escape pressed three times closes no card: it stays asked, in the top layer, and is answered after its guard, and the application beneath stays as it is");
 
   await page.call(APP, say, "And tomorrow?");
