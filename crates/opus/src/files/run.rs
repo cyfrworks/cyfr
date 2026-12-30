@@ -133,14 +133,18 @@ impl Tree for Kept {
     ) -> BoxFuture<'a, Result<Room, Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
-            let looked = self.acts(by, Lane::Normal, move |rows| {
-                let there = tree::find(rows, &path)?;
-                if there.is_none() {
-                    tree::may_add(rows, &path)?;
-                }
-                Ok((athanor(rows)?, there.map_or(0, |file| file.size)))
+            let looked = self.tells(by, Lane::Normal, move |rows| {
+                let (may, met) = match tree::find(rows, &path)? {
+                    Some(file) => (Ok(file.size), None),
+                    None => {
+                        let may = tree::may_add(rows, &path).map(|()| 0);
+                        (may, tree::taken_by(rows, &path)?)
+                    }
+                };
+                Ok(((athanor(rows)?, may), met.unwrap_or_default()))
             });
-            let (own, size) = looked.await?;
+            let (own, may) = looked.await?;
+            let size = may?;
             let stays = if act == Act::Append { size } else { 0 };
             let charge = tree::charge(&self.blobs, own, stays + bytes).await?;
             Ok(Room::charged(charge))

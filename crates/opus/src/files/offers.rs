@@ -493,6 +493,8 @@ impl Files<'_> {
             let rows = tx.athanor(&call.enter(tx)?);
             let files = paths.iter().map(|path| {
                 let held = tree::find(&rows, path)?.ok_or(NO_FILE)?;
+                // There may be no room for a copy of it.
+                has_read(&call, &held.drew_on);
                 Ok(Offered {
                     name: path.name().to_owned(),
                     size: held.size,
@@ -669,11 +671,11 @@ impl Files<'_> {
             if whose(&offer) != rows.person() {
                 return Err(NO_OFFER);
             }
+            call.drew_on(tx.athanor(&call.enter(tx)?).scope());
             let stands = offer.stands(tx.now().0, &sitting(&sanctum, tx, &seat)?);
             if stands.goes(state).ok_or_else(|| over(stands))? {
                 ends(tx, &rows, id, state)?;
             }
-            call.drew_on(tx.athanor(&call.enter(tx)?).scope());
             Ok(())
         });
         ended.await

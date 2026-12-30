@@ -492,7 +492,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 - `Repeat::read(tx)` gives the rows the first call reached only while the right it stood on stands in `tx`. For a shared thread that is the caller's live seat.
 - A turn that ended, another turn of the same person that was asked elsewhere, and a seat lost since the first call therefore get what a first call would: a refusal, and nothing of the kept answer.
 
-**What an answer was read from.** A handler calls `Admitted::drew_on` for every scope its answer draws on beside the rows the call reached. The Gate records those with the call's completion and gives them with the answer, a card's ID answered as `asked` included, so a turn's `read_scopes` take them in before it waits. The Gate gives no sources with a refusal. An owner's refusal is therefore fixed words that say nothing of stored rows, and whatever depends on them is a typed answer.
+**What a call is told from.** A handler calls `Admitted::drew_on` for every scope that what it tells its caller draws on. The Gate records those with the call's completion and gives them with whatever the call is told, a card's ID answered as `asked` and a refusal included (`Answered::read`, `GateRejection::read`), so a turn's or a run's `read_scopes` take them in before it is told. An answer also draws on the rows the call reached. A refusal is told from what its owner said and nothing else, since the call may have got to none of those rows, so an owner says it **before** it may refuse for what it found. Only the home's own callers have that of a refusal: no surface writes it.
 
 **One key, one retention.**
 

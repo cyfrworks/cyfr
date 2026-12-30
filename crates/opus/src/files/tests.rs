@@ -213,27 +213,27 @@ async fn a_turn_looks_at_a_picture_and_has_read_what_it_drew_on() {
 }
 
 #[tokio::test]
-async fn a_file_is_copied_at_the_revision_it_was_seen_at_and_no_other() {
+async fn a_file_is_found_as_it_stands_for_whoever_copies_it() {
     let home = home();
     let me = home.sender;
     let drew_on = all(&[elsewhere(7)]);
     home.puts_from(me, "data/a.glb", TEN, drew_on.clone()).await;
     let opus = home.opus.clone();
-    let at = async |who, named: &str, seen: u64| {
+    let at = async |who, named: &str| {
         let (opus, named) = (opus.clone(), named.to_owned());
         let found = opus.sanctum.store().read({
             let opus = opus.clone();
             move |tx| {
                 let grant = arca::testkit::athanor(tx, athanor_of(who));
                 let rows = tx.athanor(&grant);
-                opus.files().at(&rows, &named, Revision(seen))
+                opus.files().at(&rows, &named)
             }
         });
         found
             .await
             .map_err(|why| (why.class, why.reason.as_str().to_owned()))
     };
-    let found = at(me, "data/a.glb", 1).await.unwrap();
+    let found = at(me, "data/a.glb").await.unwrap();
     let blob = BlobRef {
         scope: ScopeId::Athanor(athanor_of(me)),
         digest: Digest::of(TEN),
@@ -249,23 +249,19 @@ async fn a_file_is_copied_at_the_revision_it_was_seen_at_and_no_other() {
     // Its bytes are read by the blob alone, and outside the transaction.
     assert_eq!(opus.blobs.piece(&found.blob, 0).await.unwrap(), TEN);
 
-    let stale = Err((Class::Stale, "file_changed".to_owned()));
     let missing = Err((Class::NotFound, "file_not_found".to_owned()));
     let invalid = Err((Class::InvalidArgument, "file_path_invalid".to_owned()));
-    for seen in [0, 2] {
-        assert_eq!(at(me, "data/a.glb", seen).await, stale);
-    }
-    assert_eq!(at(me, "data/b.glb", 1).await, missing);
-    assert_eq!(at(home.recipient, "data/a.glb", 1).await, missing);
+    assert_eq!(at(me, "data/b.glb").await, missing);
+    assert_eq!(at(home.recipient, "data/a.glb").await, missing);
     for named in ["data/", "a.glb", "data/../a.glb", ""] {
-        assert_eq!(at(me, named, 1).await, invalid, "{named}");
+        assert_eq!(at(me, named).await, invalid, "{named}");
     }
 
-    // Written over, it is at another revision, and what was seen is gone.
+    // Written over, it is at another revision, by which whoever saw it knows.
     home.puts(me, "data/a.glb", b"another").await;
-    assert_eq!(at(me, "data/a.glb", 1).await, stale);
-    let found = at(me, "data/a.glb", 2).await.unwrap();
-    assert_eq!((found.size, found.drew_on), (7, ScopeSet::new()));
+    let found = at(me, "data/a.glb").await.unwrap();
+    assert_eq!((found.revision, found.size), (Revision(2), 7));
+    assert_eq!(found.drew_on, ScopeSet::new());
 }
 
 /// A run names what it writes, so a name says something of what the run had
@@ -316,6 +312,93 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
     assert_eq!(deletes("data/b.txt").await, all(&[own]));
     assert_eq!(deletes("data/out/").await, all(&[own, pair]));
     assert_eq!(deletes("data/c.txt").await, all(&[own]));
+}
+
+/// A refusal tells of a file as well: that it is there, that it is another
+/// than was seen, what it is not, or that it is in the way.
+#[tokio::test]
+async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
+    let (home, [_, studio, pair]) = written_from_elsewhere().await;
+    let (me, turn) = (home.sender, home.turn(home.sender));
+    let refused = |what: &str, came: Outcome| {
+        let why = came.map(drop).expect_err(what);
+        let reason = why.refusal().reason.as_str().to_owned();
+        (reason, why.read().clone())
+    };
+    let told = |reason: &str, from: &[ScopeId]| (reason.to_owned(), all(from));
+
+    let looks = async |named: &str, seen: Option<u64>| {
+        let path = path(named);
+        let args = FileLookArgs { path, seen };
+        let came = home.answers::<FileLook>(&turn, &args, handler!(look)).await;
+        refused(named, came)
+    };
+    let it = "data/in/a.txt";
+    assert_eq!(looks(it, None).await, told("not_a_picture", &[studio]));
+    assert_eq!(looks(it, Some(9)).await, told("file_changed", &[studio]));
+    // Of what is not there, there is nothing to tell.
+    assert_eq!(looks("data/no", None).await, told("file_not_found", &[]));
+
+    let moves = async |from: &str, to: &str| {
+        let args = FileMoveArgs {
+            path: path(from),
+            to: path(to),
+        };
+        let came = home
+            .answers::<FileMove>(&turn, &args, handler!(r#move))
+            .await;
+        refused(to, came)
+    };
+    for (from, to, read) in [
+        ("data/mine.txt", it, &[studio][..]),
+        (it, "data/mine.txt", &[studio]),
+        ("data/in/deep/b.txt", it, &[studio, pair]),
+        ("data/mine.txt", "data/in/a.txt/b.txt", &[studio]),
+        ("data/in/deep/", "data/in/a.txt/", &[studio, pair]),
+    ] {
+        let taken = told("file_path_taken", read);
+        assert_eq!(moves(from, to).await, taken, "{from} to {to}");
+    }
+
+    let writes = async |named: &str, text: &str, behind: Option<u64>| {
+        let args = FileWriteArgs {
+            path: path(named),
+            content: Content::Text(text.to_owned()),
+            seen: None,
+            behind,
+        };
+        let came = home
+            .answers::<FileWrite>(&turn, &args, handler!(write))
+            .await;
+        refused(named, came)
+    };
+    for (named, read) in [("data/in", studio), ("data/in/a.txt/b.txt", studio)] {
+        let taken = told("file_path_taken", &[read]);
+        assert_eq!(writes(named, "x", None).await, taken, "{named}");
+    }
+
+    let args = FileDeleteArgs {
+        path: path(it),
+        seen: Some(9),
+    };
+    let came = home
+        .answers::<FileDelete>(&turn, &args, handler!(delete))
+        .await;
+    assert_eq!(refused(it, came), told("file_changed", &[studio]));
+
+    // How large it is, is told by there being no room for as much again.
+    home.rooms.at(me, 1);
+    let (_, read) = writes(it, "!", Some(10)).await;
+    assert_eq!(read, all(&[studio]));
+    let args = FileOfferArgs {
+        thread: home.thread,
+        to: home.recipient,
+        files: vec![path(it)],
+    };
+    let came = home
+        .answers::<FileOffer>(&turn, &args, handler!(offer))
+        .await;
+    assert_eq!(refused(it, came).1, all(&[studio]));
 }
 
 /// A turn that is told its person is asked whether something may go is told

@@ -374,9 +374,9 @@ impl RawCall {
 #[derive(Clone)]
 pub struct RawSubject(pub Arc<RawValue>);
 
-/// What a call made by name is answered: the declared answer, as JSON, with
-/// every scope it drew on, or why there is none and which card would change
-/// that.
+/// What a call made by name is answered: the declared answer, as JSON, or why
+/// there is none and which card would change that. Either has with it every
+/// scope it was told from.
 pub type Outcome = Result<Answered, GateRejection>;
 
 /// A call's answer, and whose rows it was read from. Whoever passes the
@@ -692,11 +692,17 @@ impl Footing {
         self.refused.load(Ordering::Relaxed) && !self.entered.load(Ordering::Relaxed)
     }
 
+    /// What the call's owner said it drew on. A refusal is told from that and
+    /// nothing else: the call may have got to none of the rows it names.
+    fn drawn(&self) -> ScopeSet {
+        let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        drawn.clone()
+    }
+
     /// Everything an answer drew on: the rows `reach` names in `athanor`'s
     /// person's reach, and what its owner added.
     fn read(&self, reach: Reach, athanor: AthanorId) -> ScopeSet {
-        let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut read = drawn.clone();
+        let mut read = self.drawn();
         match reach {
             Reach::Own => read.insert(ScopeId::Athanor(athanor)),
             Reach::Shared(thread) => read.insert(ScopeId::Shared(thread)),
@@ -1318,7 +1324,8 @@ impl Gate {
             // ended, and so is what that was read from. One that is refused
             // is written down as any refusal is.
             Passed::Repeat(call, read) => {
-                let again = repeat(call).await.map_err(GateRejection::from);
+                let again = repeat(call).await;
+                let again = again.map_err(|why| GateRejection::from(why).told_from(read.clone()));
                 let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
                 return Ok(Answered { answer, read });
             }
@@ -1342,8 +1349,9 @@ impl Gate {
                 .finish(&self.core, working.record, ended)
                 .await;
         }
+        let refused = |why| GateRejection::from(why).told_from(footing.drawn());
         Ok(Answered {
-            answer: outcome?,
+            answer: outcome.map_err(refused)?,
             read,
         })
     }
@@ -1651,8 +1659,10 @@ impl<O: Operation> Admitted<O> {
         place
     }
 
-    /// Says that the answer draws on `scope` beside the rows the call
-    /// reached: whoever is answered has read it too.
+    /// Says that what the call is told draws on `scope`, beside the rows an
+    /// answer of it reached: whoever is told has read it too. It holds of a
+    /// refusal as well, so an owner says it before it may refuse for what it
+    /// found there.
     pub fn drew_on(&self, scope: ScopeId) {
         let mut drawn = self.footing.drawn.lock();
         drawn

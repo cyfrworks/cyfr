@@ -108,7 +108,8 @@ impl sanctum::ExecutionFences for RunFences {
 pub enum Served {
     /// Answers this, having read these scopes.
     Returns(&'static str, Vec<ScopeId>),
-    Refuses(Refusal),
+    /// Refuses so, having read these scopes.
+    Refuses(Refusal, Vec<ScopeId>),
     /// Is asked, and never answers.
     Stalls,
 }
@@ -157,7 +158,10 @@ impl Handlers for Servers {
                                     failed: false,
                                 })
                             }
-                            Served::Refuses(why) => Err(why),
+                            Served::Refuses(why, read) => {
+                                read.into_iter().for_each(|scope| call.drew_on(scope));
+                                Err(why)
+                            }
                             Served::Stalls => std::future::pending().await,
                         }
                     })

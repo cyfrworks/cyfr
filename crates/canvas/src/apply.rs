@@ -120,12 +120,15 @@ async fn brings(
             let grant = call.enter(tx)?;
             let (rows, own) = (tx.athanor(&grant), own_of(tx, &grant)?);
             let found = wanted.into_iter().map(|bring| {
-                let at = parts.files.at(&rows, &bring.file, Revision(bring.seen))?;
+                let at = parts.files.at(&rows, &bring.file)?;
                 // Whatever becomes of the batch from here on is worked out
                 // from the file too, also where that itself is refused.
                 if call.execution().is_some() {
                     call.drew_on(ScopeId::Athanor(own));
                     at.drew_on.iter().for_each(|it| call.drew_on(*it));
+                }
+                if at.revision != Revision(bring.seen) {
+                    return Err(FILE_CHANGED);
                 }
                 if at.size > MAX_ASSET {
                     return Err(TOO_LARGE);
@@ -224,8 +227,8 @@ async fn copies(
 /// Fails unless every file that was copied is still what its path has.
 fn are_still(parts: &Parts, rows: &AthanorRead<'_, '_>, copied: &[Copied]) -> Result<(), Refusal> {
     for file in copied {
-        let at = parts.files.at(rows, &file.path, file.seen)?;
-        if at.blob.digest != file.from.digest {
+        let at = parts.files.at(rows, &file.path)?;
+        if at.revision != file.seen || at.blob.digest != file.from.digest {
             return Err(FILE_CHANGED);
         }
     }

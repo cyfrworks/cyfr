@@ -387,6 +387,46 @@ async fn a_file_that_is_brought_in_is_read_whatever_becomes_of_the_batch() {
     );
 }
 
+/// A refusal says something of the file it is for, and of the asset that has
+/// the name another was to have: whoever is refused has read what those were
+/// made from.
+#[tokio::test]
+async fn a_refusal_for_a_file_or_an_asset_is_told_with_what_that_was_made_from() {
+    let home = Home::new().await;
+    let (turn, own) = (
+        home.turn(&home.alice, 1, home.own, None),
+        home.athanor(&home.alice),
+    );
+    let writes = async |path: &str, bytes: Vec<u8>, from: ThreadRef| {
+        let from = ScopeSet::from_iter([ScopeId::Shared(shared_id(from))]);
+        let store = home.sanctum.store();
+        home.files.write(store, own, path, bytes, from).await
+    };
+    let brings = |file: &str, seen: Revision| {
+        let bring = json!({ "bring": { "asset": "a", "file": file, "seen": seen } });
+        batch(home.own, 0, json!([bring]))
+    };
+    let words = writes("data/words.png", b"No picture.".to_vec(), home.pair).await;
+    let first = writes("data/a.png", png(10, 10), home.pair).await;
+    let from = |threads: &[ThreadRef]| scopes(&home, threads, true);
+
+    let came = home.apply(&turn, brings("data/a.png", Revision(9))).await;
+    assert_eq!(came.refused(), "file_changed");
+    assert_eq!(came.1, from(&[home.pair]));
+    let came = home.apply(&turn, brings("data/words.png", words)).await;
+    came.refused();
+    assert_eq!(came.1, from(&[home.pair]));
+
+    let came = home.apply(&turn, brings("data/a.png", first)).await;
+    came.is("applied");
+    let other = writes("data/b.png", png(20, 20), home.shared).await;
+    let mut taken = brings("data/b.png", other);
+    taken["base"] = json!(1);
+    let came = home.apply(&turn, taken).await;
+    assert_eq!(came.refused(), "asset_name_taken");
+    assert_eq!(came.1, from(&[home.pair, home.shared]));
+}
+
 /// What lets a batch in was given for that batch: it lets no other in, of the
 /// same turn and in the same transaction either.
 #[tokio::test]

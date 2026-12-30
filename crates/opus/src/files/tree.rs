@@ -160,23 +160,42 @@ pub(crate) fn there_by(
     Ok(first.map(|file| file.drew_on))
 }
 
-/// Whether every folder that a file at `path` is in may be one: none of them
-/// is a file.
-pub(crate) fn may_hold(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, Refusal> {
+/// What the file drew on that keeps a folder `path` is in from being one, or
+/// none where each may be one: none of them is a file.
+fn held_up_by(rows: &impl ScopedRead, path: &FilePath) -> Result<Option<ScopeSet>, Refusal> {
     for above in path.above() {
         let file: Option<FileRow> = rows.one(FILE, [("path", Value::Text(above))])?;
-        if file.is_some() {
-            return Ok(false);
+        if let Some(file) = file {
+            return Ok(Some(file.drew_on));
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
-/// Whether a file may come to be at `path`: nothing is there, and every
-/// folder it would be in may be one.
+/// Whether every folder that a file at `path` is in may be one.
+pub(crate) fn may_hold(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, Refusal> {
+    Ok(held_up_by(rows, path)?.is_none())
+}
+
+/// What whatever is in the way of a file at `path` drew on, or none where one
+/// may come to be there: nothing is there yet, and every folder it would be in
+/// may be one. Whoever is told that the place is taken is told of that.
+pub(crate) fn taken_by(
+    rows: &impl ScopedRead,
+    path: &FilePath,
+) -> Result<Option<ScopeSet>, Refusal> {
+    if let Some(file) = find(rows, path)? {
+        return Ok(Some(file.drew_on));
+    }
+    match there_by(rows, &path.as_folder())? {
+        None => held_up_by(rows, path),
+        folder => Ok(folder),
+    }
+}
+
+/// Whether a file may come to be at `path`.
 pub(crate) fn is_free(rows: &impl ScopedRead, path: &FilePath) -> Result<bool, Refusal> {
-    let taken = find(rows, path)?.is_some() || there_by(rows, &path.as_folder())?.is_some();
-    Ok(!taken && may_hold(rows, path)?)
+    Ok(taken_by(rows, path)?.is_none())
 }
 
 /// Whether an athanor may have so many files `more`, beside those it has and
@@ -667,6 +686,22 @@ impl Leaving {
 pub(crate) struct Moving {
     way: Way,
     pub(crate) files: Touched,
+}
+
+/// What everything drew on that whoever moves something `way` is told of, also
+/// where it is refused: what would go, and what is in its place already.
+pub(crate) fn met_by(rows: &impl ScopedRead, way: &Way) -> Result<ScopeSet, Refusal> {
+    let (goes, place) = match way {
+        Way::File(path, to) => (find(rows, path)?.map(|it| it.drew_on), Some(to.clone())),
+        Way::Folder(folder, to) => {
+            let whole = whole_folder(rows, folder)?;
+            (whole.map(|it| it.drew_on), to.as_file())
+        }
+    };
+    let taken = place.map(|place| taken_by(rows, &place)).transpose()?;
+    let mut met = goes.unwrap_or_default();
+    met.absorb(&taken.flatten().unwrap_or_default());
+    Ok(met)
 }
 
 impl Moving {

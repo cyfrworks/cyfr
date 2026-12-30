@@ -59,7 +59,7 @@ struct Owners {
     /// Whether what the next call was answered is lost.
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
-    says: Mutex<VecDeque<Answered>>,
+    says: Mutex<VecDeque<Outcome>>,
     /// What happens before the next of those calls is answered.
     answering: Mutex<VecDeque<Meanwhile>>,
     /// Whether a file a turn writes is decided by the home's own rows.
@@ -126,7 +126,7 @@ impl Handlers for Owners {
                 if let Some(first) = first {
                     first().await;
                 }
-                Ok(said)
+                said
             });
         }
         let (sanctum, opus) = self.of.get().expect("a home has its owners").clone();
@@ -562,10 +562,16 @@ impl Home {
     /// The next call that starts no run is answered `answer`, having read
     /// `read`.
     pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
-        self.owners.says.lock().unwrap().push_back(Answered {
+        self.owners.says.lock().unwrap().push_back(Ok(Answered {
             answer: to_raw_value(answer).unwrap(),
             read,
-        });
+        }));
+    }
+
+    /// That call is refused so, which was told from `read`.
+    pub(crate) fn tool_refuses(&self, why: Refusal, read: ScopeSet) {
+        let why = GateRejection::from(why).told_from(read);
+        self.owners.says.lock().unwrap().push_back(Err(why));
     }
 
     /// What happens once the next call that starts no run was made, before
@@ -880,6 +886,27 @@ async fn a_message_is_answered_with_what_a_tool_found() {
         })
         .collect();
     assert_eq!(keys, ["1", "2", "3"]);
+}
+
+/// A turn that is told why a call was not made has read what that was told
+/// from, as it has of an answer.
+#[tokio::test]
+async fn a_turn_has_read_what_a_refusal_was_told_from() {
+    let script = Scripted::default()
+        .then(ended(&calls("note-list", "{}")))
+        .then(ended(&says("It is taken.")));
+    let home = home(script);
+    let studio = ScopeId::Shared(prima::SharedThreadId::mint(1, [9; 10]));
+    let taken = Refusal::new(Class::Conflict, Reason::new("taken"), "Someone has it.");
+    home.tool_refuses(taken, ScopeSet::from_iter([studio]));
+    let thread = home.say("k1", "Read it").await;
+    home.carry().await;
+    assert_eq!(home.tools_asked(), ["note.list"]);
+    let told = json::write(&home.runs.started()[1].input);
+    assert!(told.contains("Someone has it."), "{told}");
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let read = home.drew(turn(&home, thread).await).await;
+    assert_eq!(read, ScopeSet::from_iter([own, studio]));
 }
 
 /// The turn of what `me` was told last.
@@ -1761,10 +1788,8 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         .then(ended(&calls("note-list", "{}")))
         .then(ended(&says("It says hello.")));
     let home = home(script);
-    home.owners.says.lock().unwrap().push_back(Answered {
-        answer: to_raw_value(&json!({ "found": "Hello" })).unwrap(),
-        read: ScopeSet::from_iter([lent, shared]),
-    });
+    let read = ScopeSet::from_iter([lent, shared]);
+    home.tool_says(&json!({ "found": "Hello" }), read);
     let thread = home.say("k1", "Hi").await;
     let turn = turn(&home, thread).await;
     home.carry().await;

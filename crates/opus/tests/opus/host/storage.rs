@@ -362,7 +362,7 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
 /// there, what it is called and how large it is, as much as what it says.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 19], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 21], &ALL).await;
     let own = ScopeId::Athanor(home.athanor);
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
@@ -404,6 +404,16 @@ async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() 
         let expected = ScopeSet::from_iter([own, studio]);
         assert_eq!(read().await, expected, "{action} {path}");
     }
+
+    // That something is in the way of what a run writes is told of it too.
+    let there = brings(5, "write", "data/notes/there.md", b"it says");
+    writer.call(Callback::Storage, &there).await.ok();
+    let (run, _, mut next) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let below = brings(1, "write", "data/notes/there.md/below.md", b"x");
+    let refused = next.call(Callback::Storage, &below).await;
+    assert_eq!(guest(refused), "storage_conflict");
+    let read = home.run(run).await.unwrap().read_scopes;
+    assert_eq!(read, ScopeSet::from_iter([own, studio]));
 }
 
 /// A home in `folder` that decides by its own rows, and whose person holds

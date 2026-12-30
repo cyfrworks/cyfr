@@ -244,8 +244,8 @@ text_serde!(ScopeId);
 pub struct ScopeSet(BTreeSet<ScopeId>);
 
 impl ScopeSet {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self(BTreeSet::new())
     }
 
     pub fn insert(&mut self, scope: ScopeId) {

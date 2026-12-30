@@ -198,7 +198,7 @@ Every upward dependency is inverted through an explicit trait port:
 | Fetching account-directory log bytes | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |
 | Sending unattached outbound HTTP requests for external tool servers | `opus::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
 | What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
-| Reading one person's file at one revision when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
+| Reading one person's file as it stands when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
 | Reading committed Aqua messages and turns for Memory capture | `aqua_memory::CaptureSource` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` | Stateless (uses caller's `WriteTx<'x>` and `CaptureScope<'_, 'x>`, preserving zero Cargo dependency between `aqua` and `aqua-memory`) |
 | Speaking a chat platform protocol | `prima::chat::ChatBridge` | Each crate under `crates/bridges/` | Attach orders via Sanctum |

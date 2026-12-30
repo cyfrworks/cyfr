@@ -70,8 +70,8 @@ impl Webhooks {
 }
 pub struct Files;      // the tree, and offers: offer, accept, decline, withdraw (§4.13)
 impl Files {
-    /// One file as it stands at `seen`, inside the caller's transaction. The grant is the authority: no `Admitted<FileRead>`.
-    pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str, seen: Revision) -> Result<FileAt, Refusal>;
+    /// One file as it stands, inside the caller's transaction. The grant is the authority: no `Admitted<FileRead>`.
+    pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal>;
     /// What a picture is, for the turn that is about to be shown it. Never its bytes.
     pub async fn look(&self, op: Admitted<FileLook>) -> Result<FileLookAnswer, Refusal>;
 }
@@ -301,9 +301,9 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 
 ### 4.13 Files and file offers
 
-`opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`.
+`opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`. So does being refused for it, as one that changed, is in the way, or is not what was asked for: whoever is told that is told that the file is there.
 
-**One file at one revision.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. A file at another revision is refused as `stale`, and one that is not there as `not_found`. It pins nothing: a caller asks again in the transaction that commits its copy.
+**One file as it stands.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. One that is not there is refused as `not_found`. A caller that saw it at a revision compares the two itself, once it has named what the file drew on. It pins nothing: a caller asks again in the transaction that commits its copy.
 
 **Looking at a picture.** `file.look {path, seen?}` tells a turn what a picture is before its brain is shown it: `{revision, blob, media_type, size, width, height}`.
 

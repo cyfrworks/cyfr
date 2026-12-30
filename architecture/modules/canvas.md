@@ -232,11 +232,11 @@ pub struct OwnThread { pub kind: OwnThreadKind, pub archived: bool }
 
 ```rust
 // opus::Files. No `Admitted<FileRead>`: the grant is the authority, and the bytes are read outside the transaction.
-pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str, seen: Revision) -> Result<FileAt, Refusal>;
+pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal>;
 pub struct FileAt { pub blob: BlobRef, pub revision: Revision, pub size: u64, pub drew_on: ScopeSet }
 ```
 
-A file that is at another revision is refused as `stale`, and one that is not there as `not_found`.
+A file that is not there is refused as `not_found`. Canvas names the file's sources (`drew_on`) before it looks at anything of it, and then refuses one that is at another revision than the batch saw as `stale`.
 
 ### 3.5 Tables
 
@@ -550,7 +550,7 @@ This binds only what widens. A batch that everyone seated could have been told a
 
 **Every answer to a turn carries it.** Before it answers, Canvas calls `Admitted::drew_on` with the thread's scope and the sources of everything the answer was worked out from: each node told, its containers and the siblings laid out with it, the nodes it holds on to, its asset, and its acts. The Gate gives those with the answer, and Aqua's core joins them to the turn's `read_scopes` with the result. An outline, a pointing, a list of parts, `applied` with its `replaced`, and `changed` with its `newer` are answers like any other. A press reaches a turn as a home note written from its `Told`, which adds the same. People's own reading is not tracked, as nowhere in CYFR.
 
-**A refusal says nothing of what is on the canvas.** The Gate gives no sources with a refusal, so a Canvas refusal has none to give. It is a fixed reason and fixed words, with at most the place of an operation in the batch and names the caller wrote in that very call. It never has a stored name, value, writer, count, or revision. Whatever depends on a particular node (it is gone, newer, locked, of another kind, or was made from something else) is `changed`, a typed answer, and never a refusal. A bound that would be passed is named with its fixed limit, and not with how much there is.
+**A refusal says nothing of what is on the canvas, but that an asset has a name already.** It is a fixed reason and fixed words, with at most the place of an operation in the batch and names the caller wrote in that very call. It never has a stored name, value, writer, count, or revision. Whatever depends on a particular node (it is gone, newer, locked, of another kind, or was made from something else) is `changed`, a typed answer, and never a refusal. What a refusal does tell comes with its sources: `asset_name_taken` with those of the asset that has the name, and one for a brought file, that it changed, is too large, or is not what it has to be, with that file's. A bound that would be passed is named with its fixed limit, and not with how much there is.
 
 **`asked` is a card's ID and nothing else.** Canvas calls `drew_on` for it too, with the sources of all the batch touches and of every brought file, and the Gate gives them with it. Aqua's core takes them in on `CardRaised { call, card, read }`, before it waits, so the turn has them whether its person says yes, says no, or never answers. They widen nothing the card did not show: what stands on a shared canvas draws on that thread alone, and a brought file's scopes are among the sources the card names. What the card shows of stored nodes, their names and kinds, goes to the person. The turn learns that it was allowed, or a fixed refusal.
 
@@ -850,7 +850,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - **Who drew it is never in the drawing.** `by` comes from the admitted caller. Prism shows it, and who will read an answer, outside anything a node draws.
 - **Untrusted bytes are parsed, never run.** The inspector refuses what it cannot bound, and `cyfrd` holds no decoder of pictures, textures, or geometry.
 - **Outsiders get `not_found`**, the same for a thread, a node, an asset, and a blob.
-- **A refusal tells a turn nothing it did not write itself** (§4.6). What depends on stored rows is an answer, and carries its sources.
+- **A refusal tells a turn nothing it did not write itself, but of a file it brings and of the asset that has a name already** (§4.6). Those come with their sources. Whatever else depends on stored rows is an answer, and carries its own.
 - **Nothing is logged of a canvas** but IDs, counts, sizes, and refusal classes.
 
 **The one unrecorded disclosure.** `canvas.tell` shows other people where someone is looking, and no decision record says that it did. It is `read` in the catalog because it changes no state, and that word says nothing of who learns what. It is allowed because it is a person's own live act, among people seated with them, of positions alone, and gone when their screen is. No other operation shows anything to others unrecorded, and this one stays off the `turn` and `run` planes.

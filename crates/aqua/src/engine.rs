@@ -41,10 +41,10 @@ use prima::json::{self, Value, object};
 use prima::model::Tool;
 use prima::task::{Exit, Token};
 use prima::{
-    Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
-    SharedThreadId, Stage, ThreadRef,
+    Actor, CardId, Class, GateRejection, OpName, Operation as _, Reason, Refusal, Revision, RunId,
+    ScopeSet, SharedThreadId, Stage, ThreadRef,
 };
-use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
+use sanctum::{Answered, Caller, Clearance, Outcome, RawCall, Said, Sanctum, asking};
 use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -96,7 +96,7 @@ enum Came {
     Ran(RunEnd, ScopeSet),
     /// It was answered at once.
     Answered(Answered),
-    Refused(Refusal),
+    Refused(GateRejection),
 }
 
 enum Expiry {
@@ -579,7 +579,7 @@ impl Engine {
             Work::Say { .. } | Work::Put(_) => return Ok(None),
         };
         let came = match (name, raw) {
-            (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
+            (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why.into())),
             (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
         };
         Ok(came.map(|came| said(&open.work, came)))
@@ -646,21 +646,43 @@ impl Engine {
         let Some(asked) = self.asks(turn, RunStart::NAME, raw, key, token).await? else {
             return Ok(None);
         };
-        let Ok(run) = asked.and_then(|answer| started(&answer)) else {
+        let run = match asked {
+            Ok(answer) => started(&answer).ok(),
+            // Why it was not asked says as much as that it gave no answer.
+            Err(why) => {
+                let noted = self.has_read(turn, open, why.read().clone());
+                if noted.await?.is_none() {
+                    return Ok(None);
+                }
+                None
+            }
+        };
+        let Some(run) = run else {
             return Ok(Some(Vec::new()));
         };
         let Some(Came::Ran(end, read)) = self.ended(turn, run, token).await? else {
             return Ok(None);
         };
-        let of = open.clone();
-        let noted = self.write(turn, move |_, _, turns| turns.note_read(&of, &read));
-        if noted.await?.is_none() {
+        if self.has_read(turn, open, read).await?.is_none() {
             return Ok(None);
         }
         Ok(Some(match brain::takes(end) {
             Some(takes) => turn.takes.get_or_init(|| takes).clone(),
             None => Vec::new(),
         }))
+    }
+
+    /// Writes down that the turn has read `read`, before anything is done with
+    /// it. None when the turn is at the step `open` no more.
+    async fn has_read(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        read: ScopeSet,
+    ) -> Result<Option<()>, Refusal> {
+        let of = open.clone();
+        self.write(turn, move |_, _, turns| turns.note_read(&of, &read))
+            .await
     }
 
     /// The bytes of `picture`, or that they are gone, where its file is no
@@ -673,10 +695,11 @@ impl Engine {
         let looked = picture.clone();
         let found = self.read(turn, move |engine, rows| {
             let files = engine.opus.files();
-            match files.at(rows, &looked.path, looked.revision) {
+            // It ends no turn that the file is another or is gone.
+            match files.at(rows, &looked.path) {
+                Ok(file) if file.revision != looked.revision => Ok(None),
                 Ok(file) => Ok(Some(file.blob).filter(|blob| blob.digest == looked.hash)),
-                // It ends no turn that the file is another or is gone.
-                Err(why) if matches!(why.class, Class::Stale | Class::NotFound) => Ok(None),
+                Err(why) if why.class == Class::NotFound => Ok(None),
                 Err(why) => Err(why),
             }
         });
@@ -1062,7 +1085,7 @@ impl Engine {
         raw: RawCall,
         key: String,
         token: &Token,
-    ) -> Result<Option<Result<Answered, Refusal>>, Refusal> {
+    ) -> Result<Option<Outcome>, Refusal> {
         let step = Caller::Turn(turn.claim());
         let raw = RawCall {
             idem: Some(key),
@@ -1073,7 +1096,7 @@ impl Engine {
         match answer.await {
             None => Ok(None),
             Some(Err(why)) if is_being_made(why.refusal()) => Err(why.refusal().clone()),
-            Some(answer) => Ok(Some(answer.map_err(|why| why.refusal().clone()))),
+            Some(answer) => Ok(Some(answer)),
         }
     }
 
@@ -1103,7 +1126,7 @@ impl Engine {
         }
         let run = match started(&answer) {
             Ok(run) => run,
-            Err(why) => return Ok(Some(Came::Refused(why))),
+            Err(why) => return Ok(Some(Came::Refused(why.into()))),
         };
         let of = open.clone();
         let noted = self.write(turn, move |_, _, turns| turns.note(&of, run));
@@ -1476,23 +1499,21 @@ fn said(work: &Work, came: Came) -> Vec<TurnEvent> {
     }
 }
 
-/// What a brain that was asked as a run said, with all its run drew on:
-/// its turn has read that.
+/// What a brain that was asked as a run said, or why it said nothing, with
+/// all that was told from: its turn has read that.
 fn brain_said(came: Came) -> Vec<TurnEvent> {
-    let why = match came {
-        Came::Ran(end, read) => match end.returned() {
-            Ok(answer) => {
-                let mut said = vec![TurnEvent::BrainDrew(read)];
-                said.extend(heard(&json::write(&answer)));
-                return said;
-            }
-            Err(why) => why,
-        },
-        Came::Refused(why) => why,
+    let (answer, read) = match came {
+        Came::Ran(end, read) => (end.returned(), read),
+        Came::Refused(why) => (Err(why.refusal().clone()), why.read().clone()),
         // A brain is called by a run, which is answered by its end.
-        Came::Answered(_) => UNREADABLE,
+        Came::Answered(answered) => (Err(UNREADABLE), answered.read),
     };
-    brain_failed(why)
+    let mut said = vec![TurnEvent::BrainDrew(read)];
+    said.extend(match answer {
+        Ok(answer) => heard(&json::write(&answer)),
+        Err(why) => brain_failed(why),
+    });
+    said
 }
 
 /// The picture `call` looked at, if it is one that looks and was answered
@@ -1554,7 +1575,7 @@ fn tool_said(call: &ToolCall, came: Came) -> TurnEvent {
             let result = answer.map(|answer| self::answered(call, answer));
             (result.unwrap_or(ToolOutcome::Uncertain), answered.read)
         }
-        Came::Refused(why) => (unsure(why), ScopeSet::new()),
+        Came::Refused(why) => (unsure(why.refusal().clone()), why.read().clone()),
     };
     TurnEvent::ToolResult {
         call: call.id.clone(),
@@ -1586,13 +1607,14 @@ mod tests {
         let answer = r#"{"ok":{"model":"m","content":[{"text":"Hello."}],"stop-reason":"end-turn","usage":{"input-tokens":1,"output-tokens":1,"cache-read-tokens":0,"cache-write-tokens":0}}}"#;
         let answer = json::read(answer.as_bytes()).unwrap();
         let said = brain_said(Came::Ran(RunEnd::Completed(answer), lent.clone()));
-        assert_eq!(said[0], TurnEvent::BrainDrew(lent));
+        assert_eq!(said[0], TurnEvent::BrainDrew(lent.clone()));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
         assert_eq!(said.last(), Some(&ends));
-        // One that failed answered nothing, and nothing of it is read.
-        let failed = brain_said(Came::Ran(RunEnd::Uncertain, ScopeSet::new()));
+        // Why one failed is told from the same.
+        let failed = brain_said(Came::Ran(RunEnd::Uncertain, lent.clone()));
+        assert_eq!(failed[0], TurnEvent::BrainDrew(lent));
         assert!(matches!(
-            failed[..],
+            failed[1..],
             [TurnEvent::BrainDone(BrainEnd::Failed(_))]
         ));
     }
