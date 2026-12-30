@@ -23,7 +23,7 @@ use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
     Basis, Caller, ENDED, Ended, Footing, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
-    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session, Unsaid,
 };
 use crate::people;
 use crate::rates::Counted;
@@ -538,7 +538,8 @@ impl Judge for Live {
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
-            let taking = Taking::new(row, met.once, whose, footing.clone());
+            let unsaid = Unsaid::of(core, met);
+            let taking = Taking::new(row, met.once, whose, footing.clone(), unsaid);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
     }

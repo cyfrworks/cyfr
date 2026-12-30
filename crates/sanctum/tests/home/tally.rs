@@ -87,6 +87,24 @@ impl Home {
         decisions(&self.sanctum, since).await
     }
 
+    /// Keeps the writer at one thing until something is sent, or what sends is
+    /// dropped. The task ends once that is done.
+    async fn has_the_writer(&self) -> (mpsc::Sender<()>, tokio::task::JoinHandle<()>) {
+        let (at_work, begun) = tokio::sync::oneshot::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let store = self.sanctum.store().clone();
+        let busy = tokio::spawn(async move {
+            let held = store.write(Lane::Control, move |_| {
+                let _ = at_work.send(());
+                let _ = released.recv();
+                Ok::<_, Refusal>(())
+            });
+            held.await.unwrap();
+        });
+        begun.await.unwrap();
+        (release, busy)
+    }
+
     fn waits_in(&self, lane: &str) -> usize {
         let waits = self.sanctum.store().waits();
         let lane = waits.iter().find(|(name, _)| *name == lane);
@@ -317,18 +335,7 @@ async fn what_waited_while_the_disk_filled_up_is_written_once_there_is_room() {
     let other = testing::by_device(testing::neighbour(&home.sanctum, 1).await);
     let last = home.last().await;
     // The writer is at something that a full disk keeps nobody from.
-    let (at_work, begun) = tokio::sync::oneshot::channel();
-    let (release, released) = mpsc::channel::<()>();
-    let store = home.sanctum.store().clone();
-    let busy = tokio::spawn(async move {
-        let held = store.write(Lane::Control, move |_| {
-            let _ = at_work.send(());
-            let _ = released.recv();
-            Ok::<_, Refusal>(())
-        });
-        held.await.unwrap();
-    });
-    begun.await.unwrap();
+    let (release, busy) = home.has_the_writer().await;
     let mut refused = Box::pin(home.probe(&other, raw(json!(7))));
     let mut swept = Box::pin(tokio::time::timeout(
         Duration::from_secs(60),
@@ -596,16 +603,59 @@ async fn a_call_that_is_dropped_before_it_is_answered_is_counted() {
     let me = home.alice().await;
     let before = home.last().await;
     let gate = home.sanctum.gate();
-    let never =
-        |_: Admitted<ChannelRevoke>| -> BoxFuture<'static, _> { Box::pin(std::future::pending()) };
+    let (at_work, begun) = tokio::sync::oneshot::channel();
+    let never = |_: Admitted<ChannelRevoke>| -> BoxFuture<'static, _> {
+        at_work.send(()).unwrap();
+        Box::pin(std::future::pending())
+    };
     let args = raw(json!({ "channel": nobodys() }));
     let call = gate.answer::<ChannelRevoke>(&me, args, never, sanctum::unrepeatable);
-    let gone = tokio::time::timeout(Duration::from_millis(1), call).await;
-    assert!(gone.is_err());
+    tokio::select! {
+        _ = call => panic!("nobody answers it"),
+        begun = begun => begun.unwrap(),
+    }
     assert_eq!(tallied(&home.sanctum).await, 1);
     let written = home.since(before).await;
     assert_eq!(said(&written), [("channel.revoke", true, None, 0)]);
     assert!(!written[0].ended);
+}
+
+/// Whoever goes while what they take away waits for the writer has it taken
+/// all the same, and it is said once: by its own decision where something was
+/// taken, and as a call that nobody was answered where nothing was.
+#[tokio::test]
+async fn a_removal_whose_caller_goes_while_it_waits_is_said_once() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let (chat, _) = home.connects_chat(&me, "Signal").await;
+    let before = home.last().await;
+    let (release, busy) = home.has_the_writer().await;
+    for (nth, channel) in [chat, nobodys()].into_iter().enumerate() {
+        let mut call = Box::pin(home.revokes(&me, channel));
+        let comes_to_wait = async {
+            while home.waits_in("control") <= nth {
+                assert!(ready(call.as_mut()).is_none());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
+        waits.await.expect("it comes to wait");
+        drop(call);
+    }
+    release.send(()).unwrap();
+    busy.await.unwrap();
+    // Whatever waited before this is done.
+    let store = home.sanctum.store();
+    let after = store.write(Lane::Audit, |_| Ok::<_, Refusal>(()));
+    after.await.unwrap();
+    let call = ("channel.revoke", true, None, 0);
+    let taken = home.since(before).await;
+    assert_eq!(said(&taken), [call]);
+    assert!(taken[0].ended);
+    assert_eq!(tallied(&home.sanctum).await, 1);
+    let rest = home.since(before + 1).await;
+    assert_eq!(said(&rest), [call]);
+    assert!(!rest[0].ended);
 }
 
 /// A read that the catalog leaves unrecorded leaves a row where its owner
