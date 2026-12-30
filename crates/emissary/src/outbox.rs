@@ -70,10 +70,9 @@ impl Queued {
     }
 
     const fn last(text: String) -> Self {
-        Self {
-            is_last: true,
-            ..Self::own(Saying::Text(text))
-        }
+        let mut last = Self::own(Saying::Text(text));
+        last.is_last = true;
+        last
     }
 
     /// What it takes of the home while it waits: the least of them is not

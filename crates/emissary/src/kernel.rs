@@ -523,7 +523,7 @@ impl Socket {
                 }
             }
             let (item, kept) = {
-                let mut next = opened.items.next();
+                let mut next = pin!(opened.items.next());
                 loop {
                     let mut room = pin!(self.out.room());
                     room.as_mut().enable();

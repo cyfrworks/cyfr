@@ -686,7 +686,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             confirmation,
             ..RawCall::new(args.into())
         };
-        let caller = Caller::from(caller.clone());
+        let caller = sanctum::Caller::from(caller.clone());
         let (mut one, mut beyond) = (calls.clone().try_acquire_owned().ok(), None);
         if one.is_none() {
             let gate = self.home.sanctum.gate();
