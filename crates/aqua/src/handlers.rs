@@ -258,8 +258,13 @@ impl MessageHandlers for Aqua {
     }
 }
 
-fn thread(row: ThreadRow) -> Thread {
-    Thread {
+fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
+    let member = row.member.as_deref();
+    let answers = member
+        .map(|name| Crew::answers_there(rows, name))
+        .transpose()?;
+    Ok(Thread {
+        retired: answers.filter(|answers| !answers).map(|_| true),
         archived: row.archived,
         at: row.at.0,
         day: row.day,
@@ -271,7 +276,7 @@ fn thread(row: ThreadRow) -> Thread {
         },
         member: row.member,
         title: row.title,
-    }
+    })
 }
 
 impl ThreadHandlers for Aqua {
@@ -314,9 +319,10 @@ impl ThreadHandlers for Aqua {
             let more = found.len() as u64 > threads::PAGE;
             found.truncate(threads::PAGE as usize);
             let next = found.last().filter(|_| more).map(|thread| thread.id);
+            let threads = found.into_iter().map(|row| thread(&rows, row));
             Ok(ThreadListAnswer::Threads {
                 next,
-                threads: found.into_iter().map(thread).collect(),
+                threads: threads.collect::<Result<_, _>>()?,
             })
         }))
     }
@@ -334,7 +340,7 @@ impl ThreadHandlers for Aqua {
             };
             let changed = Threads::change(&rows, args.thread, &change)?;
             Ok(ThreadUpdateAnswer::Updated {
-                thread: thread(changed),
+                thread: thread(&rows, changed)?,
             })
         }))
     }
@@ -382,8 +388,14 @@ impl CrewHandlers for Aqua {
     }
 
     fn set(&self, call: Admitted<CrewSet>) -> BoxFuture<'_, Result<CrewSetAnswer, Refusal>> {
+        let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
-            Crew::set(&tx.athanor(&call.enter(tx)?), call.args())
+            let rows = tx.athanor(&call.enter(tx)?);
+            let set = Crew::set(&rows, call.args())?;
+            // What waited for somebody who did not read may begin.
+            let next = engine.turns(tx, &rows).looks_again()?;
+            engine.starts_after(tx, next);
+            Ok(set)
         }))
     }
 }
@@ -664,7 +676,7 @@ impl CardHandlers for Aqua {
                             asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
-                        let next = engine.turns(tx, &rows).begin(thread)?;
+                        let next = engine.turns(tx, &rows).begins_next(thread)?;
                         engine.starts_after(tx, next.into_iter().collect());
                     }
                     acted

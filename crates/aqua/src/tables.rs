@@ -210,6 +210,7 @@ arca::statements! { AquaTables;
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.name = :name";
+    CREW_HEAD = query "SELECT c.kind, c.retired FROM own_aqua_crew c WHERE c.name = :name";
     ADD_CREW = insert aqua_crew (name, kind, revision, retired, shipped, offered, at);
     SET_CREW = update aqua_crew
         set "revision = :revision, retired = :retired, shipped = :shipped,
@@ -625,6 +626,21 @@ impl Record for StepRow {
             idem: row.text("idem")?.to_owned(),
             run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
             at: WallTime(number(row, "at")?),
+        })
+    }
+}
+
+/// Whether one of the crew is there, whatever becomes of reading them.
+pub(crate) struct HeadRow {
+    pub(crate) kind: String,
+    pub(crate) retired: bool,
+}
+
+impl Record for HeadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            kind: row.text("kind")?.to_owned(),
+            retired: flag(row, "retired")?,
         })
     }
 }

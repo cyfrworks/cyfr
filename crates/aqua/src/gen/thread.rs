@@ -507,6 +507,12 @@ pub mod thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub member: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub retired: Option<bool>,
         pub title: String,
     }
     ::prima::object_only!(Thread);

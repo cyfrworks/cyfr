@@ -29,7 +29,7 @@ use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
-use crate::crew::Crew;
+use crate::crew::{self, Crew};
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
@@ -42,6 +42,11 @@ use crate::tables::{
     json as written, maybe,
 };
 use crate::threads::{self, Threads};
+
+/// What is said in a thread whose next turn nobody can begin.
+const NOBODY_READS: &str = "Whoever of your crew this thread is with could not be read, so what \
+    you said here is not answered yet. It is kept. Ask in another thread meanwhile, and if that \
+    does not help, tell whoever looks after this CYFR.";
 
 /// A turn ended, in its person's athanor.
 pub const ENDED: RecordKind = RecordKind::new(TURN_ENDED);
@@ -418,6 +423,9 @@ impl Turns<'_, '_, '_> {
         ];
         let mut before: Vec<MessageRow> = self.rows.many(ANSWERED, left)?;
         before.reverse();
+        // Before anything of this is written: where they do not read, all that
+        // was said stays to be answered.
+        let (who, crew) = Crew::answers(self.rows, place.member.as_deref())?;
         // Once that is read: what waited until now is what this answers, and
         // no part of what was said before.
         for message in &asks {
@@ -427,7 +435,6 @@ impl Turns<'_, '_, '_> {
         let Some(question) = asks.pop() else {
             return Ok(None);
         };
-        let (who, crew) = Crew::answers(self.rows, place.member.as_deref())?;
         let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
         // What it answers was written from something too.
         read_scopes.absorb(&question.source_scopes);
@@ -510,6 +517,22 @@ impl Turns<'_, '_, '_> {
         let carrying = self.carrying(&turn);
         self.take(turn, None, vec![asked(question)])?;
         Ok(Some(Begun { carrying, held }))
+    }
+
+    /// The same, after something else of these rows that stands whether or not
+    /// this can begin. Where whoever answers in `thread` does not read, what
+    /// was said there stays to be answered, its person is told so in it, and
+    /// nothing begins (`Crew::set` looks again).
+    pub(crate) fn begins_next(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
+        match self.begin(thread) {
+            Err(why) if crew::is_unreadable(&why) => {
+                // A thread in which no turn was yet has nobody to say it.
+                let turn = self.latest(thread)?.ok_or(why)?;
+                self.notice(&turn, &format!("{}:unread", turn.id), NOBODY_READS)?;
+                Ok(None)
+            }
+            begun => begun,
+        }
     }
 
     /// What the next turn of the thread named `of` answers, of all that was
@@ -771,7 +794,7 @@ impl Turns<'_, '_, '_> {
             Landed::On
         } else {
             let answered = turn.state.phase == Phase::Ended(EndReason::Answered);
-            Landed::Ended(answered, self.begin(turn.thread)?)
+            Landed::Ended(answered, self.begins_next(turn.thread)?)
         };
         // The last thing before it commits: a stop that waits by now is
         // first, and nothing of this is. One that comes later waits until
@@ -887,7 +910,11 @@ impl Turns<'_, '_, '_> {
     pub(crate) fn looks_again(&self) -> Result<Vec<Begun>, Refusal> {
         let mut begun = Vec::new();
         for thread in Threads::waiting(self.rows)? {
-            begun.extend(self.begin(thread)?);
+            match self.begins_next(thread) {
+                // It keeps no other from beginning.
+                Err(why) if crew::is_unreadable(&why) => {}
+                next => begun.extend(next?),
+            }
         }
         Ok(begun)
     }
@@ -967,7 +994,7 @@ impl Turns<'_, '_, '_> {
             turn.record = record;
         }
         self.save(&turn)?;
-        self.begin(turn.thread)
+        self.begins_next(turn.thread)
     }
 
     /// Keeps how `card` was settled, of which no step says that it waits
@@ -1018,7 +1045,7 @@ impl Turns<'_, '_, '_> {
     /// begun.
     fn carried_on(&self, turn: &TurnRow) -> Result<Option<Begun>, Refusal> {
         if !turn.live {
-            return self.begin(turn.thread);
+            return self.begins_next(turn.thread);
         }
         match self.may_go_on(turn)? {
             GoOn::Now => {}
@@ -1036,7 +1063,7 @@ impl Turns<'_, '_, '_> {
     /// Ends the turn `id`, which may go on no more, and begins what comes after.
     fn never(&self, id: TurnId) -> Result<Option<Begun>, Refusal> {
         let turn = self.ends(self.turn(id)?, StopReason::StandingEnded)?;
-        self.begin(turn.thread)
+        self.begins_next(turn.thread)
     }
 
     /// Takes over the turn `id` that the home was closed on: whoever
@@ -1101,7 +1128,7 @@ impl Turns<'_, '_, '_> {
         }
         let turn = self.finish(turn, true)?;
         if !turn.live {
-            return self.begin(turn.thread);
+            return self.begins_next(turn.thread);
         }
         Ok(Some(Begun {
             carrying: self.carrying(&turn),
