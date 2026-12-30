@@ -88,6 +88,13 @@ impl Hand {
         self.0.borrow().contains_key(&doing)
     }
 
+    /// Which of these are being done, all as of one moment: whoever asks for
+    /// one after the other may be told of two that never were together.
+    pub(crate) fn has_each<const N: usize>(&self, doings: [Doing; N]) -> [bool; N] {
+        let held = self.0.borrow();
+        doings.map(|doing| held.contains_key(&doing))
+    }
+
     /// Ready once nobody does it.
     pub(crate) async fn done(&self, doing: Doing) {
         let mut held = self.0.subscribe();
@@ -155,6 +162,30 @@ mod tests {
         let elsewhere = Doing::Stopping(person, other);
         let commits = hand.take_unless(Doing::Committing(person, other), elsewhere);
         assert!(commits.is_some());
+    }
+
+    /// One who carries a turn leaves it while something of it is not written
+    /// yet, and lets go of the turn first. Whoever asks for both never finds it
+    /// carried with nothing left to be written, whenever they ask.
+    #[test]
+    fn what_is_asked_for_together_is_of_one_moment() {
+        let hand = Hand::default();
+        let turn = TurnId::mint(1, [1; 10]);
+        let (carrying, behind) = (Doing::Carrying(turn), Doing::WrittenTo(turn));
+        let of = hand.clone();
+        let leaves = std::thread::spawn(move || {
+            for _ in 0..200_000 {
+                let is_behind = of.take(behind);
+                let carries = of.take(carrying);
+                drop(carries);
+                drop(is_behind);
+            }
+        });
+        while !leaves.is_finished() {
+            assert_ne!(hand.has_each([carrying, behind]), [true, false]);
+        }
+        leaves.join().unwrap();
+        assert_eq!(hand.has_each([carrying, behind]), [false, false]);
     }
 
     /// How a transaction that has begun to commit goes on.
