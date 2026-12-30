@@ -8,63 +8,82 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
-	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 // What a home's programs keep at another node goes with the home: it is deleted there
 // where the home is removed, and is the next node's to place the home at where the home
 // has gone to that one. Both are said by the node by whose word the home is known there,
-// and by no other; or the operator of the node that keeps it says who that is.
+// and by no other. The next one is it once it shows that the one before signed the home
+// over (internal/places), or once the operator of the node that keeps it says so.
 
 const (
 	// erasesWithin is how long the other nodes have to delete what a home keeps, and
 	// erasesAgain how long after one is not done yet it is asked again.
 	erasesWithin = 30 * time.Second
 	erasesAgain  = 500 * time.Millisecond
-	// handsAgain is how long after a node said that a home is known there by neither
-	// node's word it is told again: the one before this may have yet to say so.
-	handsAgain = time.Minute
 )
 
 // Forget has all that the programs of a home of this node's keep at others be deleted
-// there. Nobody opens the home meanwhile. It fails, and names each node that does not say
-// that nothing is left: what there is of the home here stays for whoever asks again.
+// there: whoever calls it knows that the home is this node's, by its claim where it has one,
+// whatever became of it before. Nobody opens the home meanwhile. It fails, and names each
+// node that does not say that nothing is left: what there is of the home here stays for
+// whoever asks again.
 func (p *Pool) Forget(ctx context.Context, home string) error {
-	all, err := p.Rows.Credentials()
+	row, err := p.row(home)
 	if err != nil {
 		return err
 	}
-	handed, err := p.handed()
+	if row.Replicated && p.Book != nil {
+		// What is written down here may have been put back. A home that is claimed no more
+		// has nothing left elsewhere, or never had anything.
+		if err := p.Book.Adds(ctx, home); err != nil && !errors.Is(err, replica.ErrElsewhere) {
+			return err
+		}
+	}
+	all, err := p.Rows.Credentials()
 	if err != nil {
 		return err
 	}
 	var mine []seat
 	for _, c := range all {
-		of := seat{c.Home, c.Node}
-		if c.Home == home && c.By == p.self && c.Node != p.self && handed[of] == "" {
-			mine = append(mine, of)
+		if c.Home == home && c.By == p.self && c.Node != p.self {
+			mine = append(mine, seat{c.Home, c.Node})
 		}
 	}
-	ctx, over := context.WithTimeout(ctx, erasesWithin)
+	within, over := context.WithTimeout(ctx, erasesWithin)
 	defer over()
 	failed := make([]error, len(mine))
 	var waits sync.WaitGroup
 	for i, of := range mine {
 		waits.Go(func() {
-			if err := p.erased(ctx, of); err != nil {
+			if err := p.erased(within, of); err != nil {
 				failed[i] = fmt.Errorf("what its programs keep on the node %s may be there still, and `cyfr-hostd home remove` asks for it to be deleted again: %s", of.node, letters.Printed(err.Error()))
 			}
 		})
 	}
 	waits.Wait()
+	// Asked again it is asked of the others alone.
+	var gone []string
+	for i, of := range mine {
+		if failed[i] == nil {
+			gone = append(gone, of.node)
+		}
+	}
+	if len(gone) > 0 && row.Replicated && p.Book != nil {
+		if err := p.Book.Drops(ctx, home, gone...); err != nil && !errors.Is(err, replica.ErrElsewhere) {
+			failed = append(failed, fmt.Errorf("that the home keeps nothing there any more is not written down beside its claim: %w", err))
+		}
+	}
 	return errors.Join(failed...)
 }
 
@@ -109,67 +128,11 @@ func (p *Pool) erases(ctx context.Context, of seat) error {
 	case came.Is == own:
 		return errors.New("it has the home itself")
 	case came.Is == others:
-		return errors.New("the home is known there by another node's word: `cyfr-hostd node rebind`, typed there, says whose it is")
+		return fmt.Errorf("the home is known there by the word of a node that has not signed it over to this one, or that it does not trust: `cyfr-hostd node rebind %s %s`, typed there, says whose it is", of.home, p.self)
 	case came.Is != done:
 		return errors.New("it answers " + came.Is + ": " + came.Why)
 	}
 	return p.Rows.Forgot(of.home, of.node, p.self)
-}
-
-// handed are the homes that are another node's by now, where each may have something,
-// and whose it is.
-func (p *Pool) handed() (map[seat]string, error) {
-	all, err := p.Rows.Handed(p.self)
-	is := map[seat]string{}
-	for _, one := range all {
-		is[seat{one.Home, one.Node}] = one.To
-	}
-	return is, err
-}
-
-// hands has the node know a home that this one had by the word of the node to, which has
-// it now, and by this one's no more. The other then says what becomes of it there.
-func (p *Pool) hands(ctx context.Context, of seat, to string) error {
-	p.mu.Lock()
-	wait := p.Now().Before(p.after[of])
-	p.mu.Unlock()
-	if wait {
-		return nil
-	}
-	one, left, err := p.enters(ctx, of)
-	if err != nil {
-		return err
-	}
-	defer left()
-	p.mu.Lock()
-	is := one.by != nil
-	p.mu.Unlock()
-	if is {
-		return nil
-	}
-	kind, q := asksHandoff, ask{To: to}
-	if to == of.node {
-		// It has the home itself, and knows it by its own opening.
-		kind, q = asksRevoke, ask{}
-	}
-	came, _, err := p.tells(ctx, of.home, of.node, kind, q, func(after int64) (int64, error) { return p.Rows.Withdraw(of.home, of.node, after) })
-	if err != nil {
-		return err
-	}
-	switch came.Is {
-	case done, own, unknown:
-		// Where it has the home itself, or never knew it, nothing is to be handed on.
-		p.mu.Lock()
-		delete(p.after, of)
-		p.mu.Unlock()
-		return p.Rows.Forgot(of.home, of.node, p.self)
-	case others:
-		p.mu.Lock()
-		p.after[of] = p.Now().Add(handsAgain)
-		p.mu.Unlock()
-		return errors.New("the home is known there by the word of neither node")
-	}
-	return errors.New("it answers " + came.Is + ": " + came.Why)
 }
 
 // erases has nothing be kept here any more of a home that is removed, by the word of the
@@ -179,7 +142,7 @@ func (p *Pool) hands(ctx context.Context, of seat, to string) error {
 //
 // The row stays, as of a home that has closed: nothing that was said before is heeded
 // after, and no home is ever given the id of another.
-func (r *runs) erases(c store.Credential, public ed25519.PublicKey) reply {
+func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]byte) reply {
 	if c.Epoch <= 0 || c.Epoch >= homesock.Greatest {
 		return reply{Is: failed, Why: "it is of an epoch that there is none of"}
 	}
@@ -192,12 +155,14 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey) reply {
 	} else if is {
 		return reply{Is: own}
 	}
-	if is, err := r.isOthers(c.Home, c.By); err != nil {
+	kept, is, err := r.isOthers(c.Home, c.By, shown)
+	if err != nil {
 		return wrong(err)
-	} else if is {
+	}
+	if is {
 		return r.isAnothers(c)
 	}
-	if is := r.heeds(c, public, wrong); is.Is != done {
+	if is := r.heeds(c, public, kept, shown, wrong); is.Is != done {
 		return is
 	}
 	if err := r.forgets(c.Home); err != nil {
@@ -223,59 +188,18 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey) reply {
 
 // heeds writes down what the node says of the home's credential, and is done where it may
 // be done.
-func (r *runs) heeds(c store.Credential, public ed25519.PublicKey, wrong func(error) reply) reply {
+func (r *runs) heeds(c store.Credential, public ed25519.PublicKey, kept bool, shown [][]byte, wrong func(error) reply) reply {
 	var last *store.Behind
-	switch err := r.Rows.Heed(c, public); {
+	switch err := r.Rows.Heed(c, public, kept, shown); {
 	case errors.As(err, &last):
 		return reply{Is: behind, Epoch: last.Epoch}
-	case errors.Is(err, store.ErrOther):
+	case errors.As(err, new(*store.Elses)):
 		return r.isAnothers(c)
 	case errors.Is(err, store.ErrOwn):
 		return reply{Is: own}
 	case err != nil:
 		return wrong(err)
 	}
-	return reply{Is: done}
-}
-
-// binds has a home be known here by the word of the node to from now on, by that of the
-// node by whose it was. What it keeps here stays.
-func (r *runs) binds(c store.Credential, public ed25519.PublicKey, to string) reply {
-	if !identity.IsID(to) || to == r.self || to == c.By || c.Epoch <= 0 || c.Epoch >= homesock.Greatest {
-		return reply{Is: failed, Why: "it names no node that the home may go to"}
-	}
-	wrong := func(err error) reply {
-		r.Log.Error("a home of another node is not handed on here", "home", c.Home, "node", c.By, "to", to, "why", err)
-		return reply{Is: failed, Why: "it cannot be written down"}
-	}
-	if _, err := r.Rows.Trusted(to); errors.Is(err, store.ErrUntrusted) {
-		r.once("handed to "+to, "a home of another node is not handed on here to one that this node does not trust", "home", c.Home, "node", c.By, "to", to)
-		return reply{Is: failed, Why: "it does not trust the node that has the home now"}
-	} else if err != nil {
-		return wrong(err)
-	}
-	var last *store.Behind
-	switch err := r.Rows.Hand(c, public, to); {
-	case errors.As(err, &last):
-		return reply{Is: behind, Epoch: last.Epoch}
-	case errors.Is(err, store.ErrOther):
-		return r.isAnothers(c)
-	case errors.Is(err, store.ErrOwn):
-		return reply{Is: own}
-	case errors.Is(err, store.ErrUnknown):
-		return reply{Is: unknown}
-	case err != nil:
-		return wrong(err)
-	}
-	// The same may be said again, and the other node have the home be known by then.
-	now, _, err := r.Rows.Known(c.Home, r.self)
-	if err == nil && !now.Live {
-		err = r.forgets(c.Home)
-	}
-	if err != nil {
-		return wrong(err)
-	}
-	r.Log.Info("a home is known here by another node's word from now on, as the one before says", "home", c.Home, "node", c.By, "to", to)
 	return reply{Is: done}
 }
 
@@ -283,12 +207,13 @@ func (r *runs) binds(c store.Credential, public ed25519.PublicKey, to string) re
 type Binding interface {
 	Unbind(home, node, to string) (store.Credential, error)
 	Rebind(home, node, to string) error
+	Bind(home, node, to string) error
 }
 
 // Rebind has a home of another node be known at this one, self, by the word of the node to
 // from now on, whoever's it was: this node's operator says so, where the one before
-// cannot. What it was known by goes first, and its Locus ends what it had of it. Asked
-// again it goes on from where it failed.
+// cannot, or where something is kept here and nothing says whose. What it was known by goes
+// first, and its Locus ends what it had of it. Asked again it goes on from where it failed.
 func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home, to string) error {
 	if to == self {
 		return errors.New("that is this node itself, and the home is to be another's")
@@ -299,6 +224,11 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 		return fmt.Errorf("the node %s: %w", to, err)
 	case errors.Is(err, store.ErrOwn):
 		return errors.New("the home is this node's own: `cyfr-hostd home list` shows it")
+	case errors.Is(err, store.ErrUnknown):
+		if kept, failed := locus.KeepsOf(home); failed == nil && kept {
+			return rows.Bind(home, self, to)
+		}
+		return err
 	case err != nil || was.By == to:
 		return err
 	}
@@ -321,11 +251,40 @@ func (p *Pool) Rebind(ctx context.Context, home, to string) error {
 	if err := Rebind(ctx, p.Rows, p.Locus, p.self, home, to); err != nil {
 		return err
 	}
-	known, is, err := p.Rows.Known(home, p.self)
-	if err != nil || is && known.Live {
+	known, _, err := p.Rows.Known(home, p.self)
+	if err != nil || known.Live {
 		return err
 	}
 	return p.runs.forgets(home)
+}
+
+// Kept are the homes of which something is kept at the node self, this one, by the word of
+// the node by, and that are not this one's own.
+func Kept(rows interface {
+	Credentials() ([]store.Credential, error)
+	Homes() ([]store.Home, error)
+}, locus *locusdir.Locus, self, by string) (homes []string, err error) {
+	all, err := rows.Credentials()
+	if err != nil {
+		return nil, err
+	}
+	own, err := rows.Homes()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range all {
+		if c.Node != self || c.By != by || slices.ContainsFunc(own, func(row store.Home) bool { return row.ID == c.Home }) {
+			continue
+		}
+		kept, err := locus.KeepsOf(c.Home)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if kept {
+			homes = append(homes, c.Home)
+		}
+	}
+	return homes, nil
 }
 
 // opened are the openings of homes that may ask now.

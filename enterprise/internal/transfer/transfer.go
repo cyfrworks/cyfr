@@ -33,6 +33,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -54,7 +55,7 @@ const (
 type Homes interface {
 	Leaves(ctx context.Context, id string, without bool) (homes.Leaving, error)
 	HandOver(ctx context.Context, id string, without bool, written func() error) error
-	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(store.Home) error) error
+	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(home store.Home, kept bool) error) error
 	Prepare(ctx context.Context, id, transfer string, anew bool) (homes.Recipient, error)
 	Export(ctx context.Context, id, transfer string, to homes.Recipient) (homes.Sealed, error)
 	Import(ctx context.Context, id, transfer string, bundle []byte) (int64, error)
@@ -72,19 +73,24 @@ type Rows interface {
 	Transfers() ([]store.Transfer, error)
 	// Send and Expect are of a node that is trusted by the key as they are written.
 	Send(t store.Transfer, to ed25519.PublicKey) error
-	Expect(home store.Home, t store.Transfer, from ed25519.PublicKey) error
+	Expect(home store.Home, kept bool, shown [][]byte, t store.Transfer, from ed25519.PublicKey) error
 	// AddTransfer is of one that is over before anything was made by it.
 	AddTransfer(store.Transfer) error
 	MoveTransfer(store.Transfer) error
 	Shift(t store.Transfer, from, to store.State) error
 	Trusted(node string) (ed25519.PublicKey, error)
-	// Credentials say at which nodes a home may keep something, Inherit that one that
-	// came here may at these, and Unbind and Rebind that one which was placed here is
-	// another node's to place from now on.
-	Credentials() ([]store.Credential, error)
-	Inherit(home, by string, nodes []string) error
-	Unbind(home, node, to string) (store.Credential, error)
-	Rebind(home, node, to string) error
+	// Follows says whose a home is by now that has gone from here, of one that was known
+	// here by another node's word before it came.
+	Follows(home, node, to string, last int64) error
+}
+
+// Book is where the homes keep something on other nodes, and whose each is by the word of
+// those that had it: internal/places.
+type Book interface {
+	// Takes has it be known here of a home that came, and Passes signs one over that went.
+	Takes(ctx context.Context, home, from string, opening int64) error
+	Passes(ctx context.Context, home, to string, opening int64) error
+	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
 
 // Witness is this node's rollback witness: how far each home has come, and that
@@ -99,6 +105,7 @@ type Config struct {
 	Key     *identity.Key
 	Homes   Homes
 	Rows    Rows
+	Book    Book
 	Witness Witness
 	Group   *replica.Group
 	Log     *slog.Logger
@@ -400,11 +407,14 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if err != nil {
 			return err
 		}
-		nodes, err := e.keepers(row.Home)
-		if err != nil {
-			return err
+		if !t.told {
+			// Whoever keeps something of the home takes the other node's word for it by this,
+			// and that one asks for the home by nothing that comes before it.
+			if err := e.Book.Passes(ctx, row.Home, row.To, row.Predecessor); err != nil {
+				return fmt.Errorf("the home is not signed over: %w", err)
+			}
 		}
-		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev, Nodes: nodes}); err != nil {
+		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
 			return err
 		}
 		has, err := e.hears(ctx, row, claimed)
@@ -433,16 +443,12 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if claim != nil && claim.Owner == e.self {
 			return errors.New("the claim of the home names this node still, and nothing of the home is deleted here")
 		}
-		if err := e.Homes.Depart(ctx, row.Home); err != nil {
+		// Where another node had it be placed here before it came, whose it is here is that
+		// of the one it went to, once nothing is left of it. Until then it is nobody's.
+		if err := e.Rows.Follows(row.Home, e.self, row.To, row.Predecessor); err != nil {
 			return err
 		}
-		// Where another node had it be placed here before it came, that was that node's
-		// to say, and is whose the home is now. Nothing of it is kept here any more.
-		_, err = e.Rows.Unbind(row.Home, e.self, row.To)
-		if err == nil {
-			err = e.Rows.Rebind(row.Home, e.self, row.To)
-		}
-		if err != nil && !errors.Is(err, store.ErrUnknown) {
+		if err := e.Homes.Depart(ctx, row.Home); err != nil {
 			return err
 		}
 		if err := e.box.Delete(ctx, row.ID, kinds...); err != nil {
@@ -452,20 +458,6 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		return e.is(t, next, e.Rows.MoveTransfer)
 	}
 	return nil
-}
-
-// keepers are the nodes at which a home of this one's may keep something, each once and
-// in their order. This node hands each on by itself once the other one has claimed the
-// home (internal/place), and only by then has it forgotten any.
-func (e *Transfers) keepers(home string) (nodes []string, err error) {
-	all, err := e.Rows.Credentials()
-	for _, c := range all {
-		if c.Home == home && c.By == e.self && c.Node != e.self {
-			nodes = append(nodes, c.Node)
-		}
-	}
-	slices.Sort(nodes)
-	return nodes, err
 }
 
 // gives has nothing come of a transfer that is preparing: the home is this
@@ -602,10 +594,9 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	if _, err := e.Witness.Keep(row.Home, handed.mark()); err != nil {
 		return fmt.Errorf("how far the home had come is not written down here: %w", err)
 	}
-	// What the home keeps at other nodes is this one's to have deleted, once it removes
-	// the home. That is written down while the other node says it still.
-	if err := e.Rows.Inherit(row.Home, e.self, handed.Nodes); err != nil {
-		return fmt.Errorf("where the home keeps something is not written down here: %w", err)
+	// What the home keeps at other nodes is this one's to have deleted from here on.
+	if err := e.Book.Takes(ctx, row.Home, row.From, handed.Generation); err != nil {
+		return err
 	}
 	next := row
 	next.State, next.Predecessor = store.TransferHandedOff, handed.Generation
@@ -749,8 +740,13 @@ func (e *Transfers) begins(id string, there []string) error {
 	if claim == nil || claim.Owner != from || claim.Retired || claim.OfferedTo != "" {
 		return e.declines(row, errors.New("the home's claim does not name the node that sends it"))
 	}
-	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Moving, func(home store.Home) error {
-		return e.Rows.Expect(home, row, key)
+	// What is kept here of the home may be by the word of one that had it before.
+	shown, err := e.Book.Handovers(e.ctx, row.Home)
+	if err != nil && !errors.Is(err, places.ErrNoPage) {
+		return err
+	}
+	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Moving, func(home store.Home, kept bool) error {
+		return e.Rows.Expect(home, kept, shown, row, key)
 	})
 	if no := new(homes.Declined); errors.As(err, &no) {
 		return e.declines(row, no)

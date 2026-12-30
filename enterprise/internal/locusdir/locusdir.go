@@ -458,7 +458,7 @@ func (l *Locus) Forget(ctx context.Context, home store.Home) error {
 	if err := l.over(ctx, home); err != nil {
 		return err
 	}
-	return l.erases(home.ID)
+	return l.Erase(home.ID)
 }
 
 // erases takes away whatever is kept at the home's name.

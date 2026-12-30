@@ -57,7 +57,7 @@ func TestAHomeThatIsHandedOverOpensForNobody(t *testing.T) {
 		if _, err := b.node.SetupLink(b.Context(), "one"); !errors.Is(err, errMoving) {
 			t.Errorf("a link: %v", err)
 		}
-		if held, err := b.node.Bar(b.Context()); err != nil || len(held) != 0 {
+		if held, err := b.node.Bar(b.Context(), "one"); !errors.Is(err, errMoving) || len(held) != 0 {
 			t.Errorf("%v is barred, %v", held, err)
 		}
 		time.Sleep(24 * time.Hour)
@@ -236,7 +236,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 				b.did()
 				return
 			}
-			b.did("row removed", "erase", "unmake", "row gone")
+			b.did("row removed", "unmake, disks too", "row gone")
 			if err := b.node.Depart(b.Context(), "one"); err != nil {
 				t.Error(err)
 			}

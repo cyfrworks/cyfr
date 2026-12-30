@@ -47,7 +47,9 @@ type Node interface {
 	Nodes() ([]place.Listed, error)
 	// Trust has a node be trusted, and be asked at the address where one is said.
 	Trust(id, key, at string) error
-	Untrust(ctx context.Context, id string) error
+	// Untrust is of one that is trusted no more, and kept are the homes of which something
+	// stays here by that one's word, which is nobody's before Rebind.
+	Untrust(ctx context.Context, id string) (kept []string, err error)
 	// Rebind has a home of another node, that keeps something here, be placed here by the
 	// word of the node from now on.
 	Rebind(ctx context.Context, home, node string) error
@@ -82,6 +84,9 @@ type Status struct {
 	// them stay shut until their operator opens them.
 	States   map[store.State]int
 	Reported int
+	// Again is a node that has to do with no other before it is started again: homes were
+	// held for a restore as it started, and none is any more.
+	Again bool
 	// Directory is the account directory every home is told of.
 	Directory Directory
 	// Unknown is how many requests came for a hostname no home has, since the
@@ -147,6 +152,7 @@ const (
 // that cannot be undone.
 const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
+	again       = "this cyfr-hostd started while homes were held, and has to do with no other node before it is started again"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
 	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
@@ -220,12 +226,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node status":
 		return status(node.Status(), c.JSON), nil
 	case "node stop":
-		out := "stopped: every home is closed, and the cyfr-hostd that served them ends\n"
-		if !node.Status().Serving {
-			out = "nothing to stop: no cyfr-hostd serves these homes\n"
-		}
 		// A node that has begun to stop opens nothing any more, whoever waits.
-		return said(out, node.Stop(context.WithoutCancel(ctx))), nil
+		return said("stopped: every home is closed, and the cyfr-hostd that served them ends\n", node.Stop(context.WithoutCancel(ctx))), nil
 	case "node bar":
 		// Each home is barred by itself: where one is not, others may be, and
 		// what that comes to is said of those all the same.
@@ -236,9 +238,6 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		if len(held) > 0 {
 			answer.Err += "cyfr-hostd: " + barsFor + "\n"
-		}
-		if len(of) == 0 {
-			of = held
 		}
 		return answer, of
 	case "node unbar":
@@ -253,6 +252,9 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		if len(skipped) > 0 {
 			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(skipped, " ") + "\n"
 		}
+		if err == nil && node.Status().Again {
+			answer.Err += "cyfr-hostd: " + again + "\n"
+		}
 		if len(of) == 0 {
 			for _, one := range declared {
 				of = append(of, one.Home)
@@ -264,7 +266,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		if err != nil {
 			return Refusal(err), nil
 		}
-		return parts(all, database, c.JSON), nil
+		return parts(all, database, nil, c.JSON), nil
 	case "home transfer":
 		id, err := node.Transfer(ctx, of[0], c.Node, c.Without)
 		if err != nil {
@@ -313,7 +315,15 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node trust":
 		return said("trusted "+c.Node+"\n", node.Trust(c.Node, c.Key, c.At)), nil
 	case "node untrust":
-		return said("not trusted any more: "+c.Node+"\n", node.Untrust(ctx, c.Node)), nil
+		kept, err := node.Untrust(ctx, c.Node)
+		if err != nil {
+			return Refusal(err), nil
+		}
+		answer := Answer{Out: "not trusted any more: " + c.Node + "\n"}
+		for _, home := range kept {
+			answer.Err += "cyfr-hostd: what the home " + home + " keeps here stays, and no node has it before `cyfr-hostd node rebind " + home + " NODE` says whose it is\n"
+		}
+		return answer, nil
 	case "node rebind":
 		return said(fmt.Sprintf("rebound: %s is placed here by the word of %s\n", c.Home, c.Node), node.Rebind(ctx, c.Home, c.Node)), []string{c.Home}
 	case "node drain":
@@ -502,7 +512,9 @@ func status(is Status, asJSON bool) Answer {
 // copied is what a snapshot is made of, as a program reads it.
 type copied struct {
 	Database string `json:"database"`
-	Homes    []part `json:"homes"`
+	// Beside is what is beside it, of a list of what is on the disk.
+	Beside []string `json:"beside,omitempty"`
+	Homes  []part   `json:"homes"`
 }
 
 type part struct {
@@ -513,9 +525,28 @@ type part struct {
 	Programs string `json:"programs,omitempty"`
 }
 
-func parts(all []homes.Part, database string, asJSON bool) Answer {
-	whole := copied{Database: database, Homes: make([]part, 0, len(all))}
+// Unopened is whether the command is answered without hostd.db where no cyfr-hostd serves: it
+// is typed where that may be damaged, or gone.
+func (c Command) Unopened() bool { return c.Do == "node stop" || c.OnDisk }
+
+// Idle is the answer to a command that is Unopened, once no cyfr-hostd serves: all is what is
+// on the disk of homes, and beside what is there beside hostd.db.
+func Idle(c Command, database string, beside []string, all []homes.Part) Answer {
+	if err := c.check(); err != nil {
+		return Refusal(err)
+	}
+	if c.Do == "node stop" {
+		return Answer{Out: "nothing to stop: no cyfr-hostd serves these homes\n"}
+	}
+	return parts(all, database, beside, c.JSON)
+}
+
+func parts(all []homes.Part, database string, beside []string, asJSON bool) Answer {
+	whole := copied{Database: database, Beside: beside, Homes: make([]part, 0, len(all))}
 	cells := [][]string{{"HOME", "HOST", "PART", "PATH"}, {"-", "-", "database", database}}
+	for _, path := range beside {
+		cells = append(cells, []string{"-", "-", "database", path})
+	}
 	for _, one := range all {
 		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept})
 		cells = append(cells, []string{one.ID, one.Host, "home", one.Home}, []string{one.ID, one.Host, "teller", one.Teller})

@@ -175,8 +175,9 @@ func (d *Declined) Unwrap() error { return d.Why }
 // Expect has a home that is another node's have a place here: its name, its
 // users, and room for so many bytes. It is moving until it opens here, or on
 // standby where this node is to stand by for it, and there is nothing of it but
-// what written writes down. It is a *Declined where this node does not take it.
-func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written func(store.Home) error) error {
+// what written writes down, which is told whether something is kept here under its id. It
+// is a *Declined where this node does not take it, also where that is not the home's.
+func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written func(home store.Home, kept bool) error) error {
 	ctx, done, err := n.works(ctx)
 	if err != nil {
 		return err
@@ -194,8 +195,10 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 	if err := NewName(is.Host); err != nil {
 		return &Declined{err}
 	}
-	if n.Barred {
-		return &Declined{errRestoring}
+	if err := n.restoring(); errors.Is(err, errRestoring) {
+		return &Declined{err}
+	} else if err != nil {
+		return err
 	}
 	if _, err := n.home(is.ID); err == nil {
 		return &Declined{errSameHome}
@@ -212,17 +215,22 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 			return fmt.Errorf("what is left of the last home at %s: %w", is.Host, err)
 		}
 	}
+	// Whatever comes to be kept from here on is by a word that is written down.
+	kept, err := n.Machine.Programs(ctx, store.Home{ID: is.ID}, false)
+	if err != nil {
+		return err
+	}
 	var failed error
 	home, err := n.begins(is.ID, is.Host, as, func(row store.Home) error {
-		failed = written(row)
+		failed = written(row, kept)
 		return failed
 	})
 	switch {
 	case err == nil:
-	case failed != nil && !errors.Is(failed, store.ErrTaken):
+	case failed != nil && !errors.Is(failed, store.ErrTaken) && !errors.As(failed, new(*store.Elses)):
 		return err // Which may be written the next time.
 	default:
-		return &Declined{err} // The name or the users are others'.
+		return &Declined{err} // The name, the users or what is kept are others'.
 	}
 	home.back()
 	return nil
@@ -251,7 +259,7 @@ func (n *Node) held(ctx context.Context, id string, in []store.State, do func(co
 func (n *Node) Prepare(ctx context.Context, id, transfer string, anew bool) (to Recipient, err error) {
 	err = n.moving(ctx, id, func(ctx context.Context, home *Home) error {
 		if anew {
-			if err := n.Machine.Unmake(ctx, home.here()); err != nil {
+			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}
 			if err := n.Machine.Make(ctx, home.row); err != nil {
@@ -387,7 +395,7 @@ func (n *Node) Depart(ctx context.Context, id string) error {
 
 // goes takes away what is here of a home that is in one of the states, or that was as
 // this was begun before.
-func (n *Node) goes(ctx context.Context, id string, erases bool, from ...store.State) error {
+func (n *Node) goes(ctx context.Context, id string, disks bool, from ...store.State) error {
 	home, err := n.home(id)
 	if errors.Is(err, ErrNoID) {
 		return nil
@@ -401,6 +409,6 @@ func (n *Node) goes(ctx context.Context, id string, erases bool, from ...store.S
 				return err
 			}
 		}
-		return n.takesAway(ctx, home, home.here(), erases)
+		return n.takesAway(ctx, home, home.here(), disks)
 	})
 }

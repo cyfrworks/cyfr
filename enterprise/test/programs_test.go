@@ -187,7 +187,7 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	t.Parallel()
 	n := start(t, 3, nil)
 	n.ask(n.Homes[0].Host, "/")
-	if held, err := n.Bar(t.Context()); err != nil || len(held) != 3 {
+	if held, err := n.Bar(t.Context(), n.Homes[0].ID, n.Homes[1].ID, n.Homes[2].ID); err != nil || len(held) != 3 {
 		t.Fatalf("%v are held, %v", held, err)
 	}
 	for _, home := range n.Homes {

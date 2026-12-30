@@ -61,7 +61,11 @@ type rows struct {
 	// the home that closed last has of a lease.
 	last   int
 	leased int64
+	// restoring is whether some of them are held of rows that were put back.
+	restoring bool
 }
+
+func (r *rows) Restoring() (bool, error) { return r.restoring, nil }
 
 // breaks has nothing be written that begins as one of these does.
 func (r *rows) breaks(what ...string) {
@@ -149,8 +153,8 @@ type machine struct {
 	// recalls has what the home keeps on other nodes be deleted, or is nil where that is
 	// nothing.
 	recalls func(store.Home) error
-	// erases is why what the home's programs keep here is not deleted, or nil.
-	erases error
+	// others is a home that is another node's by its claim.
+	others bool
 	// unmakesOf is told of each home that is taken away.
 	unmakesOf func(store.Home)
 	// stored is what object storage has of the home each time that is asked, or
@@ -228,8 +232,12 @@ func (m *machine) Make(_ context.Context, home store.Home) error {
 	return m.fails
 }
 
-func (m *machine) Unmake(ctx context.Context, home store.Home) error {
-	m.did("unmake")
+func (m *machine) Unmake(ctx context.Context, home store.Home, disks bool) error {
+	if disks {
+		m.did("unmake, disks too")
+	} else {
+		m.did("unmake")
+	}
 	if m.unmakesOf != nil {
 		m.unmakesOf(home)
 	}
@@ -239,17 +247,12 @@ func (m *machine) Unmake(ctx context.Context, home store.Home) error {
 	return m.unmakes(ctx)
 }
 
-func (m *machine) Erase(context.Context, store.Home) error {
-	m.did("erase")
-	return m.erases
-}
-
-func (m *machine) Recall(_ context.Context, home store.Home) error {
+func (m *machine) Recall(_ context.Context, home store.Home) (bool, error) {
 	if m.recalls == nil {
-		return nil
+		return !m.others, nil
 	}
 	m.did("recall")
-	return m.recalls(home)
+	return !m.others, m.recalls(home)
 }
 
 func (m *machine) Clear(ctx context.Context, home store.Home) error {

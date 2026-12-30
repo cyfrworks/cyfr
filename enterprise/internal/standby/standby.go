@@ -57,7 +57,7 @@ type Homes interface {
 	Custody(ctx context.Context, id string) (store.Custody, error)
 	Seal(ctx context.Context, id, standby string, to homes.Recipient) (homes.Sealed, error)
 	// And these of one that this node stands by for.
-	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(store.Home) error) error
+	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(home store.Home, kept bool) error) error
 	Await(ctx context.Context, id, standby string, first, anew bool) (homes.Recipient, error)
 	Receive(ctx context.Context, id, standby string, bundle []byte, is store.Custody) error
 	Holds(ctx context.Context, id string) (store.Custody, error)
@@ -74,11 +74,26 @@ type Rows interface {
 	// Appoint and StandBy are of a node that is trusted by the key as they are
 	// written.
 	Appoint(b store.Stand, key ed25519.PublicKey) error
-	StandBy(home store.Home, b store.Stand, key ed25519.PublicKey) error
+	StandBy(home store.Home, kept bool, shown [][]byte, b store.Stand, key ed25519.PublicKey) error
 	// AddStand is of one that is over before anything was made by it.
 	AddStand(store.Stand) error
 	MoveStand(store.Stand) error
 	Trusted(node string) (ed25519.PublicKey, error)
+	// Follows says whose a home is by now that was taken over, of one that was known here
+	// by another node's word before it came.
+	Follows(home, node, to string, last int64) error
+}
+
+// Book is where the homes keep something on other nodes, and whose each is by the word of
+// those that had it: internal/places.
+type Book interface {
+	// Adds has it stand beside the claim of a home of this node's, for the one that may
+	// take it over. Takes has it be known here of a home that was, and Passes signs one
+	// over that was taken over from here.
+	Adds(ctx context.Context, home string, nodes ...string) error
+	Takes(ctx context.Context, home, from string, opening int64) error
+	Passes(ctx context.Context, home, to string, opening int64) error
+	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
 
 // Witness is this node's rollback witness: how far each home has come, that one has
@@ -94,6 +109,7 @@ type Config struct {
 	Key   *identity.Key
 	Homes Homes
 	Rows  Rows
+	Book  Book
 	// Witness is what this node's own homes tell how far they have come, which is said
 	// to the node that stands by, and what a home is held to that this node takes
 	// over: nobody opens one here with less than it was known to have where it was.
@@ -381,9 +397,25 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		return err
 	}
 	next := row
-	if went, err := went(claim, row.Node, max(last, row.Covers)); err != nil {
+	gone, err := went(claim, row.Node, max(last, row.Covers))
+	if err != nil {
 		return err
-	} else if went {
+	}
+	if !gone && row.State != store.StandbyNaming && claim != nil && claim.Owner != e.self {
+		// Nobody but the node that stands by can have taken it over, whomever that one has
+		// handed it on to since.
+		gone = claim.Generation > max(last, row.Covers)
+	}
+	if gone {
+		// Whoever keeps something of the home takes the other node's word for it by this,
+		// and it is told only here: until it is there this is not over.
+		last = max(last, row.Covers)
+		if err := e.Book.Passes(ctx, row.Home, row.Node, last); err != nil {
+			return fmt.Errorf("the home was taken over, and is not signed over: %w", err)
+		}
+		if err := e.Rows.Follows(row.Home, e.self, row.Node, last); err != nil {
+			return err
+		}
 		next.State = store.StandbyTaken
 		if err := e.ends(t, next, "the node took the home over: `cyfr-hostd home remove` takes away what is here of it"); err != nil {
 			return err
@@ -402,6 +434,12 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 	}
 	switch row.State {
 	case store.StandbyNaming:
+		if own {
+			// Before the other node may take the home over.
+			if err := e.Book.Adds(ctx, row.Home); err != nil {
+				return err
+			}
+		}
 		if err := names(row.Node); err != nil {
 			return err
 		}
@@ -440,7 +478,8 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		next.State = store.StandbyClearing
 		return e.ends(t, next, "the node does not stand by: "+letters.Printed(no.Why))
 	}
-	return e.sends(ctx, t, row)
+	// What is written down here of where the home keeps something may be another by now.
+	return errors.Join(e.Book.Adds(ctx, row.Home), e.sends(ctx, t, row))
 }
 
 // sends has the other node have what the home's teller keeps now.
@@ -893,6 +932,10 @@ func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why st
 func (e *Standbys) opens(ctx context.Context, t *under, row store.Stand, version string) error {
 	if err := e.Homes.Claim(ctx, row.Home, version); err != nil {
 		return err
+	}
+	// It is this node's by its claim, and nothing of it is placed anywhere before this.
+	if err := e.Book.Takes(ctx, row.Home, row.Primary, 0); err != nil {
+		return fmt.Errorf("the home is open here, and where it keeps something on other nodes is not known yet: %w", err)
 	}
 	if err := e.Homes.Settle(row.Home); err != nil {
 		return err

@@ -585,7 +585,7 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 	if _, status := d.ask("first.example"); status != http.StatusOK {
 		t.Errorf("it answered %d", status)
 	}
-	does(t, root, "node", "bar")
+	does(t, root, "node", "bar", first, "second.example")
 	for _, host := range []string{"first.example", "second.example"} {
 		if _, status := d.ask(host); status != http.StatusServiceUnavailable {
 			t.Errorf("%s answered %d", host, status)
@@ -596,32 +596,70 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 		t.Errorf("it printed %q", out)
 	}
 	refuses(t, root, "no home is held", "node", "unbar")
-	// The next node is told of another one by its environment.
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "2026-12-26T02-10-44Z")
+	holds := func(when string, held ...string) {
+		t.Helper()
+		for _, host := range []string{"first.example", "second.example"} {
+			want := http.StatusOK
+			if slices.Contains(held, host) {
+				want = http.StatusServiceUnavailable
+			}
+			if _, status := d.ask(host); status != want {
+				t.Errorf("%s: %s answered %d", when, host, status)
+			}
+		}
+	}
+	database := filepath.Join(root, "hostd.db")
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	puts := func() {
+		if err := os.WriteFile(database, backup, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Where nothing has run since, it is what was left here.
+	puts()
 	d = must(t, root)
-	if _, status := d.ask("first.example"); status != http.StatusServiceUnavailable {
-		t.Errorf("it answered %d", status)
+	holds("put where it was")
+	d.ends(d.terminate)
+	// It says that nobody is held, and nobody types anything: each home is held all the same,
+	// by every node from then on. So it is by the same backup once more, whatever was declared.
+	for _, when := range []string{"put back", "put back again"} {
+		puts()
+		for range 2 {
+			d = must(t, root)
+			holds(when, "first.example", "second.example")
+			d.ends(d.terminate)
+		}
+		d = must(t, root)
+		// No home is made that would open with nothing declared of it.
+		refuses(t, root, "a restore is under way", "home", "create", "--address", "https://new.example")
+		if _, status := d.ask("new.example"); status != http.StatusMisdirectedRequest {
+			t.Errorf("a home that was not made answered %d", status)
+		}
+		if out := does(t, root, "node", "unbar", first); !strings.HasPrefix(out, "CYFR_RESTORE_ID="+first+":rst_") || !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") {
+			t.Errorf("it printed %q", out)
+		}
+		holds(when+", the first declared", "second.example")
+		d.ends(d.terminate)
+		d = must(t, root)
+		holds(when+", the first declared, and started again", "second.example")
+		d.ends(d.terminate)
 	}
-	// No home is made that would open with nothing declared of it.
-	refuses(t, root, "a restore is under way", "home", "create", "--address", "https://new.example")
-	if _, status := d.ask("new.example"); status != http.StatusMisdirectedRequest {
-		t.Errorf("a home that was not made answered %d", status)
-	}
-	if out := does(t, root, "node", "unbar", first); !strings.HasPrefix(out, "CYFR_RESTORE_ID="+first+":rst_2\n") {
-		t.Errorf("it printed %q", out)
-	}
-	if _, status := d.ask("first.example"); status != http.StatusOK {
-		t.Errorf("it answered %d", status)
-	}
-	if _, status := d.ask("second.example"); status != http.StatusServiceUnavailable {
-		t.Errorf("%s answered %d", second, status)
-	}
+	// It is over with the last of them, whoever is named, and wherever the node ends then.
+	d = must(t, root)
+	does(t, root, "node", "unbar", second)
+	d.kill()
+	d = must(t, root)
+	holds("both declared, and started again")
+	creates(t, root, "new.example")
 	d.ends(d.terminate)
 }
 
 // A snapshot is of what `node parts` lists, and nothing else is needed: on a
-// machine that has that alone every home is there, and opens as it was once
-// its restore is declared.
+// machine that has that alone every home is there, and opens as it was once its restore is
+// declared, and no sooner.
 func TestASnapshotIsWhole(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
@@ -656,7 +694,7 @@ func TestASnapshotIsWhole(t *testing.T) {
 		copies(one.Home, filepath.Join(snapshot, one.ID+"-home"))
 		copies(one.Teller, filepath.Join(snapshot, one.ID+"-teller"))
 	}
-	for _, name := range []string{"homes", "hostd.db", "settings.json"} {
+	for _, name := range []string{"homes", "hostd.db", "hostd.run", "settings.json", "node.key", "certs", "locus"} {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -676,11 +714,19 @@ func TestASnapshotIsWhole(t *testing.T) {
 		copies(filepath.Join(snapshot, one.ID+"-home"), one.Home)
 		copies(filepath.Join(snapshot, one.ID+"-teller"), one.Teller)
 	}
-	if is := rows(t, root); !reflect.DeepEqual(is, was) || is["barred.example"].State != store.Barred {
+	for host, row := range was {
+		row.State, row.Held = store.Barred, true
+		was[host] = row
+	}
+	if is := rows(t, root); !reflect.DeepEqual(is, was) {
 		t.Errorf("there is %+v, and was %+v", is, was)
 	}
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
 	d = must(t, root)
+	for host := range ids {
+		if _, status := d.ask(host); status != http.StatusServiceUnavailable {
+			t.Errorf("%s answered %d before its restore is declared", host, status)
+		}
+	}
 	if out := does(t, root, "node", "unbar"); !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=3\n") {
 		t.Errorf("it printed %q", out)
 	}
@@ -702,12 +748,11 @@ func TestWhatAHomeKeptInALocusIsKnownAfterARestore(t *testing.T) {
 	d.ends(d.terminate)
 	kept := programsKept(t, root, id)
 	// All that no path of `node parts` is of.
-	for _, name := range []string{"locus/homes", "locus/public", filepath.Join("homes", id, "run"), "settings.json"} {
+	for _, name := range []string{"locus/homes", "locus/public", filepath.Join("homes", id, "run"), "settings.json", "hostd.run"} {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
 	d = must(t, root)
 	d.ends(d.terminate)
 	parts := func() {
@@ -718,7 +763,6 @@ func TestWhatAHomeKeptInALocusIsKnownAfterARestore(t *testing.T) {
 	}
 	parts()
 	does(t, root, "node", "unbar")
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "")
 	parts()
 	d = must(t, root)
 	creates(t, root, "never.example")

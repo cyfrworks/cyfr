@@ -65,7 +65,7 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	if err := h.Make(t.Context(), home); err == nil {
 		t.Error("it was made over another")
 	}
-	if err := h.Unmake(t.Context(), home); err != nil {
+	if err := h.Unmake(t.Context(), home, true); err != nil {
 		t.Error(err)
 	}
 	if _, err := os.Lstat(home.Folder); !os.IsNotExist(err) {
@@ -345,8 +345,9 @@ func TestWhatAHomeKeepsElsewhereIsItsOwnNodesToDelete(t *testing.T) {
 	} {
 		asked := new(elsewhere)
 		h := &Host{Group: one.group, Node: "here", Elsewhere: asked}
-		if err := h.Recall(t.Context(), store.Home{ID: "one", Replicated: one.replicated}); !errors.Is(err, one.err) || *asked != one.asked {
-			t.Errorf("%s: it was asked for %d times, %v", what, *asked, err)
+		own, err := h.Recall(t.Context(), store.Home{ID: "one", Replicated: one.replicated})
+		if !errors.Is(err, one.err) || *asked != one.asked || own != (one.asked == 1) {
+			t.Errorf("%s: it was asked for %d times, and is this node's own: %v, %v", what, *asked, own, err)
 		}
 	}
 }

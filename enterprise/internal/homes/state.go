@@ -23,7 +23,8 @@ const (
 	Dismissed Event = "dismissed"
 	// Ended is a home whose process is gone, however it ended.
 	Ended Event = "ended"
-	// RestoreBegun and RestoreDeclared are the two ends of a restore.
+	// RestoreBegun and RestoreDeclared are the two ends of a restore. A home that is on its
+	// way to another node is on it still by the second, and opens here by it if it stays.
 	RestoreBegun    Event = "restore begun"
 	RestoreDeclared Event = "restore declared"
 	// HandedOver, Arrived and Reclaimed are of a home that moves to another
@@ -46,8 +47,8 @@ var moves = map[store.State]map[Event]store.State{
 	store.Waking:   {Answered: store.Open, Ended: store.Closed},
 	store.Open:     {Dismissed: store.Draining, Ended: store.Closed},
 	store.Draining: {Ended: store.Closed},
-	store.Barred:   {RestoreDeclared: store.Closed},
-	store.Moving:   {Answered: store.Open, Ended: store.Moving, Arrived: store.Removed, Reclaimed: store.Closed},
+	store.Barred:   {RestoreDeclared: store.Closed, Deleted: store.Removed},
+	store.Moving:   {Answered: store.Open, Ended: store.Moving, Arrived: store.Removed, Reclaimed: store.Closed, RestoreDeclared: store.Moving},
 	store.Standby:  {Answered: store.Open, Ended: store.Standby, Arrived: store.Removed},
 	store.Removed:  {Deleted: store.Removed},
 }

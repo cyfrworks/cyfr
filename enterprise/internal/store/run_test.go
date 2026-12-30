@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// backup is a hostd.db with two homes as a backup has it, once a later one was used here,
+// and puts it back.
+func backup(t *testing.T, change func(*Store)) (path string, puts func()) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	must(t, errors.Join(s.Add(home(1)), s.Add(home(2))))
+	if change != nil {
+		change(s)
+	}
+	must(t, s.Close())
+	text, err := os.ReadFile(path)
+	must(t, err)
+	puts = func() { must(t, os.WriteFile(path, text, 0o600)) }
+	// As it is left, and put where it is, it is the one that was left.
+	puts()
+	s = open(t, path)
+	isHeld(t, s, "as it was left")
+	must(t, s.Close())
+	return path, puts
+}
+
+// isHeld fails unless these homes are held, and no other.
+func isHeld(t *testing.T, s *Store, when string, held ...string) {
+	t.Helper()
+	restoring, err := s.Restoring()
+	must(t, err)
+	if restoring != (len(held) > 0) {
+		t.Errorf("%s: a restore is under way: %v", when, restoring)
+	}
+	for _, row := range rows(t, s) {
+		if is := strings.Contains(strings.Join(held, " "), row.ID); row.Held != is {
+			t.Errorf("%s: %s is held: %v", when, row.ID, row.Held)
+		}
+	}
+}
+
+// A hostd.db that was put back is found out by whoever opens it, and each home of it is held
+// until its own restore is declared. The same one put back again is found out again, and
+// what was declared since counts for nothing.
+func TestAFileThatWasPutBackHoldsEveryHomeOfIt(t *testing.T) {
+	path, puts := backup(t, nil)
+	one, two := home(1).ID, home(2).ID
+	for _, when := range []string{"put back", "put back again"} {
+		puts()
+		for range 2 { // By the next too.
+			s := open(t, path)
+			isHeld(t, s, when, one, two)
+			for _, row := range rows(t, s) {
+				if row.State != Barred {
+					t.Errorf("%s: one is %s", when, row.State)
+				}
+			}
+			must(t, s.Close())
+		}
+		s := open(t, path)
+		must(t, s.Declared(one))
+		must(t, s.Close())
+		s = open(t, path)
+		isHeld(t, s, when+", and one is declared", two)
+		if row := rows(t, s)[0]; row.State != Closed || !row.Declared {
+			t.Errorf("%s: it is %+v", when, row)
+		}
+		must(t, s.Close())
+	}
+	s := open(t, path)
+	must(t, s.Declared(two))
+	isHeld(t, s, "all are declared")
+	must(t, s.Close())
+	s = open(t, path)
+	isHeld(t, s, "all are declared, and it is opened again")
+	must(t, s.Close())
+	// Where nothing says what was left here, it was not this.
+	must(t, os.Remove(numbersOf(path)))
+	s = open(t, path)
+	isHeld(t, s, "of a machine that has nothing else", one, two)
+	must(t, s.Close())
+}
+
+// What a home is held in is what may open here by what was put back.
+func TestWhatAHomeIsHeldIn(t *testing.T) {
+	moves := func(state TransferState) func(*Store) error {
+		return func(s *Store) error {
+			by := transfer("t1", home(1).ID)
+			by.State = state
+			return errors.Join(s.AddTransfer(by), s.Move(home(1).ID, Moving))
+		}
+	}
+	for what, one := range map[string]struct {
+		change func(*Store) error
+		is     State
+		held   bool
+	}{
+		"open":                       {func(s *Store) error { return s.Move(home(1).ID, Open) }, Barred, true},
+		"barred":                     {func(s *Store) error { return s.Move(home(1).ID, Barred) }, Barred, true},
+		"removed":                    {func(s *Store) error { return s.Move(home(1).ID, Removed) }, Removed, false},
+		"on standby":                 {func(s *Store) error { return s.Move(home(1).ID, Standby) }, Standby, false},
+		"on its way":                 {moves(TransferDraining), Moving, true},
+		"on its way, and maybe gone": {moves(TransferShipped), Moving, true},
+		"to come":                    {moves(TransferPreparing), Moving, false},
+		"handed over":                {moves(TransferHandedOff), Moving, false},
+	} {
+		path, puts := backup(t, func(s *Store) { must(t, one.change(s)) })
+		puts()
+		s := open(t, path)
+		if row := rows(t, s)[0]; row.State != one.is || row.Held != one.held {
+			t.Errorf("%s: it is %s, and held: %v", what, row.State, row.Held)
+		}
+		if one.held {
+			must(t, s.Declared(home(1).ID))
+			want := Closed
+			if one.is == Moving {
+				want = Moving
+			}
+			if row := rows(t, s)[0]; row.State != want || row.Held || !row.Declared {
+				t.Errorf("%s: declared, it is %+v", what, row)
+			}
+		}
+		must(t, s.Close())
+	}
+}
+
+// Wherever it ends while the two are given another number, the next one finds out what was
+// so: what was left here is not taken for put back, nor the other way about.
+func TestAnEndInBetweenNeitherMakesARestoreNorHidesOne(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		path, puts := backup(t, nil)
+		at := numbersOf(path)
+		var held []string
+		if back {
+			puts()
+			held = []string{home(1).ID, home(2).ID}
+		}
+		before, err := os.ReadFile(path)
+		must(t, err)
+		had, err := os.ReadFile(at)
+		must(t, err)
+		s := open(t, path)
+		must(t, s.Close())
+		has, err := os.ReadFile(at)
+		must(t, err)
+		// The file says the next as well, and hostd.db the one before.
+		must(t, errors.Join(os.WriteFile(path, before, 0o600), os.WriteFile(at, append(has, had...), 0o600)))
+		s = open(t, path)
+		isHeld(t, s, "the file alone was written", held...)
+		must(t, s.Close())
+		// The file says both, and hostd.db the next.
+		has, err = os.ReadFile(at)
+		must(t, err)
+		must(t, os.WriteFile(at, append(has, had...), 0o600))
+		s = open(t, path)
+		isHeld(t, s, "hostd.db was written too", held...)
+		must(t, s.Close())
+	}
+}
+
+// Whoever does not get hold of hostd.db changes nothing beside it.
+func TestWhoIsLockedOutChangesNothing(t *testing.T) {
+	path, _ := backup(t, nil)
+	s := open(t, path)
+	before, err := os.ReadFile(numbersOf(path))
+	must(t, err)
+	if _, err := New(path); err == nil {
+		t.Error("it is open twice")
+	}
+	if after, err := os.ReadFile(numbersOf(path)); err != nil || string(after) != string(before) {
+		t.Errorf("the file says %q, and said %q, %v", after, before, err)
+	}
+	must(t, s.Close())
+	s = open(t, path)
+	isHeld(t, s, "opened by the next")
+	must(t, s.Close())
+}
+
+// The number is in the bytes of hostd.db for as long as that is open, and in no log of it:
+// what is written since brings it to no other file.
+func TestTheNumberIsInTheFileAndInNoLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	s := open(t, path)
+	for i := range 40 {
+		must(t, s.Add(home(i+1)))
+		must(t, s.Move(home(i+1).ID, Open))
+	}
+	said, err := os.ReadFile(numbersOf(path))
+	must(t, err)
+	number := strings.TrimSpace(string(said))
+	has, err := os.ReadFile(path)
+	must(t, err)
+	log, err := os.ReadFile(path + "-wal")
+	must(t, err)
+	if !isNumber.MatchString(number) || strings.Count(string(has), number) != 1 || len(log) == 0 || strings.Contains(string(log), number) {
+		t.Errorf("%q is in the file %d times, and in its log of %d bytes %d times", number, strings.Count(string(has), number), len(log), strings.Count(string(log), number))
+	}
+}
+
+// puts are the ways in which a hostd.db comes to be in the place of another.
+var puts = map[string]func(path string, text []byte) error{
+	"copied over it": func(path string, text []byte) error { return os.WriteFile(path, text, 0o600) },
+	"renamed to it": func(path string, text []byte) error {
+		return errors.Join(os.WriteFile(path+".tmp", text, 0o600), os.Rename(path+".tmp", path))
+	},
+}
+
+// The machine went down, and hostd.db is put back. What the last one had in its log is there
+// still, whatever became of that file: it is not played into the one that is put back, which
+// is what the backup had, and each home of it is held. The log is kept beside it.
+func TestTheLogOfTheLastFileIsNotPlayedIntoTheOneThatIsPutBack(t *testing.T) {
+	for what, damages := range map[string]func(string) error{
+		"it is well":    func(string) error { return nil },
+		"it is damaged": func(path string) error { return os.WriteFile(path, []byte("no database any more"), 0o600) },
+		"it is gone":    os.Remove,
+	} {
+		for how, puts := range puts {
+			for _, shared := range []bool{false, true} {
+				var backup []byte
+				path := crashed(t, func(s *Store) {
+					must(t, errors.Join(s.Add(home(1)), s.Add(home(2)), s.folds()))
+					var err error
+					backup, err = os.ReadFile(s.path)
+					must(t, err)
+					// It was opened since, as it is after a backup.
+					must(t, s.runs(numbersOf(s.path), []string{s.number}, true))
+					must(t, errors.Join(s.Add(home(3)), s.Move(home(1).ID, Removed), s.Remove(home(1).ID)))
+				})
+				log, err := os.ReadFile(path + "-wal")
+				must(t, err)
+				if shared {
+					writes(t, path+"-shm", strings.Repeat("shared", 1000))
+				}
+				must(t, errors.Join(damages(path), puts(path, backup)))
+				s := open(t, path)
+				when := what + ", " + how
+				isHeld(t, s, when, home(1).ID, home(2).ID)
+				if got := rows(t, s); len(got) != 2 || got[0].State != Barred || got[1].State != Barred {
+					t.Errorf("%s: it holds %+v", when, got)
+				}
+				if kept, err := os.ReadFile(path + "-wal.before"); err != nil || string(kept) != string(log) {
+					t.Errorf("%s: the log is of %d bytes, and was of %d, %v", when, len(kept), len(log), err)
+				}
+				must(t, s.Close())
+				s = open(t, path)
+				isHeld(t, s, when+", and opened again", home(1).ID, home(2).ID)
+				must(t, s.Close())
+			}
+		}
+	}
+}
+
+// Another is put in its place while it is open here. Nothing is written any more, neither into
+// that one nor for nobody to read, and as this one ends the other is as it was put there: whoever
+// opens it next holds each home of it.
+func TestAFileThatIsPutBackWhileItIsOpenIsNotWrittenTo(t *testing.T) {
+	for how, puts := range puts {
+		path := filepath.Join(t.TempDir(), "hostd.db")
+		s := open(t, path)
+		must(t, errors.Join(s.Add(home(1)), s.Close()))
+		backup, err := os.ReadFile(path)
+		must(t, err)
+		s = open(t, path)
+		must(t, s.Add(home(2)))
+		must(t, puts(path, backup))
+		for range 2 {
+			if err := s.Add(home(3)); !errors.Is(err, ErrReplaced) {
+				t.Errorf("%s: something is written: %v", how, err)
+			}
+			if _, err := s.Witness(home(1).ID, Mark{Generation: 9}); !errors.Is(err, ErrReplaced) {
+				t.Errorf("%s: how far a home has come is written: %v", how, err)
+			}
+		}
+		if err := s.Close(); !errors.Is(err, ErrReplaced) {
+			t.Errorf("%s: it ends as any: %v", how, err)
+		}
+		if is, err := os.ReadFile(path); err != nil || string(is) != string(backup) {
+			t.Errorf("%s: it is another than was put there, %v", how, err)
+		}
+		// The old one is open for as long as this process is there, so the next one's is a copy.
+		to := filepath.Join(t.TempDir(), "hostd.db")
+		for _, name := range []string{"hostd.db", "hostd.run"} {
+			text, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+			must(t, err)
+			writes(t, filepath.Join(filepath.Dir(to), name), string(text))
+		}
+		next := open(t, to)
+		isHeld(t, next, how, home(1).ID)
+		must(t, next.Close())
+	}
+}
+
+// Nobody has the file, or somebody does, whatever is in it.
+func TestWhetherAnybodyHasTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	must(t, Idle(path))
+	must(t, os.WriteFile(path, []byte("no database"), 0o600))
+	must(t, Idle(path))
+	must(t, os.Remove(path))
+	s := open(t, path)
+	if err := Idle(path); !errors.Is(err, ErrLocked) {
+		t.Errorf("it is open, and nobody has it: %v", err)
+	}
+	must(t, s.Add(home(1)))
+	must(t, s.Close())
+	must(t, Idle(path))
+	// It is as it was by that.
+	if got := rows(t, open(t, path)); len(got) != 1 {
+		t.Errorf("it holds %+v", got)
+	}
+}
+
+// A home that is removed holds up no restore, however much of it is left.
+func TestAHomeThatIsRemovedHoldsUpNoRestore(t *testing.T) {
+	path, puts := backup(t, nil)
+	puts()
+	s := open(t, path)
+	must(t, s.Delete(home(1).ID))
+	if is, err := s.Restoring(); err != nil || !is {
+		t.Errorf("the other is held, and nothing waits for it: %v", err)
+	}
+	must(t, s.Delete(home(2).ID))
+	if is, err := s.Restoring(); err != nil || is {
+		t.Errorf("both are removed, and one is waited for: %v", err)
+	}
+}

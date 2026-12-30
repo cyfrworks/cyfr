@@ -443,8 +443,18 @@ func TestAHomeStaysThatTheOtherNodeDoesNotTake(t *testing.T) {
 			}
 			b.starts()
 		}, "the home is on this node by now"},
-		"a restore is under way there": {func(c *homes.Config, _ *homes.Host) { c.Barred = true }, nil, "a restore is under way"},
-		"there are no users for it":    {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
+		"a restore is under way there": {nil, func(t *testing.T, _ *replicatest.Bucket, _, b *side, _ string) {
+			// It has a home of its own, and all that it knows was put back.
+			if _, err := b.Create(t.Context(), "own.example"); err != nil {
+				t.Fatal(err)
+			}
+			b.stops()
+			if err := os.Remove(filepath.Join(b.root, "hostd.run")); err != nil {
+				t.Fatal(err)
+			}
+			b.starts()
+		}, "a restore is under way"},
+		"there are no users for it": {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

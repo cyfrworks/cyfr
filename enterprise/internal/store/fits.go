@@ -171,6 +171,35 @@ func holds(path string) (*os.File, error) {
 	return file, nil
 }
 
+// Idle is ErrLocked while another process has the file at the path open, whatever is in the
+// file, and also where there is none.
+func Idle(path string) error {
+	ours.Lock()
+	defer ours.Unlock()
+	path, err := destination(path)
+	if err == nil {
+		var file *os.File
+		if file, err = openRegular(path, os.O_RDWR, nil); err == nil {
+			err = errors.Join(locks(file), lets(file))
+		}
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Beside are the files that there are beside the one at the path and are of it, or of one
+// that was there before.
+func Beside(path string) (is []string) {
+	for _, name := range []string{"-wal", "-journal", "-shm", "-wal.before", "-journal.before"} {
+		if _, err := os.Lstat(path + name); err == nil {
+			is = append(is, path+name)
+		}
+	}
+	return is
+}
+
 // sqliteLock uses the byte range SQLite reserves for locking, past the end
 // of the file. The read lock excludes writers through publication.
 func sqliteLock(file *os.File, kind int16) error {
@@ -250,8 +279,8 @@ func emptyAt(path string, about fs.FileInfo) error {
 
 // fits checks the layout while the file is held against SQLite writers.
 // Opening even a read-only database can replay a journal, so SQLite reads a
-// copy of the file and its journals.
-func fits(file *os.File) (isNew bool, err error) {
+// copy of the file, and of its journals where they are its own (left).
+func fits(file *os.File, left bool) (isNew bool, err error) {
 	path := file.Name()
 	about, err := file.Stat()
 	if err != nil {
@@ -263,8 +292,25 @@ func fits(file *os.File) (isNew bool, err error) {
 	if about.Size() == 0 {
 		return true, emptyAt(path, about)
 	}
-	return false, aside(path, func(copied string) error {
-		if err := copies(file, copied); err != nil {
+	if left {
+		return false, reads(file, beside)
+	}
+	// What is beside one that is not known here is no part of it, and is looked at only for
+	// why it is refused, as one of another layout says it in its log alone.
+	err = reads(file, nil)
+	if err != nil {
+		if with := reads(file, beside); with != nil {
+			err = with
+		}
+	}
+	return false, err
+}
+
+// reads fails unless a copy of the file, with these beside it, is of this layout.
+func reads(file *os.File, beside []string) error {
+	path := file.Name()
+	return aside(path, func(copied string) error {
+		if err := copies(io.NewSectionReader(file, 0, 1<<62), copied); err != nil {
 			return err
 		}
 		for _, name := range beside {

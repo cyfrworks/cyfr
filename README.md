@@ -54,7 +54,6 @@ On Windows, run it in a Unix shell such as Git Bash. The script downloads `cyfr`
 |---|---|
 | `CYFR_VERSION` | Installs this version. Without it, the newest release, or the newest pre-release while there is no other |
 | `CYFR_INSTALL_DIR` | Installs into this folder |
-| `CYFR_ALLOW_UNVERIFIED=1` | Installs without cosign, on the checksum alone |
 
 ### 2. Start CYFR
 
@@ -347,7 +346,31 @@ The commands, on the same machine as root:
 
 **Keeping a CYFR in a bucket.** What it commits is there about a second later. Whoever can read the bucket can read that CYFR, all but the secrets in its vault, so give it a bucket and a key of its own. A CYFR that cannot reach the bucket for 15 seconds closes, and opens again once it can. The bucket is no backup: what is deleted in the CYFR is deleted there within about eight days.
 
-**Backing the machine up.** Run `cyfr-hostd node stop`, then copy every path that `cyfr-hostd node parts` prints. To restore, run `cyfr-hostd node bar`, put the paths back, then run `cyfr-hostd node unbar`. That declares the restore, with the effects described [above](#backup-and-restore). `bar` and `unbar` take names, for one CYFR at a time.
+**Backing the machine up.** Stop it first. Then copy every path that `cyfr-hostd node parts` prints, with the folders they are in and with owners and modes as they are:
+
+```bash
+cyfr-hostd node stop
+mkdir -m 700 /backup
+cyfr-hostd node parts | awk 'NR > 1 { print $NF }' | xargs cp -a --parents -t /backup
+```
+
+To restore, on the same machine or on a new one that has the same `--root`. This works after a crash too, and where `hostd.db` is damaged or gone. A new machine has nothing to stop or to delete, so leave the first two lines out there:
+
+```bash
+cyfr-hostd node stop
+cyfr-hostd node parts --on-disk | awk 'NR > 1 { print $NF }' | xargs rm -rf    # what is here now
+(cd /backup && tar -c --numeric-owner *) | tar -x -p --numeric-owner -C /
+cyfr-hostd serve ...    # as before
+cyfr-hostd node unbar
+```
+
+`cyfr-hostd` finds out by itself that its database was put back. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. Leave `hostd.run` in `--root` out of your backups: it is how that is found out.
+
+If the files of one CYFR are lost, its restore cannot be declared, and no new CYFR is made on the machine while it waits. `cyfr-hostd home remove <id or name>` takes it away, and the others go on.
+
+A CYFR that is kept in a bucket too belongs to the machine it was on, which the bucket knows by `node.key` in `--root`. Restore it there, with that file still in place. On a machine with another key it does not open.
+
+To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name>`, put its own folders back and not the database, then run `cyfr-hostd node unbar <id or name>`.
 
 ## The repository
 
@@ -373,7 +396,7 @@ The commands, on the same machine as root:
 
 ## Verifying releases
 
-The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch. `CYFR_INSECURE_SKIP_VERIFY=1` makes the install script skip both, which is not recommended.
+The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch.
 
 To verify a download by hand:
 

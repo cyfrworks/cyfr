@@ -201,8 +201,8 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		if about != r.self {
 			return nothing
 		}
-	case asksProvision, asksReserve, asksRevoke, asksRelease, asksForget, asksHandoff:
-		if !homes.IsID(about) {
+	case asksProvision, asksReserve, asksRevoke, asksRelease, asksForget:
+		if !homes.IsID(about) || q.Opening < 0 || q.Opening >= homesock.Greatest {
 			return nothing
 		}
 	default:
@@ -222,17 +222,16 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		return reply{Is: failed, Why: "it is busy"}
 	}
 	defer gives()
+	says := store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch, Live: kind == asksProvision, Opening: q.Opening}
 	switch kind {
 	case asksProvision:
-		return r.provisions(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch, Live: true}, public, q)
+		return r.provisions(says, public, q)
 	case asksReserve:
 		return r.reserves(about, from, q)
 	case asksRevoke:
-		return r.revokes(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public)
+		return r.revokes(says, public, q.Handovers)
 	case asksForget:
-		return r.erases(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public)
-	case asksHandoff:
-		return r.binds(store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch}, public, q.To)
+		return r.erases(says, public, q.Handovers)
 	case asksRelease:
 		if c, is, err := r.Rows.Known(about, r.self); err != nil || !is || !c.Live || c.By != from || q.Memory <= 0 || q.Memory > homesock.Greatest {
 			return reply{Is: unknown}
@@ -254,15 +253,18 @@ func (r *runs) refuses(home, node string, why error) reply {
 	return reply{Is: failed, Why: "its Locus does not know the home"}
 }
 
-// isOthers is whether what is kept here for the home is not by the word of the node that
-// asks. A home that is known by nobody's word keeps nothing here that anybody may have:
-// what is there all the same is for this node's operator to see to.
-func (r *runs) isOthers(home, from string) (bool, error) {
-	c, is, err := r.Rows.Known(home, r.self)
-	if err != nil || is {
-		return c.By != from, err
+// isOthers is whether what is kept here for the home, if anything is, is not by the word of
+// the node that asks, by what is written down and by the handovers that it shows. A home that
+// is known by nobody's word keeps nothing here that anybody may have: what is there all the
+// same is for this node's operator to see to.
+func (r *runs) isOthers(home, from string, shown [][]byte) (kept, is bool, err error) {
+	if kept, err = r.Locus.KeepsOf(home); err == nil {
+		err = r.Rows.Whose(home, r.self, from, kept, shown)
 	}
-	return r.Locus.KeepsOf(home)
+	if errors.As(err, new(*store.Elses)) {
+		return kept, true, nil
+	}
+	return kept, false, err
 }
 
 // provisions has the home be known here by the credential. That it is to be is on the
@@ -279,9 +281,11 @@ func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) r
 	if is {
 		return reply{Is: own}
 	}
-	if is, err := r.isOthers(c.Home, c.By); err != nil {
+	kept, is, err := r.isOthers(c.Home, c.By, q.Handovers)
+	if err != nil {
 		return r.refuses(c.Home, c.By, err)
-	} else if is {
+	}
+	if is {
 		return r.isAnothers(c)
 	}
 	if is, why := r.admits(c.Home, q); is != done {
@@ -291,7 +295,7 @@ func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) r
 	if err != nil {
 		return r.refuses(c.Home, c.By, err)
 	}
-	if is := r.heeds(c, public, func(err error) reply { return r.refuses(c.Home, c.By, err) }); is.Is != done {
+	if is := r.heeds(c, public, kept, q.Handovers, func(err error) reply { return r.refuses(c.Home, c.By, err) }); is.Is != done {
 		return is
 	}
 	delete(r.ended, c.Home)
@@ -338,26 +342,24 @@ func (r *runs) reserves(home, from string, q ask) reply {
 	return reply{Is: done, Host: r.host, Identities: who}
 }
 
-// revokes has the home be known here no more, if that is by the word of the node that
-// says so. Where it is not there is nothing of that one's to end.
-func (r *runs) revokes(c store.Credential, public ed25519.PublicKey) reply {
+// revokes has the home be known here no more, if that is by the word of the node that says
+// so. So a node to which a home has come says whose it is by now, before anything of the
+// home is here again: what it was known by before ends with it. Where the word is another's
+// there is nothing of that node's to end.
+func (r *runs) revokes(c store.Credential, public ed25519.PublicKey, shown [][]byte) reply {
 	wrong := func(err error) reply {
 		r.Log.Error("a home of another node is known to the Locus still", "home", c.Home, "node", c.By, "why", err)
 		return reply{Is: failed}
 	}
-	if is, err := r.isOthers(c.Home, c.By); err != nil {
+	kept, is, err := r.isOthers(c.Home, c.By, shown)
+	if err != nil {
 		return wrong(err)
-	} else if is {
-		return reply{Is: done}
 	}
-	var last *store.Behind
-	switch err := r.Rows.Heed(c, public); {
-	case errors.As(err, &last):
-		return reply{Is: behind, Epoch: last.Epoch}
-	case errors.Is(err, store.ErrOther), errors.Is(err, store.ErrOwn):
-		return reply{Is: done}
-	case err != nil:
-		return wrong(err)
+	if is {
+		return reply{Is: others}
+	}
+	if is := r.heeds(c, public, kept, shown, wrong); is.Is != done {
+		return is
 	}
 	if err := r.forgets(c.Home); err != nil {
 		return wrong(err)
@@ -522,13 +524,14 @@ func (r *runs) bare() (is report, err error) {
 	return is, nil
 }
 
-// owned are the homes that this node has itself, those too of which something is left as
-// they go from here: what is kept of one is to be deleted, and is nobody's to add to.
+// owned are the homes that this node has a row of. Of none is anything given to another node
+// here, nor taken from it: also of one that is removed, until all of it is gone that is to
+// be deleted.
 func (r *runs) owned() (map[string]bool, error) {
 	rows, err := r.Rows.Homes()
 	mine := map[string]bool{}
 	for _, row := range rows {
-		mine[row.ID] = !row.Theirs
+		mine[row.ID] = true
 	}
 	return mine, err
 }
