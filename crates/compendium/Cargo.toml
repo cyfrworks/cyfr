@@ -26,7 +26,7 @@ sanctum.workspace = true
 saphyr-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["net", "sync"] }
+tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
 toml.workspace = true
 wasmparser.workspace = true
 wit-parser.workspace = true

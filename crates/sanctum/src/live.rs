@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{Lane, ReadTx, StandingRev, StoreError, WriteTx};
-use prima::op::{CallerClass, ScopeClass};
+use prima::op::{CallerClass, CameTo, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, ScopeSet, Seq,
@@ -332,6 +332,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
         at: core.store.now().0,
         ended_at: None,
         answer_bytes: 0,
+        came_to: None,
         read_scopes: None,
         more: 0,
     })
@@ -577,8 +578,8 @@ impl Judge for Live {
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
-            let unsaid = self.unsaid(core, met).ok_or(NOBODY)?;
-            let taking = Taking::new(row, met.once, whose, footing.clone(), unsaid);
+            let said = (self.unsaid(core, met).ok_or(NOBODY)?, met.if_changed);
+            let taking = Taking::new(row, met.once, whose, footing.clone(), said);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
     }
@@ -587,10 +588,10 @@ impl Judge for Live {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let refused = ended.err();
+            let (came_to, refused) = (ended.ok().flatten(), ended.err());
             let waits = refused.is_some_and(|why| why.stage == Stage::Fresh);
             if let Some(tried) = met.tried.filter(|_| waits) {
                 // It is refused already, whether or not that was too often.
@@ -605,6 +606,7 @@ impl Judge for Live {
                 idem: None,
                 admitted: refused.is_none(),
                 refusal: refused.and_then(written),
+                came_to,
                 ended_at: Some(row.at),
                 ..row
             };
@@ -639,6 +641,7 @@ impl Judge for Live {
                 row.refusal = ended.refused.as_ref().and_then(written);
                 row.ended_at = Some(tx.now().0);
                 row.answer_bytes = ended.bytes as u64;
+                row.came_to = ended.came_to;
                 // Told to whoever makes the call again.
                 let read = row.keyed.then(|| serde_json::to_string(&ended.read).ok());
                 row.read_scopes = read.flatten();

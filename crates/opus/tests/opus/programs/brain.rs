@@ -450,6 +450,20 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
     );
 }
 
+/// A post with possible delivery stays among the brain's uncertain posts.
+#[tokio::test(start_paused = true)]
+async fn a_brain_post_with_uncertain_delivery_is_never_retried() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    home.backends.refuses(Operation::Send, Code::Uncertain);
+    let no = brain.post(saying("p", "Once.")).await.unwrap_err();
+    assert_eq!(no.class, Class::Uncertain);
+    let (_, left) = over(&mut brain).await;
+    assert_eq!(left.uncertain, ["p"]);
+    assert!(program.heard("post").is_empty());
+}
+
 /// The service refused it, so the program surely was not given it.
 #[tokio::test(start_paused = true)]
 async fn a_post_the_program_surely_was_not_given_is_given_again() {

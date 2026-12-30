@@ -60,6 +60,7 @@ operations:
         required: [account]
         properties:
           account: { $ref: "#/$defs/Account" }
+    comes_to: { erasing: begun }
     words:
       title: Erase this athanor
       sentence: Everything they kept here is deleted for good, unread. What they said in shared threads stays.

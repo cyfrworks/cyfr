@@ -478,8 +478,10 @@ impl Stands {
 /// What a write came to, and how the file stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Wrote {
-    /// It has what was to be written.
+    /// It has what was to be written, by this.
     Written(Stands),
+    /// It had that already, whoever wrote it, and nothing was written.
+    Had(Stands),
     /// It is another than was seen, and nothing was written.
     Changed(Stands),
 }
@@ -533,7 +535,7 @@ pub(crate) fn write(
     match met(stands.revision, same, seen) {
         Met::Repeats => {
             let content = read_for(rows, path, &stands.content, drew_on)?;
-            return Ok(Wrote::Written(Stands {
+            return Ok(Wrote::Had(Stands {
                 drew_on: both(&stands.drew_on, &content),
                 content,
                 ..stands

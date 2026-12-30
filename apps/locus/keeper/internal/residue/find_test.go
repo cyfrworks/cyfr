@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"syscall"
 	"testing"
 )
 
@@ -79,6 +80,107 @@ func TestFindExceptSkipsAKeptHomeButFindsTheRest(t *testing.T) {
 	sort.Strings(all.Paths)
 	if !reflect.DeepEqual(all.Paths, []string{filepath.Join(root, "kept", "stray"), home}) {
 		t.Fatalf("without an exception the home is found: %+v", all)
+	}
+}
+
+// What a uid left is found, or that it left nothing, however many files
+// another uid or the keeper has in folders that no space of the uid's has any
+// part of.
+func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
+	bound := MaxVisited
+	MaxVisited = 100
+	t.Cleanup(func() { MaxVisited = bound })
+	root := realTempDir(t)
+	many := filepath.Join(root, "many")
+	if err := os.Mkdir(many, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(many, "deep")
+	if err := os.Mkdir(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= MaxVisited; i++ {
+		for _, dir := range []string{many, deep} {
+			if err := syscall.Mknod(filepath.Join(dir, strconv.Itoa(i)), syscall.S_IFREG|0o644, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	me := os.Getuid()
+	lent := func(uid int) bool { return uid == me }
+	apart := func(path string) bool { return path == many }
+	for name, c := range map[string]struct {
+		roots Roots
+		whole bool
+	}{
+		"in a folder of another uid the keeper lends": {Roots{Dirs: []string{root}, Lent: lent}, true},
+		"in a folder set apart":                       {Roots{Dirs: []string{root}, Apart: apart}, true},
+		"in a mount set apart":                        {Roots{Dirs: []string{root, many}, Apart: apart}, true},
+		"in a mount in a folder set apart":            {Roots{Dirs: []string{root, deep}, Apart: apart}, true},
+		"in any other folder":                         {Roots{Dirs: []string{root}, Lent: func(uid int) bool { return uid > me }, Apart: func(path string) bool { return path == filepath.Join(root, "another") }}, false},
+	} {
+		found, err := Find(c.roots, me+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found.Empty() != c.whole || found.Truncated == c.whole {
+			t.Errorf("many files %s: found %+v", name, found)
+		}
+	}
+	found, err := Find(Roots{Dirs: []string{root}, Lent: func(uid int) bool { return uid == me }}, me)
+	if err != nil || !reflect.DeepEqual(found.Paths, []string{many}) {
+		t.Errorf("the uid's own folder: %+v %v", found, err)
+	}
+	// What a uid left at a mount of its own folder's is found there too, and
+	// nothing of its disk is.
+	at := Roots{Dirs: []string{deep}, Lent: func(uid int) bool { return uid == me }}
+	if found, err := Find(at, me); err != nil || len(found.Paths) != MaxVisited {
+		t.Errorf("the uid's own on a mount: %d entries, %v", len(found.Paths), err)
+	}
+	if found, err := FindExcept(at, me, many); err != nil || !found.Empty() {
+		t.Errorf("a mount under the uid's disk: %+v, %v", found, err)
+	}
+}
+
+// What a uid left on a mount or in a shared folder is found, once, whoever owns
+// the folders that is in, the read-only image's or another writable mount's. A
+// folder set apart and the excepted one leave out what is mounted in them, at
+// any depth, but no shared folder.
+func TestFindSearchesAMountWhoeverOwnsWhatItIsIn(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to create entries owned by other uids")
+	}
+	const left, other = 20001, 20002
+	base := realTempDir(t)
+	theirs := filepath.Join(base, "theirs")
+	runtime := filepath.Join(theirs, "deeper", "runtime")
+	home := filepath.Join(runtime, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, uid := range map[string]int{theirs: other, home: left} {
+		if err := os.Chown(path, uid, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lent := func(uid int) bool { return uid == left || uid == other }
+	apart := func(path string) bool { return path == theirs }
+	for name, c := range map[string]struct {
+		roots  Roots
+		except string
+		want   []string
+	}{
+		"in the image's folder":           {Roots{Dirs: []string{runtime}, Lent: lent}, "", []string{home}},
+		"in a folder of a writable mount": {Roots{Dirs: []string{base, runtime}, Lent: lent}, "", []string{home}},
+		"in another's own mount":          {Roots{Dirs: []string{theirs, runtime}, Lent: lent}, "", []string{home}},
+		"that is a shared folder":         {Roots{Dirs: []string{base, runtime}, Shared: []string{runtime}, Lent: lent, Apart: apart}, "", []string{home}},
+		"in a folder set apart":           {Roots{Dirs: []string{base, runtime}, Lent: lent, Apart: apart}, "", nil},
+		"in the excepted folder":          {Roots{Dirs: []string{base, runtime}, Lent: lent}, theirs, nil},
+	} {
+		found, err := FindExcept(c.roots, left, c.except)
+		if err != nil || !reflect.DeepEqual(found.Paths, c.want) || found.Truncated {
+			t.Errorf("a mount %s: found %+v, %v, want %v", name, found, err, c.want)
+		}
 	}
 }
 
