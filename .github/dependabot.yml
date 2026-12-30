@@ -41,6 +41,7 @@ updates:
       - /
       - /.github/actions/built-image
       - /.github/actions/candidate-image
+      - /.github/actions/cargo-cache
       - /.github/actions/image-build
       - /.github/actions/locus-bins
     schedule:
