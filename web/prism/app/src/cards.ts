@@ -7,10 +7,10 @@
 // person answers or dismisses is an ordinary call too. A card carries no
 // authority: nothing here settles anything of the kernel's.
 
-import { type Child, type View, button, el } from "./dom.ts";
+import { type Child, type View, button, el, sure } from "./dom.ts";
 import type { Act, Card } from "./gen/card.ts";
 import { type Kernel, Refused } from "./kernel.ts";
-import { type Asks, drawn } from "./markdown.ts";
+import { drawn } from "./markdown.ts";
 import { pill, when } from "./parts.ts";
 import { isShared, why } from "./thread.ts";
 
@@ -148,7 +148,7 @@ export class Cards {
 
   /** Dismisses a card as it was shown, and what is inside it. Resolves to why that was not done, or to nothing where it was. */
   dismiss(of: Card): Promise<string | undefined> {
-    return this.#act(of, { dismiss: { card: of.card, seen: of.revision } }, { stands: "dropped" });
+    return this.#act(of, { dismiss: { card: of.card, seen: of.revision, holds: of.holds } }, { stands: "dropped" });
   }
 
   /** Nobody looks at the thread any more. */
@@ -224,8 +224,6 @@ export class Cards {
 
 /** How a card is drawn. */
 export interface Shown {
-  /** What a link and a copy ask the kernel for. */
-  asks: Asks;
   /** What the Aqua of a person is called. */
   aqua(person: string): string;
   /** What the thread says of the card where it was put, before the card is read. */
@@ -250,7 +248,7 @@ let drawings = 0;
  * is drawn anew whenever it is read as another, and what a person has picked
  * or written stays while the question is the one they are answering.
  */
-export function cardView(cards: Cards, id: string, { asks, aqua, placed, brief }: Shown): View {
+export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Shown): View {
   const shared = isShared(cards.thread);
   const head = el("div", { class: "tc-head" });
   const form = el("div", { class: "tc-form", hidden: "" });
@@ -262,36 +260,35 @@ export function cardView(cards: Cards, id: string, { asks, aqua, placed, brief }
   let was = "";
   /** The question the form is of. */
   let asked: string | undefined;
-  /** How long a second press of Dismiss is waited for. */
-  const SURE_MS = 4000;
   /** The card that stands open, and the one a first press of Dismiss was of: the second press sends that one, and no newer. */
   let open: Card | undefined;
-  let pressed: { card: Card; over: ReturnType<typeof setTimeout> } | undefined;
-  const dismiss: HTMLButtonElement = button("Dismiss", () => {
-    const first = pressed?.card;
-    unpress();
-    if (first) return does(() => cards.dismiss(first), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
-    if (!open) return undefined;
-    pressed = { card: open, over: setTimeout(unpress, SURE_MS) };
-    dismiss.textContent = "Dismiss: press again";
-    dismiss.classList.add("sure");
-    return undefined;
-  }, { title: "Drops this card, and what is inside it" });
-  /** Takes a first press back: whatever became another since is not what was pressed for. */
+  let pressed: Card | undefined;
+  const dismiss: HTMLButtonElement = sure(
+    "Dismiss",
+    () => {
+      const first = pressed;
+      pressed = undefined;
+      return first && does(() => cards.dismiss(first), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
+    },
+    () => void (pressed = open),
+  );
+  dismiss.setAttribute("title", "Drops this card, and what is inside it");
+  /** Takes a first press back: whatever became another since is not what was pressed for. The button asks anew, as when its person turns away from it. */
   function unpress(): void {
-    clearTimeout(pressed?.over);
     pressed = undefined;
-    dismiss.textContent = "Dismiss";
-    dismiss.classList.remove("sure");
+    dismiss.dispatchEvent(new Event("blur"));
   }
   if (!brief) acts.append(dismiss);
 
   /** Does something with the card, and says beside it what came of that. */
   async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement): Promise<void> {
     said.textContent = trouble.textContent = "";
+    const of = asked;
     busy.disabled = true;
     const refused = await run();
     busy.disabled = false;
+    // What was done is said of the question it was done to, and never beside another that is asked by now.
+    if (asked !== undefined && asked !== of) return;
     if (refused === undefined) said.textContent = done;
     else trouble.textContent = refused;
   }
@@ -328,6 +325,8 @@ export function cardView(cards: Cards, id: string, { asks, aqua, placed, brief }
     // Where it may be cut off, it is opened before anything is done with it.
     const asking = !brief && waits ? card : undefined;
     if (asking?.question !== asked) {
+      // What was said of the question before is not said of this one.
+      if (asking) said.textContent = trouble.textContent = "";
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
@@ -351,7 +350,7 @@ export function cardView(cards: Cards, id: string, { asks, aqua, placed, brief }
       el("span", { class: "by" }, aqua(card.by)),
       el("p", { class: "tc-kind quiet" }, `${card.card_kind} · ${card.key}`, stands),
       el("h3", {}, card.title),
-      card.text !== "" && el("div", { class: "tc-text" }, ...drawn(card.text, asks)),
+      card.text !== "" && el("div", { class: "tc-text" }, ...drawn(card.text)),
       answer && el("p", { class: "tc-answer" }, el("strong", {}, "Answered"), ` ${[...answer.picked, ...(answer.words === "" ? [] : [answer.words])].join(" · ")}`, el("span", { class: "quiet" }, ` · ${when(answer.at)}`)),
       ...(held.state === "read" && held.unread !== undefined ? [el("p", { class: "trouble", role: "alert" }, `${held.unread} It may be another by now.`), button("Read again", () => cards.read(id))] : []),
     );

@@ -67,6 +67,7 @@
                   {
                     "dismiss": {
                       "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "holds": "aaaaaaaaaaaaaaaa",
                       "seen": 9007199254740991
                     }
                   }
@@ -103,6 +104,7 @@
                   {
                     "dismiss": {
                       "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "holds": "aaaaaaaaaaaaaaaa",
                       "seen": 9007199254740991
                     }
                   }
@@ -273,6 +275,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 9007199254740991
                 }
               }
@@ -1529,6 +1532,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1,
                   "x_unknown": 1
                 }
@@ -1545,6 +1549,7 @@
               {
                 "dismiss": [
                   "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "aaaaaaaaaaaaaaaa",
                   9007199254740991
                 ]
               }
@@ -1559,6 +1564,7 @@
             "acts": [
               {
                 "dismiss": {
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1574,6 +1580,7 @@
               {
                 "dismiss": {
                   "card": null,
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1589,6 +1596,7 @@
               {
                 "dismiss": {
                   "card": "",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1604,6 +1612,7 @@
               {
                 "dismiss": {
                   "card": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1619,6 +1628,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798a",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1634,6 +1644,7 @@
               {
                 "dismiss": {
                   "card": "x",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1649,6 +1660,7 @@
               {
                 "dismiss": {
                   "card": 1,
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1
                 }
               }
@@ -1663,7 +1675,103 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds left out"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": null,
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds null"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds empty"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaaa",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds one character past its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "acts with an item dismiss holds at its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": 1,
+                  "seen": 1
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss holds a number"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa"
                 }
               }
             ],
@@ -1678,6 +1786,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": null
                 }
               }
@@ -1693,6 +1802,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 0
                 }
               }
@@ -1708,6 +1818,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 9007199254740992
                 }
               }
@@ -1723,6 +1834,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": 1.5
                 }
               }
@@ -1738,6 +1850,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "holds": "aaaaaaaaaaaaaaaa",
                   "seen": "1"
                 }
               }
@@ -1918,6 +2031,7 @@
                       },
                       "closed_at": 9007199254740991,
                       "cut": true,
+                      "holds": "aaaaaaaaaaaaaaaa",
                       "inside": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
                       "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "made_at": 9007199254740991,

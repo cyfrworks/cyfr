@@ -474,6 +474,7 @@ pub mod card {
             skip_serializing_if = "Option::is_none"
         )]
         pub cut: Option<bool>,
+        pub holds: String,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -533,6 +534,7 @@ pub mod card {
                     9007199254740991,
                 )?;
             }
+            ::prima::op::check_text("holds", &self.holds, 16, 16)?;
             if let Some(value) = &self.inside {
                 ::prima::op::check_written("inside", value, 40, 40)?;
             }
@@ -590,6 +592,7 @@ pub mod card {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Dismiss {
         pub card: ::prima::ThreadCardId,
+        pub holds: String,
         pub seen: u64,
     }
     ::prima::object_only!(Dismiss);
@@ -601,6 +604,7 @@ pub mod card {
     impl ::prima::op::Bounded for Dismiss {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("card", &self.card, 40, 40)?;
+            ::prima::op::check_text("holds", &self.holds, 16, 16)?;
             ::prima::op::check_integer(
                 "seen",
                 i128::from(self.seen),

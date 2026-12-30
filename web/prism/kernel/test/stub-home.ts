@@ -255,7 +255,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const [card, at] = [id("tcd"), Date.now()];
     const asks = more.asks ?? "none";
     const question = asks === "none" ? {} : { question: createHash("sha256").update(JSON.stringify([title, more.text ?? "", asks, more.choices ?? []])).digest("hex").slice(0, 16) };
-    threadCards.set(card, { thread: of, card: { card, by: ME, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    threadCards.set(card, { thread: of, card: { card, by: ME, holds: "0".repeat(16), key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
     cardsChanged(of);
     return { id: card, at, author: { aqua: ME }, card_kind, title };
   }
@@ -421,7 +421,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
           const { card } = held;
           if (card.stands !== "open") return { refusal: refusal("conflict", "thread_card_closed", "This card is closed.", "handler") };
-          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
+          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision || (act.dismiss && act.dismiss.holds !== card.holds)) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
           if (act.answer && card.answer) return { refusal: refusal("conflict", "thread_card_answered", "This was answered already.", "handler") };
           if (act.answer) Object.assign(card, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => card.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
           if (act.dismiss) Object.assign(card, { waits: false, stands: "dropped" });

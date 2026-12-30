@@ -40,8 +40,8 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
-/** A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. */
-export function sure(label: string, run: () => unknown): HTMLButtonElement {
+/** A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. `first` is told of the first press, for whoever holds on to what was shown then. */
+export function sure(label: string, run: () => unknown, first: () => void = () => {}): HTMLButtonElement {
   let asks = false;
   const settle = () => {
     asks = false;
@@ -51,6 +51,7 @@ export function sure(label: string, run: () => unknown): HTMLButtonElement {
   const made = button(label, () => {
     if (asks) return settle(), run();
     asks = true;
+    first();
     made.textContent = `${label}: press again`;
     made.classList.add("sure");
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.

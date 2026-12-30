@@ -300,7 +300,7 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
 });
 
 test("a card its Aqua changed is drawn as it is now once the home says the thread's cards changed, and a thread that is closed reads none", async () => {
-  const task = { card: "tcd_1", by: ME, key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  const task = { card: "tcd_1", by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   let held: Json = task;
   const { ground: on, kernel } = await ground({ "card.list": () => ({ cards: { cards: [held] } }) });
   const view = threadView(on, { known() {}, changed() {} }, THREAD);
@@ -322,7 +322,7 @@ test("a card its Aqua changed is drawn as it is now once the home says the threa
 });
 
 test("a thread is said in, its cards read and answered where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
-  const move = { card: "tcd_1", by: ME, key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const move = { card: "tcd_1", by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];

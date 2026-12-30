@@ -53,6 +53,7 @@ export interface Card {
   choices?: Array<string>;
   closed_at?: Time;
   cut?: boolean;
+  holds: Holds;
   inside?: ThreadCardId;
   key: string;
   made_at: Time;
@@ -74,8 +75,11 @@ export interface Change {
 
 export interface Dismiss {
   card: ThreadCardId;
+  holds: Holds;
   seen: Revision;
 }
+
+export type Holds = string;
 
 export interface Now {
   card: ThreadCardId;

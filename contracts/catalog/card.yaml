@@ -157,6 +157,9 @@ $defs:
   Words: { type: string, maxLength: 4096 }
   # Any JSON but null, as its text.
   Params: { type: string, minLength: 1, maxLength: 4096 }
+  # Which cards stand inside a card, however deep, each at its revision:
+  # another once any of them is another, comes or goes.
+  Holds: { type: string, minLength: 16, maxLength: 16 }
   # Which question it is: another once its words, or what may be picked, are.
   Question: { type: string, minLength: 16, maxLength: 16 }
   Act:
@@ -191,12 +194,13 @@ $defs:
   Dismiss:
     type: object
     additionalProperties: false
-    required: [card, seen]
+    required: [card, seen, holds]
     properties:
       card: { $ref: "#/$defs/ThreadCardId" }
-      # The revision it was shown at: one that is another by now is not
-      # dismissed.
+      # The revision it was shown at, and what stood inside it then: where
+      # either is another by now, nothing is dismissed.
       seen: { $ref: "#/$defs/Revision" }
+      holds: { $ref: "#/$defs/Holds" }
   Change:
     type: object
     additionalProperties: false
@@ -224,11 +228,13 @@ $defs:
   Card:
     type: object
     additionalProperties: false
-    required: [card, by, key, revision, card_kind, title, text, mark, stands, waits, asks, after, made_at]
+    required: [card, by, key, revision, holds, card_kind, title, text, mark, stands, waits, asks, after, made_at]
     properties:
       card: { $ref: "#/$defs/ThreadCardId" }
       # Whose Aqua put it there.
       by: { $ref: "#/$defs/PersonId" }
+      # What stands inside it, as a dismissal of it names it.
+      holds: { $ref: "#/$defs/Holds" }
       # What it is called by: `C3`, or `2026-12-04/C3` of an earlier day.
       key: { type: string, minLength: 2, maxLength: 32 }
       revision: { $ref: "#/$defs/Revision" }

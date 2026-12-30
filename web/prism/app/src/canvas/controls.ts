@@ -152,7 +152,7 @@ export const aquaOf = (drawing: Pick<Drawing, "name">, person: string): string =
 /** A card of the canvas, and the card of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
 function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; end?: () => void } {
   const { shows } = card;
-  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { asks: drawing.asks, aqua: (person) => aquaOf(drawing, person), brief: true });
+  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { aqua: (person) => aquaOf(drawing, person), brief: true });
   return {
     content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
     ...(shown?.end ? { end: shown.end } : {}),

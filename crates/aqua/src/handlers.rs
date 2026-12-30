@@ -498,6 +498,7 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
             words: answer.words,
         }),
         by: card.person,
+        holds: reach.holds(card.id),
         asks: match asks {
             Asks::None => CardAsks::None,
             Asks::One => CardAsks::One,

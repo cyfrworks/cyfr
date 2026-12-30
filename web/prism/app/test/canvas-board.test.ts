@@ -695,7 +695,7 @@ test("what a card holds is cut where it reaches past the card, and the strip bes
 });
 
 test("a card that shows one of the thread's is read where it stands, says who put it, and is answered once it is opened whole", async () => {
-  const asks = { card: "tcd_1", by: "per_ana", key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const asks = { card: "tcd_1", by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
   const nodes = [view("ask", { card: { title: "Hosting", shows: "tcd_1" } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { card: { shows: "tcd_9" } }, at(400, 40, 320, 200))];
   const refused = Object.assign(new Error("There is no such card."), { name: "Refused" });
   const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === "tcd_1" ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } } });

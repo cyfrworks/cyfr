@@ -470,7 +470,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function showCard(card: string): void {
     closeCard();
     acts.hidden = true;
-    openCard = cardView(options.cards, card, { asks: options.asks, aqua: (person) => aquaOf(drawing, person) });
+    openCard = cardView(options.cards, card, { aqua: (person) => aquaOf(drawing, person) });
     const close = button("Close", closeCard);
     opened.replaceChildren(openCard.element, close);
     opened.hidden = false;

@@ -158,6 +158,10 @@ export class Page {
   click(): void {
     if (!this.disabled) this.dispatch("click");
   }
+  /** Tells whoever listens of an event, as a page's own script may. */
+  dispatchEvent(event: { type: string }): void {
+    this.dispatch(event.type);
+  }
   focus(): void {
     Object.assign(document, { activeElement: this });
   }

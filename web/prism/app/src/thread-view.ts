@@ -352,7 +352,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
   function drawCard(card: PlacedCard): View {
-    const view = cardView(cards as Cards, card.id, { asks: ground.asks, aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: people.by(card.author) } });
+    const view = cardView(cards as Cards, card.id, { aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: people.by(card.author) } });
     const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
     return { element: el("li", attributes, view.element), end: () => view.end?.() };
   }
