@@ -125,7 +125,6 @@ impl Programs<'_> {
             BrainNo::NotDone { .. } | BrainNo::Skipped => ProgramInstallNotDoneWhy::Failed,
         };
         Ok(ProgramInstallAnswer::NotDone {
-            failed: true,
             program,
             why,
             says: tools::line(&refused.says, MAX_SAID_CHARS),

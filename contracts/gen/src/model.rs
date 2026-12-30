@@ -50,7 +50,7 @@ pub struct Operation {
 /// What an answer says came of its call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComesTo {
-    /// `done`, `begun`, `asked` or `nothing`.
+    /// `done`, `begun`, `asked`, `nothing` or `failed`.
     Word(String),
     /// Done, unless this boolean of the answer is true: it failed then.
     DoneUnless(String),

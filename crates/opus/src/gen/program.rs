@@ -578,12 +578,7 @@ pub mod program {
             version: Option<String>,
         },
         #[serde(rename = "not_done")]
-        NotDone {
-            failed: bool,
-            program: String,
-            says: String,
-            why: ProgramInstallNotDoneWhy,
-        },
+        NotDone { program: String, says: String, why: ProgramInstallNotDoneWhy },
     }
     ::prima::object_only!(ProgramInstallAnswer);
     impl ::std::fmt::Debug for ProgramInstallAnswer {
@@ -623,10 +618,7 @@ pub mod program {
             Some(
                 match answer {
                     ProgramInstallAnswer::Done { .. } => ::prima::op::CameTo::Done,
-                    ProgramInstallAnswer::NotDone { failed, .. } if *failed => {
-                        ::prima::op::CameTo::Failed
-                    }
-                    ProgramInstallAnswer::NotDone { .. } => ::prima::op::CameTo::Done,
+                    ProgramInstallAnswer::NotDone { .. } => ::prima::op::CameTo::Failed,
                 },
             )
         }

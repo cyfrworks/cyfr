@@ -15,6 +15,7 @@ use opus::{
 };
 use prima::ThreadId;
 use prima::json::Members;
+use prima::op::{CameTo, Operation as _};
 use sanctum::Admitted;
 
 use super::*;
@@ -1041,8 +1042,11 @@ async fn a_program_that_is_not_installed_says_why() {
     .await;
     let _speaks = home.speaks();
     let answer = home.installs("thinker", 1).await.unwrap();
-    assert_eq!(answer["not_done"]["failed"], true);
     assert_eq!(answer["not_done"]["why"], "failed");
+    // Its record says so too, and of one whose end nobody heard not that it was done.
+    let came_to = ProgramInstall::comes_to(&serde_json::from_value(answer.clone()).unwrap());
+    assert_eq!(came_to, Some(CameTo::Failed));
+    assert_eq!(ProgramInstall::IF_CHANGED, None);
     let says = answer["not_done"]["says"].as_str().unwrap();
     assert_eq!(says, "Failed to fetch package information");
 }
