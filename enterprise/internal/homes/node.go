@@ -42,8 +42,9 @@ type Rows interface {
 	// Replicate is of a home that is kept in object storage as well, or not.
 	Replicate(id string, is bool) error
 	Release(id string) error
-	// Delete is of a home that is removed, which none is that is in a transfer,
-	// and Remove takes the row of one away of which nothing else is left.
+	// Delete is of a home that is removed, which none is that is in a transfer or
+	// that a node stands by for, and may be asked again. Remove takes the row of one
+	// away of which nothing else is left.
 	Delete(id string) error
 	Remove(id string) error
 }
@@ -51,9 +52,11 @@ type Rows interface {
 // Machine is where the homes' folders and processes are.
 type Machine interface {
 	// Make makes all there is of a new home but its row, and Unmake takes it
-	// away with what is in it.
+	// away with what is in it. What the home's programs keep on this machine is no
+	// part of that, and goes by Erase alone.
 	Make(context.Context, store.Home) error
 	Unmake(context.Context, store.Home) error
+	Erase(context.Context, store.Home) error
 	// Clear ends what an earlier node left running of the home, which has as
 	// long as any home that drains to end by itself.
 	Clear(context.Context, store.Home) error

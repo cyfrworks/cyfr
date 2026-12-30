@@ -379,6 +379,81 @@ func TestAHomeThatIsTakenOverIsKnownToItsNodesLocus(t *testing.T) {
 	}
 }
 
+// The disks that a home's people have on the node that stands by are theirs all the while,
+// whatever is begun there anew: the home has them there once it is taken over, and is
+// without them where it is removed then; and they stay there where nobody stands by any
+// more.
+func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
+	t.Parallel()
+	for what, ends := range map[string]func(*testing.T, *sides){
+		"it is taken over": func(t *testing.T, s *sides) {
+			s.a.stops()
+			s.b.stands(s.bucket, s.home, SilentFor)
+			if err := s.b.Standbys.TakeOver(t.Context(), s.home); err != nil {
+				t.Fatal(err)
+			}
+			s.b.is()
+		},
+		"it is cleared where the home is": func(t *testing.T, s *sides) {
+			if err := s.a.Clear(t.Context(), s.home); err != nil {
+				t.Error(err)
+			}
+			clears(t, s)
+		},
+		"it is cleared where it is on standby": func(t *testing.T, s *sides) {
+			if err := s.b.Clear(t.Context(), s.home); err != nil {
+				t.Error(err)
+			}
+			clears(t, s)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			b.stops()
+			locus := &locusdir.Locus{At: "second.example", Folder: filepath.Join(b.root, "locus"), Log: slog.New(slog.NewJSONHandler(b.log, nil))}
+			disk := filepath.Join(b.root, "locus", "private", "kept", home, strings.Repeat("0a", 32), "note")
+			if err := errors.Join(locus.Make(), os.MkdirAll(filepath.Dir(disk), 0o700), os.WriteFile(disk, []byte("kept"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			b.host.Locus = locus
+			b.starts()
+			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public()); err != nil {
+				t.Fatal(err)
+			}
+			has := func(when string) {
+				t.Helper()
+				if text, err := os.ReadFile(disk); err != nil || string(text) != "kept" {
+					t.Errorf("%s: the disk is %q, %v", when, text, err)
+				}
+			}
+			// Until something of its teller has come, all of it is made anew by each node.
+			free := holds(bucket, puts(bundle))
+			if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it stands by", func() bool { return b.stand(home).KID != "" }, a, b)
+			has("as it stands by")
+			b.again()
+			eventually(t, "it stands by again", func() bool { return b.stand(home).Covers > 0 }, a, b)
+			free()
+			keeps(t, a, b, home)
+			has("once it has what the teller keeps")
+			ends(t, &sides{bucket, a, b, home})
+			has("then")
+			if b.state(home) != store.Open {
+				return
+			}
+			if err := b.Node.Remove(t.Context(), home); err != nil {
+				t.Error(err)
+			}
+			if _, err := os.Lstat(disk); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("once the home is removed the disk is there still: %v", err)
+			}
+		})
+	}
+}
+
 // A home goes to no node that is not to have it, and only one that may go has a
 // node stand by.
 func TestWhoMayStandByAndForWhat(t *testing.T) {

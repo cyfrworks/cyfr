@@ -111,6 +111,7 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 			to := knows(t, first, second)
 			knows(t, second, first)
 			was, _ := a.ask("home.example")
+			left, stays := programsKept(t, first, home), programsKept(t, second, home)
 			bucket.Breaks(func(r *http.Request) int {
 				body, _ := io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(body))
@@ -119,7 +120,8 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 				}
 				return 0
 			})
-			id := transfers(t, first, "home.example", to)
+			refuses(t, first, "--without-programs", "home", "transfer", home, "--to", to)
+			id := transfers(t, first, "home.example", to, "--without-programs")
 			both := func(when string) {
 				t.Helper()
 				comes(t, first, id, one.from)
@@ -146,8 +148,13 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 			if _, here := a.ask("home.example"); there != http.StatusOK || here != http.StatusMisdirectedRequest || is.Home != home || is.Generation <= was.Generation {
 				t.Errorf("it answers %d here, and there %d as %+v", here, there, is)
 			}
-			if _, err := os.Lstat(filepath.Join(first, "homes", home)); !os.IsNotExist(err) {
-				t.Errorf("its folder is there: %v", err)
+			for _, path := range []string{filepath.Join(first, "homes", home), left} {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Errorf("%s is there: %v", path, err)
+				}
+			}
+			if _, err := os.Lstat(stays); err != nil {
+				t.Errorf("what its programs keep where it is now: %v", err)
 			}
 			a.ends(a.terminate)
 			b.ends(b.terminate)

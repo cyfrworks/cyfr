@@ -154,7 +154,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		if err := <-asked; !errors.Is(err, ErrUnknown) {
 			t.Errorf("whoever asked for it as it went was answered %v", err)
 		}
-		b.did("row draining", "terminate", "row closed 7, not due", "row removed", "unmake")
+		b.did("row draining", "terminate", "row closed 7, not due", "row removed", "erase", "unmake")
 		b.is(store.Removed)
 		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
 			t.Errorf("its name leads to it: %v", err)
@@ -166,13 +166,13 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), "something holds it") {
 			t.Errorf("another is at its name: %v", err)
 		}
-		b.did("unmake")
+		b.did("row removed", "erase", "unmake")
 		// Asked again, it is taken away whole.
 		b.machine.unmakes = nil
 		if err := b.node.Remove(t.Context(), "one"); err != nil {
 			t.Error(err)
 		}
-		b.did("unmake", "row gone")
+		b.did("row removed", "erase", "unmake", "row gone")
 		if err := b.node.Remove(t.Context(), "one"); !errors.Is(err, ErrNoID) {
 			t.Errorf("it is there still: %v", err)
 		}
@@ -187,8 +187,8 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	// What another node keeps of it goes first, and while it does not all of the home is
-	// here still, and nobody has it.
+	// What another node keeps of it goes first, then what is kept here, and while either
+	// does not all else of the home is here still, and nobody has it.
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
 		b.enter().Leave()
@@ -207,10 +207,18 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 				}
 			}
 		}
-		b.did("recall", "unmake", "row gone")
+		b.did("row removed", "recall", "erase", "unmake", "row gone")
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
+		b.machine.erases = errors.New("its Locus knows it still")
+		if err := b.node.Remove(t.Context(), "one"); !errors.Is(err, b.machine.erases) {
+			t.Errorf("it was removed with %v", err)
+		}
+		b.did("row removed", "erase")
 	})
 	// What cannot be written down is not begun.
 	on(t, func(b bench) {
@@ -443,12 +451,12 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if _, err := b.node.Create(t.Context(), host); err == nil {
 			t.Error("another was made over what is left")
 		}
-		b.did("unmake")
+		b.did("row removed", "erase", "unmake")
 		b.machine.unmakes = nil
 		if _, err := b.node.Create(t.Context(), host); err != nil {
 			t.Error(err)
 		}
-		b.did("unmake", "row gone", "add "+host, "make /srv/homes/ 50002 50003", "row closed")
+		b.did("row removed", "erase", "unmake", "row gone", "add "+host, "make /srv/homes/ 50002 50003", "row closed")
 		if err := b.node.Stop(t.Context()); err != nil {
 			t.Error(err)
 		}
@@ -459,7 +467,17 @@ func TestAHomeThatIsNotMadeWholeIsInNobodysWay(t *testing.T) {
 		if err := b.node.Remove(t.Context(), "one"); err != nil {
 			t.Error(err)
 		}
-		b.did("unmake", "row gone")
+		b.did("row removed", "erase", "unmake", "row gone")
+	})
+	// What is left of one that a transfer or a standby has is not its operator's to take
+	// away, nor what its programs keep: whose those are is another node's to say.
+	synctest.Test(t, func(t *testing.T) {
+		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Removed}}, lives)
+		b.rows.breaks("row removed")
+		if err := b.node.Remove(t.Context(), "one"); err == nil {
+			t.Error("it was removed")
+		}
+		b.did("row removed")
 	})
 }
 
@@ -585,7 +603,7 @@ func TestAHomeIsNotRemovedWhileALeaseMayStand(t *testing.T) {
 			if err := b.node.Remove(b.Context(), "one"); err != nil {
 				b.Errorf("one that %s: %v", one.what, err)
 			}
-			b.did("row removed", "unmake", "row gone")
+			b.did("row removed", "erase", "unmake", "row gone")
 			b.home.state = store.Closed // For what is asked of every test's.
 		}, one.start)
 	}

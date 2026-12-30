@@ -60,7 +60,10 @@ type Homes interface {
 	Import(ctx context.Context, id, transfer string, bundle []byte) (int64, error)
 	Reclaim(ctx context.Context, id string, written func() error) error
 	Arrive(ctx context.Context, id string) error
+	// Withdraw is of a home that does not come here after all, and Depart of one that has
+	// gone from here, with what its programs kept.
 	Withdraw(ctx context.Context, id string) error
+	Depart(ctx context.Context, id string) error
 }
 
 // Rows are the transfers as they are written down, and the nodes that are
@@ -430,7 +433,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if claim != nil && claim.Owner == e.self {
 			return errors.New("the claim of the home names this node still, and nothing of the home is deleted here")
 		}
-		if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
+		if err := e.Homes.Depart(ctx, row.Home); err != nil {
 			return err
 		}
 		// Where another node had it be placed here before it came, that was that node's

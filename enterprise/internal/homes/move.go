@@ -369,10 +369,25 @@ func (h *Home) arrives(in store.State, takeover string) (now *life, wait time.Du
 	return h.life, 0, nil
 }
 
-// Withdraw takes a home away that is moving, or that this node stands by for, with all there is of it here, and
-// leaves what the object storage has of it, whosever that is. Nothing is left to
-// do where there is no such home any more.
+// Withdraw takes a home away that does not come to this node after all, or that it is
+// not to stand by for any more, with all that was made of it here. What the object
+// storage has of the home stays, and so does what its programs keep on this machine:
+// the home was placed here by the node that has it, and its people's disks are there for
+// that one. Nothing is left to do where there is no such home any more.
 func (n *Node) Withdraw(ctx context.Context, id string) error {
+	return n.goes(ctx, id, false, store.Moving, store.Standby)
+}
+
+// Depart takes a home away that is another node's by now, with all there is of it here
+// and what its programs kept on this machine. What the object storage has of it is that
+// one's, and stays. It is as Withdraw where there is no such home any more.
+func (n *Node) Depart(ctx context.Context, id string) error {
+	return n.goes(ctx, id, true, store.Moving)
+}
+
+// goes takes away what is here of a home that is in one of the states, or that was as
+// this was begun before.
+func (n *Node) goes(ctx context.Context, id string, erases bool, from ...store.State) error {
 	home, err := n.home(id)
 	if errors.Is(err, ErrNoID) {
 		return nil
@@ -380,12 +395,12 @@ func (n *Node) Withdraw(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return home.put(ctx, []store.State{store.Moving, store.Standby, store.Removed}, func(ctx context.Context) error {
+	return home.put(ctx, append(from, store.Removed), func(ctx context.Context) error {
 		if home.listed().State != store.Removed {
 			if err := home.move(Arrived, home.written); err != nil {
 				return err
 			}
 		}
-		return n.takesAway(ctx, home, home.here())
+		return n.takesAway(ctx, home, home.here(), erases)
 	})
 }

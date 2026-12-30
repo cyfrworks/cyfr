@@ -340,10 +340,17 @@ func (h *hosting) moves(says *slog.Logger) error {
 	return err
 }
 
-// Withdraw takes the certificate of a home that is gone away with it, as Remove
-// does.
+// Withdraw and Depart take the certificate of a home that is gone away with it, as
+// Remove does.
 func (h *hosting) Withdraw(ctx context.Context, id string) error {
 	if err := h.Node.Withdraw(ctx, id); err != nil {
+		return err
+	}
+	return h.made.Forget()
+}
+
+func (h *hosting) Depart(ctx context.Context, id string) error {
+	if err := h.Node.Depart(ctx, id); err != nil {
 		return err
 	}
 	return h.made.Forget()

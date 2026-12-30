@@ -398,7 +398,7 @@ func TestAHomeIsKnownToItsLocusWhileItIsOpen(t *testing.T) {
 	if err := next.Remove(t.Context(), home.ID); err != nil {
 		t.Error(err)
 	}
-	did("forget", "forget")
+	did("forget", "forget", "dismiss")
 }
 
 // However long it takes to say that a home is known no more, that is said before

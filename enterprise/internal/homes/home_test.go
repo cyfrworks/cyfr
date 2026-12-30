@@ -149,6 +149,8 @@ type machine struct {
 	// recalls has what the home keeps on other nodes be deleted, or is nil where that is
 	// nothing.
 	recalls func(store.Home) error
+	// erases is why what the home's programs keep here is not deleted, or nil.
+	erases error
 	// unmakesOf is told of each home that is taken away.
 	unmakesOf func(store.Home)
 	// stored is what object storage has of the home each time that is asked, or
@@ -235,6 +237,11 @@ func (m *machine) Unmake(ctx context.Context, home store.Home) error {
 		return nil
 	}
 	return m.unmakes(ctx)
+}
+
+func (m *machine) Erase(context.Context, store.Home) error {
+	m.did("erase")
+	return m.erases
 }
 
 func (m *machine) Recall(_ context.Context, home store.Home) error {

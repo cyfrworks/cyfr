@@ -285,7 +285,8 @@ func (h *Home) replicate(ctx context.Context, is bool) error {
 // Remove takes a home away with all there is of it, and closes one that is
 // awake for that. That it is removed is written down first, and its row goes
 // last: one that was not taken away whole is removed by asking again. One that is
-// in a transfer is not removed: what there is of it is on its way.
+// in a transfer is not removed, nor is what a transfer or a standby left of one: what
+// there is of it is on its way, or is another node's.
 func (n *Node) Remove(ctx context.Context, id string) error {
 	home, err := n.home(id)
 	if err != nil {
@@ -293,15 +294,13 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	}
 	return home.put(ctx, []store.State{store.Closed, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
-		removed, leased := home.state == store.Removed, time.Until(home.leased.over)
+		leased := time.Until(home.leased.over)
 		home.mu.Unlock()
 		if leased > 0 {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
 		}
-		if !removed {
-			if err := home.move(Deleted, func(store.State) error { return n.Rows.Delete(id) }); err != nil {
-				return err
-			}
+		if err := home.move(Deleted, func(store.State) error { return n.Rows.Delete(id) }); err != nil {
+			return err
 		}
 		n.unnames(home)
 		// While all of the home is here still: what another node keeps of it is found by
@@ -309,7 +308,7 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 		if err := n.Machine.Recall(ctx, home.told()); err != nil {
 			return partly(err)
 		}
-		return n.takesAway(ctx, home, home.told())
+		return n.takesAway(ctx, home, home.told(), true)
 	})
 }
 
@@ -328,9 +327,15 @@ func partly(why error) error {
 }
 
 // takesAway has the name of a home that is removed lead nowhere, and takes away
-// all there is of the home as row has it.
-func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home) error {
+// all there is of the home as row has it. erases is whether what its programs keep on
+// this machine goes too, which it does while all else of the home is here still.
+func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home, erases bool) error {
 	n.unnames(home)
+	if erases {
+		if err := n.Machine.Erase(ctx, row); err != nil {
+			return partly(err)
+		}
+	}
 	if err := n.discard(ctx, home, row); err != nil {
 		return partly(err)
 	}

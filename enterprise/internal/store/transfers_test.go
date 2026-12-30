@@ -249,8 +249,12 @@ func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
 	for _, state := range unfinished {
 		by.State = state
 		must(t, s.MoveTransfer(by))
-		if err := s.Delete(home(1).ID); !errors.Is(err, ErrTransferring) {
-			t.Errorf("%s: the home is removed: %v", state, err)
+		// Also where it was taken away on this node, and something of it is left.
+		for _, is := range []State{Closed, Removed} {
+			must(t, s.Move(home(1).ID, is))
+			if err := s.Delete(home(1).ID); !errors.Is(err, ErrTransferring) {
+				t.Errorf("%s, %s: the home is removed: %v", state, is, err)
+			}
 		}
 		for _, name := range []string{"one", "two"} {
 			if err := s.Untrust(node(name).ID); !errors.Is(err, ErrMoves) {
@@ -266,9 +270,11 @@ func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
 		t.Error("a home that is open is removed")
 	}
 	must(t, s.Move(home(1).ID, Closed))
-	must(t, s.Delete(home(1).ID))
-	if got := rows(t, s); got[0].State != Removed {
-		t.Errorf("it holds %+v", got)
+	for range 2 {
+		must(t, s.Delete(home(1).ID))
+		if got := rows(t, s); got[0].State != Removed {
+			t.Errorf("it holds %+v", got)
+		}
 	}
 }
 

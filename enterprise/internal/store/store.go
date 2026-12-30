@@ -442,10 +442,11 @@ func (s *Store) Move(id string, to State) error {
 	return s.change(id, "state = ?", to)
 }
 
-// Delete writes down that a home which is closed is removed. It is
-// ErrTransferring while a transfer of the home is not over: what the home has is
-// what is moved, or came by that. And it is ErrStandby while a node stands by for
-// the home, which would take it for one that is silent.
+// Delete writes down that a home which is closed is removed, and may be asked again of
+// one that is, and of which something is left. It is ErrTransferring while a transfer of
+// the home is not over: what the home has is what is moved, or came by that. And it is
+// ErrStandby while this node stands by for the home, or another does, which would take
+// it for one that is silent.
 func (s *Store) Delete(id string) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := staysPut(tx, id); err != nil {
@@ -454,7 +455,7 @@ func (s *Store) Delete(id string) error {
 		if err := isAlone(tx, id); err != nil {
 			return err
 		}
-		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ? WHERE id = ? AND state = ?", Removed, id, Closed)
+		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1 WHERE id = ?2 AND state IN (?1, ?3)", Removed, id, Closed)
 	})
 }
 

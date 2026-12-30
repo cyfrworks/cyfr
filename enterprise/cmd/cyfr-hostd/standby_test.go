@@ -97,6 +97,7 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 	refused(first, "home replicate", "standby", "set", home, "--to", to)
 	does(t, first, "home", "replicate", home)
 	from := knows(t, second, first)
+	left, stays := programsKept(t, first, home), programsKept(t, second, home)
 	// It stops at each thing that is said, and each daemon is killed there.
 	for _, kind := range []string{"appoint", "import_key", "current", "bundle"} {
 		bucket.Breaks(func(r *http.Request) int {
@@ -124,7 +125,7 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 	}
 	refused(first, "standby clear", "home", "remove", home, "--yes")
 	refused(first, "stands by for a home", "node", "untrust", to)
-	refused(first, "a node stands by for the home", "home", "transfer", home, "--to", to)
+	refused(first, "a node stands by for the home", "home", "transfer", home, "--to", to, "--without-programs")
 	refused(first, "is this node's", "standby", "takeover", home)
 	refused(second, "stands by for", "home", "open", home)
 	if _, status := b.ask("home.example"); status != http.StatusServiceUnavailable {
@@ -154,6 +155,12 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 	}
 	eventually(t, "it is known", func() bool { return standsBy(t, first).State == "taken" && standsBy(t, second).State == "taken" })
 	does(t, first, "home", "remove", home, "--yes")
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Errorf("what its programs kept where it was: %v", err)
+	}
+	if _, err := os.Lstat(stays); err != nil {
+		t.Errorf("what its programs keep where it is now: %v", err)
+	}
 	if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.Standby != "" {
 		t.Errorf("its claim is %+v", claim)
 	}
