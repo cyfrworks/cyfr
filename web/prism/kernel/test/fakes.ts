@@ -8,6 +8,7 @@
 import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
 
 export type Json = Record<string, any>;
 
@@ -44,20 +45,38 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
-  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean }[] = [];
-  /** Page tests can hold calls to the catalog. Wire tests choose the frames themselves. */
-  checkCall?: (op: string, args: unknown) => string | undefined;
+  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean; refused: Set<number> }[] = [];
+  readonly #malformedCalls: readonly string[];
+
+  constructor(malformedCalls: readonly string[] = []) {
+    this.#malformedCalls = malformedCalls;
+  }
+
+  check(op: string, args: unknown): { class: string; reason: string; message: string; stage: string } | undefined {
+    if (this.#malformedCalls.includes(op)) return;
+    const why = checkedCall(op, args);
+    if (why) return { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" };
+  }
+
+  checkPost(path: string, body: string): Posted | undefined {
+    const call = path.match(/^\/api\/v2\/call\/([^/]+)$/);
+    const refusal = call ? this.check(call[1]!, JSON.parse(body)) : undefined;
+    return refusal && { ok: false, json: async () => refusal };
+  }
 
   readonly dial: Dial = (heard) => {
-    const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false };
+    const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false, refused: new Set<number>() };
     this.sockets.push(socket);
     return {
       send: (text) => {
         const frame: Json = JSON.parse(text);
         socket.texts.push(text);
         socket.sent.push(frame);
-        const why = frame.t === "call" ? this.checkCall?.(frame.op, frame.args) : undefined;
-        if (why) queueMicrotask(() => heard.message(JSON.stringify({ t: "ret", id: frame.id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } })));
+        const refusal = frame.t === "call" ? this.check(frame.op, frame.args) : undefined;
+        if (refusal) {
+          socket.refused.add(frame.id);
+          queueMicrotask(() => heard.message(JSON.stringify({ t: "ret", id: frame.id, refusal })));
+        }
       },
       close: () => void (socket.closed = true),
     };
@@ -73,6 +92,7 @@ export class FakeHome {
   }
 
   say(frame: Json): void {
+    if (frame.t === "ret" && this.last.refused.has(frame.id)) return;
     this.last.heard.message(JSON.stringify(frame));
   }
 
@@ -93,18 +113,20 @@ export interface Told {
 }
 
 /** A kernel's socket to a fake home, with what its hooks were told. It waits the whole of each wait, unless `random` says less. */
-export function wired(random = () => 1): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
-  const home = new FakeHome();
+export function wired(random = () => 1, { malformedCalls }: { malformedCalls?: readonly string[] } = {}): { sync: Sync; home: FakeHome; clock: FakeClock; told: Told } {
+  const home = new FakeHome(malformedCalls);
   const clock = new FakeClock();
   const told: Told = { ready: [], revoked: [], connected: [], posted: [], door: undefined };
   const hooks: Hooks = {
     ready: (ready) => void told.ready.push(ready),
     revoke: (reason) => void told.revoked.push(reason),
     connected: (is) => void told.connected.push(is),
-    post: async (...posted) => (told.posted.push(posted), told.door),
+    post: async (...posted) => (told.posted.push(posted), home.checkPost(posted[0], posted[1]) ?? told.door),
   };
   return { sync: new Sync(home.dial, hooks, clock, random), home, clock, told };
 }
+
+export const wiredWithMalformedCalls = (...operations: string[]) => wired(undefined, { malformedCalls: operations });
 
 export class FakeStore {
   readonly held = new Map<string, string>();

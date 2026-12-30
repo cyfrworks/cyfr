@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { callProblem } from "./call-arguments.ts";
+import { fixtureId } from "./fixture-names.ts";
 
 test("the test home names missing, unknown and misshapen arguments", () => {
   const { operations } = JSON.parse(readFileSync(new URL("../../../contracts/generated/conformance/vault.json", import.meta.url), "utf8"));
@@ -16,4 +17,16 @@ test("the test home names missing, unknown and misshapen arguments", () => {
   assert.equal(callProblem(op, missing), "vault.authorize: returns is required");
   assert.equal(callProblem(op, { ...args, aside: true }), "vault.authorize: aside is unknown");
   assert.match(callProblem(op, { ...args, destination: { ...args.destination, hosts: false } }) ?? "", /vault\.authorize: destination\.hosts must be array/);
+});
+
+test("an identifier of another kind fails even at the right length", () => {
+  assert.equal(callProblem("vault.revoke", { entry: fixtureId("ent", 1) }), undefined);
+  assert.match(callProblem("vault.revoke", { entry: fixtureId("usr", 1) }) ?? "", /vault\.revoke: entry has the wrong identifier kind/);
+});
+
+test("a document is measured in UTF-8 bytes", () => {
+  const { operations } = JSON.parse(readFileSync(new URL("../../../contracts/generated/conformance/feed.json", import.meta.url), "utf8"));
+  const args = operations["feed.set"].calls[0].args;
+  assert.equal(callProblem("feed.set", { ...args, input: { x: "é".repeat(2044) } }), undefined);
+  assert.equal(callProblem("feed.set", { ...args, input: { x: "é".repeat(2045) } }), "feed.set: input exceeds the document byte limit");
 });

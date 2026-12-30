@@ -23,6 +23,7 @@ export class FakeHome implements CanvasPort {
   readonly calls: [op: string, args: Json][] = [];
   readonly reading = new Map<string, { on: Hears<any>; cursor: string | undefined; stopped: boolean }>();
   readonly files = new Map<string, AssetBytes>();
+  assetAnswer?: CanvasPort["asset"];
   /** The facts of each file it told of last. */
   readonly #facts = new Map<string, Asset>();
   /** What each operation answers, or how it does. */
@@ -70,14 +71,15 @@ export class FakeHome implements CanvasPort {
     if (held && !held.stopped) held.on.end(reason);
   }
 
-  async asset(thread: string, blob: string): Promise<AssetBytes> {
+  readonly asset: CanvasPort["asset"] = async (thread, blob, signal) => {
     this.calls.push(["asset", { blob }]);
     const why = checkedCall("canvas.asset", { thread, blob });
     if (why) throw refusal("invalid_argument", why, "invalid_argument");
+    if (this.assetAnswer) return this.assetAnswer(thread, blob, signal);
     const file = this.files.get(blob);
     if (!file) throw new Error("not_found");
     return file;
-  }
+  };
 }
 
 /** A node as a home tells it. */

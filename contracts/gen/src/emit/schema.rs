@@ -64,7 +64,7 @@ fn object(family: &Family, object: &Object, for_test: bool) -> Value {
 fn schema(family: &Family, kind: &Type, for_test: bool) -> Value {
     match family.resolved(kind) {
         Type::Object(inner) => object(family, inner, for_test),
-        Type::Text { min, max, rust } => {
+        Type::Text { min, max, rust, .. } => {
             let mut result = json!({ "type": "string", "minLength": min, "maxLength": max });
             if for_test && let Some(pattern) = rust.as_deref().and_then(crate::written::id_pattern)
             {

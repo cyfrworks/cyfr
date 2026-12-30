@@ -11,9 +11,8 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
-import { checkedCall } from "../../test/checked-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired as wire } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
 
 const HOME = "abcdefghijklmnop";
@@ -21,12 +20,6 @@ const ATHANOR = "ath_01a09fee-045b-770b-b745-a62792bb8798";
 const SECRET = "sk-test-not-a-real-key-4729";
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const confirm = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD };
-
-function wired() {
-  const connected = wire();
-  connected.home.checkCall = checkedCall;
-  return connected;
-}
 
 async function teller() {
   const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);

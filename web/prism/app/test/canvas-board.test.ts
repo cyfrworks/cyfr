@@ -134,6 +134,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   }) as never;
   const held = { as: more.posture ?? "desk" };
   const home = new FakeHome({ "canvas.read": paged(4, nodes, { assets: more.assets ?? [] }), "canvas.tell": { told: {} }, ...more.answers });
+  if (more.asset) home.assetAnswer = more.asset;
   for (const [blob, bytes] of Object.entries(more.files ?? {})) home.files.set(blob, { media: "glb", size: bytes.byteLength, bytes });
   const frames: ((ms: number) => void)[] = [];
   const [asked, pointed]: [Pointing[], (Pointing | undefined)[]] = [[], []];
@@ -142,7 +143,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   drawing.block = more.block ?? 16;
   let loads = 0;
   const made = canvasView({
-    port: more.asset ? Object.assign(home, { asset: more.asset }) : home,
+    port: home,
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => NAMES[person] ?? person,

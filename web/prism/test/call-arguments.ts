@@ -6,12 +6,20 @@ import { Ajv, type AnySchema, type ErrorObject, type ValidateFunction } from "aj
 
 const { operations } = JSON.parse(readFileSync(new URL("./generated/call-arguments.json", import.meta.url), "utf8")) as { operations: Record<string, AnySchema> };
 const ajv = new Ajv({ allErrors: true, ownProperties: true });
+ajv.addKeyword({
+  keyword: "maxDocumentBytes",
+  type: "object",
+  schemaType: "number",
+  validate: (most: number, value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8") <= most,
+});
 const validators = new Map<string, ValidateFunction>();
 
 function field({ instancePath, keyword, params, message }: ErrorObject): string {
   const path = instancePath.split("/").slice(1).map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
   if (keyword === "required") return `${[...path, params.missingProperty].join(".")} is required`;
   if (keyword === "additionalProperties") return `${[...path, params.additionalProperty].join(".")} is unknown`;
+  if (keyword === "maxDocumentBytes") return `${path.join(".")} exceeds the document byte limit`;
+  if (keyword === "pattern") return `${path.join(".")} has the wrong identifier kind or spelling`;
   return `${path.join(".") || "arguments"} ${message}`;
 }
 
