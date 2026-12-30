@@ -47,11 +47,14 @@ pub struct BlobColumn {
     pub holder: &'static str,
 }
 
-/// An athanor table and the column that says how many bytes each row keeps.
+/// An athanor table and the column that says how many bytes each row keeps, and
+/// the one, if any, that says how many of them give way as their person needs
+/// the room (`StorageAllowance::past`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowBytes {
     pub table: &'static str,
     pub column: &'static str,
+    pub yields: Option<&'static str>,
 }
 
 /// A full-text index over one column of a tenant's table.
@@ -236,7 +239,7 @@ impl DomainSpec {
 ///     tables { aqua_messages: Either, aqua_threads: Athanor }
 ///     exports { aqua_threads (athanor_id, thread_id) }
 ///     blobs { aqua_messages.body_blob held_by message_id }
-///     row_bytes { aqua_threads.stored_bytes }
+///     row_bytes { aqua_threads.stored_bytes, aqua_drafts.stored_bytes yields yields_bytes }
 ///     search { aqua_messages_fts = fts5 over aqua_messages (body) }
 /// }
 /// ```
@@ -248,7 +251,7 @@ macro_rules! domain {
         tables { $($table:ident: $scope:ident),* $(,)? }
         $(exports { $($export:ident ($($key:ident),+ $(,)?)),* $(,)? })?
         $(blobs { $($blob_table:ident.$digest:ident held_by $holder:ident),* $(,)? })?
-        $(row_bytes { $($charged_table:ident.$bytes:ident),* $(,)? })?
+        $(row_bytes { $($charged_table:ident.$bytes:ident $(yields $yields:ident)?),* $(,)? })?
         $(search { $($index:ident = fts5 over $over:ident ($column:ident)),* $(,)? })?
     ) => {
         impl $crate::Domain for $domain {
@@ -272,6 +275,7 @@ macro_rules! domain {
             const ROW_BYTES: &'static [$crate::RowBytes] = &[$($($crate::RowBytes {
                 table: stringify!($charged_table),
                 column: stringify!($bytes),
+                yields: [$(Some(stringify!($yields)),)? None][0],
             }),*)?];
             const SEARCH: &'static [$crate::SearchIndex] = &[$($($crate::SearchIndex {
                 name: stringify!($index),

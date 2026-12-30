@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use arca::testkit::{Clock, by_hand, read_by_hand};
 use arca::{Delivery, LeaseKeeper, Quota, StorageCeiling};
@@ -200,7 +200,7 @@ impl Kept {
     }
 
     fn count(&self, table: &str, runs: &[RunId]) -> u64 {
-        let id = if ["opus_holds", "opus_kept"].contains(&table) {
+        let id = if table == "opus_holds" {
             "root_id"
         } else {
             "run_id"
@@ -219,7 +219,7 @@ impl Kept {
     }
 
     /// The rows there are of the tree under `root`, which has these runs, its
-    /// own in the home's list and what it is charged for with them, and the bytes of what they were called
+    /// own in the home's list with them, and the bytes of what they were called
     /// with, said and returned.
     fn left(&self, root: RunId, runs: &[RunId]) -> (u64, u64) {
         let rows: u64 = LEFT[..4].iter().map(|table| self.count(table, runs)).sum();
@@ -238,7 +238,6 @@ impl Kept {
             )
         });
         let bytes = self.asked(&format!("SELECT {}", bytes.join(" + ")));
-        let listed = listed + self.count("opus_kept", &[root]);
         (rows + listed, bytes[0][0].parse().unwrap())
     }
 
@@ -598,6 +597,107 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
     kept.finishes().await;
     assert_eq!((kept.stage(root), charged(&kept)), (None, vec![]));
     assert_eq!(fits(&kept, files + 10).await, Ok(()));
+}
+
+/// What waits for the runs that are named here.
+#[derive(Default)]
+struct WaitsFor(Mutex<Vec<RunId>>);
+
+impl RunReaders for WaitsFor {
+    fn waits(&self, _: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal> {
+        Ok(self.0.lock().unwrap().contains(&run))
+    }
+}
+
+/// While a person stores more than they may, those of their runs that were kept
+/// longest go before their time, in one commit with the room they give back, and
+/// no more of them than that takes. None goes that goes on or that somebody has
+/// yet to read, and what can go takes no room from their files. A person with no
+/// such limit keeps every one.
+#[tokio::test]
+async fn the_oldest_finished_runs_give_way_to_what_their_person_stores() {
+    let mut kept = Kept::open().await;
+    let waits = Arc::new(WaitsFor::default());
+    kept.home.opus.readers = waits.clone();
+    let goes_on = kept.begins().await;
+    let mut runs = Vec::new();
+    for _ in 0..4 {
+        runs.push(kept.begins().await);
+    }
+    let [unread, first, second, _] = runs[..] else {
+        unreachable!()
+    };
+    let all: Vec<_> = runs
+        .iter()
+        .map(|run| kept.events(*run, 10, 1_000))
+        .collect();
+    for sql in &all {
+        by_hand(&kept.folder.0, sql);
+    }
+    *waits.0.lock().unwrap() = vec![unread];
+    for run in &runs {
+        kept.ends(*run).await;
+        kept.clock.advance_ms(1);
+        kept.heard().await;
+        kept.looks().await;
+    }
+    let its = |run: RunId| kept.left(run, &[run]).1;
+    let (each, of_unread) = (its(first), its(unread));
+    assert!(each > 10_000, "{each}");
+    let stages = |kept: &Kept| -> Vec<Option<String>> {
+        let stages = runs.iter().map(|run| kept.stage(*run));
+        stages.map(|stage| stage.map(|it| it.0)).collect()
+    };
+    let are = |all: [Option<&str>; 4]| all.map(|it| it.map(str::to_owned)).to_vec();
+    let is_read = Some("read");
+    assert_eq!(
+        stages(&kept),
+        are([Some("over"), is_read, is_read, is_read])
+    );
+
+    let blobs = "SELECT coalesce(sum(size), 0) FROM blobs WHERE charged_to IS NOT NULL";
+    let files: u64 = kept.asked(blobs)[0][0].parse().unwrap();
+    let limited = |kept: &Kept, most: u64| kept.home.store().blobs(Arc::new(Ceiling(most)));
+    let charged_of = |kept: &Kept| charged(kept).iter().map(|it| it.1).sum::<u64>();
+    assert_eq!(charged_of(&kept), of_unread + 3 * each);
+
+    // One byte past it, the first that may goes, and the others stay.
+    let most = files + of_unread + 3 * each - 1;
+    kept.home.opus.blobs = limited(&kept, most);
+    assert!(kept.does_next(&mut None).await);
+    assert_eq!(charged_of(&kept), of_unread + 2 * each);
+    assert_eq!(kept.stage(first).unwrap().0, "going");
+    assert!(!kept.is_told(first).await);
+    kept.looks().await;
+    assert_eq!(stages(&kept), are([Some("over"), None, is_read, is_read]));
+
+    // A file has all the room that what may go takes, and no more. Until it is
+    // stored nothing goes for it.
+    let own = kept.home.athanor();
+    let most = files + of_unread + 2 * each;
+    let blobs = limited(&kept, most);
+    kept.home.opus.blobs = blobs.clone();
+    let full = blobs.charge(own, 2 * each + 1).await.err().unwrap();
+    assert_eq!(full.reason.as_str(), "storage_quota_reached");
+    let charge = blobs.charge(own, 2 * each).await.unwrap();
+    kept.looks().await;
+    assert_eq!(stages(&kept), are([Some("over"), None, is_read, is_read]));
+    drop(charge);
+
+    // One that somebody has to read again by then is passed over. Where that is
+    // not enough nothing else goes, and they still start what they like.
+    *waits.0.lock().unwrap() = vec![unread, second];
+    kept.home.opus.blobs = limited(&kept, 0);
+    kept.looks().await;
+    assert_eq!(stages(&kept), are([Some("over"), None, Some("over"), None]));
+    assert_eq!(charged_of(&kept), of_unread + each);
+    assert!(kept.is_told(unread).await && kept.is_told(second).await);
+    let started = kept.begins().await;
+    waits.0.lock().unwrap().clear();
+    kept.clock.advance_ms(UNREAD_MS);
+    kept.looks().await;
+    assert_eq!(stages(&kept), are([None; 4]));
+    assert!(kept.is_told(goes_on).await && kept.is_told(started).await);
 }
 
 /// A home that ran things before it kept such rows counts them once it is open,

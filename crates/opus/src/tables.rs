@@ -62,7 +62,7 @@ arca::domain! {
         opus_file_offers.snapshot held_by holder,
         opus_file_receipts.custody held_by holder,
     }
-    row_bytes { opus_kept.stored_bytes }
+    row_bytes { opus_kept.stored_bytes yields yields_bytes }
 }
 
 arca::statements! { OpusTables;
@@ -249,7 +249,8 @@ arca::statements! { OpusTables;
         where "root_id = :root_id";
     // What is kept of a tree is charged by its one row here.
     KEPT = query "SELECT count(*) AS n FROM own_opus_kept k WHERE k.root_id = :root_id";
-    ADD_KEPT = insert opus_kept (root_id, stored_bytes);
+    ADD_KEPT = insert opus_kept (root_id, stored_bytes, yields_bytes);
+    KEPT_YIELDS = update opus_kept set "yields_bytes = stored_bytes * :yields" where "root_id = :root_id";
     DROP_KEPT = delete opus_kept where "root_id = :root_id";
     // The next of those the home knows, whether or not anything of theirs is
     // due, and how far their history was looked at where that is due. None of
@@ -259,6 +260,11 @@ arca::statements! { OpusTables;
         FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
     DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
         WHERE t.athanor_id = :athanor_id AND t.due_at <= :now ORDER BY t.due_at LIMIT 1";
+    // Those that nobody has to read any more and that have anything to give
+    // back, the one that was kept longest first.
+    GIVES_WAY = query "SELECT t.root_id, t.counted FROM opus_trees t
+        WHERE t.athanor_id = :athanor_id AND t.state = 'read' AND t.counted > 0
+        ORDER BY t.due_at, t.root_id LIMIT :most";
     // So many of the times that a clock which was ahead gave.
     TREES_AHEAD = update opus_trees set "due_at = :due_at" where "rowid IN
         (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
