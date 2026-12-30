@@ -12,7 +12,8 @@ use sanctum::CallKey;
 use crate::cards::DAY_MS;
 use crate::tables::{
     ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, LAST_CARD, LAST_CHANGE, LAST_MESSAGES,
-    MessageRow, SET_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind, ThreadRow, integer, maybe,
+    MessageRow, SET_THREAD, STOP_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind, ThreadRow,
+    WAITING_THREADS, integer, maybe,
 };
 
 pub(crate) const NO_THREAD: Refusal = Refusal::new(
@@ -92,6 +93,23 @@ impl Threads {
     /// The thread `id` of this person's own, or that there is none.
     pub(crate) fn get(rows: &impl ScopedRead, id: ThreadId) -> Result<ThreadRow, Refusal> {
         find(rows, id)?.ok_or(NO_THREAD)
+    }
+
+    /// Holds back all that was said in `thread` by now: none of it begins a
+    /// turn.
+    pub(crate) fn stops(rows: &AthanorTx<'_, '_>, thread: ThreadId) -> Result<(), Refusal> {
+        let (id, at) = (thread.to_string(), head(rows, ThreadRef::Own(thread))?);
+        rows.run(
+            STOP_THREAD,
+            [("thread", Value::Text(&id)), ("at", integer(at.0))],
+        )?;
+        Ok(())
+    }
+
+    /// Those in which something is to be done and no turn goes on.
+    pub(crate) fn waiting(rows: &impl ScopedRead) -> Result<Vec<ThreadId>, Refusal> {
+        let waiting: Vec<ThreadRow> = rows.many(WAITING_THREADS, ())?;
+        Ok(waiting.into_iter().map(|thread| thread.id).collect())
     }
 
     /// Today's Daily thread, made if this is the first that is said in it.

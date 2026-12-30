@@ -452,6 +452,138 @@ async fn stop(home: &Home, me: &Caller, thread: ThreadId) -> Admitted<ThreadStop
     gate.admit::<ThreadStop>(me, args).await.unwrap()
 }
 
+/// A chat's turn that goes on in Alice's thread, with `more` said there by her
+/// since, and then the chat is taken back: whoever hears of that has ended the
+/// turn, and nobody has begun the next yet.
+async fn ended_by_its_chat(home: &Home, teller: &FakeCustody, more: &[&str]) -> (Caller, ThreadId) {
+    let (me, _) = signs_in(home, &alice()).await;
+    let (channel, chat) = chat(home, teller, &me).await;
+    let thread = say(home, &chat, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    if more.len() > 1 {
+        say(home, &chat, "Ho").await;
+    }
+    say(home, &me, more[more.len() - 1]).await;
+    testing::stop(&home.sanctum, channel, false).await;
+    hears(home, "aqua.standing").await;
+    assert_eq!(carried.await, Exit::Done);
+    assert!(home.begun().is_none());
+    (me, thread)
+}
+
+/// Her stop comes between the end of one turn and the beginning of the next.
+/// Nothing goes on just then, and what was said before it begins nothing all
+/// the same: it is told to the turn that answers what she says after.
+#[tokio::test]
+async fn a_stop_between_two_turns_holds_back_what_was_said_before_it() {
+    let (home, teller) = live(
+        Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Both."))),
+    );
+    let (me, thread) = ended_by_its_chat(&home, &teller, &["And tidy up"]).await;
+    let stopped = home.aqua.stop(stop(&home, &me, thread).await).await;
+    assert_eq!(stopped.unwrap(), ThreadStopAnswer::Idle {});
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    assert_eq!(home.runs.started().len(), 1);
+
+    say(&home, &me, "Go on").await;
+    home.carry().await;
+    let started = home.runs.started();
+    assert_eq!(started.len(), 2);
+    let told = prima::json::write(&started[1].input);
+    assert!(
+        told.contains("And tidy up") && told.contains("Go on"),
+        "{told}"
+    );
+    let last = read(&home, &me, thread).await.pop().unwrap().1;
+    assert_eq!(last, "Answered");
+}
+
+/// What a chat had asked that acts no more is ended as it would begin, and is
+/// nobody's to carry: a home that closes just then opens to what its person
+/// said, and answers that once.
+#[tokio::test]
+async fn what_an_ended_chat_asked_strands_nothing_in_a_home_that_closes() {
+    let (home, teller) = live(
+        Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Hello yourself."))),
+    );
+    let (me, thread) = ended_by_its_chat(&home, &teller, &["Ho", "Hello"]).await;
+    hears(&home, "aqua.next").await;
+    // The home is closed on the turn that was begun.
+    drop(home.begun().expect("hers is begun"));
+    assert!(home.begun().is_none());
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    let said = read(&home, &me, thread).await;
+    let said: Vec<_> = said.into_iter().map(|(_, said)| said).collect();
+    let expected = [
+        "person: Hi",
+        "person: Ho",
+        "person: Hello",
+        "Stopped",
+        "Stopped",
+        "aqua: Hello yourself.",
+        "Answered",
+    ];
+    assert_eq!(said, expected);
+    assert_eq!(home.runs.started().len(), 2);
+}
+
+/// A home that opens while one person's account cannot be read leaves that
+/// one's turn as it is, takes over everybody else's, and goes on with it once
+/// the account is read again.
+#[tokio::test]
+async fn a_turn_waits_for_its_persons_account_and_keeps_nobody_elses() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(Ok(RunState::Running));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..parts(&FakeCustody::default())
+    };
+    let home = home_of(script, parts, |parts| LiveGate.sanctum(parts));
+    let (alice, _) = signs_in(&home, &alice()).await;
+    testing::let_in(&home.sanctum, &bob()).await;
+    let (bob, _) = signs_in(&home, &bob()).await;
+    let hers = say(&home, &alice, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    drop(carried);
+    // Hers is the first of the two that a home finds.
+    clock.advance_ms(1);
+    let his = say(&home, &bob, "Hello").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    drop(carried);
+
+    let person = alice.person().unwrap();
+    testing::pauses(&home.sanctum, person, false).await;
+    aqua::testkit::recovers(&home.aqua).await;
+    home.answers(1, &says("Hello, Bob.")).await;
+    home.carry().await;
+    assert_eq!(read(&home, &bob, his).await.pop().unwrap().1, "Answered");
+
+    home.answers(0, &says("Hello, Alice.")).await;
+    testing::pauses(&home.sanctum, person, true).await;
+    hears(&home, "aqua.next").await;
+    home.carry().await;
+    let said = read(&home, &alice, hers).await;
+    assert_eq!(
+        said,
+        lines([
+            (1, "person: Hi"),
+            (3, "aqua: Hello, Alice."),
+            (4, "Answered")
+        ])
+    );
+}
+
 /// Whoever has their session may spend all they may ask for, and their home
 /// may be out of room: neither keeps them from stopping their own Aqua.
 #[tokio::test]

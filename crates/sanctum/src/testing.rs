@@ -44,9 +44,9 @@ use crate::custody::{
 };
 use crate::events::StandingChange;
 use crate::gate::{
-    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS,
-    Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
-    STILL_AT_WORK, Session, StandingCaller,
+    Admission, Basis, Caller, Decided, Ended, Execution, Found, GoOn, Going,
+    IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall,
+    Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
 use crate::people::Freshness;
@@ -761,6 +761,27 @@ impl Judge for Allow {
         })
     }
 
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<GoOn, Refusal> {
+        let is_over = via.is_some_and(|via| {
+            let taken = lock(&self.rights.0);
+            taken
+                .standings
+                .get(&via)
+                .is_some_and(standings::Stood::is_over)
+        });
+        let found = if is_over {
+            Err(NOBODY.at(Stage::Whose))
+        } else {
+            self.whose(rows, person, via)
+        };
+        crate::live::go_on(found, rows, person, via)
+    }
+
     /// The one of `people()` who does, and nothing that stands for them.
     fn administers(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {
         Ok(found.person == self.people.administrator && found.via.is_none())
@@ -917,6 +938,15 @@ impl Judge for Refuse {
         _person: PersonId,
         _via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn may_go_on(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _via: Option<StandingId>,
+    ) -> Result<GoOn, Refusal> {
         Err(self.why.clone())
     }
 
@@ -1164,6 +1194,26 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
         }
     });
     stopped.await.expect("the standing's row is written");
+}
+
+/// Has all of `person`'s wait, as their account could not be read for too
+/// long, or, with `is_read`, go on as it was read again.
+pub async fn pauses(sanctum: &Sanctum, person: PersonId, is_read: bool) {
+    let core = sanctum.core.clone();
+    let written = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        let Some(mut row) = rows.person(person)? else {
+            return Err(NOBODY);
+        };
+        if is_read {
+            row.read_at = tx.now().0;
+            crate::people::resume(&rows, row)
+        } else {
+            row.paused = crate::rows::Paused::All;
+            Ok(rows.set_person(&row)?)
+        }
+    });
+    written.await.expect("the home knows them");
 }
 
 /// Hands the consumer that erases what is being erased the next record it is
