@@ -970,6 +970,114 @@ async fn a_run_a_home_was_closed_on_is_waited_for_however_long_that_was_ago() {
     assert_eq!(read.last().unwrap().1, "Answered");
 }
 
+/// Such a home was closed before it knew that the run was started. Within the
+/// time the Gate keeps the call it is the same run. After, it may have been
+/// done, and is not done again: not where that time ran out before the home
+/// took the turn up, nor between that and the call, nor while the call was on
+/// its way. Her brain is told that nobody knows, and so is she, whatever it
+/// says of it.
+#[tokio::test]
+async fn a_call_is_not_made_again_once_nobody_knows_whether_it_was() {
+    const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
+    const UNSURE: &str =
+        "aqua: It is not known whether “Run” was done. Look before you ask for it again.";
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Runs {
+        BeforeItOpens,
+        BeforeItAsks,
+        OnItsWay,
+        Not,
+    }
+    for out in [
+        Runs::Not,
+        Runs::BeforeItOpens,
+        Runs::BeforeItAsks,
+        Runs::OnItsWay,
+    ] {
+        let page = json!({ "ok": { "title": "Example", "content": "Hello" } });
+        let script = Scripted::default()
+            .then(ended(&super::turns::reads_a_page()))
+            .then(ended(&page))
+            .then(ended(&says("Done.")))
+            .then(ended(&says("Done.")));
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            ..Parts::default()
+        };
+        let home = home_with(script, parts, None);
+        testing::resident(&home.sanctum, me()).await;
+        let thread = home.say("k1", "Read the page").await;
+        // Whoever carries the turn is gone before it hears of the run.
+        let lost: super::turns::Meanwhile = Box::new(|| Box::pin(std::future::pending()));
+        home.meanwhile([None, Some(lost)]);
+        let mut carried = home.carried().unwrap();
+        assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+        drop(carried);
+
+        let opens_at = KEPT - u64::from(out != Runs::BeforeItOpens);
+        clock.advance_ms(opens_at);
+        aqua::testkit::recovers(&home.aqua).await;
+        match out {
+            Runs::BeforeItAsks => clock.advance_ms(1),
+            Runs::OnItsWay => {
+                let clock = clock.clone();
+                let runs_out: super::turns::Meanwhile =
+                    Box::new(move || Box::pin(async move { clock.advance_ms(1) }));
+                home.before([Some(runs_out)]);
+            }
+            Runs::BeforeItOpens | Runs::Not => {}
+        }
+        home.carry().await;
+        let started = home.runs.started();
+        let read = started.iter().filter(|run| run.function == "api#read");
+        assert_eq!(read.count(), 1, "{out:?}");
+        let told = prima::json::write(&started.last().unwrap().input);
+        let is_unsure = out != Runs::Not;
+        let unsure = told.contains("not known whether this happened");
+        assert_eq!(unsure, is_unsure, "{out:?}: {told}");
+        clock.set_back_ms(KEPT);
+        let said = home.read(me(), thread).await.into_iter();
+        let said: Vec<_> = said.map(|(_, said)| said).collect();
+        let notice: &[&str] = if is_unsure { &[UNSURE] } else { &[] };
+        let expected = [
+            &["person: Read the page"],
+            notice,
+            &["aqua: Done.", "Answered"],
+        ];
+        assert_eq!(said, expected.concat(), "{out:?}");
+    }
+}
+
+/// Her model may have been asked before the home closed. Once nobody can say,
+/// it is not asked again, and she is told so.
+#[tokio::test]
+async fn a_model_is_not_asked_again_once_nobody_knows_whether_it_was() {
+    let script = Scripted::default()
+        .then(ended(&says("First.")))
+        .then(ended(&says("Second.")));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "Tell me something").await;
+    let lost: super::turns::Meanwhile = Box::new(|| Box::pin(std::future::pending()));
+    home.meanwhile([Some(lost)]);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    drop(carried);
+    clock.advance_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(home.runs.started().len(), 1);
+    clock.set_back_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let why = super::turns::unanswered(&home, thread).await;
+    assert_eq!(why, Some(aqua::ops::thread::Unanswered::ModelUnsure));
+}
+
 #[tokio::test]
 async fn a_build_that_ended_is_said_in_the_thread_of_the_turn_that_ordered_it() {
     let script = Scripted::default()

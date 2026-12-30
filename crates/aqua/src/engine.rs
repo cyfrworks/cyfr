@@ -650,7 +650,10 @@ impl Engine {
             return Ok(Some(nothing));
         };
         let key = brain::describing(&open.idem);
-        let Some(asked) = self.asks(turn, RunStart::NAME, raw, key, token).await? else {
+        let Some(asked) = self
+            .asks(turn, open, RunStart::NAME, raw, key, token)
+            .await?
+        else {
             return Ok(None);
         };
         let Ok(run) = asked.and_then(|answer| started(&answer)) else {
@@ -1049,10 +1052,12 @@ impl Engine {
     }
 
     /// Asks the Gate for `name` under `key`, as the turn, and answers what it
-    /// says. None when `token` was cancelled.
+    /// says. None when `token` was cancelled. The step `open` may have asked for
+    /// it before, and the Gate is told since when.
     async fn asks(
         &self,
         turn: &Arc<Carrying>,
+        open: &Open,
         name: OpName,
         raw: RawCall,
         key: String,
@@ -1061,6 +1066,7 @@ impl Engine {
         let step = Caller::Turn(turn.claim());
         let raw = RawCall {
             idem: Some(key),
+            first_at: Some(open.at),
             ..raw
         };
         let gate = self.sanctum.gate();
@@ -1088,7 +1094,7 @@ impl Engine {
     ) -> Result<Option<Came>, Refusal> {
         let starts = name == RunStart::NAME;
         let key = open.idem.clone();
-        let answer = match self.asks(turn, name, raw, key, token).await? {
+        let answer = match self.asks(turn, open, name, raw, key, token).await? {
             None => return Ok(None),
             Some(Err(why)) => return Ok(Some(Came::Refused(why))),
             Some(Ok(answered)) => answered,

@@ -78,6 +78,7 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
     pub(crate) idem: Option<String>,
+    pub(crate) first_at: Option<arca::WallTime>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -93,6 +94,7 @@ impl Handlers for Owners {
                 name: call.name.to_string(),
                 args: serde_json::from_str(call.raw.args.get()).unwrap(),
                 idem: call.raw.idem.clone(),
+                first_at: call.raw.first_at,
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
@@ -1611,6 +1613,10 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         // The request may have gone through, and nobody is told to repeat it.
         (
             Ok(RunState::Ended(RunEnd::Uncertain)),
+            Unanswered::ModelUnsure,
+        ),
+        (
+            Err(refused(Class::Uncertain, "answer_lost")),
             Unanswered::ModelUnsure,
         ),
         (

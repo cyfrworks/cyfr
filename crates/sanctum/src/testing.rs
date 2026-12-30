@@ -579,6 +579,9 @@ impl Decisions {
                 Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
             };
         }
+        if met.is_forgotten(row.at) {
+            return Err(NOT_KNOWN);
+        }
         rows.push(row);
         // At work before anyone else can read the row.
         let record = RecordId(rows.len() as u64 - 1);

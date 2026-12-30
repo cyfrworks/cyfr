@@ -137,6 +137,9 @@ arca::statements! { AquaTables;
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
+    // The one that changed last: whoever goes on in a thread does so alone.
+    LATEST_TURN = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 1";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
