@@ -28,7 +28,7 @@ use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::plan::Plans;
 use crate::queue::{Queue, Refused};
-use crate::replica::{Pace, Replica, Shared, Upkeep};
+use crate::replica::{CopyStatus, Pace, Replica, Shared, Upkeep};
 use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
@@ -89,6 +89,8 @@ pub enum OpenError {
     /// The object storage the home is kept in does not answer, or not whether
     /// the home is this node's.
     Unreached,
+    /// The next claim exceeds the wire limit, or a required copy failed.
+    ClaimTooLarge,
     /// The home is kept in object storage as well, and opens by its claim
     /// there alone, which whoever opens it did not say how to reach.
     Unclaimed,
@@ -634,6 +636,11 @@ impl Store {
     /// if it is.
     pub fn upkeep(&self) -> Option<Upkeep> {
         self.0.replica.as_ref().map(|replica| replica.upkeep())
+    }
+
+    /// The claim and last copy of a home kept in object storage.
+    pub fn copy_status(&self) -> Option<CopyStatus> {
+        self.0.replica.as_ref().map(|replica| replica.copy_status())
     }
 
     /// Whether the disk has room, from memory. It is looked at every few

@@ -109,10 +109,12 @@ impl Shipper {
                 // written, and has no more time by that.
                 came = self.beats().and(came);
             }
-            if came == Err(Unwritten::Lost) {
-                shared.standing.loses(LeaseLost::Claimed);
-                return;
+            match came {
+                Err(Unwritten::Lost) => shared.standing.loses(LeaseLost::Claimed),
+                Err(Unwritten::TooLarge) => shared.standing.loses(LeaseLost::Unshipped),
+                Ok(()) | Err(Unwritten::Unsettled) => continue,
             }
+            return;
         }
     }
 
@@ -241,9 +243,13 @@ impl Shipper {
     fn acknowledges(&mut self, lets_go: bool) -> Result<(), Unwritten> {
         let shared = &self.shared;
         let base = shared.signals(|signals| signals.base);
-        let at = self.pending.as_ref().map(|pending| pending.at);
+        let at = self
+            .pending
+            .as_ref()
+            .map(|pending| pending.at)
+            .or(base.and_then(|made| made.at));
         let asked = shared.machine.boot_ms();
-        let next = self.held.record.shipped(at, base);
+        let next = self.held.record.shipped(at, base.map(|made| made.base));
         let next = if lets_go { next.closed() } else { next };
         let began = self.held.write(next, asked)?;
         self.beaten = Instant::now();
@@ -306,6 +312,7 @@ impl Shipper {
                 // That was what was on its way before. The rest is next.
                 Ok(()) => {}
                 Err(Unwritten::Lost) => return Err(LeaseLost::Claimed),
+                Err(Unwritten::TooLarge) => return Err(LeaseLost::Unshipped),
                 Err(Unwritten::Unsettled) if Instant::now() < until => {
                     self.shared.waits(self.shared.pace.again, |_| false);
                 }

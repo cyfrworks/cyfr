@@ -1322,6 +1322,86 @@ async fn a_copy_that_lacks_a_blob_is_none() {
     }
 }
 
+/// A long claim needs a copy before the home serves. A failed attempt keeps
+/// its log intact and another opening can finish the copy when the blob returns.
+#[tokio::test]
+async fn a_long_claim_is_compacted_before_the_home_opens() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let replica = storage.replica("node-a");
+    let opening = kept(&folder, &clock, &replica).await;
+    let home = opening.store.home();
+    let blob = attaches(&opening.store, 1, b"the bytes").await.unwrap();
+    eventually("the first copy", || has_base(&storage));
+    let mark = opening.store.mark().await.unwrap();
+    opening.lease.release().await.unwrap();
+
+    let mut long: serde_json::Value =
+        serde_json::from_slice(&storage.get("claim").unwrap()).unwrap();
+    let from = long["base"]["seq"].as_u64().unwrap();
+    let runs: Vec<_> = (1..=1_000)
+        .map(|generation| {
+            let seq = from + generation;
+            serde_json::json!({"from": seq, "generation": generation, "to": seq})
+        })
+        .collect();
+    long["at"]["seq"] = (from + 1_000).into();
+    long["generation"] = 1_000.into();
+    long["runs"] = runs.into();
+    let long = json::read(&serde_json::to_vec(&long).unwrap()).unwrap();
+    let canonical = prima::jcs::canonical(&long).unwrap();
+    assert!((32 * 1024 + 1..=64 * 1024).contains(&canonical.len()));
+    storage.put("claim", canonical.as_bytes());
+
+    storage.fails(|asked| {
+        if asked.key.starts_with("base/") {
+            Fault::Lost
+        } else {
+            Fault::None
+        }
+    });
+    let refused = Store::open(&folder, home, Some(mark), DOMAINS, Some(&replica)).await;
+    assert_eq!(refused.err(), Some(OpenError::Unreached));
+    let failed = record(&storage);
+    assert_eq!(failed.get("runs"), long.get("runs"));
+    assert_eq!(failed.get("base"), long.get("base"));
+    storage.fails(|_| Fault::None);
+
+    for key in keys_of(&storage, &blob) {
+        storage.delete(&key);
+    }
+    let local = folder
+        .join("blobs")
+        .join(blob.scope.to_string())
+        .join(blob.digest.hex());
+    std::fs::remove_file(&local).unwrap();
+    let refused = Store::open(&folder, home, Some(mark), DOMAINS, Some(&replica)).await;
+    assert_eq!(refused.err(), Some(OpenError::ClaimTooLarge));
+    let failed = record(&storage);
+    assert_eq!(failed.get("runs"), long.get("runs"));
+    assert_eq!(failed.get("base"), long.get("base"));
+
+    written(&local, b"the bytes");
+    let opened = Store::open(&folder, home, Some(mark), DOMAINS, Some(&replica))
+        .await
+        .unwrap();
+    assert_eq!(
+        opened.store.mark().await.unwrap().authority_rev,
+        mark.authority_rev
+    );
+    assert_eq!(there(&opened.store).await, vec![1]);
+    assert!(storage.get("claim").unwrap().len() < 32 * 1024);
+    assert!(!keys_of(&storage, &blob).is_empty());
+    opened.lease.release().await.unwrap();
+
+    let scratch = folder.join("replica-repair.part");
+    written(&scratch, b"an interrupted copy");
+    let reopened = Store::open(&folder, home, Some(mark), DOMAINS, Some(&replica))
+        .await
+        .unwrap();
+    assert!(!scratch.exists());
+    reopened.lease.release().await.unwrap();
+}
+
 /// A piece of the copy that the claim names is gone from the storage. The next
 /// copy, whose piece is the same, puts it there again and is whole.
 #[tokio::test]
@@ -1547,6 +1627,7 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
     });
     let opening = opened(&folder, &clock, &storage.replica("node-a")).unwrap();
     let goes_on = || opening.store.upkeep().unwrap().goes_on;
+    let last_copy = || opening.store.copy_status().unwrap().last_copy_at;
     let tried = || {
         let asked = storage.asked().into_iter();
         asked.filter(|it| it.key == "blobs/").count()
@@ -1554,15 +1635,19 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
     eventually("a try", || tried() > 0);
     for _ in 0..4 {
         eventually("the end of one", || !goes_on());
+        assert_eq!(last_copy(), None);
         let tries = tried();
         eventually("the next", || tried() > tries);
     }
     written(&place, b"the bytes");
     eventually("one that sends it", || is_held.load(Ordering::SeqCst));
     assert!(goes_on() && !has_base(&storage));
+    let began = clock.now();
+    clock.advance_ms(1_000);
     is_let.store(true, Ordering::SeqCst);
     eventually("the end of it", || !goes_on());
     assert!(has_base(&storage));
+    assert_eq!(last_copy(), Some(began));
 }
 
 /// What a copy took the place of is gone a day after it, however often the home
