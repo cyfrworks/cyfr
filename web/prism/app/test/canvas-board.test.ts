@@ -351,35 +351,68 @@ test("a control whose last act is not read yet, or cannot be, says how many used
   assert.equal(home.asked("canvas.read").filter(({ of }) => of?.acts).length, 2);
 });
 
-test("who used a control last, and a model's parts, say so when they could not be read, and are read again when asked", async () => {
+test("who used a control last says so when it could not be read, or was in no page, and is read again when asked", async () => {
   const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { switched: true } };
   const light = view("light", { toggle: { label: "Lights" } }, { ...at(40, 40, 240, 40), face: "face-1", acted: { people: 1, last: 3 } });
-  const nodes = [light, view("yard", { scene: {} }, at(40, 200, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" })];
-  const down = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
-  let reads: unknown = down;
-  const { home, node, root } = await canvas(nodes, { assets: [model()], answers: { "canvas.read": ({ of }: { of?: { acts?: string; parts?: string } }) => (of?.acts || of?.parts ? reads : paged(4, nodes, { assets: [model()] })) } });
+  let acts: unknown = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
+  const { home, node } = await canvas([light], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? acts : paged(4, [light])) } });
   await settle();
-  assert.deepEqual([words(node("light"), "cv-acted"), words(node("light"), "cv-unread")], [["Used by 1 person"], ["Who used it last could not be read."]]);
-  reads = { acts: { revision: 4, acts: [pressed] } };
+  const unread = [["Used by 1 person"], ["Who used it last could not be read."]];
+  const said = () => [words(node("light"), "cv-acted"), words(node("light"), "cv-unread")];
+  assert.deepEqual(said(), unread);
+  // An answer without the act the control names says no more of who used it than none does.
+  acts = { acts: { revision: 4, acts: [{ ...pressed, person: "per_ana", revision: 2 }] } };
+  node("light").button("Read again who last used Lights").click();
+  await settle();
+  assert.deepEqual(said(), unread);
+  acts = { acts: { revision: 4, acts: [pressed] } };
   node("light").button("Read again who last used Lights").click();
   await settle();
   assert.match(words(node("light"), "cv-acted")[0] ?? "", /^Ben switched this on · .+ · used by 1 person$/);
-  assert.deepEqual([words(node("light"), "cv-unread"), home.asked("canvas.read").filter(({ of }) => of?.acts).length], [[], 2]);
+  assert.deepEqual([words(node("light"), "cv-unread"), home.asked("canvas.read").filter(({ of }) => of?.acts).length], [[], 3]);
+});
 
+/** A canvas of one model, whose parts are listed in the outline: the rows under it, and what reads them again. */
+async function listed(asset: Asset, answers: () => unknown) {
+  const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("bracket", { model: { asset: asset.asset } }, { inside: "yard", name: "Bracket" })];
+  const { root } = await canvas(nodes, { assets: [asset], answers: { "canvas.read": ({ of }: { of?: { parts?: string } }) => (of?.parts ? answers() : paged(4, nodes, { assets: [asset] })) } });
   const list = root.tagged("ul").find((made) => made.getAttribute("role") === "listbox") as Page;
+  for (const key of ["ArrowDown", "ArrowRight"]) list.dispatch("keydown", { key });
   const rows = () => list.tagged("li").map((row) => row.textContent).slice(2);
-  reads = down;
-  for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"]) list.dispatch("keydown", { key });
-  assert.deepEqual(rows(), ["Bracket, Model", "Reading its parts…"]);
+  assert.deepEqual(rows(), ["Reading its parts…"]);
   await settle();
-  assert.deepEqual(rows(), ["Bracket, Model", "Its parts could not be read. Choose this to try again."]);
-  // A model whose file has no parts says that, which is another thing than one that was not read.
-  reads = { parts: { blob: BLOB, parts: [], plays: [] } };
-  list.dispatch("keydown", { key: "ArrowDown" });
-  list.dispatch("keydown", { key: "Enter" });
-  assert.deepEqual(rows(), ["Bracket, Model", "Reading its parts…"]);
-  await settle();
-  assert.deepEqual([rows(), home.asked("canvas.read").filter(({ of }) => of?.parts).length], [["Bracket, Model", "It has no parts."], 2]);
+  const again = async () => {
+    for (const key of ["ArrowDown", "Enter"]) list.dispatch("keydown", { key });
+    assert.deepEqual(rows(), ["Reading its parts…"]);
+    await settle();
+  };
+  return { rows, again };
+}
+const UNREAD = "Its parts could not be read. Choose this to try again.";
+
+test("a model's parts say so when they could not be read, or not all of them came, and are read again when asked", async () => {
+  const both = [{ node_index: 0, part_name: "plate" }, { node_index: 3 }];
+  let answer: unknown = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
+  const { rows, again } = await listed(model({}, { parts: 2 }), () => answer);
+  assert.deepEqual(rows(), [UNREAD]);
+  // The home lists nothing of a file it holds no more, and the model has two parts all the same.
+  for (const parts of [[], both.slice(0, 1)]) {
+    answer = { parts: { blob: BLOB, parts, plays: [] } };
+    await again();
+    assert.deepEqual(rows(), [UNREAD]);
+  }
+  answer = { parts: { blob: BLOB, parts: both, plays: [] } };
+  await again();
+  assert.deepEqual(rows(), ["plate, part", "Part 3, part"]);
+});
+
+test("a model that has no parts says that, once its own file was read", async () => {
+  let blob = `sha256:${"7".repeat(64)}`;
+  const { rows, again } = await listed(model({}, { parts: 0 }), () => ({ parts: { blob, parts: [], plays: [] } }));
+  assert.deepEqual(rows(), [UNREAD]);
+  blob = BLOB;
+  await again();
+  assert.deepEqual(rows(), ["It has no parts."]);
 });
 
 test("a choice someone sent is named only while the form is as it was sent: once it changed, the place they picked is said and no choice standing there by then", async () => {
@@ -448,7 +481,7 @@ test("only what is near the view is mounted, and the outline reaches the rest by
 });
 
 test("a part of a model chosen in the outline is picked by its file and index, with no point, normal or place in the scene", async () => {
-  const asset = model({}, { surfaces: true });
+  const asset = model({}, { surfaces: true, parts: 2 });
   const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" })];
   const { root, home, pointed } = await canvas(nodes, { assets: [asset], answers: { "canvas.read": ({ of }: { of?: { parts?: string } }) => (of?.parts ? { parts: { blob: BLOB, parts: [{ node_index: 0, part_name: "plate" }, { node_index: 3 }], plays: [] } } : paged(4, nodes, { assets: [asset] })) } });
   const list = root.tagged("ul").find((made) => made.getAttribute("role") === "listbox") as Page;
@@ -1546,6 +1579,22 @@ test("a press while a scene is being made anew is a press on what is drawn: it n
   press();
   await settle(8);
   assert.deepEqual([pointed.at(-1)?.revision, pointed.at(-1)?.pick?.asset], [8, OTHER]);
+});
+
+test("a picture is asked for by the file its name stands for now, whatever a page that comes late says the name stood for", async () => {
+  const [old, now] = ["1", "2"].map((digit) => ({ ...picture(64, 64), asset: "photo", blob: `sha256:${digit.repeat(64)}` })) as [Asset, Asset];
+  const pic = (asset: string, changed: number) => view("pic", { image: { asset, says: "The photo" } }, { ...at(300, 40, 64, 64), changed });
+  const memo = view("memo", { note: { text: "n" } }, at(40, 40, 200, 200));
+  const late = later<unknown>();
+  const { home, root } = await canvas([], { answers: { "canvas.read": ({ after }: { after?: string }) => (after === undefined ? paged(4, [memo], { next: "memo" }) : late.promise) }, files: { [now.blob]: png(64, 64).buffer as ArrayBuffer }, bitmap: async () => ({ close: () => {} }) as ImageBitmap });
+  // The picture is another file for a while, and then a new file under the first one's name.
+  home.says("canvas.changes", batch(5, [pic("other", 5)], [], [{ ...now, asset: "other", blob: `sha256:${"3".repeat(64)}` }]));
+  home.says("canvas.changes", batch(6, [pic("photo", 6)], [], [now]));
+  await settle(8);
+  late.resolve(paged(4, [pic("photo", 4)], { assets: [old] }));
+  await settle(8);
+  // It is painted, and nothing stands in its place.
+  assert.deepEqual([home.asked("asset").some(({ blob }) => blob === old.blob), home.asked("asset").at(-1), root.all.some((element) => element.getAttribute("data-node") === "pic")], [false, { blob: now.blob }, false]);
 });
 
 test("a picture whose file the canvas has no room for any more is let go of at once, and its place says so", async () => {

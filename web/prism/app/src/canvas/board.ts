@@ -343,7 +343,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const parts: Part[] = [];
       for (let after: string | undefined; ; ) {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
-        if (!("parts" in answer)) break;
+        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR answered with something that is no list of this file's parts.");
         parts.push(...answer.parts.parts);
         // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
         const { next } = answer.parts;
@@ -450,16 +450,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const made = mounted.get(of.node);
       return wanted() && made?.view.made === of.made && made.view.acted?.last === last ? made.made : undefined;
     };
-    void readActs(of, finds, wanted).then(
-      (read) => {
-        if (read && mine.act) drawn()?.attributed();
-      },
-      () => {
-        // What could not be read is said to be unread, with the way to read it again, and is not taken for an act nobody did.
-        mine.unread = true;
-        drawn()?.attributed();
-      },
-    );
+    /** Says the act. One that did not come, or was in no page, is said to be unread, with the way to read it again, and is not taken for an act nobody did. */
+    const says = () => {
+      if (!mine.act) mine.unread = true;
+      drawn()?.attributed();
+    };
+    void readActs(of, finds, wanted).then((read) => {
+      if (read) says();
+    }, says);
     return undefined;
   }
 

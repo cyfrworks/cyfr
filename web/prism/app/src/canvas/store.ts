@@ -159,9 +159,10 @@ export class CanvasStore {
   readonly #watchers = new Set<(told: Told) => void>();
   readonly #noticed: (notice: Notice) => void;
   readonly #nodes = new Map<NodeId, NodeView>();
-  readonly #assets = new Map<AssetId, Asset>();
-  /** The assets the nodes name, worked out once for each change. */
-  #named: Set<AssetId> | undefined;
+  /** The facts of the files each node names, as they came with the view of it that was taken: they go when it goes. */
+  readonly #facts = new Map<NodeId, readonly Asset[]>();
+  /** The assets the nodes name, in the order of their names: worked out once for each change. */
+  #assets: Map<AssetId, Asset> | undefined;
   /** The highest revision each ID was told anything at, a removal's included. */
   readonly #told = new Map<NodeId, Revision>();
   readonly #drafts = new Map<NodeId, Draft>();
@@ -204,8 +205,8 @@ export class CanvasStore {
     if (this.#ended) return;
     const reading = this.#halt();
     this.#nodes.clear();
-    this.#assets.clear();
-    this.#named = undefined;
+    this.#facts.clear();
+    this.#assets = undefined;
     this.#told.clear();
     this.#drafts.clear();
     this.#inside = undefined;
@@ -295,13 +296,20 @@ export class CanvasStore {
   }
 
   asset(asset: AssetId | undefined): Asset | undefined {
-    return asset === undefined ? undefined : this.#assets.get(asset);
+    return asset === undefined ? undefined : this.#named().get(asset);
   }
 
   /** Every asset the canvas names now, in the order of their names: what its home counts, and no file that a node named once. */
   assets(): Asset[] {
-    this.#named ??= new Set([...this.#nodes.values()].flatMap(named));
-    return [...this.#assets.values()].filter(({ asset }) => this.#named?.has(asset)).sort((one, other) => (one.asset < other.asset ? -1 : 1));
+    return [...this.#named().values()];
+  }
+
+  /** What each asset ID stands for. An ID that was let go of may name another file later: the node that changed last says which it is now. */
+  #named(): ReadonlyMap<AssetId, Asset> {
+    if (this.#assets) return this.#assets;
+    const changed = (node: NodeId) => this.#nodes.get(node)?.changed ?? 0;
+    const newest = new Map([...this.#facts].sort(([one], [other]) => changed(one) - changed(other)).flatMap(([, assets]) => assets.map((asset) => [asset.asset, asset] as const)));
+    return (this.#assets = new Map([...newest].sort(([one], [other]) => (one < other ? -1 : 1))));
   }
 
   // ── reading and following ────────────────────────────────────
@@ -378,18 +386,20 @@ export class CanvasStore {
     );
   }
 
-  /** The one rule: a view or a removal is taken only at a higher revision than its ID was last told at. */
+  /** The one rule: a view or a removal is taken only at a higher revision than its ID was last told at. A view that is not taken brings no facts of its files. */
   #merge(revision: Revision, nodes: readonly NodeView[], gone: Batch["gone"], assets: readonly Asset[]): void {
     const changed = new Set<NodeId>();
     const remade = new Set<NodeId>();
-    this.#named = undefined;
-    for (const asset of assets) this.#assets.set(asset.asset, asset);
+    const facts = new Map(assets.map((asset) => [asset.asset, asset]));
     for (const view of nodes) {
       if (view.changed <= (this.#told.get(view.node) ?? -1)) continue;
       const was = this.#nodes.get(view.node);
       if (was && was.made !== view.made) remade.add(view.node);
       this.#told.set(view.node, view.changed);
       this.#nodes.set(view.node, view);
+      const files = named(view).flatMap((asset) => facts.get(asset) ?? []);
+      if (files.length > 0) this.#facts.set(view.node, files);
+      else this.#facts.delete(view.node);
       changed.add(view.node);
       this.#lay(view);
     }
@@ -397,6 +407,7 @@ export class CanvasStore {
       if (at <= (this.#told.get(node) ?? -1)) continue;
       this.#told.set(node, at);
       if (!this.#nodes.delete(node)) continue;
+      this.#facts.delete(node);
       changed.add(node);
       remade.add(node);
       this.#drafts.delete(node);
@@ -414,6 +425,7 @@ export class CanvasStore {
       moved.add(node);
     }
     this.#forget();
+    if (changed.size > 0) this.#assets = undefined;
     if (changed.size > 0 || moved.size > 0) this.#inside = undefined;
     this.#say({ nodes: changed, moved, remade, all: false });
   }
