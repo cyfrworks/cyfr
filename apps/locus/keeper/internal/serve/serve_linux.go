@@ -1117,6 +1117,10 @@ func (s *server) run() int {
 // no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
+	if s.runRoot != "" {
+		_ = os.Remove(wallPath(s.runRoot))
+		defer func() { _ = os.Remove(wallPath(s.runRoot)) }()
+	}
 	// The wall is decided, and a disk of the directory form retired as its
 	// uid where it is given, once the reaper runs and before any role
 	// (giveWall).
