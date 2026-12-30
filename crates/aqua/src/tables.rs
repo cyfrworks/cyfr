@@ -59,6 +59,7 @@ arca::domain! {
         aqua_crew: "A person names their crew, and a release its own.",
         aqua_crew_revisions: "A person writes their crew, and a release its own.",
         aqua_attachments: "What a person sent with a message.",
+        aqua_seen: "How far its person has seen a thread, as a number.",
     }
 }
 
