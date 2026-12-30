@@ -285,7 +285,8 @@ test("the thread that is opened is read anew wherever in the list it is, and wha
   let changes = 0;
   const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => void changes++);
   await threads.read();
-  await threads.read(true);
+  (threads.element as unknown as Page).button("Older").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
   const finds = name(0x9fff - 55);
   const listed = () => all().filter(({ id }) => threads.stands(id).listed).length;
   assert.deepEqual([listed(), threads.stands(finds).listed?.retired], [60, undefined]);
@@ -1084,6 +1085,44 @@ test("what one of the two readings of the list says counts whatever became of th
   await press("Try again", list);
   assert.ok(list.button("Move the blog"));
   assert.deepEqual([missing(), list.children.filter((part) => typeof part !== "string" && part.getAttribute("class") === "acts").map(({ textContent }: any) => textContent)], ["", [""]]);
+});
+
+test("reading on in one's own threads ends no reading of the shared ones, and each part that failed is read again by itself", async () => {
+  const name = (nth: number) => THREAD.replace("8798", nth.toString(16).padStart(4, "0"));
+  const work = (nth: number) => ({ id: name(nth), kind: "workspace", title: `Work ${nth}`, archived: false, at: 1 });
+  const garden = { thread: SHARED, kind: "group", title: "Garden", seated: 1, others: [], archived: false, aqua_listens: false };
+  const held = later<unknown>();
+  const older = { threads: { threads: [work(1)] } };
+  const kernel = new FakeKernel({ "thread.list": ({ before }: Json) => (before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
+  page();
+  const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
+  const list = threads.element as unknown as Page;
+  const turns = async () => {
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const links = () => list.classed("thread-link").map(({ textContent }) => textContent);
+  const reading = threads.read();
+  await turns();
+  list.button("Older").click();
+  await turns();
+  assert.deepEqual(links(), ["Today", "Work 2", "Work 1"]);
+  // The shared ones were asked for before that, and are listed as they come.
+  held.resolve({ threads: { threads: [garden], more: false } });
+  await reading;
+  assert.deepEqual(links(), ["Today", "Work 2", "Work 1", "Garden"]);
+
+  kernel.answers["shared_thread.list"] = undefined;
+  await threads.read();
+  assert.match(list.textContent, /The threads you share could not be read\. There is no shared_thread\.list here\./);
+  const asked = kernel.asked("thread.list").length;
+  kernel.answers["shared_thread.list"] = { threads: { threads: [{ ...garden, title: "Orchard" }], more: false } };
+  // Reading on meanwhile does not take the way back to the part that is missing.
+  list.button("Older").click();
+  await turns();
+  list.button("Try again").click();
+  await turns();
+  assert.deepEqual([links(), kernel.asked("thread.list").length], [["Today", "Work 2", "Work 1", "Orchard"], asked + 1]);
+  assert.doesNotMatch(list.textContent, /could not be read/);
 });
 
 test("a person's own threads are listed though those they share cannot be read", async () => {
