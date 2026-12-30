@@ -14,7 +14,7 @@ use prima::{AthanorId, PersonId};
 
 use super::*;
 use crate::testing::{self, Parts, athanor_of, people};
-use crate::{Foundation, Sanctum, deck};
+use crate::{Foundation, Sanctum, deck, door};
 
 /// A home's folder, which goes with the test however it ends.
 struct Folder(PathBuf);
@@ -323,6 +323,38 @@ async fn the_decisions_that_were_kept_long_enough_go_so_many_at_a_time() {
     drop(working);
     assert_eq!(testing::forget(&sanctum).await, batch + 1);
     assert_eq!(count(folder, "sanctum_decisions"), 7);
+}
+
+/// Invitations whose time is up go, however many they are, and those that wait
+/// stay. Nothing is taken away with them: they let nobody in.
+#[tokio::test]
+async fn the_invitations_whose_time_is_up_go_and_those_that_wait_stay() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let parts = Parts::default();
+    let clock = parts.clock.clone();
+    let (sanctum, _lease) = sanctum_of(folder, parts);
+    let core = sanctum.core.clone();
+    let by = PersonId::mint(1, [1; 10]);
+    testing::resident(&sanctum, by).await;
+    let invites = async |many: u64| {
+        let held = core.clone();
+        let invited = core.store.write(Lane::Normal, move |tx| {
+            (0..many).try_for_each(|_| door::invite(&held, tx, by, "Bob").map(drop))
+        });
+        invited.await.unwrap();
+    };
+    invites(BATCH + 1).await;
+    clock.advance_ms(door::INVITATION_MS - 1);
+    invites(2).await;
+    let token = Token::default();
+    assert_eq!(lapse(&core, &token).await, Ok(0));
+    clock.advance_ms(1);
+    let taken = core.store.mark().await.unwrap().authority_rev;
+    assert_eq!(lapse(&core, &token).await, Ok(BATCH + 1));
+    assert_eq!(count(folder, "sanctum_door"), 2);
+    let after = core.store.mark().await.unwrap().authority_rev;
+    assert_eq!(after, taken);
 }
 
 /// Makes `folder` the home of a release that had the first `many` of these

@@ -40,7 +40,7 @@ use crate::grants;
 use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
-use crate::people::RETURN_PATH;
+use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
 use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
 use crate::shares;
@@ -396,6 +396,17 @@ pub(crate) fn is_used_up(
 pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.deadline = Some(0);
     keep(rows, row)
+}
+
+/// The same of every call that `athanor`'s person signed for or allowed once
+/// and that nobody made yet. A card they allowed for good says so by the
+/// answer it left, which is not ended by this.
+pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
+    let given = rows.cards_allowed(athanor)?.into_iter();
+    for mut row in given.filter(|row| row.deadline != Some(0)) {
+        lapse(rows, &mut row)?;
+    }
+    Ok(())
 }
 
 /// How the card of a line names who asked it: one attempt of a run, which is
@@ -1197,8 +1208,9 @@ fn named(
     let offers = || -> Result<Vec<Offer>, Refusal> {
         let own = rows.entries(found.athanor)?.into_iter();
         let mut offers: Vec<_> = own.map(|entry| Offer { entry, share: None }).collect();
-        let shared = core.judge.offered(rows, found.person)?.into_iter();
-        offers.extend(shared.map(|(share, entry)| Offer {
+        let belief = Belief::of(core, tx);
+        let shared = core.judge.offered(rows, belief, found.person)?;
+        offers.extend(shared.into_iter().map(|(share, entry)| Offer {
             entry,
             share: Some(share.id),
         }));
@@ -2175,7 +2187,7 @@ pub(crate) fn settle(
             // What is shared with its person no more leaves none. Whoever
             // asked is told that there is no such credential as it asks again.
             let share = answers.iter().find_map(|answer| answer.share);
-            let stands = |share| shares::stands(core, &rows, found.person, share);
+            let stands = |share| shares::stands(core, tx, found.person, share);
             if share.map_or(Ok(true), stands)? {
                 for answer in &answers {
                     rows.put_answer(answer)?;

@@ -757,7 +757,7 @@ impl Cards {
         let Some((share, person)) = allowed.lent else {
             return Ok(());
         };
-        let stands = shares::stands(&self.core, &self.core.rows(tx), person, share)?;
+        let stands = shares::stands(&self.core, tx, person, share)?;
         stands.then_some(()).ok_or(deck::NO_CREDENTIAL)
     }
 
