@@ -678,6 +678,22 @@ impl Turns<'_, '_, '_> {
         })
     }
 
+    /// Records each kind of program prompt denial once in the turn's own thread.
+    pub(crate) fn program_notice(&self, id: TurnId, body: &str) -> Result<(), Refusal> {
+        let turn = self.turn(id)?;
+        let key = format!("{id}:prompt:{}", Digest::of(body.as_bytes()));
+        let by = By::Aqua {
+            person: turn.person,
+            turn: turn.id,
+            standing: turn.standing,
+            member: turn.member.as_deref(),
+            read: &turn.state.read_scopes,
+            key: Some(&key),
+        };
+        messages::note(self.rows, ThreadRef::Own(turn.thread), &by, body)?;
+        Ok(())
+    }
+
     /// Ends what goes on in `thread` because its person said so, from the chat
     /// `by` where they said it in one, and says which turn it was: none when
     /// nothing goes on, or its answer landed
@@ -1077,6 +1093,7 @@ impl Turns<'_, '_, '_> {
                     standing: turn.standing,
                     member: turn.member.as_deref(),
                     read: &turn.state.read_scopes,
+                    key: None,
                 };
                 messages::add(self.rows, ThreadRef::Own(turn.thread), &by, message)?;
                 ("post_message", None, "done")
