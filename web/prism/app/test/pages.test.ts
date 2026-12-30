@@ -447,14 +447,48 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.http", Function: "api#fetch" });
-  assert.equal(kernel.asked("webhook.create")[0]?.signed_with, fixtureId("ent", 1));
-  assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
+  assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("nobody is asked to sign for a webhook the home would not make, and the form says why and what would do", async () => {
+  const [others, digest] = [["api#push"], `sha256:${"a".repeat(64)}`];
+  const said: Record<string, Json> = {
+    "r:local.hook api#push": { is: "takes", digest, others },
+    "r:local.hook api#text": { is: "takes_none", others },
+    "r:local.hook push": { is: "unknown", others },
+    "r:local.http api#fetch": { is: "takes_none", others: [] },
+    "r:local.off:1.0.0 api#push": { is: "unused", others: [] },
+  };
+  const { ground: on, kernel } = await ground({
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+    "entry.inspect": ({ entry, webhook }: Json) => {
+      const answer = said[`${entry} ${webhook}`];
+      return answer ? { webhook: { fills: "webhook", ...answer } } : refusal("entry_not_found", "You have no such entry.", "not_found");
+    },
+  });
+  const made = await shown(automation(on));
+  const tries = async (values: Record<string, string>) => {
+    await fill(made, "New webhook", values);
+    return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
+  };
+  const called = "Function that takes the delivery";
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" });
+  assert.equal(await tries({}), "Which function of the reagent it starts is missing.");
+  assert.equal(await tries({ [called]: "api#text" }), "api#text takes no webhook's delivery. Choose one that does: api#push.");
+  assert.equal(await tries({ [called]: "push" }), "r:local.hook has no function called push to start. Choose one that does: api#push.");
+  assert.match(await tries({ Reagent: "r:local.http", [called]: "api#fetch" }), /^api#fetch takes no webhook's delivery\. No function of r:local\.http takes .* or a note to your Aqua\.$/);
+  assert.equal(await tries({ Reagent: "r:local.off:1.0.0", [called]: "api#push" }), "No version of r:local.off:1.0.0 is in use. Choose one first.");
+  assert.equal(await tries({ Reagent: "r:local.gone" }), "You have no such entry.");
+  assert.equal(await tries({ Reagent: "r:local.hook", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
+  assert.deepEqual(kernel.asked("webhook.create"), []);
+  await tries({ With: '{"branch":"main"}' });
+  assert.deepEqual(kernel.asked("webhook.create").map((one) => ({ starts: one.starts, digest: one.digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest }]);
 });
 
 test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
@@ -501,23 +535,23 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
   const made = await shown(automation(on));
-  const none = { Reagent: "", Function: "", [WHERE]: "", "Which says": "" };
-  for (const [title, op, first] of [["New schedule", "schedule.set", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", { Called: "Pushes", "Signed with": signing }]] as const) {
+  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": signing }]] as const) {
+    const none = { Reagent: "", [called]: "", [WHERE]: "", "Which says": "" };
     for (const [target, said] of [
       [{}, /^What it starts is missing/],
       [{ Reagent: "r:local.http" }, /^Which function/],
-      [{ Function: "api#fetch" }, /^Which reagent/],
+      [{ [called]: "api#fetch" }, /^Which reagent/],
       [{ [WHERE]: THREAD }, /^What the note says/],
       [{ "Which says": "Look" }, /^Which thread/],
-      [{ Reagent: "r:local.http", Function: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
-      [{ Reagent: "r:local.http", Function: "api#fetch", "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", "Which says": "Look" }, /clear the other/],
     ] as [Record<string, string>, RegExp][]) {
       await fill(made, title, { ...first, ...none, ...target });
       assert.match(form(made, title).classed("trouble")[0]?.textContent ?? "", said, `${title} ${JSON.stringify(target)}`);
     }
     assert.deepEqual(kernel.asked(op), []);
     // The draft is still there, and one thing taken out of it is enough.
-    await fill(made, title, { Reagent: "", Function: "", [WHERE]: THREAD });
+    await fill(made, title, { Reagent: "", [called]: "", [WHERE]: THREAD });
     assert.deepEqual(kernel.asked(op).map(({ starts }) => starts), [{ thread: { thread: THREAD, note: "Look" } }]);
   }
 });

@@ -276,7 +276,8 @@ export class Page implements View {
 
   /**
    * A form for `op`, folded away until it is wanted. `args` makes the call of
-   * what was filled in, and `sentence` is said before it is sent.
+   * what was filled in, or says why nothing is sent, and `sentence` is said
+   * before it is sent.
    *
    * It is one attempt at a time. While it waits it is neither filled in nor
    * sent again. However it is closed, the attempt is over: nothing may be
@@ -291,7 +292,7 @@ export class Page implements View {
   form<Name extends Operation>(
     op: Name,
     fields: Field[],
-    args: (filled: Filled, over?: number, is?: any) => Args<Name>,
+    args: (filled: Filled, over?: number, is?: any) => Args<Name> | Promise<Args<Name>>,
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
@@ -394,7 +395,10 @@ export class Page implements View {
           current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
           current.hidden = false;
         }
-        const call = args(filled, seen?.revision, seen?.is);
+        const asking = args(filled, seen?.revision, seen?.is);
+        // Sent as it is pressed, unless something is looked at first.
+        const call = asking instanceof Promise ? await asking : asking;
+        if (isOver()) return undefined;
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);

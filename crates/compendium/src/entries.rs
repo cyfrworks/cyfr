@@ -156,6 +156,17 @@ impl Entries {
         VersionId::of(&held.manifest.entry).ok_or(NOT_FOUND)
     }
 
+    /// Of the version `rows` hold of `entry`, all of it: its name, its manifest
+    /// and what it runs. One that was removed and made again under that name is
+    /// another, unless it is the very same.
+    pub fn content(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Digest, Refusal> {
+        let held = self.core.held(rows, entry)?;
+        let artifact = held.blob(rows).digest;
+        let manifest = held.manifest;
+        let all = format!("{}\n{}\n{artifact}", manifest.entry, manifest.digest);
+        Ok(Digest::of(all.as_bytes()))
+    }
+
     /// Whether `rows` hold the entry, even if no version of it is active.
     pub fn has_entry(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal> {
         #[cfg(feature = "testkit")]
