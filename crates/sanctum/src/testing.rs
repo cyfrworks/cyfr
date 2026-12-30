@@ -40,7 +40,7 @@ use crate::cards::{
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
-    Reader, Reply, Rest, SOCKET_OVER, Said,
+    Reader, Renewal, Reply, Rest, SOCKET_OVER, Said,
 };
 use crate::events::StandingChange;
 use crate::gate::{
@@ -97,7 +97,7 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, resident, seat, unseat};
+pub use shares::{lend, let_in, pauses, read_before, resident, seat, unseat};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -820,6 +820,7 @@ fn allow(core: &Core, line: Line) -> Allowed {
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     match line.kind {
@@ -1587,6 +1588,8 @@ impl Drop for LetGo {
 struct Played {
     wire: Wire,
     pieces: VecDeque<Vec<u8>>,
+    /// The most bytes of them its job lets through, as the teller does.
+    left: u64,
     held: Option<LetGo>,
     /// What is to be masked. All of it is taken before the end is said.
     raw: Option<Source<Raw>>,
@@ -1616,6 +1619,15 @@ impl Played {
             return Ok(None);
         }
         if let Some(piece) = self.pieces.pop_front() {
+            let Some(left) = self.left.checked_sub(piece.len() as u64) else {
+                let (why, sent) = (TellerRefusal::TooLarge, true);
+                let refused = Answer::Refused { why, sent };
+                let ended = self.wire.cross(End::Teller, refused.into());
+                return ended
+                    .map_err(|_| NOT_ITS_ANSWER)
+                    .and(Err(refusal(why, sent)));
+            };
+            self.left = left;
             let read = self.wire.data(End::Teller, &piece);
             return read.map(Some).map_err(|_| NOT_ITS_ANSWER);
         }
@@ -1729,8 +1741,13 @@ impl Kept for FakeKept {
         })
     }
 
-    fn account(&self, _of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        Box::pin(async { Ok(self.account.clone()) })
+    fn renewal(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
+        Box::pin(async {
+            Ok(Renewal {
+                client: self.client.clone(),
+                account: self.account.clone(),
+            })
+        })
     }
 }
 
@@ -1753,6 +1770,7 @@ pub mod custody {
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
+            lent: None,
             disclosure: None,
         }
     }
@@ -1789,6 +1807,7 @@ pub mod custody {
         Allowed {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(leave)),
         }
     }
@@ -1948,6 +1967,10 @@ impl FakeCustody {
         let rest = Box::new(Played {
             wire,
             pieces: pieces.into(),
+            left: match &job {
+                Job::Send { limits, .. } => limits.response_bytes,
+                _ => u64::MAX,
+            },
             held,
             raw,
             heard: self.heard.clone(),

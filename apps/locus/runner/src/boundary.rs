@@ -110,6 +110,8 @@ pub enum FaultKind {
     UnknownFunction,
     /// The function's parameters or result hold a type with no JSON form.
     NoJsonForm,
+    /// An argument or record field required by the function is missing.
+    MissingArgument,
     /// The call, or the result, is not of the form its types take.
     Invalid,
     /// The arguments take more than the limit to hold, or the result's
@@ -1102,7 +1104,8 @@ fn members<'de, A: MapAccess<'de>>(
         }
         if !matches!(ty, Type::Option(_)) {
             cx.trail.push(Seg::Name((*name).to_owned()));
-            return Err(cx.refuse(noun.missing()));
+            cx.set(FaultKind::MissingArgument, noun.missing().into());
+            return Err(de::Error::custom("refused"));
         }
         if let Some(slot) = slots.slot(index) {
             *slot = Val::Option(None);

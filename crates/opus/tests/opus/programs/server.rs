@@ -149,6 +149,14 @@ impl Told {
                             vec![Does::line(&asks.to_string())]
                         }
                         Some(how) if MUCH.contains(&how) => vec![much(&said["id"], how)],
+                        // What has its number and says nothing of it, and
+                        // then its answer.
+                        Some("stray") => {
+                            let (id, much) = (&said["id"], vec!["0"; 1 << 18].join(","));
+                            let stray = format!(r#"{{"jsonrpc":"2.0","id":{id},"x":[{much}]}}"#);
+                            let answer = json!({ "content": [said["params"]["arguments"]] });
+                            vec![Does::line(&stray), answers(answer)]
+                        }
                         Some("stop") => vec![Does::Exits(0)],
                         Some("leave") => {
                             let answer = json!({ "content": [said["params"]["arguments"]] });
@@ -319,8 +327,10 @@ async fn an_answer_that_is_more_than_is_read_ends_its_own_wait_at_once() {
         let no = used.expect("it is told at once").unwrap_err();
         assert_eq!(refused(&no), (Class::Uncertain, "tool_use_unread"), "{how}");
     }
-    let used = home.uses(json!({ "b": 2 })).await;
-    assert_eq!(used.unwrap(), json!([{ "b": 2 }]));
+    for asked in [json!({ "do": "stray" }), json!({ "b": 2 })] {
+        let used = home.uses(asked.clone()).await;
+        assert_eq!(used.unwrap(), json!([asked]));
+    }
     assert_eq!(home.backends.running().remove(0).0, process);
 }
 

@@ -38,80 +38,6 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  parts:
-    name: Prism, the account pages, the scripts and the wording
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-
-      - name: Set up the Rust release rust-toolchain.toml names
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal --component rustfmt
-
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/codex/go.mod
-          cache-dependency-path: |
-            apps/codex/go.sum
-            tests/link-proof/go.sum
-
-      - name: Check formatting, the licence headers, the retired names and the seed
-        run: |
-          cargo fmt --all -- --check
-          python3 -I scripts/ci/license-boundary.py
-          scripts/ci/vocabulary.sh
-          scripts/ci/seed-guard.sh HEAD^1
-
-      - name: Test Prism
-        run: scripts/prism.sh
-
-      - name: Test Prism in a browser, against the stub home
-        run: npm run proof --prefix web/prism
-
-      - name: Test the account pages
-        run: scripts/account.sh
-
-      - name: Compile what the stage chooses its rows by
-        run: cargo build --locked -p contracts-gen -p workspace-check
-
-      - name: Test the scripts
-        run: scripts/scripts-test.sh
-
-      - name: Check the Tailscale pin and the image, compose and link stand-in suites
-        run: |
-          set -euo pipefail
-          bash tests/tailnet-real/guard.sh docker-compose.yml
-          bash tests/tailnet-real/guard-test.sh
-          bash tests/tailnet-real/predicates-test.sh
-          python3 -I tests/imagesuite_test.py
-          python3 -I tests/locus-runtime-image/canary_test.py
-          python3 -I tests/locus-runtime-image/worker_auth.py --self-check
-          python3 -I tests/locus-backends-image/harness.py --self-check
-          python3 -I tests/locus-backends-image/roles_test.py
-          python3 -I tests/builder-image/stack.py
-          bash tests/compose-proof/cleanup-test.sh
-          bash tests/compose-proof/predicates-test.sh
-          (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
-          (cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .)
-
-      - name: Test that the Tailscale stand-in does what the pinned image does
-        run: tests/compose-proof/tailscale-standin/proof.sh
-
   suites:
     name: ${{ matrix.name }}
     strategy:
@@ -120,10 +46,11 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
+            suites: workspace parts prism-native enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
           # The slice's proof needs Chrome, which has no build for it, and
-          # locus-arm64.yml builds Locus's image there. The seed and the
-          # tooling are of no architecture.
+          # locus-arm64.yml builds Locus's image there. The parts, the seed and
+          # the tooling are of no architecture, and the native client is
+          # compiled for one.
           - name: arm64
             runner: ubuntu-24.04-arm
             suites: workspace enterprise keeper runner codex hostd harness stack prism-rings teller shared-thread chat card
@@ -132,26 +59,11 @@ jobs:
       suites: ${{ matrix.suites }}
       runner: ${{ matrix.runner }}
 
-  # One answer for the whole, which is what the jobs below go by.
-  verdict:
-    name: The verdict
-    needs: [parts, suites]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check that every part passed
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          [ "$RESULTS" = 'success success' ]
-
   # Any of its settings asks for it, and it refuses to begin without them all.
   tryout:
     name: The try-out home
-    needs: verdict
-    if: ${{ needs.verdict.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.CYFR_TRYOUT_HOST != '' || vars.CYFR_TRYOUT_FOLDER != '' || vars.CYFR_TRYOUT_HOST_KEYS != '') }}
+    needs: suites
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.CYFR_TRYOUT_HOST != '' || vars.CYFR_TRYOUT_FOLDER != '' || vars.CYFR_TRYOUT_HOST_KEYS != '') }}
     uses: ./.github/workflows/tryout.yml
     secrets:
       key: ${{ secrets.CYFR_TRYOUT_KEY }}
@@ -169,7 +81,10 @@ jobs:
       issues: write
       pull-requests: read
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Check the last twenty merges
         env:

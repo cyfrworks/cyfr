@@ -139,18 +139,28 @@ impl Home {
         id_of(&answer(made.await)["created"])
     }
 
-    async fn pairs_up(&self, caller: &Caller, person: PersonId) -> SharedThreadId {
+    pub(super) async fn pairs_up(&self, caller: &Caller, person: PersonId) -> SharedThreadId {
         let made = self.thread(caller, "pair", raw(json!({ "person": person })));
         id_of(&answer(made.await)["paired"])
     }
 
-    async fn adds(&self, caller: &Caller, thread: SharedThreadId, person: PersonId) -> Outcome {
+    pub(super) async fn adds(
+        &self,
+        caller: &Caller,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Outcome {
         let args = json!({ "thread": thread, "person": person });
         self.thread(caller, "add", raw(args)).await
     }
 
     /// Takes a seat away, and answers whether anyone still sits there.
-    async fn removes(&self, caller: &Caller, thread: SharedThreadId, person: PersonId) -> Outcome {
+    pub(super) async fn removes(
+        &self,
+        caller: &Caller,
+        thread: SharedThreadId,
+        person: PersonId,
+    ) -> Outcome {
         let args = json!({ "thread": thread, "person": person });
         self.thread(caller, "remove", raw(args)).await
     }
@@ -161,7 +171,7 @@ impl Home {
     }
 
     /// A group of `maker`'s with everyone of `others`.
-    async fn group(&self, maker: &Caller, others: &[PersonId]) -> SharedThreadId {
+    pub(super) async fn group(&self, maker: &Caller, others: &[PersonId]) -> SharedThreadId {
         let thread = self.makes(maker, "Studio").await;
         for person in others {
             answer(self.adds(maker, thread, *person).await);
@@ -189,7 +199,7 @@ fn left(thread: SharedThreadId, person: PersonId, open: bool) -> Value {
 }
 
 /// Two people of a home beside its administrator, and each as a caller.
-async fn two(home: &Home) -> [(Caller, PersonId); 2] {
+pub(super) async fn two(home: &Home) -> [(Caller, PersonId); 2] {
     let [one, other] = [
         neighbour(&home.sanctum, 1).await,
         neighbour(&home.sanctum, 2).await,

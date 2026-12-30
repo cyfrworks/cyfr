@@ -28,6 +28,7 @@ use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 use crate::programs::held::Holds;
 use crate::programs::output::Line;
+use crate::programs::queue;
 use crate::programs::rows::Session as Row;
 use crate::programs::sessions::{Enter, over};
 use crate::programs::{BROKEN, NOT_KNOWN};
@@ -133,11 +134,16 @@ impl Unheard {
         self.kept.capacity() * size_of::<BrainSaid>() + self.beside
     }
 
-    /// Keeps `said` past the others. Whether that is no more than is held.
+    /// Keeps `said` past the others, unless it and the places it takes are
+    /// more than is held: whether it was kept. One that was not is gone.
     fn keeps(&mut self, said: BrainSaid) -> bool {
-        self.beside += said.held_bytes();
-        self.kept.push_back(said);
-        self.held_bytes() <= MAX_HELD_BYTES
+        let beside = self.beside + said.held_bytes();
+        if queue::places(&self.kept) * size_of::<BrainSaid>() + beside > MAX_HELD_BYTES {
+            return false;
+        }
+        self.beside = beside;
+        queue::keeps(&mut self.kept, said);
+        true
     }
 
     /// The first of it.
@@ -230,6 +236,14 @@ impl Mind {
         self.over.as_ref()
     }
 
+    pub(super) fn question_is_open(&self, question: &Id) -> bool {
+        self.session.question_is_open(question)
+    }
+
+    pub(super) fn take_refused_question(&mut self, question: &Id) -> bool {
+        self.session.take_refused_question(question)
+    }
+
     /// Whether its driver said hello.
     pub(super) fn is_greeted(&self) -> bool {
         self.session.boot().is_some()
@@ -274,6 +288,7 @@ impl Mind {
         let ended = self.live.over().cloned().unwrap_or(ended);
         self.over.get_or_insert_with(|| BrainOver {
             reason: ended.says().into_owned(),
+            asked: ended == Over::ASKED,
             left: self.session.left().into(),
         });
         opus.ends(&self.live, ended).await;
@@ -284,6 +299,7 @@ impl Mind {
         self.breaks(opus, ended).await;
         self.over.clone().unwrap_or(BrainOver {
             reason: Over::CLOSED.says().into_owned(),
+            asked: false,
             left: super::BrainLeft::default(),
         })
     }
@@ -653,15 +669,38 @@ mod tests {
                     kept > 0 && kept * least <= MAX_HELD_BYTES,
                     "{kept} of {least}"
                 );
-                // Nothing is counted once it is all taken, and there is as
-                // much room as at first.
-                while held.takes().is_some() {}
+                // What was past it is neither held nor handed out, what came
+                // before it is, and nothing is counted once it is all taken:
+                // there is as much room as at first.
+                assert!(held.held_bytes() <= MAX_HELD_BYTES);
+                let handed = std::iter::from_fn(|| held.takes()).count();
+                assert_eq!(handed, kept, "of {least}");
                 assert_eq!(held.held_bytes(), 0);
             }
             // What was let go of leaves places that are held until the last.
             while held.keeps(woke()) && held.kept.len() < 10_000 {}
             (0..9_000).for_each(|_| drop(held.takes()));
             assert!(held.held_bytes() >= 10_000 * place);
+        }
+    }
+
+    /// The queue's own growth is counted before it grows: what would fit but
+    /// for the places it needs is refused, and leaves the queue as it was.
+    #[test]
+    fn a_queue_that_cannot_grow_keeps_what_it_has() {
+        let place = size_of::<BrainSaid>();
+        for (over, is_kept) in [(0, true), (1, false)] {
+            let mut held = Unheard::default();
+            (0..3).for_each(|_| assert!(held.keeps(BrainSaid::Woke)));
+            // It leaves room for eight places, or a byte less. Four are full.
+            let text = String::with_capacity(MAX_HELD_BYTES - 8 * place - 32 + over);
+            assert!(held.keeps(BrainSaid::Unasked(text)));
+            let before = held.held_bytes();
+            assert_eq!(held.keeps(BrainSaid::Woke), is_kept);
+            let grown = if is_kept { 4 * place } else { 0 };
+            assert_eq!(held.held_bytes(), before + grown);
+            let handed = std::iter::from_fn(|| held.takes()).count();
+            assert_eq!(handed, 4 + usize::from(is_kept));
         }
     }
 

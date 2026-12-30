@@ -16,7 +16,7 @@ use prima::json::Value;
 use prima::mask::Forms;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
-use sanctum::Attached;
+use sanctum::{ANSWER_TOO_LARGE, Attached};
 use tokio::time::{Instant, timeout_at};
 
 use super::events::Events;
@@ -113,7 +113,9 @@ impl Body {
         let Some(piece) = next.map_err(|_| LATE)? else {
             return Ok(None);
         };
-        let piece = piece.map_err(|_| BROKEN_OFF)?;
+        // What carried it may have counted it as well.
+        let is_long = |why: &Refusal| *why == ANSWER_TOO_LARGE;
+        let piece = piece.map_err(|why| if is_long(&why) { TOO_LONG } else { BROKEN_OFF })?;
         self.left = self.left.checked_sub(piece.len()).ok_or(TOO_LONG)?;
         Ok(Some(piece))
     }
