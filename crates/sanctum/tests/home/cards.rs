@@ -1122,6 +1122,11 @@ async fn a_card_ends_with_the_credential_it_asks_about() {
         let args = json!({ "card": card, "revision": 0, "verdict": "allow_once" });
         assert_eq!(why(home.settle(of, raw(args)).await).1, "card_settled");
     }
+    // Nobody answered no. Whoever asked asks again, and hears what is so.
+    for (of, number) in [(&me, 1), (&me, 2), (&him, 1)] {
+        let said = refused(home.checks(line(of, number)).await);
+        assert_eq!(said, "no_credential_fits");
+    }
 }
 
 /// An answer that ends at a time ends there: the call asks again, and the

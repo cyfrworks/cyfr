@@ -60,6 +60,7 @@ web/prism/
   kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
                system.ts (the native system document) is Not built yet.
   app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
+  shared/      What both read from: how a list is typed into a field and read again.
 ```
 
 | Package | May depend on | Never depends on |
@@ -67,8 +68,9 @@ web/prism/
 | `prism-host` | `prima` (codecs and pure rules), its own generated files, the I/O and crypto crates on its reviewed list | Any other home crate; Tauri; any windowing or WebView crate |
 | `prism-platform` *(Not built yet)* | `prism-host`'s traits; OS frameworks | `prima` directly; the application |
 | `prism` (shell) | `prism-host`, Tauri, and *(Not built yet)* `prism-platform` plus these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
-| `kernel/` | Its own files and `kernel/src/gen/` | Any npm package at runtime; `app/` |
-| `app/` | npm packages on its pinned list; `app/src/gen/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
+| `shared/` | Nothing | Anything: it is a part of the kernel, whatever else reads it |
+| `kernel/` | Its own files, `kernel/src/gen/`, and `shared/` | Any npm package at runtime; `app/` |
+| `app/` | npm packages on its pinned list; `app/src/gen/`; `shared/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
 
 `prism-host` forbids `unsafe`; `prism-platform` *(Not built yet)* confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
 
@@ -413,7 +415,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 - **The page asks for what the home uses of a kind**, and says what becomes of it ([sanctum.md](sanctum.md) §4.9): no addresses for a `bundle` or a `signing` secret, whether code may see it for an `api_key` alone, and whom an `oauth_client` serves. What the kind's document cannot hold (a space in a key) is said before anything is sent.
 - **Where in a request it goes** is asked for what the home sends with its requests: an `api_key`, a `chat`, a `registry`, and an account. The page fills in the place that the service at the hosts typed reads, where it knows it, and none for a bot whose app it does not know. What the home would refuse as a place it refuses as it is typed, by the same vectors (`placements.json`), before anything is sealed or signed.
 - **One submission is of one moment.** Nothing on the page can be changed while its call is on its way, and only Cancel can be pressed: what is sealed is what was checked and is shown. A `vault.put` refused before a card is raised leaves the page open with what was typed. Once there is a card, what was typed is gone, also where the host could not keep the call the card is for.
-- **Replacing.** For a credential its person has, the page opens on all that `vault.list` says of it, asks for the secret, and for its place in a request where it says none, and stores it under the same entry at its next revision. What the person leaves alone is sent exactly as it is stored. Its kind is fixed. An account is connected again (§4.8). The tool servers and programs that have it go on with the new one where that is of use to them, and the card names each ([sanctum.md](sanctum.md) §4.9). *(Not built yet in the native host: it takes which credential is meant, and its page enters new ones alone.)*
+- **Replacing.** For a credential its person has, the page opens on all that `vault.list` says of it, asks for the secret, and for its place in a request where it says none, and stores it under the same entry at its next revision. What the person leaves alone is sent exactly as it is stored. Paths are typed one on each line, and a comma belongs to the path. Its kind is fixed. An account is connected again (§4.8). The tool servers and programs that have it go on with the new one where that is of use to them, and the card names each ([sanctum.md](sanctum.md) §4.9). *(Not built yet in the native host: it takes which credential is meant, and its page enters new ones alone.)*
 - **Rotation.** A message is sealed once, to the key asked for as the page is sent. [Teller](teller.md) §4.3 says how long it opens and what becomes of one that comes too late.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.

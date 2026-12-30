@@ -308,7 +308,7 @@ fn things(
                 },
                 scopes: Vec::new(),
                 redirect_uri: format!("{HOME}/back"),
-                instead: Digest::of(b"nothing"),
+                instead: None,
             },
             expires_at: 1 << 50,
         }),

@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use sanctum::ops::{VaultAuthorize, VaultProviders};
-use sanctum::testing::{answers_kept, enters_anew, holds_back, renews};
+use sanctum::testing::{answers_kept, enters_anew, holds_back, renews, revokes};
 use sanctum::{Addresses, CameBack};
 
 use super::accounts::goes_and_is_back;
@@ -64,12 +64,12 @@ impl Addresses for Late {
 
 /// Alice's account is called otherwise while the provider's host is being
 /// found.
-struct Renames<'a>(&'a Home, &'a Caller);
+struct Renames<'a>(&'a Home, &'a Caller, &'static str);
 
 impl Addresses for Renames<'_> {
     fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
         Box::pin(async {
-            let renamed = json!({ "entry": ACCOUNT, "name": "Renamed" });
+            let renamed = json!({ "entry": ACCOUNT, "name": self.2 });
             answer(self.0.update(self.1, renamed).await);
             Ok(address())
         })
@@ -904,18 +904,24 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
 /// what it was connected as.
 #[tokio::test]
 async fn an_account_that_was_renamed_meanwhile_keeps_its_name() {
-    for is_before in [true, false] {
+    // The second name is written as the first by whatever shows it.
+    for (is_before, name) in [
+        (true, "Renamed"),
+        (true, "Ma\u{200b}il"),
+        (false, "Renamed"),
+        (false, "Ma\u{200b}il"),
+    ] {
         let home = home();
         let me = home.connected(None).await;
         let state = home.sent(&me, an_account(ACCOUNT, 2)).await;
-        let renamed = json!({ "entry": ACCOUNT, "name": "Renamed" });
+        let renamed = json!({ "entry": ACCOUNT, "name": name });
         let traded = home.grants().len();
         let came = if is_before {
             answer(home.update(&me, renamed).await);
             home.back(&me, &state).await
         } else {
             home.tells(tokens("tokens 2", None, None));
-            let during = Renames(&home, &me);
+            let during = Renames(&home, &me, name);
             let vault = home.sanctum.vault();
             let came = CameBack {
                 state,
@@ -929,7 +935,7 @@ async fn an_account_that_was_renamed_meanwhile_keeps_its_name() {
         let account = home.whole(&me, ACCOUNT).await;
         assert_eq!(
             (&account["name"], &account["revision"]),
-            (&json!("Renamed"), &json!(1))
+            (&json!(name), &json!(1))
         );
         assert_eq!(
             home.sends(home.attaches(&me, 1).await).await.envelope.0,
@@ -1021,7 +1027,8 @@ async fn a_client_that_is_replaced_says_which_accounts_it_cuts_off() {
 
 /// An account is kept with no more scopes than it could be asked for with, so
 /// that it can be connected again whatever its provider says: more than that
-/// is refused as it is connected, and says nothing as it is renewed.
+/// is refused as it is connected and as it is renewed, and never read as if
+/// nothing had been said.
 #[tokio::test]
 async fn an_account_has_no_more_scopes_than_a_card_names() {
     let many: Vec<_> = (0..65).map(|nth| format!("s{nth}")).collect();
@@ -1048,22 +1055,139 @@ async fn an_account_has_no_more_scopes_than_a_card_names() {
     );
     let leave = home.attaches(&me, 1).await;
     home.tells(tokens("tokens 2", None, Some(&many)));
-    drop(
-        home.sanctum
-            .vault()
-            .renewed(leave, &Pins::default())
-            .await
-            .unwrap(),
-    );
+    let renewed = home.sanctum.vault().renewed(leave, &Pins::default()).await;
+    let refused = renewed.map(drop).unwrap_err();
+    let said = (refused.class, refused.reason.as_str());
+    assert_eq!(said, (Class::SetupRequired, "scopes_not_kept"));
     let account = home.whole(&me, ACCOUNT).await;
-    assert_eq!(account["scopes"].as_array().unwrap().len(), 64);
+    assert_eq!(account["revision"], 1);
     // All of them go on the card that asks for them again, and for others.
-    let mut again = an_account(ACCOUNT, 3);
+    let mut again = an_account(ACCOUNT, 2);
     again["scopes"] = account["scopes"].clone();
     asked(home.authorize(&me, raw(again.clone())).await);
     let others: Vec<_> = (0..64).map(|nth| format!("another{nth}")).collect();
     again["scopes"] = json!(others);
     asked(home.authorize(&me, raw(again)).await);
+}
+
+/// Two lists of scopes that an account may each have fit on one card, however
+/// their lengths fall: with a fact for each scope where that is few, and with
+/// as many to a fact as it holds where it is not.
+#[tokio::test]
+async fn an_account_may_be_asked_for_with_any_other_scopes() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let service = |nth: usize| format!("https://www.googleapis.com/auth/service{nth:02}.readonly");
+    // As few as can be to a fact: no third goes beside a long one and a short.
+    let uneven = |from: usize| {
+        let of = move |nth: usize| {
+            [
+                format!("{:0253}", from + nth),
+                format!("s{:04}", from + nth),
+            ]
+        };
+        (0..7).flat_map(of).collect::<Vec<_>>()
+    };
+    let mut lists: Vec<_> = [8, 11, 12, 14, 16, 17, 40]
+        .into_iter()
+        .map(|many| {
+            let of = |from: usize| (from..from + many).map(service).collect::<Vec<_>>();
+            (of(0), of(1))
+        })
+        .collect();
+    lists.push((uneven(0), uneven(100)));
+    for (nth, (had, asks)) in lists.into_iter().enumerate() {
+        let entry = EntryId::mint(nth as u64 + 9, [nth as u8 + 9; 10]).to_string();
+        let mut args = an_account_called(&entry, &format!("Mail {nth}"));
+        args["scopes"] = json!(had);
+        let state = home.sent(&me, args.clone()).await;
+        home.tells(tokens("tokens 1", None, None));
+        home.back(&me, &state).await.unwrap();
+        args["revision"] = json!(2);
+        args["scopes"] = json!(asks);
+        let card = asked(home.authorize(&me, raw(args)).await);
+        let facts = home.card(&me, card).await.facts;
+        let said = |label: &str| {
+            let of = facts.iter().filter(|fact| fact.label == label);
+            let each = of.flat_map(|fact| fact.value.split(", ").map(str::to_owned));
+            each.collect::<BTreeSet<_>>()
+        };
+        let all = |scopes: Vec<String>| scopes.into_iter().collect::<BTreeSet<_>>();
+        assert_eq!(said("What it asks the provider for"), all(asks), "{nth}");
+        assert_eq!(said("Until now: what it asked for"), all(had), "{nth}");
+    }
+}
+
+/// Leave to use an account is of what it might do as leave was given. Renewed
+/// by another request, or by the very one it was given for, as one that may do
+/// something else, it goes out by no leave of before, and its new tokens are
+/// kept for whoever is let use it next. Renewed as it was, nobody is asked.
+#[tokio::test]
+async fn leave_ends_as_an_account_is_renewed_to_do_something_else() {
+    let home = home();
+    let me = home.connected(Some(home.now() + 30_000)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let [one, two, three] = [
+        home.attaches(&me, 1).await,
+        home.attaches(&me, 2).await,
+        home.attaches(&me, 3).await,
+    ];
+    let ends = home.now() + 45_000;
+    home.tells(tokens(
+        "tokens 2",
+        Some(ends),
+        Some(&["mail.send", "mail.read"]),
+    ));
+    let same = vault.renewed(one, &pins).await.unwrap();
+    assert_eq!(home.sends(same).await.envelope.0, "tokens 2");
+
+    home.tells(tokens("tokens 3", None, Some(&["mail.read", "files.read"])));
+    for allowed in [two, three] {
+        let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+        let said = (refused.class, refused.reason.as_str());
+        assert_eq!(said, (Class::Stale, "revision_not_next"));
+    }
+    // One of the two renewed it, and what came of that is what there is.
+    let account = home.whole(&me, ACCOUNT).await;
+    assert_eq!(account["scopes"], json!(["files.read", "mail.read"]));
+    let anew = vault.renewed(home.attaches(&me, 4).await, &pins).await;
+    assert_eq!(home.sends(anew.unwrap()).await.envelope.0, "tokens 3");
+}
+
+/// The client that an account was signed for through has to serve the home as
+/// the account is written, and not only as its code was traded: one that ended
+/// or changed meanwhile would never renew it.
+#[tokio::test]
+async fn an_account_is_connected_through_no_client_that_is_gone_by_then() {
+    for is_there in [true, false] {
+        let home = home();
+        let me = home.alice().await;
+        home.stores(&me, a_client(1)).await;
+        if is_there {
+            let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+            home.tells(tokens("tokens 1", None, None));
+            home.back(&me, &state).await.unwrap();
+        }
+        let revision = if is_there { 2 } else { 1 };
+        let state = home.sent(&me, an_account(ACCOUNT, revision)).await;
+        let sanctum = home.sanctum.clone();
+        let ends = move |_: &Job| {
+            let ended = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().build();
+                let client = EntryId::parse(CLIENT).unwrap();
+                runtime.unwrap().block_on(revokes(&sanctum, client));
+            });
+            ended.join().unwrap();
+            tokens("tokens 2", None, None)
+        };
+        let _ = home.teller.clone().goes_by(ends, Vec::new());
+        let refused = home.back(&me, &state).await.unwrap_err();
+        home.teller.forgets();
+        assert_eq!(refused.reason.as_str(), "oauth_client_changed");
+        let known = home.known(&me, ACCOUNT).await.1;
+        assert_eq!(known.map(|it| it.revision), is_there.then_some(1));
+    }
 }
 
 /// An account that a restore holds back is put in use as it is connected
@@ -1163,7 +1287,9 @@ async fn an_account_is_renewed_once_however_many_ask() {
     assert_eq!(home.grants().len(), 2);
 
     home.clock.advance_ms(1);
-    home.tells(tokens("tokens 2", Some(ends * 2), Some(&["b", "a", "b"])));
+    // What it may do is what it was, however its provider says it.
+    let same = ["mail.send", "mail.read", "mail.send"];
+    home.tells(tokens("tokens 2", Some(ends * 2), Some(&same)));
     let (two, three) = tokio::join!(vault.renewed(two, &pins), vault.renewed(three, &pins));
     let renewed = Held {
         binding: Box::new(home.bound(2)),
