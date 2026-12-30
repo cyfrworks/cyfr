@@ -31,6 +31,7 @@ import {
   type Object3D,
   PlaneGeometry,
   PointLight,
+  type Points,
   type Raycaster,
   Scene,
   SkinnedMesh,
@@ -82,7 +83,7 @@ export interface Bookmark {
 
 export interface Label {
   node: NodeId;
-  /** Where it stands now: a note held to a part of a model stands where the part is, as it moves. */
+  /** Where it stands now: a note held to a part of a model stands where the part is, as it moves. Notes held to one part have this in common, so that it is worked out once for them all. */
   at(): Vector3;
   says: string;
 }
@@ -152,6 +153,27 @@ function solidGeometry(form: Kinds["solid"]["form"], size: Vector3): BufferGeome
       return wedge().scale(w, h, d);
     default:
       return new BoxGeometry(w, h, d);
+  }
+}
+
+/**
+ * Widens `around` to a shape of a model as it is drawn now. One that is
+ * skinned or morphed is taken point by point, each where its morphs and its
+ * bones have it: no box of the file's follows them.
+ */
+function widen(around: Box3, shape: Mesh | Line | Points): void {
+  const skinned = shape instanceof SkinnedMesh ? shape : undefined;
+  for (const bone of skinned?.skeleton.bones ?? []) bone.updateWorldMatrix(true, false);
+  shape.updateMatrixWorld();
+  if (!(shape.userData.part as PartData).shaped) return void around.expandByObject(shape);
+  const points = shape.geometry.getAttribute("position");
+  const morphs = (shape.geometry.morphAttributes.position ?? []).map((by, nth) => ({ by, much: shape.morphTargetInfluences?.[nth] ?? 0 })).filter(({ much }) => much !== 0);
+  const [at, off] = [new Vector3(), new Vector3()];
+  for (let nth = 0; nth < points.count; nth++) {
+    at.fromBufferAttribute(points, nth);
+    for (const { by, much } of morphs) at.addScaledVector(off.fromBufferAttribute(by, nth), much);
+    skinned?.applyBoneTransform(nth, at);
+    around.expandByPoint(at.applyMatrix4(shape.matrixWorld));
   }
 }
 
@@ -329,25 +351,34 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   }
   scene.updateMatrixWorld(true);
 
+  const plays = mixers.length > 0 || avatars.length > 0;
+  const middles = new Map<Object3D, () => Vector3>();
   /**
-   * Where a hold is in the scene: its point in its node's own space, or the
-   * middle of the part of the model it names, or the node's middle. A part
-   * is its own shapes, and none of the parts under it. It may move, so its
-   * middle is worked out anew each time it is asked for.
+   * The middle of a part of a model, which is its own shapes and none of the
+   * parts under it. Where something plays it is worked out anew each time it
+   * is asked for.
    */
+  const middleOf = (part: Object3D): (() => Vector3) => {
+    let middle = middles.get(part);
+    if (!middle) {
+      const shapes = part.children.filter((shape) => shape.userData.part) as (Mesh | Line | Points)[];
+      const now = () => {
+        part.updateWorldMatrix(true, false);
+        const around = new Box3();
+        for (const shape of shapes) widen(around, shape);
+        return around.getCenter(new Vector3());
+      };
+      const first = now();
+      middles.set(part, (middle = plays ? now : () => first));
+    }
+    return middle;
+  };
+  /** Where a hold is in the scene: its point in its node's own space, or the middle of the part of the model it names, or the node's middle. */
   const held = (hold: Hold | undefined): (() => Vector3) | undefined => {
     const object = hold ? objects.get(hold.node) : undefined;
     if (!hold || !object || object === scene) return undefined;
     const part = hold.point || hold.node_index === undefined ? undefined : parts.get(hold.node)?.[hold.node_index];
-    if (part) {
-      const shapes = part.children.filter((shape) => shape.userData.part);
-      return () => {
-        part.updateWorldMatrix(true, true);
-        const around = new Box3();
-        for (const shape of shapes) around.expandByObject(shape);
-        return around.getCenter(new Vector3());
-      };
-    }
+    if (part) return middleOf(part);
     const at = hold.point ? object.localToWorld(metres(hold.point)) : new Box3().setFromObject(object).getCenter(new Vector3());
     return () => at;
   };

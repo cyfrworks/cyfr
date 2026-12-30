@@ -123,10 +123,12 @@ export class Stage {
       renderer.setClearColor(built.sky, 1);
       renderer.clear();
       renderer.render(built.scene, this.#camera);
+      // Notes on one part stand at one place, worked out once a frame.
+      const stands = new Map([...new Set(built.labels.map(({ at }) => at))].map((at) => [at, at()]));
       placed.set(
         region.scene,
         built.labels.map(({ at }) => {
-          const seen = at().clone().project(this.#camera);
+          const seen = (stands.get(at) as Vector3).clone().project(this.#camera);
           return seen.z < -1 || seen.z > 1 ? undefined : { x: ((seen.x + 1) / 2) * rect.w, y: ((1 - seen.y) / 2) * rect.h };
         }),
       );
