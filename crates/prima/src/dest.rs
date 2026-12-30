@@ -230,6 +230,23 @@ impl Destination {
         }
     }
 
+    /// Whether there is a request that both cover.
+    pub fn meets(&self, other: &Self) -> bool {
+        let is_on = |host: &HostPattern| {
+            let mut others = other.hosts.iter();
+            others.any(|it| it.is_within(host) || host.is_within(it))
+        };
+        let is_at = |path: &PathPrefix| {
+            let mut others = other.paths.iter();
+            others.any(|it| it.covers(&path.0) || path.covers(&it.0))
+        };
+        self.scheme == other.scheme
+            && self.port == other.port
+            && self.methods.iter().any(|it| other.methods.contains(it))
+            && self.hosts.iter().any(is_on)
+            && (self.paths.is_empty() || other.paths.is_empty() || self.paths.iter().any(is_at))
+    }
+
     /// Whether every request this covers, `other` covers too. Narrowing a
     /// credential is this and nothing else.
     pub fn is_within(&self, other: &Self) -> bool {
@@ -414,6 +431,41 @@ mod tests {
             &[Post],
             &[]
         )));
+    }
+
+    #[test]
+    fn two_meet_where_one_request_can_go_with_both() {
+        use Method::{Get, Post};
+        let base = to(
+            &["*.example.com", "b.test"],
+            &[Get, Post],
+            &["/v1", "/v2/a"],
+        );
+        for other in [
+            base.clone(),
+            to(&["a.example.com"], &[Post], &[]),
+            to(&["a.example.com"], &[Post], &["/"]),
+            to(&["c.test", "b.test"], &[Get], &["/v1/chat"]),
+            to(&["*.a.example.com"], &[Get], &["/v2"]),
+        ] {
+            assert!(base.meets(&other) && other.meets(&base), "{other:?}");
+        }
+        for other in [
+            to(&["example.com"], &[Post], &[]),
+            to(&["b.test"], &[Method::Delete], &[]),
+            to(&["b.test"], &[Post], &["/v10", "/v2/b"]),
+            Destination {
+                port: 8443,
+                ..base.clone()
+            },
+            Destination {
+                scheme: Scheme::Http,
+                ..base.clone()
+            },
+            Destination::nowhere(),
+        ] {
+            assert!(!base.meets(&other) && !other.meets(&base), "{other:?}");
+        }
     }
 
     #[test]

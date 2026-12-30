@@ -159,6 +159,25 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", disclosable: false }]);
 });
 
+test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
+  const of = (entry: string, kind: string, more: Json) => ({ entry, name: entry, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
+  const held = [of("Signs", "signing", {}), of("Pair", "bundle", { disclosable: true, provider: "one.example" }), of("Loose", "bundle", { disclosable: true })];
+  const { ground: on } = await ground({
+    "vault.list": ({ entry }: Json) => {
+      const { hosts, ...whole } = held.find((it) => it.entry === entry) ?? held[0] as Json;
+      return entry ? { entry: { entry: whole } } : { entries: { entries: held, more: false } };
+    },
+  });
+  const made = await shown(settings(on, "credentials"));
+  assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("used first")), [false, true, false]);
+  assert.ok(!made.textContent.includes("cannot be read back"));
+  for (const [nth, ticks] of [[0, 0], [1, 1], [2, 0]] as const) {
+    (made.classed("row")[nth] as Page).button("Change").click();
+    await settle();
+    assert.equal(made.tagged("input").filter((input) => input.getAttribute("type") === "checkbox").length, ticks, held[nth]?.name);
+  }
+});
+
 test("what waits for a signature says so, and what is refused says why", async () => {
   const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
   const made = await shown(settings(on, "devices"));

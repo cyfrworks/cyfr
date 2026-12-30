@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::confirm::Unconfirmable;
-use prima::dest::{Destination, HostPattern};
+use prima::dest::Destination;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
@@ -198,18 +198,14 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
 }
 
 /// Whether one of the two can stand in for the other: whatever asks for one
-/// could be given either. Both go with a request to one host, or code may be
+/// could be given either. One request can go with both, or code may be
 /// shown both, or both are this CYFR's client; and both say the same of whose
 /// they are, or neither says it.
 fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
     use CredentialKind::{ApiKey, Bundle, Oauth, OauthClient};
     let both = |is: fn(&EntryRow) -> bool| is(one) && is(other);
-    let meets = |host: &HostPattern| {
-        let mut others = other.destination.hosts.iter();
-        others.any(|it| it.is_within(host) || host.is_within(it))
-    };
     let is_sent =
-        both(|row| matches!(row.kind, ApiKey | Oauth)) && one.destination.hosts.iter().any(meets);
+        both(|row| matches!(row.kind, ApiKey | Oauth)) && one.destination.meets(&other.destination);
     // Code asks for what it is shown by whose it is, or by its own name.
     let is_shown = both(|row| {
         row.disclosable && row.provider.is_some() && matches!(row.kind, ApiKey | Bundle | Oauth)
@@ -713,7 +709,7 @@ fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use prima::dest::{Method, Scheme};
+    use prima::dest::{HostPattern, Method, Scheme};
 
     use super::*;
 

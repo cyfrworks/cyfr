@@ -104,7 +104,9 @@ const MADE_OF: Partial<Record<Credential["kind"], RegExp>> = {
 
 /** Why `document` is no credential of `kind`, or nothing. Its teller holds it to the same (`Document::read` of `crates/teller`), but only once its person signed for it. */
 export function unfit(kind: Credential["kind"], document: Record<string, string>): string | undefined {
-  const values = Object.values(document);
+  const [names, values] = [Object.keys(document), Object.values(document)];
+  if (names.includes("")) return "Give each secret of the bundle a name.";
+  if (names.some((name) => /[\0-\x1f\x7f]/.test(name))) return "The name of a secret has a character that cannot be seen. Type it again.";
   if (values.includes("")) return "Type the secret.";
   if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is longer than a secret may be.";
   if (values.some((value) => MADE_OF[kind]?.test(value) === false)) return "That has a character such a secret never has, a space perhaps. Copy it again.";
