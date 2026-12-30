@@ -7,6 +7,7 @@
 //! still to be run, and the same order again is the same build.
 
 use compendium::{BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Embedded, Toolchain};
+use prima::AthanorId;
 use prima::task::BoxFuture;
 
 use crate::loci::Loci;
@@ -44,17 +45,15 @@ impl BuildRunner for BuildClient {
         })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        Box::pin(async {
-            // A home with no Locus of its own is told by whichever it is at.
-            let mut said = Ok(Vec::new());
-            for locus in self.loci.all() {
-                said = locus.builds_with().await;
-                if said.as_ref().is_ok_and(|said| !said.is_empty()) {
-                    break;
-                }
-            }
-            said
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
+        Box::pin(async move {
+            let Some(locus) = self.loci.builds_now(athanor) else {
+                return Ok(None);
+            };
+            locus.builds_with().await.map(Some)
         })
     }
 }

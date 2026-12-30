@@ -11,6 +11,7 @@ use arca::testkit::read_by_hand;
 use opus::ports::{NoPlace, Placed, Room};
 use opus::testkit::locus::backends::{Code, Operation};
 use opus::testkit::locus::homes::{Homes, home as usual};
+use opus::testkit::programs::brain::FakeBrain;
 
 use tokio::sync::Notify;
 
@@ -401,6 +402,134 @@ async fn a_node_that_knows_the_home_by_it_no_more_is_asked_again() {
     assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
     home.opens("shell").await.unwrap();
     assert_eq!(group.named(), [None, there()]);
+}
+
+/// A program whose service started again is made ready once more. Meanwhile its
+/// node may come to know the home by another secret, by which somebody else of the
+/// home is placed there. It is ready where they are then, and is opened there.
+#[tokio::test]
+async fn a_program_is_opened_where_it_was_made_ready() {
+    let group = Group::new().await;
+    let mut home = group.home();
+    for nth in [1, 0] {
+        as_the(&mut home, nth);
+        home.creates(&shell()).await.unwrap();
+    }
+    let node = group.at(ONE);
+    node.holds(Operation::Sync);
+    let other = person(people().seated[1]);
+    let meanwhile = async {
+        node.until_heard(Operation::Sync).await;
+        // It is greeted again for that.
+        let lets_go = node.holds_until(Operation::Reconcile);
+        node.refuses_held(Operation::Sync, Code::StaleBoot);
+        node.until_heard(Operation::Reconcile).await;
+        group.state().nodes[ONE].0.has(usual(), [7; 32]);
+        let opened = home.acts_as(&other, raw(&opening("shell"))).await;
+        opened.unwrap();
+        lets_go();
+    };
+    let (session, ()) = tokio::join!(home.opens("shell"), meanwhile);
+    home.types("shell", session.unwrap(), "typed")
+        .await
+        .unwrap();
+    assert_eq!(group.named(), [None, None]);
+    assert_eq!(group.at(ONE).running().len(), 2);
+}
+
+/// The same where what is heard last is of the client that is no more: that its
+/// service runs the program, or has its scrolls. The start of the service is the
+/// same, and nothing is ready there by the other secret.
+#[tokio::test]
+async fn a_program_is_made_ready_again_for_whoever_opens_it() {
+    for last in [Operation::Sync, Operation::PacksHold] {
+        let group = Group::new().await;
+        let mut home = group.home();
+        as_the(&mut home, 1);
+        home.creates(&shell()).await.unwrap();
+        as_the(&mut home, 0);
+        let node = group.at(ONE);
+        FakeBrain::plays(&node, "cyfr-claude-code");
+        let thinker = json!({
+            "program": "thinker", "way": "brain", "command": "cyfr-claude-code",
+            "folder": { "kept": { "megabytes": 64 } },
+        });
+        home.creates(&thinker).await.unwrap();
+        home.has_scrolls(&[("s:local.sums:1.0.0", &[packs::SKILL])])
+            .await;
+        let lets_go = node.holds_until(last);
+        let other = person(people().seated[1]);
+        let meanwhile = async {
+            node.until_heard(last).await;
+            group.state().nodes[ONE].0.has(usual(), [7; 32]);
+            let opened = home.acts_as(&other, raw(&opening("shell"))).await;
+            opened.unwrap();
+            lets_go();
+        };
+        let (session, ()) = tokio::join!(home.opens("thinker"), meanwhile);
+        session.unwrap();
+        // The other's and this one, once.
+        assert_eq!(group.at(ONE).running().len(), 2);
+        assert_eq!(group.named(), [None, None]);
+    }
+}
+
+/// The same where the place is another's before the service was told of the
+/// program at all: it is made ready there and opened there, and goes on past its
+/// lease as whatever else runs there does.
+#[tokio::test]
+async fn a_program_is_renewed_where_it_was_made_ready() {
+    let (group, folder) = (Group::new().await, Folder::new());
+    let places: Arc<dyn LocusPlaces> = Arc::new(group.clone());
+    let mut home = Home::at(group.at(ONE), (None, Some(places)), None, |parts| {
+        let opening = opening_in(&folder, None, &parts.domains(), &parts.clock).unwrap();
+        let base = Foundation::new(opening.store, opening.cap);
+        (AllowGate::default().over(base, parts), Some(opening.lease))
+    });
+    for nth in [1, 0] {
+        as_the(&mut home, nth);
+        home.creates(&shell()).await.unwrap();
+    }
+    let _speaks = home.speaks();
+    // Whatever was handed to the writer is done.
+    let is_written = async || {
+        let none = home.sanctum.store();
+        let none = none.write(arca::Lane::Normal, |_| Ok::<_, Refusal>(()));
+        none.await.unwrap();
+    };
+    let mut wrote = home.sanctum.store().signal(opus::PROGRAMS_CHANGED);
+    let mut opens = std::pin::pin!(home.opens("shell"));
+    tokio::select! {
+        biased;
+        wrote = wrote.changed() => wrote.unwrap(),
+        _ = &mut opens => panic!("it was opened before it was written down"),
+    }
+    is_written().await;
+    // From here it reads what the program is given, and tells the service then.
+    // The writer is at something else until it has asked, so it is not answered
+    // before it waits.
+    let (lets_go, waits) = std::sync::mpsc::channel();
+    let store = home.sanctum.store();
+    let mut keeps = std::pin::pin!(store.write(arca::Lane::Normal, move |_| {
+        waits.recv().unwrap();
+        Ok::<_, Refusal>(())
+    }));
+    assert!(dropped::stops(&mut keeps, 0).await.is_none());
+    assert!(dropped::stops(&mut opens, 0).await.is_none());
+    lets_go.send(()).unwrap();
+    keeps.await.unwrap();
+    is_written().await;
+    group.state().nodes[ONE].0.has(usual(), [7; 32]);
+    let other = person(people().seated[1]);
+    let opened = home.acts_as(&other, raw(&opening("shell"))).await;
+    opened.unwrap();
+    let session = opens.await.unwrap();
+    home.types("shell", session, "typed").await.unwrap();
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    tokio::time::resume();
+    home.types("shell", session, "typed").await.unwrap();
+    assert_eq!(group.at(ONE).running().len(), 2);
 }
 
 /// What runs on such a node begins nothing that would ask for the place, and its
