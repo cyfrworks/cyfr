@@ -28,10 +28,17 @@ pub(crate) fn of<'a>(doc: &Doc, told: impl IntoIterator<Item = &'a NodeId>) -> S
     }
     let mut sources = ScopeSet::new();
     for node in asked.nodes.iter().filter_map(|id| doc.get(id)) {
-        sources.absorb(&node.sources);
-        for asset in node.assets.iter().filter_map(|it| doc.assets.get(it)) {
-            sources.absorb(&asset.sources);
-        }
+        sources.absorb(&alone(doc, node));
+    }
+    sources
+}
+
+/// What `node` draws on by itself, as it stands or as it stood: every write
+/// it took, and every asset it shows.
+pub(crate) fn alone(doc: &Doc, node: &Node) -> ScopeSet {
+    let mut sources = node.sources.clone();
+    for asset in node.assets.iter().filter_map(|it| doc.assets.get(it)) {
+        sources.absorb(&asset.sources);
     }
     sources
 }
