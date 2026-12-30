@@ -4,9 +4,10 @@
 //! The entries an athanor holds: what each is, which version runs, and what
 //! its person may do with it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::{BlobRef, HolderId, Lane, RowQuota, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Document, Members};
@@ -26,7 +27,7 @@ use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, number};
-use crate::scroll::{self, Runs, SCROLL_BOUNDS, ScrollFile};
+use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
@@ -246,6 +247,14 @@ impl Entries {
         self.core.bytes(artifact).await
     }
 
+    /// The files of a scroll a person uses, by their paths, if its archive is
+    /// the one its row names.
+    pub async fn files(&self, scroll: &ActiveScroll) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
+        let of = scroll.clone();
+        let opens = move |archive: Vec<u8>| of.unpack(&archive);
+        self.core.opens(&scroll.archive, opens).await
+    }
+
     /// Has the version named run from now on. What was admitted before goes
     /// on at the version it began with.
     ///
@@ -345,7 +354,7 @@ impl Entries {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
-            rows::change(&rows, entry, stood, now, RowQuota::Within(&allowance))?;
+            rows::change(&rows, entry, stood, now, &allowance)?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
             Ok(chosen(next.active.revision))
         });
@@ -367,8 +376,10 @@ impl Entries {
             Ok::<_, Refusal>(core.held(&rows, &op.args().entry)?.blob(&rows))
         });
         let blob = blob.await?;
-        let files = bundle::read(&self.core.bytes(&blob).await?, SCROLL_BOUNDS)?;
-        Ok(Some((blob.digest, scroll::runs(&files))))
+        let runs = self.core.opens(&blob, |archive| {
+            Ok(scroll::runs(&bundle::read(&archive, SCROLL_BOUNDS)?))
+        });
+        Ok(Some((blob.digest, runs.await?)))
     }
 
     /// Has no version of an entry run from now on, and keeps all of them. What
@@ -456,36 +467,41 @@ impl Entries {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let held = core.held(&rows, &from)?;
                 let blob = held.blob(&rows);
-                Ok::<_, Refusal>((held, blob))
+                // Any other copy is of the version alone.
+                let source = match from.kind {
+                    EntryKind::Tincture => built_from(&rows, &held)?,
+                    EntryKind::Reagent | EntryKind::Scroll => None,
+                };
+                Ok::<_, Refusal>((held, blob, source))
             }
         });
-        let (held, blob) = read.await?;
-        let fork = Fork::of(&held, &into, self.core.bytes(&blob).await?)?;
-        let tree = match into.kind {
-            EntryKind::Reagent => None,
-            EntryKind::Tincture => {
-                let mut files = bundle::read(&fork.version.artifact, TINCTURE_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
-                // A tincture larger than a source may be is changed nowhere.
-                TREE_BOUNDS.hold(&files).is_ok().then_some(files)
-            }
-            EntryKind::Scroll => {
-                let mut files = bundle::read(&fork.version.artifact, SCROLL_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
-                scroll::is_changed_here(&files)?;
-                Some(files)
-            }
+        let (held, blob, source) = read.await?;
+        let forks = move |artifact: Vec<u8>, built: Option<Vec<u8>>| -> Result<_, Refusal> {
+            let fork = Fork::of(&held, &into, artifact)?;
+            let tree = fork.tree(built.as_deref())?;
+            Ok((fork, tree.map(|files| bundle::write(&files))))
         };
+        let forked = self.core.opens_both(&blob, source.as_ref(), forks);
+        let (fork, tree) = forked.await?;
+        let fork = Arc::new(fork);
+        // The same fork again takes no room, and is asked of nobody.
+        let stands = self.core.store().read({
+            let (op, fork) = (op.clone(), fork.clone());
+            move |tx| fork.stands(&tx.athanor(&op.enter(tx)?))
+        });
+        if let Some(stands) = stands.await? {
+            return Ok(Acted::Done(stands));
+        }
         let athanor = blob.scope;
         let payer = sources::payer(athanor)?;
-        let artifact = core.fits(payer, fork.version.artifact.clone()).await?;
+        let fits = core.fits_version(payer, &fork.version, fork.provenance());
+        let (artifact, keep) = fits.await?;
         let tree = match tree {
-            Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
+            Some(files) => Some(core.fits(payer, files).await?),
             None => None,
         };
-        let (asks, fork) = (fork.about()?, Arc::new(fork));
+        let built = source.map(|source| source.digest);
+        let asks = fork.about(built, tree.is_some())?;
         let cards = core.sanctum.cards();
         let asked = cards.asks(&op, {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
@@ -504,7 +520,7 @@ impl Entries {
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            // The same fork again is the one that was made.
+            // It may have been made meanwhile.
             if let Some(stands) = fork.stands(&rows)? {
                 return Ok(Acted::Done(stands));
             }
@@ -512,7 +528,7 @@ impl Entries {
                 return Ok(Acted::Asked(card));
             }
             let entry = fork.version.manifest.entry.clone();
-            rows::store(&rows, &fork.version, artifact, &fork.provenance())?;
+            rows::store(&rows, &fork.version, (artifact, keep))?;
             let from = Some(&fork.from);
             let source = tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, from));
             Ok(Acted::Done(Forked {
@@ -776,6 +792,30 @@ impl Fork {
         })
     }
 
+    /// The source it is changed by, for a tincture or a scroll: what the version
+    /// holds, or the source `built` that a tincture's was built from.
+    fn tree(&self, built: Option<&[u8]>) -> Result<Option<Files>, Refusal> {
+        let (version, said) = (&self.version, &self.version.manifest.canonical);
+        let (mut files, manifest) = match (version.manifest.entry.kind, built) {
+            (EntryKind::Reagent, _) => return Ok(None),
+            (EntryKind::Tincture, Some(built)) => (bundle::read(built, TREE_BOUNDS)?, said.clone()),
+            (EntryKind::Tincture, None) => {
+                let pages = bundle::read(&version.artifact, TINCTURE_BOUNDS)?;
+                (pages, unbuilt(said)?)
+            }
+            (EntryKind::Scroll, _) => (
+                bundle::read(&version.artifact, SCROLL_BOUNDS)?,
+                said.clone(),
+            ),
+        };
+        files.insert(MANIFEST.to_owned(), manifest.into_bytes());
+        if self.version.scroll.is_some() {
+            scroll::is_changed_here(&files)?;
+        }
+        // A tincture larger than a source may be is changed nowhere.
+        Ok(TREE_BOUNDS.hold(&files).is_ok().then_some(files))
+    }
+
     fn provenance(&self) -> Provenance {
         Provenance::Forked {
             from: self.from.clone(),
@@ -798,13 +838,49 @@ impl Fork {
     }
 
     /// What a turn's person is asked before it is stored: an answer for good
-    /// is for the entry that is made.
-    fn about(&self) -> Result<About, Refusal> {
+    /// is for the entry that is made. `built` is the source it was built from,
+    /// where that is what is copied, and `has_source` whether anything is.
+    fn about(&self, built: Option<Digest>, has_source: bool) -> Result<About, Refusal> {
         let made = &self.version.manifest;
-        let said = (&self.from, self.manifest, made.digest, self.version.digest);
-        let facts = vec![Fact::written("Made from", &self.from)];
+        let bytes = self.version.digest;
+        let said = (&self.from, self.manifest, made.digest, bytes, built);
+        let mut facts = vec![Fact::written("Made from", &self.from)];
+        if made.entry.kind == EntryKind::Tincture {
+            let copies = match (has_source, built) {
+                (false, _) => "Its pages. They are too large to be changed here",
+                (true, Some(_)) => "The source it was built from",
+                (true, None) => "Its pages, which nothing builds",
+            };
+            facts.push(Fact::said("Copies", copies));
+        }
         about(&made.entry, None, said, facts)
     }
+}
+
+/// The source `held` was built from, while it is as it was then.
+fn built_from(rows: &impl ScopedRead, held: &Held) -> Result<Option<BlobRef>, Refusal> {
+    let Provenance::Built {
+        source_revision, ..
+    } = &held.provenance
+    else {
+        return Ok(None);
+    };
+    let source = sources::find(rows, &held.manifest.entry)?;
+    let source = source.filter(|it| it.revision.0 == *source_revision);
+    Ok(source.map(|it| it.files))
+}
+
+/// The manifest of a tincture whose pages are its source. A version holds its
+/// pages and not all that a tool made them from, so none can make them again.
+fn unbuilt(manifest: &str) -> Result<String, Refusal> {
+    let read = json::read(manifest.as_bytes()).map_err(|_| CORRUPT)?;
+    let mut members = read.as_object().ok_or(CORRUPT)?.clone();
+    if let Some(page) = members.get("tincture").and_then(json::Value::as_object) {
+        let mut page = page.clone();
+        page.remove("build");
+        members.insert("tincture".to_owned(), json::Value::Object(page));
+    }
+    Ok(json::write(&json::Value::Object(members)))
 }
 
 /// `held` under the name `into`, with the same bytes.

@@ -163,6 +163,38 @@ test("out of reach nothing is written: the edit is refused here and nothing is k
   assert.deepEqual([home.asked("canvas.apply"), store.view("a")?.rect, notices.length], [[], { x: 0, y: 0, w: 200, h: 200 }, 1]);
 });
 
+test("a writing says how it ended once its own batch is answered, or as soon as any of it will not be written", async () => {
+  const answers = [later<unknown>(), later<unknown>(), later<unknown>()];
+  let applies = 0;
+  const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4), note("b", "b", 4)]), "canvas.apply": () => answers[applies++]?.promise });
+  await settle();
+  const ends = new Map<string, string | undefined>();
+  const writes = (what: string, node: string, made?: number) => void store.write([{ set: { node, name: what } }], made === undefined ? undefined : new Map([[node, made]])).then((unkept) => ends.set(what, unkept));
+  writes("first", "a");
+  writes("second", "a");
+  writes("of b", "b");
+  writes("of another b", "b", 9);
+  await settle();
+  assert.deepEqual([...ends], [["of another b", "Your change was not kept: it became something else."]]);
+  // The node it waited to change is removed: it will not be written, and the one beside it still will.
+  home.says("canvas.changes", batch(5, [], [{ node: "b", at: 5 }]));
+  await settle();
+  assert.deepEqual([...ends].slice(1), [["of b", "Your change was not kept: it was removed."]]);
+  answers[0]?.resolve({ applied: { revision: 6, replaced: [], more: 0 } });
+  await settle();
+  assert.deepEqual([[...ends].slice(2), home.asked("canvas.apply").length], [[["first", undefined]], 2]);
+  answers[1]?.resolve({ changed: { revision: 6, newer: [], more: 0 } });
+  await settle();
+  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed meanwhile, and your change was not made. Make it again."]]);
+  // A reading that ends leaves nobody waiting: neither for what is on its way, nor for what never went.
+  writes("on its way", "a");
+  writes("waiting", "a");
+  store.open();
+  await settle();
+  const unknown = "Your CYFR did not say whether your change was made. Look whether it is there.";
+  assert.deepEqual([[...ends].slice(4), home.asked("canvas.apply").length], [[["on its way", unknown], ["waiting", unknown]], 3]);
+});
+
 test("a form is private until it is sent: typing calls nothing, and sending is one act with every field and the face that was on the screen", async () => {
   const { home, store } = opened({ "canvas.read": page(4, [form("face-1")]), "canvas.act": { acted: { revision: 5, told: true } } });
   await settle();
@@ -598,6 +630,16 @@ test("a file is known for as long as a node names it, as its own or as a materia
   assert.deepEqual([known(names), store.assets().length], [["f199"], 1]);
   home.says("canvas.changes", batch(301, [], [{ node: "pic", at: 301 }]));
   assert.deepEqual([known(names), store.assets()], [[], []]);
+});
+
+test("two choices that say the same stay apart by their place when another question of the form changes", async () => {
+  const fields = (label: string): FormField[] => [{ key: "seat", label: "Seat", asks: "many", choices: ["Window", "Window", "Aisle"] }, { key: "note", label, asks: "words" }];
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields("Note"))]) });
+  await settle();
+  store.fill("signup", seen(store, "signup"), "seat", { picked: [1, 2] });
+  // Another question is worded anew: the second window is still the second window, and nothing that was picked is lost.
+  home.says("canvas.changes", batch(5, [form("face-2", fields("Anything else"), { changed: 5 })]));
+  assert.deepEqual([store.draft("signup")?.values.get("seat"), store.draft("signup")?.unsent], [{ picked: [1, 2] }, []]);
 });
 
 test("a question keyed by a name every object has is a question like any other: blank it is still needed, and what was cleared is not sent", async () => {

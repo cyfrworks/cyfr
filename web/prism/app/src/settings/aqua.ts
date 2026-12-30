@@ -3,9 +3,10 @@
 
 // A person's crew, and what their Aqua remembers and notes.
 
+import { words } from "../catalog.ts";
 import { button, el } from "../dom.ts";
-import type { Brain } from "../gen/crew.ts";
-import { type Field, type Ground, Missing, type Page, part, pill, row, several, when } from "../parts.ts";
+import type { Brain, Member } from "../gen/crew.ts";
+import { type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, several, when } from "../parts.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
@@ -44,8 +45,36 @@ function chosen({ thinks, reagent, model, program }: Record<string, any>, is?: B
   return same && same.model === its ? {} : { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
 }
 
+const thinksWith = ({ brain }: Member) => ("model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`);
+/** What a member is, by the words of the form that changes them. */
+const told = (member: Member): [label: string, value: string][] => {
+  const { labels } = words("crew.set");
+  return [[labels.text ?? "", member.text], [labels.tools ?? "", member.tools.join(", ")], [labels.brain ?? "", thinksWith(member)], [labels.retired ?? "", member.retired ? "Yes" : "No"]];
+};
+
 export function aqua(ground: Ground, page: Page): void {
   const { kernel } = ground;
+  /** Whoever is called `name` now, for the form that would write over them, told apart from `was` where that was opened on them. */
+  const there = async (name: string, was?: Member): Promise<There> => {
+    for (let after: string | undefined, more = true; more; more = after !== undefined) {
+      const { crew } = await kernel.call("crew.list", after ? { after } : {});
+      const now = crew.members.find((member) => member.name === name);
+      if (now) {
+        const before = new Map(was && told(was));
+        const others = told(now).filter(([label, value]) => before.get(label) !== value);
+        return {
+          revision: now.revision,
+          now: {
+            says: was ? `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.` : `There is already someone called ${name} in your crew. Nothing was saved, and what you filled in is still here.`,
+            shown: [el("p", { class: "quiet" }, others.length > 0 ? `${name} as they are now${was ? ", where that is another" : ""}:` : `${name} reads as they did when you opened this.`), facts(Object.fromEntries(others))],
+            send: "Save mine over it",
+          },
+        };
+      }
+      after = crew.next;
+    }
+    throw new Error("not in the crew");
+  };
   const changing = el("div", { class: "setting-detail" });
   const crew = page.list(
     async (after) => {
@@ -54,26 +83,26 @@ export function aqua(ground: Ground, page: Page): void {
     },
     (member, again) => {
       const { name, brain, retired, revision, text, tools } = member;
-      const thinks = "model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`;
       /** What was typed of tools, unless it is what they are: a member who has the ones everyone begins with keeps those as they come to be. */
       const changed = (typed: string[]) => (typed.join() === tools.join() ? {} : { tools: typed });
       const change = () => {
         const form = page.form(
           "crew.set",
           [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, ...thinking(brain), { name: "retired", kind: "check", value: retired }],
-          (filled) => ({ name, seen: revision, text: filled.text, ...changed(several(filled.tools ?? "")), ...chosen(filled, brain), retired: filled.retired }),
-          (answer) => (page.say("changed" in answer ? "It was changed elsewhere since. Look again." : ""), changing.replaceChildren(), again()),
+          (filled, over = revision) => ({ name, seen: over, text: filled.text, ...changed(several(filled.tools ?? "")), ...chosen(filled, brain), retired: filled.retired }),
+          () => (changing.replaceChildren(), again()),
           `Change ${name}`,
           LETS_GO,
+          { of: () => name, over: { there: () => there(name, member) } },
         );
         form.setAttribute("open", "");
         changing.replaceChildren(form);
       };
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinks), button("Change", change));
+      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(member)), button("Change", change));
     },
     "There is no crew.",
   );
-  const add = page.form("crew.set", [{ name: "name" }, { name: "text", kind: "long" }, { name: "tools", optional: true }, ...thinking()], (filled) => ({ name: filled.name, text: filled.text, ...(filled.tools ? { tools: several(filled.tools) } : {}), ...chosen(filled) }), () => crew.again(), "Add one to your crew");
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, ...thinking()], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...(filled.tools ? { tools: several(filled.tools) } : {}), ...chosen(filled) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});

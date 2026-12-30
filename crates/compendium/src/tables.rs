@@ -32,7 +32,10 @@ arca::domain! {
         compendium_builds.sources_digest held_by sources_holder,
         compendium_builds.log_digest held_by log_holder,
     }
-    row_bytes { compendium_changes.stored_bytes }
+    row_bytes {
+        compendium_versions.stored_bytes,
+        compendium_changes.stored_bytes,
+    }
 }
 
 arca::statements! { CompendiumTables;
@@ -72,7 +75,7 @@ arca::statements! { CompendiumTables;
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
         artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, scroll_files,
-        provenance, stored_at);
+        provenance, stored_bytes, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
     ACTIVATION = query "SELECT a.version, a.follows, c.changes, c.source_scopes, c.used_addresses, c.told_addresses, a.revision

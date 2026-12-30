@@ -464,6 +464,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "canvas.read":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
         return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
+      case "canvas.tell":
+        if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
+        return { ok: { told: {} } };
       default: {
         const ok = reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
@@ -633,6 +636,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     }
     if (request.method === "POST" && pathname === "/api/v2/call/session.end") {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
+      // It ends the session it is told, and no other.
+      if ((await body(request)).session !== sessionOf(request)) return void response.writeHead(409, shared).end();
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
       return ended();
     }

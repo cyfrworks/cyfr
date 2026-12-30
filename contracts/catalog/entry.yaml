@@ -168,6 +168,26 @@ operations:
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
+    refuses:
+      - credentials_unavailable
+      - local_stays_home
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_digest_wrong
+      - registry_has_none
+      - registry_image_invalid
+      - registry_missing
+      - registry_not_chosen
+      - registry_refused
+      - registry_took_down
+      - registry_unavailable
+      - registry_unreachable
+      - signature_missing
+      - signature_refused
     args:
       type: object
       additionalProperties: false
@@ -175,7 +195,8 @@ operations:
       properties:
         # Without a version, the latest release the registry has.
         entry: { $ref: "#/$defs/Entry" }
-        # Another registry than the one its namespace comes from.
+        # Another registry than the one its namespace comes from, of those
+        # you use or this CYFR has for everyone.
         registry: { $ref: "#/$defs/Address" }
     answers:
       pulled:
@@ -197,6 +218,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
       sentence: It is stored and does not run until you choose it.
@@ -258,6 +280,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { unpublished: nothing, published: done, asked: asked }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
@@ -306,6 +329,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
@@ -348,6 +372,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
       sentence: It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.
@@ -387,6 +412,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { removed: done, asked: asked }
     words:
       title: Remove this
       sentence: Its versions, its source and what it kept are gone for good.
@@ -431,6 +457,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { forked: done, asked: asked }
     words:
       title: Make your own
       labels: { entry: From, into: Yours }
