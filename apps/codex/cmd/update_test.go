@@ -357,7 +357,7 @@ func TestEveryDockerCallCarriesItsDeadline(t *testing.T) {
 			return stackReadBackstop
 		case strings.Contains(line, testCheck):
 			return homeCheckTimeout
-		case slices.Contains(c.Args, "stop") || c.Args[0] == "network" || line == containerList(access.ProjectName(".")):
+		case slices.Contains(c.Args, "stop") || c.Args[0] == "network" || line == containerList(projectName(".")):
 			return stopTimeout
 		}
 		return composeRunTimeout
@@ -524,7 +524,7 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 // answerNetworks answers the list of the scenario's project's networks
 // with lines, each a network's id and compose name.
 func (s *updateScenario) answerNetworks(lines ...string) {
-	s.answer("network-ls-"+access.ProjectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
+	s.answer("network-ls-"+projectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
 }
 
 // containerList is the list of the compose project's containers
@@ -536,7 +536,7 @@ func containerList(project string) string {
 // answerContainers answers the list of the scenario's project's containers
 // with lines, each a container's id and compose service.
 func (s *updateScenario) answerContainers(lines ...string) {
-	s.answer("containers-"+access.ProjectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
+	s.answer("containers-"+projectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
 }
 
 // networkList is the list of the compose project's networks removeNetworks
@@ -633,7 +633,7 @@ func (s *updateScenario) withProfiles(profiles map[string][]string) {
 func (s *updateScenario) buildsSelection() string {
 	h := scenarioHead
 	h.Profiles = []string{"domain", "builds"}
-	return strings.Join(composePrefixArgs(access.ProjectName(s.project), h), " ") + " "
+	return strings.Join(composePrefixArgs(projectName(s.project), h), " ") + " "
 }
 
 // The bundled stack is the services cyfrd and teller and a service running the
@@ -899,7 +899,7 @@ func TestUpdateWaitsUnderTheHeadItStarted(t *testing.T) {
 	if err != nil || head.Port != 4100 {
 		t.Fatalf("the switched .env's head is %+v (error %v), want one on port 4100", head, err)
 	}
-	started := strings.Join(composePrefixArgs(access.ProjectName(s.project), head), " ") + " "
+	started := strings.Join(composePrefixArgs(projectName(s.project), head), " ") + " "
 	log := s.log()
 	for _, call := range []string{started + "up -d", started + "config --services", started + "ps --format json", started + "stop"} {
 		if !slices.Contains(log, call) {
@@ -1472,15 +1472,22 @@ func TestUpdateRefusesAnUnknownSettingAddedAfterTheOffer(t *testing.T) {
 // A restore that has not been declared refuses the update before anything
 // is pulled or stopped.
 func TestUpdateRefusesAnUndeclaredRestore(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), map[string]string{restoreBarrier: "/p/backups/20261016T120000Z"})
-	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "has not finished") || !strings.Contains(err.Error(), "cyfr restore /p/backups/20261016T120000Z") {
-		t.Fatalf("update answered %v\n%s", err, out)
-	}
-	s.nothingStopped()
-	s.noBackups()
-	if s.hasCall("pull ") || s.hasCall("SCAFFOLD FETCH "+testVersion) {
-		t.Errorf("the update pulled or fetched the scaffold before refusing:\n%s", strings.Join(s.log(), "\n"))
+	const bar = restoreBarrier + "=/p/backups/20261016T120000Z\n"
+	for in, text := range map[string]string{access.RestoreRecord: bar, ".env": scenarioEnv + bar} {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		if err := os.MkdirAll(filepath.Dir(in), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		s.edit(in, text)
+		out, err := s.run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "has not finished ("+restoreBarrier+" is set in "+in+")") || !strings.Contains(err.Error(), "cyfr restore /p/backups/20261016T120000Z") {
+			t.Fatalf("with the bar in %s, update answered %v\n%s", in, err, out)
+		}
+		s.nothingStopped()
+		s.noBackups()
+		if s.hasCall("pull ") || s.hasCall("SCAFFOLD FETCH "+testVersion) {
+			t.Errorf("the update pulled or fetched the scaffold before refusing:\n%s", strings.Join(s.log(), "\n"))
+		}
 	}
 }
 
@@ -1595,7 +1602,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 			}
 			for _, line := range []string{
 				"This CYFR is on release 0.8.0; this cyfr is release 0.9.0.\n",
-				"Updating it keeps what is in it: its people, threads, files, keys and settings. It stops CYFR, takes a snapshot of it into backups/, puts release 0.9.0's own docker-compose.yml in place of this one, which the snapshot keeps with any edits you made to it, and starts it. Its images change:\n",
+				"Updating it keeps what is in it: its people, threads, files, keys and settings. It stops CYFR, takes a snapshot of it into backups/, puts release 0.9.0's own docker-compose.yml and Caddyfile in place of yours, which the snapshot keeps with any edits you made to them, and starts it. Its images change:\n",
 				"  ghcr.io/cyfrworks/cyfr: 0.8.0@sha256:" + strings.Repeat("c", 12) + "… → 0.9.0@sha256:" + strings.Repeat("a", 12) + "…\n",
 				"  ghcr.io/cyfrworks/cyfr-locus: latest → 0.9.0@sha256:" + strings.Repeat("b", 12) + "…\n",
 				"Read the release notes first: https://github.com/cyfrworks/cyfr/releases/tag/0.9.0\n",

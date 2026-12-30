@@ -1,0 +1,5 @@
+from seed/entries/local/r/openai/2.1.0
+feature openrouter
+source 36fd91e8621a68c41370645a5139e36dbde87d3853e071deb4af8f5316d60e10
+wasm bd269cdfa20c8d7765aa809e5549becdecca52be9e13867a41b925399a41d2cc
+rustc 1.100.1 (20ddd0171 2026-11-25)

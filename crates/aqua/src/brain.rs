@@ -7,12 +7,12 @@
 
 use aqua_core::{
     BrainEnd, BrainRequest, CallId, Delta, Message, Picture, Seen, Sight, ToolCall, ToolList,
-    ToolOutcome, TurnBudget, TurnEvent,
+    ToolOutcome, Transcript, TurnBudget, TurnEvent,
 };
 use opus::ops::RunStartArgs;
 use opus::{
-    BrainAsks, BrainBlock, BrainFailure, BrainOption, BrainQuestion, BrainReply, BrainSaid,
-    BrainStop, BrainTool, BrainToolKind, RunEnd,
+    BrainAsks, BrainBlock, BrainFailure, BrainNo, BrainOption, BrainProgram, BrainQuestion,
+    BrainReply, BrainSaid, BrainStop, BrainTool, BrainToolKind, RunEnd,
 };
 use prima::json::{self, Document, Value};
 use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_description};
@@ -81,40 +81,85 @@ const UNWRITABLE: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
-/// The run that answers `request` by `model`, told `who` it is and shown
-/// what is `seen` of the newest picture. What was said longest ago is left
-/// out as far as it must be for the rest to fit. Where it does not fit with
-/// all of that left out, the picture is, and what was said is told as far as
-/// it fits without it.
+fn model_input(
+    request: &BrainRequest,
+    model: &Model,
+    who: &Crewed,
+    tools: &[Tool],
+    seen: Seen<'_>,
+) -> Result<String, Refusal> {
+    let input = ChatArgs {
+        request: aqua_core::asked(request, &model.model, &who.text, tools, seen),
+    };
+    serde_json::to_string(&input).map_err(|_| UNWRITABLE)
+}
+
+/// How many pending messages fit together without completed history.
+/// An individually oversized message still gets its own turn and refusal.
+pub(crate) fn pending_count(
+    messages: &[Message],
+    context: Option<&Message>,
+    offered: &ToolList,
+    model: &Model,
+    who: &Crewed,
+    tools: &[Tool],
+) -> Result<usize, Refusal> {
+    let (mut first, mut last) = (1, messages.len());
+    while first < last {
+        let count = (first + last).div_ceil(2);
+        let mut transcript = messages[..count].to_vec();
+        if let Some(context) = context {
+            transcript.insert(count - 1, context.clone());
+        }
+        let request = BrainRequest {
+            transcript: Transcript(transcript),
+            tools: offered.clone(),
+            history: 0,
+        };
+        if model_input(&request, model, who, tools, Err(Sight::Older))?.len() <= MAX_INPUT_BYTES {
+            first = count;
+        } else {
+            last = count - 1;
+        }
+    }
+    Ok(first)
+}
+
+/// The run that answers `request`, and whether its input omits a person's
+/// message. Drops completed history first, then retries without the picture
+/// if the current exchange still does not fit.
 pub(crate) fn run(
     request: &BrainRequest,
     model: &Model,
     who: &Crewed,
     tools: &[Tool],
     seen: Seen<'_>,
-) -> Result<RunStartArgs, Refusal> {
-    let fits = |seen: Seen<'_>| -> Result<Option<String>, Refusal> {
-        let mut left = Some(request.clone());
-        while let Some(request) = left {
-            let asked = ChatArgs {
-                request: aqua_core::asked(&request, &model.model, &who.text, tools, seen),
-            };
-            let input = serde_json::to_string(&asked).map_err(|_| UNWRITABLE)?;
+) -> Result<(RunStartArgs, bool), Refusal> {
+    let fits = |seen: Seen<'_>| -> Result<Option<(String, usize)>, Refusal> {
+        let mut kept = request.clone();
+        let mut dropped = 0;
+        loop {
+            let input = model_input(&kept, model, who, tools, seen)?;
             if input.len() <= MAX_INPUT_BYTES {
-                return Ok(Some(input));
+                return Ok(Some((input, dropped)));
             }
-            left = request.transcript.shorter().map(|transcript| BrainRequest {
-                transcript,
-                tools: request.tools,
-            });
+            let Some(cut) = kept.transcript.history_cut(kept.history) else {
+                return Ok(None);
+            };
+            kept.transcript.0.drain(..cut);
+            kept.history -= cut;
+            dropped += cut;
         }
-        Ok(None)
     };
-    let input = match fits(seen)? {
+    let chosen = match fits(seen)? {
         None if seen.is_ok() => fits(Err(Sight::NoRoom))?,
         input => input,
     };
-    starts(model, CHAT, &input.ok_or(TOO_LONG)?)
+    let (input, dropped) = chosen.ok_or(TOO_LONG)?;
+    let omitted_person = request.transcript.0[..dropped]
+        .iter()
+        .any(|message| matches!(message, Message::Person { .. }));
+    Ok((starts(model, CHAT, &input)?, omitted_person))
 }
 
 /// A run of `function` of the reagent `model` is asked through.
@@ -235,7 +280,10 @@ pub(crate) fn showing(idem: &str) -> String {
 fn tool(said: &[Message], id: &CallId) -> String {
     let mut calls = said.iter().rev().flat_map(|message| match message {
         Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
+        Message::Person { .. }
+        | Message::Note { .. }
+        | Message::Context { .. }
+        | Message::Tool { .. } => &[],
     });
     let made = calls.find(|it| it.id == *id);
     made.map_or_else(String::new, |it| aqua_core::to_model(&it.operation))
@@ -265,9 +313,7 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
     let unheard = |before: &[Message]| unheard.map_or(before.len(), |at| at.min(before.len()));
     let Some(at) = called else {
-        let asks = said
-            .iter()
-            .rposition(|message| matches!(message, Message::Person { .. } | Message::Note { .. }));
+        let asks = said.iter().rposition(Message::starts_exchange);
         let (before, question) = match asks {
             Some(at) => (&said[..at], words(&said[at])),
             None => (&said[..], vec![String::new()]),
@@ -287,7 +333,10 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
             outcome,
             is_newest: newest.as_ref().is_some_and(|(newest, _)| *newest == at),
         }),
-        Message::Person { .. } | Message::Note { .. } | Message::Aqua { .. } => None,
+        Message::Person { .. }
+        | Message::Note { .. }
+        | Message::Context { .. }
+        | Message::Aqua { .. } => None,
     });
     Telling {
         next: Next::Results(results.collect()),
@@ -382,7 +431,9 @@ fn words(message: &Message) -> Vec<String> {
             let points = points.iter().map(aqua_core::Pointed::told);
             std::iter::once(body.clone()).chain(points).collect()
         }
-        Message::Note { body } | Message::Aqua { body, .. } => vec![body.clone()],
+        Message::Note { body } | Message::Context { body } | Message::Aqua { body, .. } => {
+            vec![body.clone()]
+        }
         Message::Tool { outcome, .. } => vec![outcome.told(Sight::Older).0],
     }
 }
@@ -399,7 +450,7 @@ fn read(message: &Message, sight: Sight) -> String {
             }
             said
         }
-        Message::Note { body } => format!("The home said:\n{body}"),
+        Message::Note { body } | Message::Context { body } => format!("The home said:\n{body}"),
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");
             for call in calls {
@@ -439,6 +490,23 @@ const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_said_nothing"),
     "The program gave no answer.",
+);
+/// The program may have what it was asked, and nobody heard. Its post stays
+/// named, for the program to answer still.
+const PERHAPS_TOLD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("program_uncertain"),
+    "It is not known whether the program was asked this.",
+);
+const SIGNED_OUT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("program_signed_out"),
+    "Sign the program in first.",
+);
+const NOT_READY: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("program_not_ready"),
+    "Install or update the program first.",
 );
 
 /// A turn can use a one-time rejection or decline a prompt that permits it.
@@ -483,14 +551,25 @@ pub(crate) const NOT_KNOWN_TOLD: Refusal = Refusal::new(
     "It is not known whether the program was asked this. Ask again if you like.",
 );
 
+/// Why a program that did not take what the turn asks gave no answer to it.
+pub(crate) fn not_taken(how: &BrainNo) -> Refusal {
+    match how {
+        BrainNo::NotDone {
+            program: Some(BrainProgram::Missing | BrainProgram::Blocked | BrainProgram::Outdated(_)),
+            ..
+        } => NOT_READY,
+        BrainNo::NotDone {
+            signed_out: true, ..
+        } => SIGNED_OUT,
+        BrainNo::Uncertain => PERHAPS_TOLD,
+        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Skipped => BRAIN_FAILED,
+    }
+}
+
 /// How a failure of a program reads to the turn's person.
 pub(crate) fn failed(kind: BrainFailure) -> Refusal {
     let (class, reason, message) = match kind {
-        BrainFailure::Authentication => (
-            Class::SetupRequired,
-            "program_signed_out",
-            "Sign the program in first.",
-        ),
+        BrainFailure::Authentication => return SIGNED_OUT,
         BrainFailure::RateLimited | BrainFailure::UsageLimited => (
             Class::RateLimited,
             "program_rate_limited",
@@ -612,9 +691,8 @@ impl Hearing {
                     done(BrainEnd::Said(said))
                 }
             }
-            BrainSaid::Rests { .. } | BrainSaid::NotTaken { .. } => {
-                done(BrainEnd::Failed(BRAIN_FAILED))
-            }
+            BrainSaid::NotTaken { why, .. } => done(BrainEnd::Failed(not_taken(&why.how))),
+            BrainSaid::Rests { .. } => done(BrainEnd::Failed(BRAIN_FAILED)),
             BrainSaid::Failed { kind, .. } => done(BrainEnd::Failed(failed(kind))),
             BrainSaid::Over(_) => done(BrainEnd::Failed(BRAIN_OVER)),
             // What it writes is whole in what it says, and the rest is its
@@ -661,6 +739,7 @@ mod tests {
         BrainRequest {
             transcript: Transcript(bodies.iter().map(|body| person(body)).collect()),
             tools,
+            history: bodies.len().saturating_sub(1),
         }
     }
 
@@ -730,7 +809,7 @@ mod tests {
         let offered = offered(&catalog, &who.tools, false);
         let tools = told(&catalog, &offered, false);
         let nothing = Err(Sight::Older);
-        let run = run(
+        let (run, omitted_person) = run(
             &request(&["Hi".to_owned()], offered),
             &model,
             &who,
@@ -738,6 +817,7 @@ mod tests {
             nothing,
         )
         .unwrap();
+        assert!(!omitted_person);
         assert!(run.check().is_ok());
         let asked = run.input.value().get("request").unwrap();
         let tool = &asked.get("tools").unwrap().as_list().unwrap()[0];
@@ -750,7 +830,8 @@ mod tests {
     fn what_was_said_longest_ago_is_left_out_of_a_question_too_long() {
         let ((who, model), long) = (aqua(), |of: &str| of.repeat(100_000));
         let asked = request(&[long("a"), long("b"), long("c")], ToolList::default());
-        let run_of = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        let (run_of, omitted_person) = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(omitted_person);
         assert!(run_of.check().is_ok());
         let asked = run_of.input.value().get("request").unwrap();
         let told = asked.get("messages").unwrap().as_list().unwrap();
@@ -758,6 +839,61 @@ mod tests {
         let asked = request(&["a".repeat(300_000)], ToolList::default());
         let refused = run(&asked, &model, &who, &[], Err(Sight::Older));
         assert_eq!(refused.unwrap_err(), TOO_LONG);
+    }
+
+    #[test]
+    fn model_requests_leave_out_the_oldest_home_exchange_when_full() {
+        let (who, model) = aqua();
+        let mut history = Vec::new();
+        for exchange in 1..=5 {
+            history.push(Message::Note {
+                body: format!("Scheduled trigger {exchange}\n{}", "n".repeat(29_000)),
+            });
+            history.push(Message::Aqua {
+                body: format!("Scheduled reply {exchange}\n{}", "a".repeat(29_000)),
+                calls: Vec::new(),
+            });
+        }
+        history.push(Message::Note {
+            body: "Current webhook trigger".to_owned(),
+        });
+        let asked = looks(BrainRequest {
+            history: history.len() - 1,
+            transcript: Transcript(history),
+            tools: ToolList::default(),
+        });
+        let (run, omitted_person) = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(!omitted_person);
+        assert!(run.check().is_ok());
+        let input = json::write(run.input.value());
+        assert!(!input.contains("Scheduled trigger 1"));
+        assert!(!input.contains("Scheduled reply 1"));
+        for text in [
+            "Scheduled trigger 2",
+            "Scheduled reply 2",
+            "Current webhook trigger",
+            r#""name":"file-look""#,
+            r#""tool-call-id":"c1""#,
+        ] {
+            assert!(input.contains(text), "model request is missing {text}");
+        }
+    }
+
+    #[test]
+    fn model_requests_fit_after_a_window_of_replies_without_their_trigger() {
+        let (who, model) = aqua();
+        let mut asked = request(&["New question".to_owned()], ToolList::default());
+        let replies = (0..39).map(|_| Message::Aqua {
+            body: "a".repeat(30_000),
+            calls: Vec::new(),
+        });
+        asked.transcript.0.splice(..0, replies);
+        asked.history = 39;
+        let (run, omitted_person) = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(!omitted_person);
+        let input = json::write(run.input.value());
+        assert!(input.contains("New question"));
+        assert!(!input.contains(&"a".repeat(30_000)));
     }
 
     /// `asked`, whose turn then looked at a picture.
@@ -797,12 +933,13 @@ mod tests {
         let says = |of: &str, long: usize| of.repeat(long);
         let told = |said: &[String]| {
             let asked = looks(request(said, ToolList::default()));
-            let run = run(&asked, &model, &who, &[], Ok(&largest)).unwrap();
+            let (run, omitted_person) = run(&asked, &model, &who, &[], Ok(&largest)).unwrap();
             assert!(run.check().is_ok());
             let text = json::write(run.input.value());
             assert!(text.len() <= MAX_INPUT_BYTES, "{}", text.len());
             let is_told = said.iter().map(|it| text.contains(it.as_str()));
             let is_told: Vec<_> = is_told.collect();
+            assert_eq!(omitted_person, is_told.contains(&false));
             let is_shown = text.contains(r#""image":{"#);
             assert_eq!(text.contains("there is no room for it"), !is_shown);
             assert_eq!(text.contains("shown the picture itself"), is_shown);
@@ -900,6 +1037,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         // Its turn has told it what it began with.
         let told = telling(&asked, None);
@@ -935,6 +1073,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         // It was told the first, and said the second itself.
         let told = telling(&asked, Some(2));
@@ -960,6 +1099,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         let told = telling(&asked, Some(0));
         let whole = before(&told, Past::Whole);
@@ -987,6 +1127,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         let since = before(&telling(&asked, Some(1)), Past::Unheard);
         let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];

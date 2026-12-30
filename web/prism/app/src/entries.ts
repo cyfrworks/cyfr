@@ -20,7 +20,7 @@ const isScroll = (entry: string) => entry.startsWith("s:");
 /** Where a version of an entry came from. */
 const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
-const SWITCHED_OFF = "It is not used until you choose a version again, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
 const REMOVED = "Removes every stored version of this entry, its source, its builds and every approval you gave for it. What starts it by itself is paused.";
 const REMOVED_UNBUILT = "Removes its source, its builds and every approval you gave for it.";
@@ -33,6 +33,8 @@ const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).j
 
 /** What of `defaults` may be changed, and how that is written. */
 function changeable(defaults: Record<string, unknown>): string {
+  // What was changed for another version is taken back here too.
+  if (Object.keys(defaults).length === 0) return "Write {} to go back to what it ships with. What you changed before is taken away then.";
   const short = (value: unknown) => {
     const text = JSON.stringify(value);
     return text.length > 60 ? `${text.slice(0, 60)}…` : text;
@@ -171,7 +173,7 @@ export function entry(ground: Ground, named: string): View {
   const input = (fields: object) => fields as Record<string, unknown>;
 
   function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
-    const { entry, active, offered, follows, origin, described, versions, changes } = inspected;
+    const { entry, active, offered, follows, origin, described, versions, changes, unused } = inspected;
     const using = active ? at(entry, active) : undefined;
     const stored = versions.map(({ version, digest, origin, stored_at }) => row(
       version,
@@ -200,8 +202,12 @@ export function entry(ground: Ground, named: string): View {
       parts.push(reader);
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
-    if (changes) parts.push(part("Changed defaults", facts(changes)));
-    if (using && Object.keys(defaults).length > 0) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults), { of: () => entry }));
+    if (changes) {
+      const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
+        `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and the name of a host, with a path if it needs one, and no port." : "No version here does."}`));
+      parts.push(part("Changed defaults", facts(changes), ...idle));
+    }
+    if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults), { of: () => entry }));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));

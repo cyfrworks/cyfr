@@ -31,7 +31,8 @@ export type ToHost =
   | { t: "cancel"; id: number }
   | { t: "draft"; draft: string }
   | { t: "page"; page: Page }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "secret_form"; arg?: string }
+  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };

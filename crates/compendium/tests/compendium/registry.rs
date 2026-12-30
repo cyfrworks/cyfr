@@ -21,7 +21,8 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
 use prima::digest::Digest;
-use prima::teller::{Answer, CredentialKind, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, CredentialKind, Job};
 use prima::{Class, EntryId, Refusal, RunId};
 use sanctum::testing::{Asked, FakeCustody, Outside, athanor_of};
 
@@ -414,7 +415,6 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
         let Job::Send {
             head,
             binding,
-            placement,
             address,
             ..
         } = job
@@ -429,10 +429,8 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
             (binding.entry, binding.kind),
             (credential(), CredentialKind::Registry)
         );
-        let Placement::Header { name, .. } = placement else {
-            panic!("in a header")
-        };
-        assert_eq!(name, "authorization");
+        let placement = binding.placement.as_ref().map(Placement::as_str);
+        assert_eq!(placement, Some("authorization: Bearer {}"));
         assert!(!head.headers.iter().any(|(name, _)| name == "authorization"));
     }
     // It is there: the same again sends nothing, and another version under
@@ -648,6 +646,7 @@ async fn an_answer_that_does_not_come_whole_is_said_to_be_the_registrys() {
             of(Class::InvalidArgument, "too_large"),
             "registry_answer_unknown",
         ),
+        (sanctum::ANSWER_UNMASKABLE, "registry_answer_unknown"),
         // The home's own teller is down: no registry is blamed for it.
         (
             of(Class::Unavailable, "credentials_unavailable"),
@@ -1261,6 +1260,7 @@ async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     };
     let call = other.admit::<EntryInspect>(args).await;
     let file = EntryHandlers::inspect(&*other.compendium, call).await;

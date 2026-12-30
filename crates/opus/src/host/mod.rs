@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{AthanorGrant, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, WriteTx};
-use compendium::{Compendium, Need, Runnable};
+use compendium::{Compendium, Moved, Need, Runnable};
 use prima::digest::Digest;
 use prima::json::{Value, object};
 use prima::locus::envelope::Retry;
@@ -52,8 +52,8 @@ use crate::runs::{
     undecided,
 };
 use crate::tables::OpusTables;
-use crate::triggers::described;
 use crate::{Opus, rows};
+use compendium::described;
 
 use shown::{Guard, Looked, Unasked};
 
@@ -171,17 +171,20 @@ struct Live<'t, 'x> {
 }
 
 impl Live<'_, '_> {
-    /// What the run runs, as its athanor holds that version: a version is
-    /// never changed, so it is what the run was admitted with.
+    /// What the run was admitted with.
     fn runnable(&self, of: &Of) -> Result<Runnable, Refusal> {
-        of.compendium
-            .entries()
-            .runnable(&self.rows, &self.run.entry)
+        self.run.runnable(&of.compendium.entries(), &self.rows)
     }
 
     /// Which case its function `returned`, as the version that ran declares
-    /// what it returns. None of one that declares no `result`.
+    /// what it returns. None of one that declares no `result`, nor where that
+    /// version is there no more: its run ends all the same.
     fn case_of(&self, of: &Of, returned: &Value) -> Result<Option<Answered>, Refusal> {
+        match self.runnable(of) {
+            Ok(_) => {}
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        }
         let entries = of.compendium.entries();
         let functions = entries.inspect(&self.rows, &self.run.entry)?.functions;
         let function = functions.as_ref();
@@ -330,6 +333,9 @@ struct Guarded {
     facts: Vec<Fact>,
     /// What of `kind` and `facts` its guest wrote in another spelling.
     written: Vec<String>,
+    /// The default its person changed that has it go where it goes, of a
+    /// credential's.
+    moved: Option<Moved>,
     /// The revision of what it would do away with or write over, where an
     /// answer is of that alone. With something else there by then it is
     /// another question, under the same number of its run.
@@ -390,6 +396,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         facts,
         written,
         stands,
+        moved: _,
     } = guarded;
     let shown = || shown::text(&kind, &facts, &written);
     by.looked.holds(by.holder, shown)?;
@@ -458,6 +465,7 @@ fn decide(
     if let Standing::Allowed(pin) = standing {
         return Ok((None, pin));
     }
+    let moved = guarded.moved.clone();
     let credential = matches!(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
@@ -467,7 +475,14 @@ fn decide(
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
-            answered(unconnected(&why.message))
+            answered(match moved {
+                Some(Moved { default, host, .. }) => unconnected(&format!(
+                    "{} It goes to {host} because you changed {default}: keep a credential for \
+                     that host, or go back to what the reagent ships with.",
+                    why.message
+                )),
+                None => unconnected(&why.message),
+            })
         }
         // Nor of what another shares, which was used as often as its owner
         // allows in a day.

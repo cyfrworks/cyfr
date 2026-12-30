@@ -9,9 +9,9 @@ use arca::{
     AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, OutboxRecord, Reaction, RecordKind,
     ScopedRead, ScopedTx, WriteTx,
 };
-use compendium::Runnable;
+use compendium::{Moved, Runnable};
 use prima::digest::Digest;
-use prima::json::{self, MAX_DEPTH, Value, object};
+use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
@@ -272,6 +272,9 @@ pub struct RunView {
     /// At the version it ran.
     pub entry: EntryRef,
     pub function: String,
+    /// What its person had changed of its entry's defaults as it began, as
+    /// JSON.
+    pub changes: Option<String>,
     pub state: RunState,
     /// Which case it returned, of one that completed and returns a `result`.
     pub answered: Option<Answered>,
@@ -352,6 +355,33 @@ impl Runs<'_> {
         }
     }
 
+    /// The default that `id`'s person had changed as it began, by name, where
+    /// each credential it could use goes to the host of that alone. None where
+    /// one goes anywhere else: which it lacked is not known then. Nor of a run
+    /// whose entry was made anew since.
+    pub fn moved(&self, rows: &impl ScopedRead, id: RunId) -> Result<Option<String>, Refusal> {
+        let run = match &self.opus.engine {
+            Engine::Locus => rows::run(rows, id)?.filter(|run| run.changes.is_some()),
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(_) => None,
+        };
+        let Some(run) = run else {
+            return Ok(None);
+        };
+        let runnable = match run.runnable(&self.opus.compendium.entries(), rows) {
+            Ok(runnable) => runnable,
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        };
+        let by_it = |moved: &Moved| {
+            let mut needs = runnable.needs.iter();
+            needs.all(|need| need.hosts == [&*moved.host] && moved.needs.contains(&need.name))
+        };
+        let mut moved = runnable.moved.iter();
+        let moved = moved.find(|it| !it.needs.is_empty() && by_it(it));
+        Ok(moved.map(|it| it.default.clone()))
+    }
+
     /// What it said after `after`, in order.
     pub fn events(
         &self,
@@ -430,19 +460,19 @@ impl Runs<'_> {
         found.map_or(Ok(()), |run| self.end(tx, run))
     }
 
-    /// Tells every run of the athanor of `tx` that waits at `card` what its
-    /// person answered, in the transaction that heard of it. The call that
-    /// waited is made again, and decided then.
+    /// Tells every run of the athanor of `tx` that waits at `card` that it
+    /// ended, in the transaction that heard of it. The call that waited is made
+    /// again, and decided then, or it was answered no.
     pub fn card_settled(
         &self,
         tx: &AthanorTx<'_, '_>,
         card: CardId,
-        allowed: bool,
+        asks_again: bool,
     ) -> Result<(), Refusal> {
         if !matches!(self.opus.engine, Engine::Locus) {
             return Ok(());
         }
-        for run in rows::settle(tx, card, allowed)? {
+        for run in rows::settle(tx, card, asks_again)? {
             let next = match rows::parked(tx, run)? {
                 Some(other) => rows::Told::State("parked", Some(other)),
                 None => rows::Told::State("running", None),
@@ -477,10 +507,10 @@ impl Consumer for Settled {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(opus) = self;
-        let CardSettled { card, allowed } = record.read()?;
+        let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
             opus.runs()
-                .card_settled(&tx.athanor(&grant), card, allowed)?;
+                .card_settled(&tx.athanor(&grant), settled.card, settled.asks_again())?;
         }
         Ok(Reaction::Done)
     }
@@ -491,12 +521,19 @@ fn keyed(person: PersonId, key: &str) -> String {
     format!("{person}/{key}")
 }
 
-/// The document a runner calls a reagent's function with.
-pub(crate) fn call_document(function: &str, arguments: &Value) -> String {
-    json::write(&object([
-        ("function", function.into()),
-        ("args", arguments.clone()),
-    ]))
+/// The document a runner calls a function of `runnable` with: the function,
+/// its arguments, and the version's defaults as its person has them, where it
+/// has any.
+pub(crate) fn call_document(runnable: &Runnable, function: &str, arguments: &Value) -> String {
+    let mut document = Members::from([
+        ("function".to_owned(), function.into()),
+        ("args".to_owned(), arguments.clone()),
+    ]);
+    if !runnable.defaults.is_empty() {
+        let defaults = Value::Object(runnable.defaults.clone());
+        document.insert("defaults".to_owned(), defaults);
+    }
+    json::write(&Value::Object(document))
 }
 
 /// A run, as whoever has its person's rows asks for it.
@@ -512,6 +549,8 @@ pub(crate) struct NewRun<'a> {
     pub(crate) function: &'a str,
     /// The function's arguments by name.
     pub(crate) input: &'a Value,
+    /// Everything that was written from: the run may be told any of it there.
+    pub(crate) drew_on: &'a ScopeSet,
     /// The key it was asked for under.
     pub(crate) key: Option<String>,
 }
@@ -675,9 +714,10 @@ pub(crate) fn settle_anywhere(
     };
     rows::settling(&home, run)?;
     let attempt = live.generation;
-    // What it was started by may act no more, and that is no reason to
-    // leave it open: ending it takes away and gives nothing.
-    match sanctum.enter_execution(tx, live.person, Execution::Run { run, attempt }, None) {
+    // What it was started by may act no more, or its person's account was
+    // closed since, and that is no reason to leave it open: ending it takes
+    // away and gives nothing.
+    match sanctum.looks_after(tx, live.person, Execution::Run { run, attempt }) {
         Ok(grant) => settle(&tx.athanor(&grant), run, end, how),
         Err(why) if undecided(&why) => Err(why),
         Err(_) => {
@@ -722,7 +762,7 @@ impl Opus {
         let opus = self.clone();
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let args = op.args();
+            let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
             opus.begin(
                 &rows,
                 NewRun {
@@ -736,6 +776,7 @@ impl Opus {
                     entry: &args.entry,
                     function: &args.function,
                     input: args.input.value(),
+                    drew_on: &drew_on,
                     key: op.key().map(|key| keyed(key.person(), key.key())),
                 },
             )
@@ -770,17 +811,26 @@ impl Opus {
         if new.input.depth() >= MAX_DEPTH {
             return Err(INPUT_TOO_LARGE);
         }
-        let input = call_document(new.function, new.input);
+        let input = call_document(&runnable, new.function, new.input);
         if json::write(&Value::from(input.as_str())).len() > MAX_INPUT_BYTES {
             return Err(INPUT_TOO_LARGE);
         }
         let id = RunId::mint(now_ms(), random()?);
+        // Whatever its person has of their own is theirs to give it. What it
+        // starts with says what that was written from, and what it is given
+        // may say anything that whoever asks for it had read.
+        let mut read_scopes = runnable.sources.clone();
+        read_scopes.absorb(new.drew_on);
+        read_scopes.insert(rows.scope());
         rows::admit(
             rows,
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
+                most_output: runnable.limits.max_response_size,
+                changes: runnable.changes.as_deref(),
                 function: new.function,
                 input: new.input,
                 origin: new.origin,
@@ -790,8 +840,7 @@ impl Opus {
                 under: None,
                 key: new.key,
                 called: None,
-                // Whatever its person has of their own is theirs to give it.
-                read_scopes: &ScopeSet::from_iter([rows.scope()]),
+                read_scopes: &read_scopes,
                 opening: &self.sanctum.store().activation().to_string(),
                 claim_until: rows.now().0 + CLAIM_MS,
             },
@@ -1421,6 +1470,9 @@ mod tests {
                 id: run,
                 entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
                 manifest: Digest::of(b"its manifest"),
+                artifact: Digest::of(b"its bytes"),
+                most_output: 1,
+                changes: None,
                 function: "api#fetch",
                 input: &json::read(b"{}").unwrap(),
                 origin: Origin::Interactive,
@@ -1661,6 +1713,7 @@ mod tests {
             let opus = home.opus.clone();
             let begun = home.among(move |rows| {
                 let (entry, input) = (EntryRef::parse("r:local.http").unwrap(), object([]));
+                let drew_on = ScopeSet::new();
                 let new = || NewRun {
                     person: people().seated[0],
                     standing: None,
@@ -1669,6 +1722,7 @@ mod tests {
                     entry: &entry,
                     function: "api#fetch",
                     input: &input,
+                    drew_on: &drew_on,
                     key: None,
                 };
                 (0..many).map(|_| Ok(opus.begin(rows, new())?.id)).collect()

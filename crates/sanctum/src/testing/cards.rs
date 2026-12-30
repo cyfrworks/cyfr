@@ -35,6 +35,7 @@ impl Asking for Allow {
             call: (admission.named.clone(), admission.digest),
             resource: None,
             details: BTreeMap::new(),
+            stood: None,
             used_in: PhantomData,
         })
     }
@@ -53,6 +54,16 @@ impl Asking for Allow {
         })
     }
 
+    /// What a test's script allowed stands.
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Ok(())
     }
@@ -62,10 +73,11 @@ impl Asking for Allow {
         core: &Core,
         _rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, _): (EntryId, Option<u64>),
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         let kind = CredentialKind::Registry;
-        let credential = attachable(core, athanor, entry, kind, None);
+        let credential = attachable(core, athanor, entry, kind, None, Some(placement.clone()));
         Ok(Allowed {
             line: Digest::of(entry.to_string().as_bytes()),
             credential: Some(Box::new(credential)),
@@ -79,7 +91,7 @@ impl Asking for Allow {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _entry: EntryId,
-        _api: &str,
+        _reads: (&str, &Placement),
     ) -> Result<(), Refusal> {
         Ok(())
     }
@@ -134,7 +146,8 @@ impl Asking for Allow {
             methods: vec![method],
             paths: Vec::new(),
         });
-        let credential = attachable(core, athanor, server.entry, CredentialKind::ApiKey, at);
+        let (kind, placement) = (CredentialKind::ApiKey, Some(server.placement.clone()));
+        let credential = attachable(core, athanor, server.entry, kind, at, placement);
         Ok(Allowed {
             line,
             credential: Some(Box::new(credential)),
@@ -151,12 +164,14 @@ impl Asking for Allow {
         program: &Program,
     ) -> Result<Vec<VaultEntry>, Refusal> {
         let held = program.environment.iter().map(|EntryField { entry, .. }| {
-            let binding = attachable(core, athanor, *entry, CredentialKind::ApiKey, None).binding;
+            let kind = CredentialKind::ApiKey;
+            let binding = attachable(core, athanor, *entry, kind, None, None).binding;
             VaultEntry {
                 entry: *entry,
                 revision: binding.revision,
                 name: entry.to_string(),
                 destination: binding.destination,
+                placement: binding.placement,
                 disclosable: true,
                 live: true,
                 entered: binding.revision,
@@ -178,7 +193,8 @@ impl Asking for Allow {
             .environment
             .iter()
             .map(|EntryField { entry, field }| {
-                let mut held = attachable(core, athanor, *entry, CredentialKind::ApiKey, None);
+                let kind = CredentialKind::ApiKey;
+                let mut held = attachable(core, athanor, *entry, kind, None, None);
                 held.binding.disclosable = true;
                 let to = Reader::Session(to.clone());
                 Allowed {
@@ -206,6 +222,7 @@ impl Asking for Allow {
             definition: program.definition,
             url: url.to_owned(),
             entry: key.entry,
+            placement: key.placement.clone(),
         };
         self.tool_server(core, rows, athanor, &server, method, line)
     }
@@ -235,6 +252,15 @@ impl Asking for Refuse {
         Ok(Checked::Refused(self.why.clone()))
     }
 
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
@@ -244,7 +270,8 @@ impl Asking for Refuse {
         _core: &Core,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
-        _entry: EntryId,
+        _entry: (EntryId, Option<u64>),
+        _placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())
     }
@@ -254,7 +281,7 @@ impl Asking for Refuse {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _entry: EntryId,
-        _api: &str,
+        _reads: (&str, &Placement),
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
@@ -412,6 +439,17 @@ pub async fn makes(
     made.await;
 }
 
+/// Has a stored credential go in `placement` of a request, or in none as one
+/// does that was stored before it said where.
+pub async fn places(sanctum: &Sanctum, entry: EntryId, placement: Option<Placement>) {
+    let placed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.placement = placement;
+        rows.set_entry(&row)
+    });
+    placed.await;
+}
+
 /// Has a stored credential go to its next revision with nobody asked, as an
 /// account's does when its tokens are renewed.
 pub async fn renews(sanctum: &Sanctum, entry: EntryId) {
@@ -440,6 +478,39 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
         crate::vault::keep(rows, &sealed)
     });
     renewed.await;
+}
+
+/// Has an account be renewed as one that may do `scopes`.
+pub async fn may_do(sanctum: &Sanctum, entry: EntryId, scopes: &[&str]) {
+    renews(sanctum, entry).await;
+    let scopes = scopes.iter().map(ToString::to_string).collect();
+    let made = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.scopes = scopes;
+        rows.set_entry(&row)
+    });
+    made.await;
+}
+
+/// Has a stored credential be called `name`.
+pub async fn renames(sanctum: &Sanctum, entry: EntryId, name: &str) {
+    let name = name.to_owned();
+    let renamed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.name = name;
+        rows.set_entry(&row)
+    });
+    renamed.await;
+}
+
+/// Has a restore of the home hold a stored credential back.
+pub async fn holds_back(sanctum: &Sanctum, entry: EntryId) {
+    let held = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.state = crate::rows::EntryState::Suspended;
+        rows.set_entry(&row)
+    });
+    held.await;
 }
 
 /// Ends a stored credential.
@@ -490,6 +561,37 @@ pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
                 line: format!("{}{nth:03}", answer.line),
                 about: format!("{}{nth:03}", answer.about),
                 ..answer.clone()
+            })?;
+        }
+        Ok(())
+    });
+    given.await;
+}
+
+/// Has `many` tool servers have `entry`, by turns sent with their requests and
+/// shown to them, as it stands.
+pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize) {
+    let given = kept(sanctum, move |rows, _| {
+        let row = rows.entry(entry)?.expect("the credential is stored");
+        let bound = crate::deck::bound(&row).ok();
+        for nth in 0..many {
+            let kind = if nth % 2 == 0 { "credential" } else { "secret" };
+            rows.put_answer(&crate::rows::AnswerRow {
+                id: format!("ans_{nth:044x}"),
+                athanor: row.athanor,
+                caller: Some(Digest::of(format!("s{nth}").as_bytes())),
+                line: format!("{kind}:{entry}:{nth}"),
+                kind: kind.to_owned(),
+                allow: true,
+                entry: Some(entry),
+                share: None,
+                thread: None,
+                audience_rev: None,
+                bound,
+                named: format!("Tool server s{nth}"),
+                about: "Use it".to_owned(),
+                until: None,
+                definition: Some(format!("toolserver:s{nth}")),
             })?;
         }
         Ok(())

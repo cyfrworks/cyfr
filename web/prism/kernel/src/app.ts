@@ -245,7 +245,7 @@ export class Bridge {
       case "security":
         return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
       case "secret_form":
-        return { ok: await forms.secret(called) };
+        return { ok: await forms.secret(called, message.arg) };
       default:
         return { ok: await forms[({ pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
     }

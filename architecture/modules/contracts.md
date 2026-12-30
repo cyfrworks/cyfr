@@ -68,8 +68,8 @@ owner: sanctum
 
 operations:
   share.create:                   # the submit of a host page of Prism
-    summary: Let someone else use something of yours.
-    # one credential or entry; to one person, a shared thread's people, or everyone here
+    summary: Let someone else use a credential of yours.
+    # one credential; to one person, a shared thread's people, or everyone here
     effect: write                 # read | write | execute | destructive | external
     planes: [external]            # external | run | turn
     caller: person                # anonymous | person | channel | any
@@ -194,6 +194,8 @@ Every operation exposed on the `turn` plane declares `turn_approval`:
 
 **One shared object.** The `x-rust` allowlist admits `prima::canvas::Pointing` as an object. `message.send` carries it, Aqua's core reads it, and `canvas.read` resolves it ([canvas.md](canvas.md) §4.10), so the `message`, `thread`, and `canvas` families generate against one Prima type and no owner-local copy exists.
 
+Among the texts it admits `prima::placement::Placement`, where in a request a credential goes: `vault.put` and `vault.authorize` take it, and what is bound, shown, and kept is that one text ([teller.md](teller.md) §3.1).
+
 ## 4. Core mechanics and invariants
 
 ### 4.1 Catalog rules
@@ -281,6 +283,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `canvas_pointing.json` | Parts of a glTF file, `surface` from whole and broken tags, and each outcome of resolving a `Pointing` | Rust (`canvas`), TypeScript (the application) |
 | `canvas_layout.json` | A document and every node's rectangle: the home works them out, and Prism asserts that it draws them | Rust (`canvas`), TypeScript (the application) |
 | `teller_wire.json` | Teller jobs, answers, and every refusal | Rust (two processes) |
+| `placements.json` | Where in a request a credential goes, as the one text it is sealed as, and what a person may type for it | Rust (`prima`, the generator), TypeScript (the browser kernel) |
 | `teller_intake.json` | HPKE sealing of a typed secret, for every kind a person can enter | TypeScript (the browser kernel), Rust (`prism-host`, Teller) |
 | `host_control.json` | Home descriptions, status lines, and exit codes | Go, Rust |
 | `locus_stream.json` | The one stream between a home and its Locus's runtime: frames, hello, welcome and refusals, fencing, credit, bounds, timers, and what each end asks | Rust (`prima`, `opus`), Go (`apps/locus/keeper`) |

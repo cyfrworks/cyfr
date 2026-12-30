@@ -20,8 +20,8 @@ use prima::secret::Secret;
 use prima::{Peer, PersonId, SharedThreadId};
 use sanctum::ops::{
     DoorAllow, DoorAllowArgs, DoorHandlers, InvitationCreate, InvitationCreateArgs,
-    InvitationHandlers, SharedThreadAdd, SharedThreadAddArgs, SharedThreadCreate,
-    SharedThreadCreateArgs, SharedThreadHandlers, SharedThreadPair, SharedThreadPairArgs,
+    InvitationHandlers, SharedThreadCreate, SharedThreadCreateArgs, SharedThreadHandlers,
+    SharedThreadPair, SharedThreadPairArgs,
 };
 use sanctum::{Caller, Client, Greeted};
 use serde::Deserialize;
@@ -172,8 +172,11 @@ impl Seeding {
     async fn shares(&mut self, asked: &Shared) -> Result<SharedThreadId, Failed> {
         self.open.keeps().await?;
         let (sanctum, by) = (&self.open.sanctum, &self.named(&asked.by)?.caller);
-        let title = asked.title.clone();
-        let args = SharedThreadCreateArgs { title };
+        let people = asked.with.iter().map(|name| Ok(self.named(name)?.person));
+        let args = SharedThreadCreateArgs {
+            people: Some(people.collect::<Result<_, Failed>>()?),
+            title: asked.title.clone(),
+        };
         let made = call!(
             self.open,
             sanctum,
@@ -182,21 +185,7 @@ impl Seeding {
             args,
             SharedThreadHandlers::create
         );
-        let thread = at(&made.await?, "/created/thread")?;
-        for name in &asked.with {
-            let person = self.named(name)?.person;
-            let args = SharedThreadAddArgs { person, thread };
-            call!(
-                self.open,
-                sanctum,
-                by,
-                SharedThreadAdd,
-                args,
-                SharedThreadHandlers::add
-            )
-            .await?;
-        }
-        Ok(thread)
+        at(&made.await?, "/created/thread")
     }
 
     async fn pairs(&mut self, one: &str, other: &str) -> Result<SharedThreadId, Failed> {

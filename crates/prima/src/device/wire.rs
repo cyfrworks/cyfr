@@ -10,8 +10,9 @@
 //!
 //! A device the home does not know yet opens with `Hello`, is answered
 //! `SignInRequest`, answers that, and is `Admitted` with its first
-//! certificate, or `Refused`. One that has a certificate opens with
-//! `Connect` and proves its key.
+//! certificate, or `Refused`. One whose person has to answer for it `Waits`
+//! before either. One that has a certificate opens with `Connect` and proves
+//! its key.
 
 use crate::digest::Digest;
 use crate::identity::Identifier;
@@ -42,7 +43,7 @@ pub const DEVICE_TYPES: [&str; 7] = [
 ];
 
 /// Every type a home sends.
-pub const HOME_TYPES: [&str; 10] = [
+pub const HOME_TYPES: [&str; 11] = [
     "admitted",
     "answer",
     "certificate",
@@ -53,6 +54,7 @@ pub const HOME_TYPES: [&str; 10] = [
     "revoke",
     "sign_in_request",
     "standing",
+    "waits",
 ];
 
 /// What marks an intent as more than one step. The channel carries none.
@@ -300,6 +302,9 @@ pub enum FromHome {
         certificate: Box<Certificate>,
         standing: Standing,
     },
+    /// The device proved its key and waits for its person. The message is what
+    /// it shows them meanwhile: where they answer for it.
+    Waits(String),
     /// Why a hello or its answer let nobody in. The channel closes on it.
     Refused {
         class: Class,
@@ -660,6 +665,14 @@ impl FromHome {
                     fields.need("request", |value| Request::read(value).ok().map(Box::new))?,
                 )
             }
+            "waits" => {
+                holds(fields, &["message"], &[])?;
+                let said = fields.need("message", Value::as_text)?;
+                if said.is_empty() {
+                    return Err(invalid("message").into());
+                }
+                Self::Waits(said.to_owned())
+            }
             _ => {
                 holds(fields, &Standing::FIELDS, &[])?;
                 Self::Standing(Standing::of(fields)?)
@@ -672,6 +685,7 @@ impl FromHome {
         match self {
             Self::SignInRequest(_) => "sign_in_request",
             Self::Admitted { .. } => "admitted",
+            Self::Waits(_) => "waits",
             Self::Refused { .. } => "refused",
             Self::Challenge(_) => "challenge",
             Self::Standing(_) => "standing",
@@ -699,6 +713,7 @@ impl FromHome {
                     ("standing", object(standing.members())),
                 ],
             ),
+            Self::Waits(said) => message(kind, [("message", said.as_str().into())]),
             Self::Refused {
                 class,
                 message: why,

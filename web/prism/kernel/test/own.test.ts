@@ -17,7 +17,7 @@ import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wir
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
-  "session.list": { listed: { devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }], sessions: [] } },
+  "session.list": { listed: { more: false, devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }], sessions: [] } },
   "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", state: "suspended" }, { entry: fixtureId("ent", 2), name: "Live key", state: "live" }], more: false } },
   "channel.list": {
     channels: {
@@ -49,7 +49,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {});
+  const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
   const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
@@ -95,6 +95,7 @@ test("the page says who acts for its person and how each stands, every page of i
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
+      ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
       ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],
@@ -117,6 +118,8 @@ test("each thing is done by the one operation it says, on that thing", async () 
   const cases: [row: string, label: string, asked: [string, Json]][] = [
     ["<b>Phone", "Let in", ["pairing.settle", { device: "k1", verdict: "admit" }]],
     ["<b>Phone", "Refuse", ["pairing.settle", { device: "k1", verdict: "refuse" }]],
+    ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
+    ["Tablet", "Let back in", ["pairing.readmit", { device: "k4" }]],
     ["Old laptop", "Let back in", ["pairing.readmit", { device: "k2" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
@@ -146,11 +149,11 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[1]?.textContent, "Old laptop: done.");
+  assert.deepEqual(done.rows()[2]?.textContent, "Old laptop: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");
-  assert.deepEqual([refused.status(), refused.rows()[1]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
+  assert.deepEqual([refused.status(), refused.rows()[2]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
   const signs = await shown({ "pairing.readmit": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Old laptop", "Let back in");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);

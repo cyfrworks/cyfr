@@ -68,9 +68,12 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     calls.call("athanor.get", {}),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
+  /** A device by the name its person let it in by, and by what it calls itself since. */
+  const goesBy = (name: unknown, since: unknown) => (since ? `${name}, which calls itself ${since} now,` : name);
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
-    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name }) => row(name, "removed", ["Let back in", "pairing.readmit", { device }])),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "put out by a restore, and waits for you", ["Remove", "pairing.remove", { device }], ["Let back in", "pairing.readmit", { device }])),
+    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "removed", ["Let back in", "pairing.readmit", { device }])),
   ];
   const answered = (answers ?? []).map(({ answer, verdict, caller, about }) => {
     const broaden: Act[] = verdict === "allow" && String(caller).startsWith("r:") ? [["Allow for any reagent", "system.broaden", { answer }]] : [];

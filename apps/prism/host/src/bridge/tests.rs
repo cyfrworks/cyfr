@@ -128,7 +128,7 @@ fn each_message_is_taken() {
         }
     };
     for (name, form) in [
-        ("secret_form", Form::Secret),
+        ("secret_form", Form::Secret(None)),
         ("pair_form", Form::Pair),
         ("share_form", Form::Share),
         ("security", Form::Security),

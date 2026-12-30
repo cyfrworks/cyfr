@@ -85,9 +85,12 @@ const fn lane(lane: Lane) -> &'static str {
 
 fn act_json(act: &HostAct) -> (&'static str, Option<Json>) {
     match act {
+        HostAct::Form(Form::Secret(entry)) => {
+            ("secret_form", entry.map(|it| it.to_string().into()))
+        }
         HostAct::Form(form) => {
             let name = match form {
-                Form::Secret => "secret_form",
+                Form::Secret(_) => "secret_form",
                 Form::Pair => "pair_form",
                 Form::Share => "share_form",
                 Form::Security => "security",
