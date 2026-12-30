@@ -280,6 +280,82 @@ async fn row_bytes_and_blob_admission_agree_on_abandoned_staging() {
 }
 
 #[tokio::test]
+async fn row_bytes_admit_a_batch_of_256_run_events() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let unlimited = unlimited(&store);
+    for chunk in 0..30 {
+        let allowance = unlimited.allowance(payer).await.unwrap();
+        mine(&store, move |rows| {
+            for event in chunk * 1000..(chunk + 1) * 1000 {
+                rows.run_charged(
+                    PAID_NOTE,
+                    paid_note(event, 1, 100),
+                    RowQuota::Within(&allowance),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    let add_events = async |first, limit| {
+        let allowance = blobs(&store, CapacityCeiling::At(limit))
+            .allowance(payer)
+            .await
+            .unwrap();
+        store
+            .write_within(
+                Lane::Normal,
+                std::time::Duration::from_millis(250),
+                move |tx| {
+                    let rows = tx.athanor(&testkit::athanor(tx, payer));
+                    for event in first..first + 256 {
+                        rows.run_charged(
+                            PAID_NOTE,
+                            paid_note(event, 1, 100),
+                            RowQuota::Within(&allowance),
+                        )?;
+                    }
+                    Ok(())
+                },
+            )
+            .await
+    };
+    let after = 3_000_000 + 256 * 100;
+    add_events(30_000, after).await.unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, after);
+    assert_eq!(
+        add_events(30_256, after + 255 * 100).await,
+        Err(StoreError::StorageQuota)
+    );
+    assert_eq!(stored(&store, &cap, payer).await, after);
+}
+
+#[tokio::test]
+async fn row_bytes_reuse_bytes_released_in_the_same_transaction() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let blobs = blobs(&store, CapacityCeiling::At(10));
+    let (staged, charge) = stage(&blobs, athanor_scope(), payer, b"blob").await;
+    let allowance = blobs.allowance(payer).await.unwrap();
+    mine(&store, move |rows| {
+        let limit = RowQuota::Within(&allowance);
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, 6), limit)?;
+        drop((staged, charge));
+        rows.run_charged(PAID_NOTE, paid_note(2, 2, 4), RowQuota::Within(&allowance))?;
+        rows.run(DROP_BOOK, [("book", Value::Integer(1))])?;
+        rows.run_charged(PAID_NOTE, paid_note(3, 2, 6), RowQuota::Within(&allowance))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 10);
+}
+
+#[tokio::test]
 async fn row_bytes_share_the_blob_limit_and_roll_back_on_refusal() {
     let Opening { store, cap, .. } = home_with_row_bytes().await;
     let cap = Arc::new(cap);
