@@ -125,9 +125,8 @@ jobs:
 
   security-scan-harness:
     name: Security Scan Wrapper Tests
-    # On arm64, as each job below it, since no processor matters to them: a
-    # machine of that kind is mostly free at once, and one of the others is
-    # waited for.
+    # On arm64, as each job below it, since no processor matters to them: fewer
+    # jobs wait for a machine of that kind.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

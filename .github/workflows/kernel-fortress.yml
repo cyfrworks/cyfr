@@ -36,8 +36,8 @@ env:
 jobs:
   classify:
     name: The lane
-    # On arm64, as the verdict: no processor matters to either, a machine of
-    # that kind is mostly free at once, and one of the others is waited for.
+    # On arm64, as the verdict: no processor matters to either, and fewer jobs
+    # wait for a machine of that kind.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     outputs:
