@@ -258,7 +258,7 @@ func TestTheGuardRefusesToStartWithNoFreeSlash16(t *testing.T) {
 		t.Fatalf("a guard with no free /16 started: %d rules", len(st.rules))
 	}
 	for _, want := range []string{
-		"[cyfr-guard] error: no /16 of 10.0.0.0/8 is free for the routes of the spaces: the routes of this namespace and the private hosts overlap every one (10.213.0.0/16: 10.0.0.0/8; ",
+		"[cyfr-guard] error: no /16 of 10.0.0.0/8 is free for the routes of the spaces: the routes of this namespace, the private hosts and the resolvers overlap every one (10.213.0.0/16: 10.0.0.0/8; ",
 		"; 10.212.0.0/16: 10.0.0.0/8)\n",
 	} {
 		if !strings.Contains(out.String(), want) {
