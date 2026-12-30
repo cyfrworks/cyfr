@@ -16,7 +16,7 @@ import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
-import { type Fault, type FromHost, isObject } from "./wire/port.ts";
+import { type Fault, type FromHost, PAGES, type Page, isObject } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -54,6 +54,12 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
+const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+/** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
+const PAGE = "cyfr.page";
+/** How often the kernel looks whether the application has the keyboard while its person is asked something. */
+const KEYS_MS = 50;
 /** What a home refuses for want of a place, before it reads what is posted. */
 const UNREAD = "too_many_at_once";
 /** Said while the home takes no more from where this page is, which it is asked again. */
@@ -99,7 +105,19 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
   const stage = el("main");
 
-  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } | undefined;
+  /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
+  let taken = false;
+  /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
+  let place = ((): Page | undefined => {
+    try {
+      return PAGES.find((name) => name === browser.store.getItem(PAGE));
+    } catch {
+      return undefined;
+    }
+  })();
+  /** What had the focus last in each of the kernel's dialogs. */
+  const held = new Map<HTMLElement, EventTarget | null>();
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
@@ -136,6 +154,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         session++;
         wanted = undefined;
         draft = "";
+        place = undefined;
+        held.clear();
+        try {
+          browser.store.removeItem(PAGE);
+        } catch {}
         forms.end();
         confirmations.clear();
         layer.clear();
@@ -165,7 +188,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card));
   for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard);
+  const forms = new Forms(confirmations, () => layer.open, guard, alone);
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -253,13 +276,59 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The home of this page, as the application is told it. */
   const home = (): FromHost & { t: "home" } => ({ t: "home", home: { origin: location.origin, name: new URL(location.origin).host, epoch: session, activation, state: live ? "live" : "lost" } });
 
+  /** Takes the application's frame down, with what it could catch keys by, until its person is done with what the kernel asks: with no page there is nobody to listen. What it asked stays asked. */
+  function alone(): void {
+    if (taken || !shown) return;
+    taken = true;
+    shown.unmount();
+  }
+
+  /**
+   * What is typed while a card or a form of the kernel's is open is typed
+   * to the kernel alone. No browser keeps a frame that its person has
+   * pressed in from taking the focus by a script, drawn or not. So the
+   * application is taken down the moment it takes the focus under a dialog:
+   * the page losing the focus while its window keeps it is that moment,
+   * since nothing else in the page can take it from a modal dialog, and it
+   * is so whoever has the focus a moment later. The dialog says what
+   * happened, and the application is loaded anew once its person is done.
+   * Answers whether it was taken down.
+   */
+  function taking(lost: boolean): boolean {
+    if (!asked() || taken || !shown || !(lost ? document.hasFocus() : shown.focused())) return false;
+    alone();
+    for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
+    return true;
+  }
+  /** The dialog of the kernel's that is open and on top. */
+  const asked = () => (layer.dialog.open ? layer.dialog : forms.dialog.open ? forms.dialog : undefined);
+  /** Gives the focus back to where it was in the dialog that is open, or to the dialog where that takes none any more. */
+  function back(): void {
+    const dialog = asked();
+    const was = dialog && (held.get(dialog) as (HTMLElement & { disabled?: boolean }) | null | undefined);
+    (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
+  }
+
+  /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
+  function keep(said: Page): void {
+    place = said;
+    try {
+      browser.store.setItem(PAGE, said);
+    } catch {}
+  }
+
   /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
+    if (taken && !layer.open && !forms.dialog.open) {
+      // Its person is done with what they were asked: what the application had open is over with it, and it is loaded anew.
+      for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = ["", true];
+      unload("epoch_over");
+    }
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said) });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
@@ -280,12 +349,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}) });
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: 0 });
   }
 
   /** Ends the application there is, and answers what it asked with `why` it is over. */
   function unload(why: Fault): void {
+    taken = false;
     shown?.bridge.shut(why);
     shown?.bridge.over();
     shown?.assets.connected(false);
@@ -342,6 +412,23 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   // What waited for a form to close is loaded once it has.
   forms.dialog.addEventListener("close", load);
+  for (const dialog of [layer.dialog, forms.dialog]) {
+    dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
+    // What had the focus in a dialog is kept while the dialog is open, and no longer.
+    dialog.addEventListener("close", () => void (dialog.open || held.delete(dialog)));
+  }
+  // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
+  globalThis.addEventListener?.("blur", (event) => {
+    if (event.target !== globalThis) return;
+    // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later.
+    const seen = taking(true);
+    browser.clock.after(0, () => void ((seen || taking(true)) && back()));
+  });
+  const looks = () => {
+    if (taking(false)) back();
+    browser.clock.after(KEYS_MS, looks);
+  };
+  looks();
   document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
   const { page } = browser;

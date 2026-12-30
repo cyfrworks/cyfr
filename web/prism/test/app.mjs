@@ -284,6 +284,9 @@ await proof(async (keep) => {
   ];
   home.canvas = { revision: 1, nodes, assets };
   await page.goto(`${home.origin}/`);
+  // The tab opens on the page its person was on, which was their files. They go to their threads.
+  await page.waitFor(APP, "the page they were on", () => document.body.getAttribute("data-page") === "files");
+  await page.call(APP, click, "nav.rail button", "Threads");
   await page.waitFor(APP, "the thread's history", () => document.querySelectorAll(".said > li").length === 5);
   await page.waitFor(APP, "the declarative canvas node", () => document.querySelector(".cv-markdown strong")?.textContent === "Canvas from the home");
   await page.waitFor(APP, "PNG pixels on the board", () => {

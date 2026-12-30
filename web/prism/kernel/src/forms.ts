@@ -106,12 +106,17 @@ export class Forms {
   readonly asked: () => boolean;
   /** What became of the last thing the open form asked. */
   readonly status = el("p", { class: "status", role: "status" });
+  /** What the kernel says of itself while a form is open: nothing of what the form asked. */
+  readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard) {
-    [this.#confirmations, this.asked, this.guard] = [confirmations, asked, guard];
+  /** Takes the application down, so that nothing of it is there while a secret is typed. */
+  readonly #alone: () => void;
+
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void) {
+    [this.#confirmations, this.asked, this.guard, this.#alone] = [confirmations, asked, guard, alone];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -119,7 +124,7 @@ export class Forms {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. */
+  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
   async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
     let held: Held | undefined;
     if (entry !== undefined) {
@@ -131,6 +136,7 @@ export class Forms {
       if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
       held = said as Held;
     }
+    this.#alone();
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
@@ -487,7 +493,7 @@ export class Forms {
         this.status.textContent = outcome.refusal.message;
       });
     }, false, form);
-    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
+    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
     if (!submit) close.focus();

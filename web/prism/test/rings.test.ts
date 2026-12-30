@@ -94,7 +94,7 @@ function rings(store = new FakeStore()) {
   let now = 0;
   const guard = new Guard(() => now);
   stands.push(() => void (now += GUARD_MS));
-  const forms = new Forms(confirmations, () => layer.open, guard);
+  const forms = new Forms(confirmations, () => layer.open, guard, () => {});
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -113,6 +113,7 @@ function rings(store = new FakeStore()) {
       for (const buffer of bytes) transferred.push(buffer.byteLength);
     },
     draft() {},
+    page() {},
   });
   bridge.raise(1);
   bridge.enable();
