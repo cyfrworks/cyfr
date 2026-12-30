@@ -254,8 +254,9 @@ async fn narrowed(
 /// The arguments that are a credential's id, of each operation that shows its
 /// person one before they answer. Whatever else reads like an id is what it
 /// says, and no credential.
-const CREDENTIALS: [(&str, &[&str]); 6] = [
+const CREDENTIALS: [(&str, &[&str]); 7] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
+    ("registry.add", &["credential"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),
     ("vault.revoke", &["entry"]),

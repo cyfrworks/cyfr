@@ -25,7 +25,7 @@ use compendium::{
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit};
 use prima::{AthanorId, Class, Refusal, RunId};
-use sanctum::testing::{self, FakeCustody, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{self, FakeCustody, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
@@ -557,7 +557,13 @@ impl BuildRunner for Ends {
 
 /// Another Compendium over the same rows, as the next opening has it.
 fn next(sanctum: &Arc<Sanctum>, builds: Arc<dyn BuildRunner>) -> Compendium {
-    Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new())
+    Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        Vec::new(),
+    )
 }
 
 /// The work that goes on with what is left unended, of whoever started last.
@@ -718,6 +724,7 @@ async fn a_build_whose_disk_filled_up_as_it_ended_is_not_run_again() {
     let fills = Compendium::new(
         home.sanctum.clone(),
         builds.clone(),
+        Arc::new(Outside::default()),
         Arc::new(quota),
         Vec::new(),
     );
