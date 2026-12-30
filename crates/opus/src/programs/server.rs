@@ -522,10 +522,13 @@ impl Opus {
         };
         // One that was found to have ended otherwise stays so.
         self.ends(&live, ended).await;
+        // By no fault of the program's it is made again, also where what it ended
+        // by was only heard as its greeting was waited for.
         Err(match (why, live.over()) {
             (Unstarted::Refused(_), Some(ended)) if ended.is_exit() => Unstarted::Refused(STOPPED),
             (Unstarted::Refused(why), Some(ended))
-                if why.reason == SESSION_OVER.reason && !ended.is_fault() =>
+                if [SESSION_OVER.reason, STOPPED.reason].contains(&why.reason)
+                    && !ended.is_fault() =>
             {
                 Unstarted::Ended
             }
