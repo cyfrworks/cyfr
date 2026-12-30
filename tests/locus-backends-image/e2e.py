@@ -36,9 +36,12 @@ gives, and call the program's tools:
 - the program's tools are listed, and the probe's environment holds the
   canary; every answer the person sees carries it masked, a tool's error and
   a command's output among them, and a literal variable is not masked;
-- a separate attach-only key reaches a test HTTPS provider through Teller.
-  The running brain's environment, kept folder and JavaScript heap contain
-  the disclosed control and no attach-only key;
+- Teller logs a successful send with the attach-only entry to the test
+  HTTPS provider. The provider receives the key and echoes it, and the brain
+  receives the echo masked. The brain and its probe child have a disclosed
+  control in their initial environments and in native buffers in private
+  writable memory that can be read. The control is also in files in the
+  kept folder and /tmp. The attach-only key is absent from those scans;
 - after that round trip the canary is in no table of the home's file, where
   the program's own name is found, and in no log of Locus's, cyfrd's or the
   teller's;
@@ -94,7 +97,54 @@ HELPER = os.path.join(HERE, "e2e.mjs")
 STANDIN = os.path.join(ROOT, "tests", "registry-stand-in", "standin.py")
 PROVIDER_HOST = "provider.test"
 PROVIDER_PROGRAM = "node /probe/fake-opencode.mjs"
-PROVIDER_HEAP = "provider-proof.heapsnapshot"
+PROVIDER_CHILD = "/probe/fake-opencode.mjs provider-proof-child"
+
+# Read only the two fixture processes, and report only whether each marker
+# occurs in their readable, private writable memory. Retain an overlap
+# within each mapping so a marker split across reads is found.
+PROVIDER_MEMORY_SCAN = r"""
+const fs = require('node:fs');
+const {execFileSync} = require('node:child_process');
+const page = Number(execFileSync('getconf', ['PAGESIZE'], {encoding: 'utf8'}));
+const [pid, control, key] = process.argv.slice(1);
+const markers = [
+  Buffer.concat([Buffer.from([0, 219]), Buffer.from(control), Buffer.from([157, 0])]),
+  Buffer.from(key),
+];
+const found = [false, false];
+const overlap = Math.max(...markers.map(marker => marker.length)) - 1;
+const chunk = 1024 * 1024;
+const buffer = Buffer.alloc(chunk + overlap);
+const root = '/proc/' + pid;
+const maps = fs.readFileSync(root + '/maps', 'utf8');
+const mem = fs.openSync(root + '/mem', 'r');
+for (const line of maps.trim().split('\n')) {
+  const [range, mode] = line.split(/\s+/);
+  if (mode !== 'rw-p') continue;
+  const [start, end] = range.split('-').map(value => parseInt(value, 16));
+  let tail = 0;
+  for (let at = start; at < end;) {
+    let read;
+    try {
+      read = fs.readSync(mem, buffer, tail, Math.min(chunk, end - at), at);
+    } catch (error) {
+      // Linux can put inaccessible guard pages inside an rw-p mapping.
+      if (error.code !== 'EIO') throw error;
+      at += page - at % page;
+      tail = 0;
+      continue;
+    }
+    if (read === 0) throw new Error('A fixture mapping could not be read.');
+    const data = buffer.subarray(0, tail + read);
+    markers.forEach((marker, index) => { found[index] ||= data.includes(marker); });
+    at += read;
+    tail = Math.min(overlap, data.length);
+    data.copy(buffer, 0, data.length - tail);
+  }
+}
+fs.closeSync(mem);
+console.log(JSON.stringify(found));
+"""
 
 
 def text_of(answer):
@@ -334,7 +384,7 @@ class Provider:
                     return
                 self.rfile.read(int(self.headers["Content-Length"]))
                 received.set()
-                body = b'{"proof":"Provider attachment proved."}'
+                body = json.dumps({"proof": f"Provider echoed {key}."}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -582,25 +632,47 @@ def check_provider_sandbox(stack, key, control):
         return next((p for p in stack.processes() if p["cmd"] == f"{PROVIDER_PROGRAM} acp"), None)
 
     brain = eventually(process, "the provider proof's program to be running")
-    env = backend_environ(stack, brain["pid"], brain["uids"][0])
-    expect(f"PROBE_SECRET={control}" in env.splitlines(), "the disclosed control reaches the brain's environment")
-    expect(key not in env, "the attached key stays out of the brain's environment")
+    uid = brain["uids"][0]
+    child = eventually(
+        lambda: next((p for p in stack.under_uid(uid) if p["cmd"].partition(" ")[2] == PROVIDER_CHILD), None),
+        "the brain's proof child to be running",
+    )
+    brain_env = backend_environ(stack, brain["pid"], uid)
+    child_env = backend_environ(stack, child["pid"], uid)
+    for label, proc, env in [("brain", brain, brain_env), ("proof child", child, child_env)]:
+        expect(f"PROBE_SECRET={control}" in env.splitlines(), f"the disclosed control reaches the {label}'s environment")
+        expect(key not in env, f"the attached key stays out of the {label}'s environment")
+        scan = stack.observe(shlex.join(["node", "-e", PROVIDER_MEMORY_SCAN, str(proc["pid"]), control, key]))
+        expect(scan.returncode == 0, f"the {label}'s readable private writable memory can be read",
+               redact_diagnostics(scan.stderr, key, control))
+        saw_control, saw_key = json.loads(scan.stdout)
+        expect(saw_control, f"the disclosed control is visible in the {label}'s native buffer")
+        expect(not saw_key, f"the attached key stays out of the {label}'s readable private writable memory")
 
-    home = next(line.removeprefix("HOME=") for line in env.splitlines() if line.startswith("HOME=/"))
-    folder = f"/proc/{brain['pid']}/root{home}"
+    home = next(line.removeprefix("HOME=") for line in brain_env.splitlines() if line.startswith("HOME=/"))
 
-    def contains(marker, where, options=""):
-        scan = stack.observe(f"grep -laFr {options} -- {shlex.quote(marker)} {shlex.quote(where)}")
+    def contains(marker, where):
+        scan = stack.observe(shlex.join(["grep", "-laFr", "--", marker, f"/proc/{brain['pid']}/root{where}"]))
         expect(scan.returncode in (0, 1), "the canary scan completed",
                redact_diagnostics(scan.stderr, key, control))
         return scan.returncode == 0
 
-    for place, where, options in [
-        ("kept folder", folder, f"--exclude={PROVIDER_HEAP}"),
-        ("JavaScript heap", f"{folder}/{PROVIDER_HEAP}", ""),
-    ]:
-        expect(contains(control, where, options), f"the disclosed control is visible in the brain's {place}")
-        expect(not contains(key, where, options), f"the attached key stays out of the brain's {place}")
+    for place, where in [("kept folder", home), ("temporary files", "/tmp")]:
+        expect(contains(control, where), f"the disclosed control is visible in the brain's {place}")
+        expect(not contains(key, where), f"the attached key stays out of the brain's {place}")
+
+
+def provider_send_logged(log, entry):
+    wanted = {"job": "send", "entry": entry, "host": PROVIDER_HOST, "outcome": "done", "status": 200}
+    for line in log.splitlines():
+        payload = line.partition("|")[2].strip()
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and wanted.items() <= event.items():
+            return True
+    return False
 
 
 def cyfrd_controller(image):
@@ -661,7 +733,7 @@ def cyfrd_controller(image):
         expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_diagnostics(calls["who"], *masked))
         expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_diagnostics(calls["programs"], *masked))
 
-        run_helper({
+        attachment = run_helper({
             "action": "provider",
             "origin": origin,
             "at": stack.cyfrd_base,
@@ -673,6 +745,10 @@ def cyfrd_controller(image):
             "command": f"cyfr-opencode {PROVIDER_PROGRAM}",
         }, masked=masked)
         expect(stack.provider.received.is_set(), "the TLS provider received the attached key")
+        log = stack.teller_logs()
+        expect(provider_send_logged(log, attachment["entry"]),
+               "Teller logged a successful send to the fixture hostname with the stored entry")
+        expect(provider_key not in log, "Teller's send log omits the attached key")
         check_provider_sandbox(stack, provider_key, canary)
 
         time.sleep(1)

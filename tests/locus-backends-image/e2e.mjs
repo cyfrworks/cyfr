@@ -146,8 +146,8 @@ if (config.action === "setup") {
   const { sent } = await session.call("message.send", { body: "Check the provider attachment." });
   const body = await session.first("thread.events", { thread: sent.thread }, ({ message }) =>
     message?.author.aqua ? message.body : undefined);
-  assert.equal(body, "Provider attachment proved.");
-  console.log(JSON.stringify({ body }));
+  assert.equal(body, "Provider echoed [REDACTED].");
+  console.log(JSON.stringify({ entry: attached.entry }));
 } else if (config.action === "calls") {
   const { alice } = accountsIn(config.accounts_file);
   const session = home.session(config.cookie, alice);
