@@ -700,7 +700,9 @@ func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
 func TestAStrangersWordsLeaveRoomForARefusal(t *testing.T) {
 	var out bytes.Buffer
 	lines := &errorLines{log: NewLog(&out, "warning", "text"), untaken: map[string]time.Time{}}
-	says := func(why string) { _, _ = fmt.Fprintf(lines, "http: TLS handshake error from 172.18.0.9:4711: %s\n", why) }
+	says := func(why string) {
+		_, _ = fmt.Fprintf(lines, "http: TLS handshake error from 172.18.0.9:4711: %s\n", why)
+	}
 	for i := range 300 {
 		says(fmt.Sprintf("tls: client requested unsupported application protocols ([%q])", fmt.Sprint("p: ", i)))
 		says(fmt.Sprintf("tls: client offered only unsupported versions: [%x]", i))
