@@ -45,18 +45,26 @@ export interface Field {
   value?: string | number | boolean;
   options?: [value: string, label: string][];
   optional?: boolean;
+  /** It names the thing that the form writes. */
+  names?: true;
   /** What such a thing looks like. */
   like?: string;
 }
 type Filled = Record<string, any>;
 
-/** What a form says where its thing was changed elsewhere first, and what sending it over that is called. */
-export interface Meanwhile {
-  says: string;
-  send: string;
-  /** The thing as it is now. */
-  now?: Node[];
+/** What is there where a form writes, and the revision it is of. */
+export interface There {
+  revision: number;
+  /** What its person is shown before it is written over: a sentence, the thing itself, and what writing over it is called. None where nothing is there. */
+  now?: { says: string; shown: Node[]; send: string };
 }
+/** How a form looks at what is there. */
+export interface Over {
+  there(filled: Filled): Promise<There>;
+  /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
+  looksFirst?: true;
+}
+const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
 
@@ -137,73 +145,94 @@ export class Page implements View {
 
   /**
    * A form for `op`, folded away until it is wanted. `args` makes the call of
-   * what was filled in, and `sentence` is said before it is sent. Where the
-   * thing was changed elsewhere first the form stays as it was filled in and
-   * says what `meanwhile` does, and `args` is given the revision to send it over.
+   * what was filled in, and `sentence` is said before it is sent.
+   *
+   * It is one attempt at a time. While it waits it is neither filled in nor
+   * sent again. However it is closed, the attempt is over, and what comes of
+   * it later changes nothing here. Where the home answers that the thing was
+   * changed elsewhere, that is said at once, and what was filled in stays.
+   * `over` then finds what is there: only once its person was shown that is
+   * it written over, and `args` is given the very revision they were shown.
    */
-  form<Name extends Operation>(
-    op: Name,
-    fields: Field[],
-    args: (filled: Filled, over?: number) => Args<Name>,
-    then: (done: Done<Name>) => unknown = () => {},
-    title = words(op).title,
-    sentence = words(op).sentence,
-    meanwhile: () => Meanwhile | Promise<Meanwhile> = () => ({ says: "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.", send: "Save it all the same" }),
-  ): HTMLElement {
+  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled, over?: number) => Args<Name>, then: (done: Done<Name>) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence, over?: Over): HTMLElement {
     const { labels } = words(op);
     const made = fields.map((field) => ({ field, ...control(field) }));
     const trouble = el("p", { class: "trouble", role: "alert" });
     const current = el("div", { hidden: "" });
-    let over: number | undefined;
-    /** What stands in the way of sending it, or nothing any more. */
-    const stands = (revision?: number, { says, send: label, now = [] }: Meanwhile = { says: "", send: title }) => {
-      over = revision;
+    let attempt = 0;
+    let shown: number | undefined;
+    /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
+    const stands = (says = "", there?: There) => {
+      shown = there?.now && there.revision;
       trouble.textContent = says;
-      send.textContent = label;
-      current.replaceChildren(...now);
-      current.hidden = now.length === 0;
+      send.textContent = there?.now?.send ?? title;
+      current.replaceChildren(...(there?.now?.shown ?? []));
+      current.hidden = shown === undefined;
     };
+    const waits = (on: boolean) => void (send.disabled = filling.inert = on);
     const run = async () => {
-      send.disabled = true;
+      const mine = ++attempt;
+      const isOver = () => attempt !== mine || !folded.isConnected;
+      waits(true);
       const filled: Filled = {};
-      const answer = await this.does(async () => {
+      const done = await this.does(async () => {
         for (const { field, read } of made) {
           const value = read();
           if (value === undefined && !field.optional) throw new Missing(`${field.label ?? labels[field.name] ?? field.name} is missing, or cannot be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
-        const answer = await this.ground.kernel.call(op, args(filled, over));
-        const other = changed(answer);
-        if (!other) return answer as Done<Name>;
-        stands(other.revision, await meanwhile());
+        let seen = shown;
+        if (seen === undefined && over?.looksFirst) {
+          const there = await over.there(filled);
+          if (isOver()) return undefined;
+          if (there.now) return stands(there.now.says, there);
+          seen = there.revision;
+        }
+        const answer = await this.ground.kernel.call(op, args(filled, seen));
+        if (isOver() || !changed(answer)) return answer as Done<Name>;
+        stands(CHANGED);
+        const there = await over?.there(filled).catch(() => undefined);
+        if (isOver()) return undefined;
+        if (there?.now) stands(there.now.says, there);
+        else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
         return undefined;
-      }, undefined, (sentence) => void (trouble.textContent = sentence));
-      send.disabled = false;
-      if (answer === undefined) return;
+      }, undefined, (sentence) => void (isOver() || (trouble.textContent = sentence)));
+      if (isOver()) return;
+      waits(false);
+      if (done === undefined) return;
       close();
       for (const { clear } of made) clear();
-      then(answer);
+      then(done);
     };
     const send = button(title, run, { class: "send" });
     const summary = el("summary", {}, title);
-    const close = () => {
+    const ends = () => {
+      attempt++;
+      waits(false);
       stands();
+    };
+    const close = () => {
+      ends();
       folded.open = false;
       summary.focus();
     };
+    // No form element: a sandboxed page submits none.
+    const filling = el("div", { class: "filling" }, ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)));
     const folded = el(
       "details",
       { class: "form" },
       summary,
       el("div", { class: "form-panel" },
         sentence !== undefined && el("p", { class: "quiet" }, sentence),
-        // No form element: a sandboxed page submits none.
-        ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)),
+        filling,
         trouble,
         current,
         el("div", { class: "form-actions" }, button("Cancel", close), send),
       ),
     );
+    // What was shown is of the thing that was named: another name is another thing.
+    for (const { field, element } of made) if (field.names) element.addEventListener("input", () => shown !== undefined && stands());
+    folded.addEventListener("toggle", () => folded.open || ends());
     folded.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || !folded.open) return;
       event.stopPropagation();

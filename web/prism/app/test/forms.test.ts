@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What a form does while its home is slow, away, or was changed by somebody
+// else: nothing is sent twice, nothing is written over that its person was
+// not shown, and nothing they filled in is lost.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { entry } from "../src/entries.ts";
+import { Page as AppPage, type Ground } from "../src/parts.ts";
+import { aqua } from "../src/settings/aqua.ts";
+import { reads } from "../../kernel/test/stub-roster.ts";
+import { FakeKernel, refusal } from "./home.ts";
+import { type Page, page, settle } from "./page.ts";
+
+type Json = Record<string, any>;
+const ENTRY = "t:local.weather-lookup";
+
+function setup(answers: Record<string, unknown>) {
+  page();
+  const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
+  return { kernel, ground: { kernel: kernel.as, go() {} } as unknown as Ground };
+}
+/** An answer that comes when the test says so. */
+function later() {
+  let resolve: (answer: unknown) => void = () => {};
+  return { promise: new Promise<unknown>((come) => (resolve = come)), resolve: (answer: unknown) => resolve(answer) };
+}
+const rest = async () => {
+  for (let turn = 0; turn < 8; turn++) await settle();
+};
+const form = (on: Page, title: string) => on.tagged("details").find((fold) => fold.tagged("summary")[0]?.textContent === title) as Page;
+const said = (on: Page) => on.classed("trouble")[0]?.textContent ?? "";
+const sends = (on: Page) => on.classed("send")[0]?.textContent;
+
+// ── one attempt at a time ────────────────────────────────────
+
+function noted(answer: () => unknown) {
+  const { kernel, ground } = setup({ "note.add": answer });
+  const done: unknown[] = [];
+  const made = new AppPage(ground, "Example").form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), (answer) => void done.push(answer)) as unknown as Page;
+  const typed = made.tagged("textarea")[0] as Page;
+  made.open = true;
+  typed.value = "One note.";
+  return { kernel, made, typed, done, send: made.classed("send")[0] as Page };
+}
+
+test("a form that waits is not sent a second time, nor filled in meanwhile", async () => {
+  const note = later();
+  const { kernel, made, typed, done, send } = noted(() => note.promise);
+  send.click();
+  send.click();
+  assert.deepEqual([kernel.asked("note.add").length, made.classed("filling")[0]?.inert], [1, true]);
+  note.resolve({ added: { note: "one" } });
+  await rest();
+  assert.deepEqual([done.length, made.open, typed.value, made.classed("filling")[0]?.inert], [1, false, "", false]);
+});
+
+for (const [way, close] of [
+  ["Cancel", (made: Page) => made.button("Cancel").click()],
+  ["Escape", (made: Page) => made.dispatch("keydown", { key: "Escape" })],
+  ["its summary", (made: Page) => void (made.open = false)],
+] as [string, (made: Page) => void][]) {
+  for (const [what, answer] of [["done", { added: { note: "one" } }], ["refused", refusal("unavailable", "Your CYFR is out of reach.")]] as const) {
+    test(`a form closed by ${way} while it waits is over: what was ${what} later changes nothing in the one that is opened next`, async () => {
+      const note = later();
+      const { made, typed, done, send } = noted(() => note.promise);
+      send.click();
+      close(made);
+      await rest();
+      made.open = true;
+      typed.value = "Another note.";
+      note.resolve(answer);
+      await rest();
+      assert.deepEqual([done, made.open, typed.value, said(made), send.disabled], [[], true, "Another note.", "", false]);
+    });
+  }
+}
+
+// ── a member of the crew ─────────────────────────────────────
+
+const member = (revision: number, text: string, name = "Ada") => ({ name, brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+
+/** The crew's page, whose list answers `after` once it was read the first time, and whose home says that everyone is at revision 4. */
+async function crewed(after: () => unknown) {
+  let isFirst = true;
+  const { kernel, ground } = setup({
+    "crew.list": () => (isFirst ? ((isFirst = false), { crew: { members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } }) : after()),
+    "crew.set": ({ seen, name, text }: Json) => (seen === 4 ? { set: { member: member(5, text, name) } } : { changed: { revision: 4 } }),
+  });
+  const app = new AppPage(ground, "Aqua");
+  aqua(ground, app);
+  const view = app.element as unknown as Page;
+  await rest();
+  const changes = (name: string) => {
+    view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name)?.button("Change").click();
+    return form(view, `Change ${name}`);
+  };
+  const open = changes("Ada");
+  (open.tagged("textarea")[0] as Page).value = "My draft.";
+  open.button("Change Ada").click();
+  await rest();
+  return { kernel, view, open, changes };
+}
+const now = () => ({ crew: { members: [member(4, "Elsewhere.")] } });
+
+test("a conflict whose details come after Cancel does not arm the form that is opened next", async () => {
+  const fresh = later();
+  const { open } = await crewed(() => fresh.promise);
+  // That it was changed is said before anything more is known of it.
+  assert.match(said(open), /was changed elsewhere/);
+  assert.equal(sends(open), "Change Ada");
+  open.button("Cancel").click();
+  open.open = true;
+  fresh.resolve(now());
+  await rest();
+  assert.deepEqual([open.tagged("textarea")[0]?.value, sends(open), said(open)], ["My draft.", "Change Ada", ""]);
+});
+
+test("closing a form by its summary takes back that it may write over something", async () => {
+  const { kernel, open } = await crewed(now);
+  assert.equal(sends(open), "Save mine over it");
+  open.open = false;
+  await rest();
+  open.open = true;
+  assert.equal(sends(open), "Change Ada");
+  open.button("Change Ada").click();
+  await rest();
+  assert.deepEqual(kernel.asked("crew.set").map(({ seen }) => seen), [3, 3]);
+});
+
+test("a conflict is said though what is there now cannot be read, and nothing may be written over it unseen", async () => {
+  let isAway = true;
+  const { kernel, open } = await crewed(() => (isAway ? refusal("unavailable", "The crew cannot be read right now.") : now()));
+  assert.match(said(open), /was changed elsewhere.*could not be read/);
+  assert.deepEqual([open.tagged("textarea")[0]?.value, sends(open)], ["My draft.", "Change Ada"]);
+  isAway = false;
+  open.button("Change Ada").click();
+  await rest();
+  assert.deepEqual([kernel.asked("crew.set").map(({ seen }) => seen), sends(open), open.tagged("dd")[0]?.textContent], [[3, 3], "Save mine over it", "Elsewhere."]);
+});
+
+test("a form that another took the place of ends nothing of the other's", async () => {
+  const fresh = later();
+  const { view, open, changes } = await crewed(() => fresh.promise);
+  const other = changes("Bo");
+  (other.tagged("textarea")[0] as Page).value = "Bo's draft.";
+  fresh.resolve(now());
+  await rest();
+  assert.equal(sends(open), "Change Ada");
+  assert.equal(form(view, "Change Bo").tagged("textarea")[0]?.value, "Bo's draft.");
+});
+
+test("someone new takes nobody's place: whoever has the name already is shown first", async () => {
+  const { kernel, ground } = setup({
+    "crew.list": now,
+    "crew.set": ({ seen, text }: Json) => (seen === 4 ? { set: { member: member(5, text) } } : { changed: { revision: 4 } }),
+  });
+  const app = new AppPage(ground, "Aqua");
+  aqua(ground, app);
+  const add = form(app.element as unknown as Page, "Add one to your crew");
+  const [name, text] = [add.tagged("input")[0], add.tagged("textarea")[0]] as [Page, Page];
+  [name.value, text.value] = ["Ada", "Mine."];
+  add.button("Add one to your crew").click();
+  await rest();
+  assert.match(said(add), /There is already someone called Ada/);
+  assert.ok(add.textContent.includes("Elsewhere."));
+  add.button("Save mine over it").click();
+  await rest();
+  assert.deepEqual(kernel.asked("crew.set").map(({ seen }) => seen), [0, 4]);
+});
+
+// ── the source of an entry ───────────────────────────────────
+
+/** A source as its home holds it: every file of it at one revision, which every write makes another. */
+async function sourced(files: Record<string, string>, more: Json = {}) {
+  const held = { revision: 4, files };
+  const { kernel, ground } = setup({
+    "entry.inspect": ({ entry: named, file, after }: Json) => {
+      if (file !== undefined) return file in held.files ? { file: { content: { text: held.files[file] }, path: file, revision: held.revision } } : refusal("file_not_found", "There is no such file.", "not_found");
+      const { entry: of } = reads("entry.inspect", { entry: named }) as Json;
+      const later = Object.keys(held.files).filter((path) => after === undefined || path > after);
+      return { entry: { ...of, source: { revision: held.revision, more: later.length > 1, files: later.slice(0, 1).map((path) => ({ path, bytes: held.files[path]?.length })) } } };
+    },
+    "source.write": ({ at, path, content, remove }: Json) => {
+      if (at !== held.revision) return { changed: { revision: held.revision } };
+      if (remove) delete held.files[path];
+      else held.files[path] = content.text;
+      return { written: { revision: ++held.revision } };
+    },
+    ...more,
+  });
+  const view = entry(ground, ENTRY).element as unknown as Page;
+  await rest();
+  const makes = async (path: string, text: string) => {
+    const open = form(view, "New file");
+    open.open = true;
+    [(open.tagged("input")[0] as Page).value, (open.tagged("textarea")[0] as Page).value] = [path, text];
+    open.classed("send")[0]?.click();
+    await rest();
+    return open;
+  };
+  const elsewhere = (path: string, text: string) => void ((held.files[path] = text), held.revision++);
+  return { kernel, held, view, makes, elsewhere };
+}
+
+test("a new file of a source whose name was taken meanwhile is written over it only once what is there was shown", async () => {
+  const { held, makes, elsewhere, kernel } = await sourced({ "a.txt": "a" });
+  elsewhere("src/notes.txt", "Another client's.");
+  const open = await makes("src/notes.txt", "My draft.");
+  assert.deepEqual([held.files["src/notes.txt"], open.tagged("textarea")[0]?.value, kernel.asked("source.write").length], ["Another client's.", "My draft.", 0]);
+  assert.match(said(open), /There is a src\/notes\.txt in this source already/);
+  assert.equal(open.tagged("pre")[0]?.textContent, "Another client's.");
+
+  // It was changed once more since it was shown: that is shown too.
+  elsewhere("src/notes.txt", "Theirs again.");
+  open.button("Write it all the same").click();
+  await rest();
+  assert.deepEqual([held.files["src/notes.txt"], open.tagged("pre")[0]?.textContent], ["Theirs again.", "Theirs again."]);
+  open.button("Write it all the same").click();
+  await rest();
+  assert.equal(held.files["src/notes.txt"], "My draft.");
+});
+
+test("what may be written over is the file that was shown, and none that is named after it", async () => {
+  const { held, makes } = await sourced({ "a.txt": "a", "b.txt": "b" });
+  const open = await makes("a.txt", "mine");
+  assert.equal(sends(open), "Write it all the same");
+  const path = open.tagged("input")[0] as Page;
+  path.value = "b.txt";
+  path.dispatch("input");
+  assert.deepEqual([sends(open), said(open), open.tagged("pre")], ["New file", "", []]);
+  open.button("New file").click();
+  await rest();
+  assert.deepEqual([held.files, open.tagged("pre")[0]?.textContent], [{ "a.txt": "a", "b.txt": "b" }, "b"]);
+});
+
+test("a change of another file stands in the way of no new one", async () => {
+  const { held, makes, elsewhere } = await sourced({ "a.txt": "a" });
+  elsewhere("a.txt", "changed");
+  const open = await makes("new.txt", "mine");
+  assert.deepEqual([held.files, open.open], [{ "a.txt": "changed", "new.txt": "mine" }, false]);
+});
+
+test("a draft and what stands in its way outlast the rows around them being read again", async () => {
+  const { view, makes } = await sourced({ "a.txt": "a", "b.txt": "b" }, { "entry.activate": ({ entry }: Json) => ({ activated: { entry, revision: 1 } }) });
+  await makes("a.txt", "My draft.");
+  const stands = () => [form(view, "New file").open, form(view, "New file").tagged("textarea")[0]?.value, said(form(view, "New file")).slice(0, 16)];
+  const rows = () => view.classed("part").find((made) => made.tagged("h2")[0]?.textContent === "Source")?.classed("row").length;
+  assert.equal(rows(), 1);
+  view.button("More").click();
+  await rest();
+  assert.deepEqual([rows(), stands()], [2, [true, "My draft.", "There is a a.txt"]]);
+  view.button("Use 0.6.0").click();
+  await rest();
+  assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
+});
+
+test("a file that is edited is saved once however often that is pressed, and one that was closed closes no other", async () => {
+  const write = later();
+  const { kernel, view } = await sourced({ "a.txt": "a" }, { "source.write": () => write.promise });
+  view.button("Edit").click();
+  await rest();
+  const save = view.button("Save");
+  save.click();
+  save.click();
+  assert.equal(kernel.asked("source.write").length, 1);
+  view.button("Close").click();
+  view.button("Edit").click();
+  await rest();
+  write.resolve({ written: { revision: 5 } });
+  await rest();
+  assert.equal(view.classed("source")[0]?.value, "a");
+});

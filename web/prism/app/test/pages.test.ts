@@ -394,7 +394,7 @@ test("a crew member's tools are sent only where they were changed, and one who i
   const named = { [words("crew.set").labels.name as string]: "Bo", [Text]: "Help." };
   await fill(made, "Add one to your crew", { ...named, [Tools]: " " });
   await fill(made, "Add one to your crew", { ...named, [Tools]: "file.read note.add" });
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", text: "Help." }, { name: "Bo", text: "Help.", tools: ["file.read", "note.add"] }]);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
 });
 
 test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
@@ -421,6 +421,7 @@ test("a crew member who was changed elsewhere is not saved over unseen: what was
 
   // Whoever leaves the form there has agreed to nothing: it is asked anew.
   open.button("Cancel").click();
+  open.open = true;
   await fill(made, "Change Ada", {});
   assert.equal(held.text, "Be thorough.");
   open.button("Save mine over it").click();
@@ -429,24 +430,14 @@ test("a crew member who was changed elsewhere is not saved over unseen: what was
   assert.equal(form(made, "Change Ada"), undefined);
 });
 
-test("a source that was changed elsewhere keeps the new file that was typed, and says that a file was not removed", async () => {
-  let at = 9;
-  const { ground: on, kernel } = await ground({ "source.write": ({ at: seen }: Json) => (seen === at ? { written: { revision: ++at } } : { changed: { revision: at } }) });
+test("a file of a source that was changed elsewhere is not removed, and the page says so", async () => {
+  const { ground: on, kernel } = await ground({ "source.write": { changed: { revision: 9 } } });
   const made = await shown(entry(on, "t:local.weather-lookup"));
   const read = kernel.asked("entry.inspect").length;
-  await fill(made, "New file", { File: "src/notes.txt", Content: "typed" });
-  const open = form(made, "New file");
-  assert.deepEqual([open.tagged("textarea")[0]?.value, kernel.asked("entry.inspect").length, at], ["typed", read, 9]);
-  assert.match(open.classed("trouble")[0]?.textContent ?? "", /changed elsewhere.*Nothing was written.*still here/);
   made.button("Remove").click();
   await settle();
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /changed elsewhere since this page read it, and nothing was done/);
   assert.equal(kernel.asked("entry.inspect").length, read);
-
-  open.button("Write it all the same").click();
-  await settle();
-  assert.deepEqual(kernel.asked("source.write").at(-1), { entry: "t:local.weather-lookup", path: "src/notes.txt", at: 9, content: { text: "typed" } });
-  assert.deepEqual([at, kernel.asked("entry.inspect").length], [10, read + 1]);
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {

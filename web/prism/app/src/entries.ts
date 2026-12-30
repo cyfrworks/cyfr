@@ -6,7 +6,8 @@
 
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
-import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { Refused } from "./kernel.ts";
+import { type Ground, Page, type There, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -75,9 +76,12 @@ export function entry(ground: Ground, named: string): View {
   page.add(about);
 
   let shown = false;
+  /** The entry itself, whatever it was asked for by. */
+  let own = named;
   const read = async () => {
     const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.");
     if (answer && "entry" in answer) {
+      own = answer.entry.entry;
       about.replaceChildren(...drawn(answer.entry));
       shown = true;
     } else if (!shown) {
@@ -141,16 +145,50 @@ export function entry(ground: Ground, named: string): View {
     }
   }
 
-  function sources(entry: string, { files, more, revision }: NonNullable<Inspected["source"]>): HTMLElement {
-    const open = el("div", {});
-    const list = el("div", { class: "rows" }, ...files.map((file) => row(file.path, bytes(file.bytes), button("Edit", () => edit(file.path)), page.act("source.write", { entry, path: file.path, at: revision, remove: true }, read, "Remove"))));
+  /** What is at `path` in the source, and else the revision that has nothing there. */
+  async function there(path: string): Promise<There> {
+    // The source is read before the path is: whatever comes there after that is of a later revision, and is not written over.
+    const whole = await kernel.call("entry.inspect", { entry: own });
+    const revision = ("entry" in whole && whole.entry.source?.revision) || 0;
+    try {
+      const answer = await kernel.call("entry.inspect", { entry: own, file: path });
+      if (!("file" in answer)) return { revision };
+      const { content, next, revision: at } = answer.file;
+      return {
+        revision: at,
+        now: {
+          says: `There is a ${path} in this source already. Nothing was written, and what you filled in is still here.`,
+          shown: [el("p", { class: "quiet" }, next === undefined ? `${path} as it is now:` : `How ${path} begins now:`), "text" in content ? el("pre", { class: "log" }, content.text) : el("p", {}, "It is not text.")],
+          send: "Write it all the same",
+        },
+      };
+    } catch (error) {
+      if (error instanceof Refused && error.refusal.reason === "file_not_found") return { revision };
+      throw error;
+    }
+  }
+  // What a person is at in the source stays as they left it, however often what is around it is read again.
+  const open = el("div", {});
+  const write = page.form("source.write", [{ name: "path", like: "src/lib.rs", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ entry: own, path, at: over, content: { text: content } }), read, "New file", undefined, { there: ({ path }) => there(path), looksFirst: true });
+  const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(own, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read);
+
+  function sources(entry: string, source: NonNullable<Inspected["source"]>): HTMLElement {
+    const list = el("div", { class: "rows" });
+    let last: string | undefined;
     const next = button("More", async () => {
-      const after = files.at(-1)?.path;
-      const answer = await page.does(() => kernel.call("entry.inspect", { entry, ...(after ? { after } : {}) }));
-      if (answer && "entry" in answer && answer.entry.source) open.parentElement?.replaceWith(sources(entry, { ...answer.entry.source, files: [...files, ...answer.entry.source.files] }));
+      next.disabled = true;
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry, ...(last ? { after: last } : {}) }));
+      next.disabled = false;
+      if (answer && "entry" in answer && answer.entry.source) add(answer.entry.source);
     });
-    next.hidden = !more;
-    async function edit(path: string): Promise<void> {
+    /** Lists some of its files, each at the revision it was read of. */
+    function add({ files, more, revision }: typeof source): void {
+      list.append(...files.map(({ path, bytes: size }) => row(path, bytes(size), button("Edit", () => edit(path, revision)), page.act("source.write", { entry, path, at: revision, remove: true }, read, "Remove"))));
+      last = files.at(-1)?.path;
+      next.hidden = !more;
+    }
+    add(source);
+    async function edit(path: string, revision: number): Promise<void> {
       let text = "";
       let seen = revision;
       for (let from: number | undefined = 0; from !== undefined; ) {
@@ -165,24 +203,23 @@ export function entry(ground: Ground, named: string): View {
       const area = el("textarea", { rows: "16", class: "source", "aria-label": path, spellcheck: "false" });
       area.value = text;
       const save = button("Save", async () => {
-        const answer = await page.does(() => kernel.call("source.write", { entry, path, at: seen, content: { text: area.value } }));
-        if (answer && "changed" in answer) return page.say("It was changed elsewhere since you opened it. Open it again: what you wrote is still here to copy.");
-        if (answer) await read();
-        return undefined;
+        save.disabled = area.inert = true;
+        const answer = await page.does(() => kernel.call("source.write", { entry, path, at: seen, content: { text: area.value } }), undefined, (sentence) => void (area.isConnected && page.say(sentence)));
+        save.disabled = area.inert = false;
+        // Closed, or another file opened in its place: what came of it is nothing to what is on the screen.
+        if (!answer || !area.isConnected) return;
+        if ("changed" in answer) return page.say("It was changed elsewhere since you opened it. Open it again: what you wrote is still here to copy.");
+        open.replaceChildren();
+        await read();
       });
       open.replaceChildren(el("h3", {}, path), area, el("div", { class: "acts" }, save, button("Close", () => open.replaceChildren())));
     }
-    const write = page.form("source.write", [{ name: "path", like: "src/lib.rs" }, { name: "content", kind: "long" }], ({ path, content }, over = revision) => ({ entry, path, at: over, content: { text: content } }), read, "New file", undefined, () => ({
-      says: "This source was changed elsewhere since you opened it. Nothing was written, and what you filled in is still here. Written now, it takes the place of any file of the same name.",
-      send: "Write it all the same",
-    }));
     const check = button("Check this source", async () => {
       const answer = await page.does(() => kernel.call("build.validate", { entry }));
       if (!answer) return;
       if ("valid" in answer) page.feedback(`It can be built, with ${answer.valid.toolchain}.`);
       else page.say(answer.invalid.message);
     });
-    const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(entry, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read);
     return part("Source", list, next, open, write, el("div", { class: "acts" }, check), compile);
   }
 

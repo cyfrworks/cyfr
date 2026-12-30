@@ -6,7 +6,7 @@
 import { words } from "../catalog.ts";
 import { button, el } from "../dom.ts";
 import type { Member } from "../gen/crew.ts";
-import { type Ground, type Page, facts, part, pill, row, several, when } from "../parts.ts";
+import { type Ground, type Page, type There, facts, part, pill, row, several, when } from "../parts.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
@@ -20,14 +20,26 @@ const told = (member: Member): [label: string, value: string][] => {
 
 export function aqua(ground: Ground, page: Page): void {
   const { kernel } = ground;
-  const named = async (name: string) => {
+  /** Whoever is called `name` now, for the form that would write over them, told apart from `was` where that was opened on them. */
+  const there = async (name: string, was?: Member): Promise<There> => {
     for (let after: string | undefined, more = true; more; more = after !== undefined) {
       const { crew } = await kernel.call("crew.list", after ? { after } : {});
-      const found = crew.members.find((member) => member.name === name);
-      if (found) return found;
+      const now = crew.members.find((member) => member.name === name);
+      if (now) {
+        const before = new Map(was && told(was));
+        const others = told(now).filter(([label, value]) => before.get(label) !== value);
+        return {
+          revision: now.revision,
+          now: {
+            says: was ? `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.` : `There is already someone called ${name} in your crew. Nothing was saved, and what you filled in is still here.`,
+            shown: [el("p", { class: "quiet" }, others.length > 0 ? `${name} as they are now${was ? ", where that is another" : ""}:` : `${name} reads as they did when you opened this.`), facts(Object.fromEntries(others))],
+            send: "Save mine over it",
+          },
+        };
+      }
       after = crew.next;
     }
-    return undefined;
+    throw new Error("not in the crew");
   };
   const changing = el("div", { class: "setting-detail" });
   const crew = page.list(
@@ -47,16 +59,7 @@ export function aqua(ground: Ground, page: Page): void {
           () => (changing.replaceChildren(), again()),
           `Change ${name}`,
           undefined,
-          async () => {
-            const now = await named(name);
-            const was = new Map(told(member));
-            const others = now ? told(now).filter(([label, value]) => was.get(label) !== value) : [];
-            return {
-              says: `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.`,
-              send: "Save mine over it",
-              now: others.length > 0 ? [el("p", { class: "quiet" }, "What was changed, as it is now:"), facts(Object.fromEntries(others))] : [],
-            };
-          },
+          { there: () => there(name, member) },
         );
         form.setAttribute("open", "");
         changing.replaceChildren(form);
@@ -65,7 +68,7 @@ export function aqua(ground: Ground, page: Page): void {
     },
     "There is no crew.",
   );
-  const add = page.form("crew.set", [{ name: "name" }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }) => ({ name, text, ...(tools ? { tools: several(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew");
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }, over = 0) => ({ name, seen: over, text, ...(tools ? { tools: several(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew", undefined, { there: ({ name }) => there(name) });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});
