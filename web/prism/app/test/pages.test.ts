@@ -1029,6 +1029,7 @@ async function offering(is: Json, more: Json = {}) {
   const stands = { state: "connected", names: [] as string[], ...is };
   const { ground: on, kernel } = await ground({
     "toolserver.list": ({ server, after }: Json) => {
+      if (after && (stands as Json).busy) return refusal("busy", "Your CYFR is busy. Try again.");
       const { state, reason, names, count = names.length } = stands as Json;
       if (!server) return { servers: { servers: [{ server: "search", reached: { url: MCP }, state, reason, tools: count, revision: 1 }] } };
       const from = after ? names.indexOf(after) + 1 : 0;
@@ -1080,6 +1081,49 @@ test("more of a server's tools stands with those before it only where they are o
   Object.assign(stands, { state: "connected", reason: undefined, names: [] });
   const none = await presses("More");
   assert.deepEqual([none.rows, none.pill, none.retry, none.empty], [0, "Connected", false, "This server offers no tools, or none of those it may."]);
+});
+
+test("while a server is asked again it is said one thing of, however its tools are looked at meanwhile", async () => {
+  let ends = () => {};
+  const { stands, view, says, presses } = await offering({ state: "failing", reason: "unreachable" }, {
+    "toolserver.check": () => new Promise((resolve) => void (ends = () => resolve({ checked: { server: "search", state: "connected" } }))),
+  });
+  const comesBack = async () => {
+    Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+    ends();
+    for (let turn = 0; turn < 8; turn++) await settle();
+    const { pill, rows, notice, retry } = says();
+    assert.deepEqual([pill, rows, notice, retry], ["Connected", 1, "", false]);
+  };
+  for (const meanwhile of [() => presses("Its tools"), async () => (view.reach?.(false, false), view.reach?.(true, true))]) {
+    Object.assign(stands, { state: "failing", reason: "unreachable", names: [] });
+    view.reach?.(true, true);
+    for (let turn = 0; turn < 5; turn++) await settle();
+    await presses("Its tools");
+    await presses("Retry");
+    await meanwhile();
+    await comesBack();
+  }
+});
+
+test("Retry reads again the piece that could not be read, and asks the server nothing", async () => {
+  const names = Array.from({ length: 65 }, (_, n) => `t${String(n).padStart(2, "0")}`);
+  const { stands, kernel, presses } = await offering({ names, busy: true }, { "toolserver.check": { checked: { server: "search", state: "connected" } } });
+  await presses("Its tools");
+  const busy = await presses("More");
+  assert.deepEqual([busy.rows, busy.retry, busy.notice], [64, true, "Your CYFR is busy. Try again."]);
+  stands.busy = false;
+  const all = await presses("Retry");
+  assert.deepEqual([all.rows, all.retry], [65, false]);
+  assert.deepEqual(kernel.asked("toolserver.check"), []);
+  assert.deepEqual(kernel.asked("toolserver.list").slice(-2), Array(2).fill({ server: "search", after: "t63" }));
+  // A check that could not be made is made again.
+  Object.assign(stands, { state: "failing", reason: "troubled" });
+  await presses("Its tools");
+  kernel.answers["toolserver.check"] = refusal("busy", "Your CYFR is busy. Try again.");
+  assert.equal((await presses("Retry")).notice, "Your CYFR is busy. Try again.");
+  await presses("Retry");
+  assert.equal(kernel.asked("toolserver.check").length, 2);
 });
 
 test("what is shown of a server is read again once the home is back", async () => {
