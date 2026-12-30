@@ -144,13 +144,13 @@ test("a credential that says no place in a request is not said to be sent, and i
   });
   const made = await shown(settings(on, "credentials"));
   const rows = made.classed("row").slice(0, listed.length);
-  const said = rows.map((row) => /not sent until it is (entered|connected) again|sent in no request|sent to api\.example/.exec(row.textContent)?.[0]);
-  assert.deepEqual(said, ["not sent until it is entered again", "not sent until it is connected again", "sent in no request", "sent in no request", "sent in no request", "sent to api.example"]);
-  assert.deepEqual(rows.map((row) => row.textContent.includes("Enter it again")), [true, false, false, false, false, false]);
-  made.button("Enter it again").click();
+  const said = rows.map((row) => /not sent until it is added again|sent in no request|sent to api\.example/.exec(row.textContent)?.[0]);
+  assert.deepEqual(said, ["not sent until it is added again", "not sent until it is added again", "sent in no request", "sent in no request", "sent in no request", "sent to api.example"]);
+  assert.deepEqual(rows.map((row) => row.textContent.includes("Add it again")), [true, true, false, false, false, false]);
+  made.button("Add it again").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["secret_form"]]);
-  for (const [nth, says] of ["in none until it is entered again.", "in none until it is connected again.", "in none until it is entered again.", "Code you let see it reads it.", "is sent to nobody.", "Its secret goes to the address its accounts’ tokens are fetched from"].entries()) {
+  for (const [nth, says] of ["in none until it is added again.", "in none until it is added again.", "in none until it is added again.", "Code you let see it reads it.", "is sent to nobody.", "Its secret goes to the address its accounts’ tokens are fetched from"].entries()) {
     rows[nth]!.tagged("button").find((it) => it.textContent === "Change")!.click();
     await settle();
     assert.ok(made.textContent.includes(says), listed[nth]!.entry);
