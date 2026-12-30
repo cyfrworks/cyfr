@@ -56,6 +56,8 @@ concurrency:
 jobs:
   go-audit:
     name: Go Vulnerability Check (${{ matrix.tree }})
+    # govulncheck looks at the code as it is built for the machine it runs on,
+    # and amd64 is what most people run.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
@@ -87,10 +89,11 @@ jobs:
 
   workspace-advisories:
     name: Rust workspace advisories
-    # Each week, and for every release, whose tag's run calls this workflow. One
-    # that is published reddens no pull request: what else cargo deny holds the
-    # workspace to, fast-product.yml checks on each.
-    if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')
+    # Each week, and for every release and every candidate of one, whose run
+    # (release.yml) is a tag's or is started by hand. One that is published
+    # reddens no pull request: what else cargo deny holds the workspace to,
+    # fast-product.yml checks on each.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -99,11 +102,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the Rust release rust-toolchain.toml names
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal
+        uses: ./.github/actions/rust
 
       - name: Cache cargo-deny
         id: cargo-deny-cache
@@ -126,7 +125,9 @@ jobs:
 
   security-scan-harness:
     name: Security Scan Wrapper Tests
-    runs-on: ubuntu-latest
+    # On arm64, as each job below it, since no processor matters to them: fewer
+    # jobs wait for a machine of that kind.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,7 +137,7 @@ jobs:
 
   installer-verify:
     name: Installer Verification Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,7 +147,7 @@ jobs:
 
   repo-scan:
     name: Trivy (secrets + IaC misconfig)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,7 +178,7 @@ jobs:
 
   npm-audit:
     name: npm Audit (shipped tincture lockfiles)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

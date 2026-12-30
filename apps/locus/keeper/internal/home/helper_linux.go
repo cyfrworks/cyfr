@@ -65,6 +65,8 @@ type HelperSpec struct {
 	Op   string `json:"op"`
 	Path string `json:"path"`
 	UID  int    `json:"uid"`
+	// ForStart restores the home's mode before measuring it for an open.
+	ForStart bool `json:"for_start,omitempty"`
 }
 
 // Validate checks a known op, a clean absolute path of a home on a disk, or
@@ -72,6 +74,9 @@ type HelperSpec struct {
 func (s HelperSpec) Validate() error {
 	if s.Op != OpMake && s.Op != OpMeasure && s.Op != OpReset && s.Op != OpRemove {
 		return fmt.Errorf("op %q is not %s, %s, %s or %s", s.Op, OpMake, OpMeasure, OpReset, OpRemove)
+	}
+	if s.ForStart && s.Op != OpMeasure {
+		return errors.New("for_start requires a measure")
 	}
 	if !filepath.IsAbs(s.Path) || filepath.Clean(s.Path) != s.Path {
 		return fmt.Errorf("path %q is not clean and absolute", s.Path)
@@ -91,7 +96,7 @@ func (s HelperSpec) Validate() error {
 
 // HelperMain runs `cyfr-locus home` as the disk's uid: `make` makes the
 // disk, its work folder and the home, each 0700, with the home's tmp
-// directory, and is done when each is already the uid's; `measure` writes
+// directory, and restores the mode of an existing home; `measure` writes
 // the bytes the home holds to the result pipe, counting each entry's
 // allocated blocks and never following a symbolic link, zero for a home
 // not made; `reset` removes the home and makes it again empty; `remove`
@@ -145,6 +150,11 @@ func run(spec HelperSpec, result io.Writer) error {
 		}
 		return nil
 	default:
+		if spec.ForStart {
+			if err := RestoreKeptHomeMode(spec.Path, spec.UID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
 		bytes, err := Measure(spec.Path)
 		if errors.Is(err, fs.ErrNotExist) {
 			bytes, err = 0, nil
@@ -159,12 +169,9 @@ func run(spec HelperSpec, result io.Writer) error {
 
 // Make makes, as the calling uid, the disk the home at path is on, the
 // disk's homes' folder and its work folder, then the home and its tmp
-// directory, each 0700. The disk, its homes' folder and the home must then
-// be the uid's with that mode, and the work folder a folder of the uid's,
-// read without following a link: one some other uid made, a link or a file
-// refuses the make, so a disk or a home another uid made is never used. A
-// session sees its home and the work folder alone, and may change their
-// modes; what it does inside them is its own.
+// directory, each 0700. Every directory must be the uid's and cannot be a
+// link. The disk and its homes' folder must already have mode 0700; an
+// existing home's mode is restored, and the work folder keeps its mode.
 func Make(path string, uid int) error {
 	syscall.Umask(0o077)
 	disk := filepath.Dir(filepath.Dir(path))
@@ -174,7 +181,10 @@ func Make(path string, uid int) error {
 			return err
 		}
 		check := CheckKeptHome
-		if dir == work {
+		switch dir {
+		case path:
+			check = RestoreKeptHomeMode
+		case work:
 			check = CheckWork
 		}
 		if err := check(dir, uid); err != nil {
@@ -183,6 +193,35 @@ func Make(path string, uid int) error {
 	}
 	if err := os.Mkdir(filepath.Join(path, "tmp"), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
+	}
+	return nil
+}
+
+// RestoreKeptHomeMode checks the home is the uid's own directory and sets
+// it back to 0700 through the opened descriptor.
+func RestoreKeptHomeMode(path string, uid int) error {
+	dir, err := os.OpenFile(path, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, unix.ENOTDIR) {
+		return fmt.Errorf("%s: %w", path, ErrNotKeptHome)
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != uid {
+		return fmt.Errorf("%s: %w", path, ErrNotKeptHome)
+	}
+	if info.Mode() == KeptHomeMode {
+		return nil
+	}
+	// chmod cannot use an O_PATH descriptor directly. Use its procfs name
+	// so a rename cannot make the chmod operate on a different directory.
+	if err := os.Chmod("/proc/self/fd/"+strconv.FormatUint(uint64(dir.Fd()), 10), KeptHomeMode.Perm()); err != nil {
+		return fmt.Errorf("restore mode of %s: %w", path, err)
 	}
 	return nil
 }

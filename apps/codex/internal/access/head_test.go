@@ -18,7 +18,6 @@ import (
 // answers: every section but the refusals' is read here (readRefusalSection).
 type vectors struct {
 	Derive   []deriveVector  `json:"derive"`
-	Boot     []bootVector    `json:"boot"`
 	Profiles []profileVector `json:"profiles"`
 	Names    struct {
 		TailnetNames []nameVector `json:"tailnet_names"`
@@ -48,17 +47,6 @@ type deriveVector struct {
 	Assignments map[string]string `json:"assignments"`
 	Removals    []string          `json:"removals"`
 	Refusal     *refusalVector    `json:"refusal"`
-}
-
-type bootVector struct {
-	Name  string `json:"name"`
-	Input struct {
-		File    map[string]string `json:"file"`
-		Process map[string]string `json:"process"`
-		Release bool              `json:"release?"`
-	} `json:"input"`
-	Access  map[string]any `json:"access"`
-	Refusal *refusalVector `json:"refusal"`
 }
 
 type profileVector struct {
@@ -118,7 +106,7 @@ func readVectors(t *testing.T) vectors {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatalf("decode access.json: %v", err)
 	}
-	if len(v.Derive) == 0 || len(v.Boot) == 0 || len(v.Profiles) == 0 || len(v.Words) == 0 || len(v.Heads) == 0 ||
+	if len(v.Derive) == 0 || len(v.Profiles) == 0 || len(v.Words) == 0 || len(v.Heads) == 0 ||
 		len(v.Names.TailnetNames) == 0 || len(v.Names.NodeIDs) == 0 || len(v.Names.Domains) == 0 ||
 		len(v.Names.ProxyHosts) == 0 {
 		t.Fatal("access.json has an empty or missing section")
@@ -272,5 +260,21 @@ func TestHeadsVectors(t *testing.T) {
 	}
 	if held == 0 || refused == 0 {
 		t.Errorf("the heads vectors hold %d heads and %d refusals; each is needed", held, refused)
+	}
+}
+
+// A restore stops the stack whatever .env sets that nothing reads, an
+// address to listen at that other machines reach among them: its snapshot
+// brings the .env that starts. A start refuses the same line by its name.
+func TestARestoreReadsTheHeadBesideASettingNothingReads(t *testing.T) {
+	h := newHome(t)
+	want := h.head()
+	writeFile(t, h.e.envPath(), []byte(h.env()+"CYFR_BIND_ADDRESS=0.0.0.0\n"))
+	if got, err := h.e.HeadForRestore(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a restore reads %+v, %v; want %+v", got, err, want)
+	}
+	var unknown *UnknownSettingsError
+	if _, err := h.e.Head(); !errors.As(err, &unknown) || !slices.Equal(unknown.Names(), []string{"CYFR_BIND_ADDRESS"}) {
+		t.Errorf("a start answered %v", err)
 	}
 }

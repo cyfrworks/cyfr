@@ -620,7 +620,7 @@ async fn a_name_that_reads_like_a_credentials_id_is_shown_as_it_was_written() {
             .collect::<Vec<(String, String)>>()
     };
     let card = asked(home.creates(&me, raw(json!({ "label": BOT }))).await);
-    assert_eq!(facts(card).await, [("Chat app".to_owned(), BOT.to_owned())]);
+    assert_eq!(facts(card).await, [("Name".to_owned(), BOT.to_owned())]);
     let card = asked(home.put(&me, raw(a_key(BOT, "api_key", KEY, 1))).await);
     let shown = facts(card).await;
     for (label, says) in [("Name", BOT.to_owned()), ("On", format!("{BOT} ({KEY})"))] {

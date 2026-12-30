@@ -4,8 +4,6 @@
 //! The listeners. Each connection is sealed with the one that accepted it,
 //! here and nowhere else, so that nothing it says changes where it came in.
 
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::convert::Infallible;
 use std::io::{self, ErrorKind, IoSlice};
 use std::net::IpAddr;
@@ -13,11 +11,11 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _}
 use std::os::unix::net::UnixListener as StdListener;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use emissary::AsyncConn;
+use emissary::{AsyncConn, Place, Places};
 use prima::task::{BoxFuture, Exit, Tasks as _, Token};
 use prima::{AcceptedIngress, Ingress, Peer};
 use rustix::net::{SocketType, sockopt};
@@ -41,7 +39,9 @@ pub(crate) type Connection = Box<dyn AsyncConn>;
 /// has them with it, and gives them back by closing it.
 struct Held {
     connection: Connection,
-    _places: (OwnedSemaphorePermit, OneOf),
+    /// Its peer's first: whoever has the listener's room next finds its own
+    /// count to be of what is open.
+    _places: (Place<Who>, OwnedSemaphorePermit),
 }
 
 impl AsyncRead for Held {
@@ -285,10 +285,7 @@ impl Listeners {
             let accepts = Arc::new(Accepts {
                 door,
                 room: Arc::new(Semaphore::new(self.limits.connections)),
-                peers: Arc::new(Peers {
-                    most: self.limits.of_a_peer,
-                    open: Mutex::default(),
-                }),
+                peers: Places::new(self.limits.of_a_peer, self.limits.connections),
                 connections: connections.clone(),
                 answers: answers.clone(),
             });
@@ -317,7 +314,8 @@ impl Way {
     }
 }
 
-/// Who a peer is, whichever port it comes from.
+/// Who a peer is, whichever port it comes from: a listener counts its
+/// connections by it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Who {
     Address(IpAddr),
@@ -333,48 +331,11 @@ impl From<&Peer> for Who {
     }
 }
 
-/// How many connections each peer has at one listener.
-struct Peers {
-    most: usize,
-    open: Mutex<BTreeMap<Who, usize>>,
-}
-
-/// One connection of a peer's, while it is open.
-struct OneOf(Arc<Peers>, Who);
-
-impl Peers {
-    fn open(&self) -> MutexGuard<'_, BTreeMap<Who, usize>> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// One more of `who`'s, or none once it has as many as it may.
-    fn one(self: &Arc<Self>, who: Who) -> Option<OneOf> {
-        let mut open = self.open();
-        let count = open.entry(who).or_default();
-        if *count >= self.most {
-            return None;
-        }
-        *count += 1;
-        Some(OneOf(self.clone(), who))
-    }
-}
-
-impl Drop for OneOf {
-    fn drop(&mut self) {
-        if let Entry::Occupied(mut count) = self.0.open().entry(self.1) {
-            *count.get_mut() -= 1;
-            if *count.get() == 0 {
-                count.remove();
-            }
-        }
-    }
-}
-
 /// One listener at work.
 struct Accepts {
     door: Door,
     room: Arc<Semaphore>,
-    peers: Arc<Peers>,
+    peers: Arc<Places<Who>>,
     connections: Scope,
     answers: Answers,
 }
@@ -409,7 +370,7 @@ impl Accepts {
             };
             let held: Connection = Box::new(Held {
                 connection,
-                _places: (room, one),
+                _places: (one, room),
             });
             let sealed = AcceptedIngress::seal(way.ingress, peer, held);
             self.connections.effect(name, (self.answers)(sealed));

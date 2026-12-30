@@ -64,6 +64,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/SharedThreadId" }
+    comes_to: { created: done }
     words:
       title: New shared thread
       labels: { title: Title }
@@ -93,6 +94,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/SharedThreadId" }
+    comes_to: { paired: done }
     words:
       title: Talk with someone
       labels: { person: Person }
@@ -163,6 +165,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/SharedThreadId" }
+    comes_to: { updated: done }
     words:
       title: Change this thread
       labels: { thread: Thread, title: Title, aqua_listens: Your Aqua listens, archived: Put away }
@@ -193,6 +196,7 @@ operations:
         properties:
           thread: { $ref: "#/$defs/SharedThreadId" }
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { seated: done }
     words:
       title: Add someone
       sentence: They can read everything said there from now on.
@@ -227,9 +231,10 @@ operations:
           person: { $ref: "#/$defs/PersonId" }
           # Whether anyone still sits there.
           open: { type: boolean }
+    comes_to: { unseated: done }
     words:
       title: Remove from this thread
-      sentence: They read nothing said there after this. What they said stays.
+      sentence: They read nothing said there after this, and what they share with this thread ends for good. What they said stays.
       labels: { thread: Thread, person: Person }
 
 $defs:

@@ -101,16 +101,17 @@ schema=$(sed -n 's/^CYFR_SCHEMA=//p' <<<"$said") its=$(sed -n 's/^CYFR_RELEASE=/
 # home is updated to an earlier one.
 IFS=. read -r major minor patch <<<"${its%%-*}"
 old=0.0.0-smoke.$$ new=$major.$minor.$((patch + 1))-smoke.$$
-# A second image, by another digest, of the same programs.
-printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$new" | docker build --quiet --tag "$name-new" - >/dev/null
-made+=("$name-new")
+# The older one's image, by another digest, of the same programs. The later
+# one's is the image itself.
+printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$old" | docker build --quiet --tag "$name-old" - >/dev/null
+made+=("$name-old")
 digest() { docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p' | head -n 1; }
 # A port nobody has, and one of 200 networks nobody else is likely on.
 port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 net=172.16.$((RANDOM % 200 + 20))
 releases=$work/releases
 for version in "$old" "$new"; do
-  if [ "$version" = "$old" ]; then from=$image; else from=$name-new; fi
+  if [ "$version" = "$old" ]; then from=$name-old; else from=$image; fi
   for one in "$from=ghcr.io/cyfrworks/cyfr:$version" "$locus=ghcr.io/cyfrworks/cyfr-locus:$version"; do
     ! docker image inspect "${one#*=}" >/dev/null 2>&1 || fail "${one#*=} is here already, and is not this run's"
     docker tag "${one%%=*}" "${one#*=}"
@@ -214,15 +215,14 @@ import json, re, sys
 home, settings, vector = (open(path).read() for path in sys.argv[1:])
 home, vector = json.loads(home), json.loads(vector)
 env = dict(line.split("=", 1) for line in settings.splitlines() if re.match(r"[A-Z_]+=", line))
-tunnel = home["listeners"]["tunnel"]
-assert re.fullmatch("[0-9a-f]{64}", tunnel["secret"]) and tunnel["secret"] == env["CYFR_LINK_SECRET"], "the tunnel's secret"
+assert not env.get("CYFR_LINK") and "tunnel" not in home["listeners"], "the tunnel is on, and nobody turned it on"
 assert home["home_id"] == env["CYFR_INSTANCE_ID"], "the home's id"
 known = set().union(*(one["description"] for one in vector["descriptions"]))
 assert set(home) <= known, set(home) - known
 PY
-ok 'each program has its own folder, no key is in .env or in an environment, and home.json has the tunnel and its secret'
+ok 'each program has its own folder, no key is in .env or in an environment, and home.json opens no tunnel'
 running() { docker ps --filter "label=com.docker.compose.project=$name" --format '{{.Label "com.docker.compose.service"}}' | sort | paste -sd ' '; }
-[ "$(running)" = 'cyfrd link locus locus-guard teller' ] || fail "what runs is $(running)"
+[ "$(running)" = 'cyfrd locus locus-guard teller' ] || fail "what runs is $(running)"
 does 'how it is reached' access status
 says "http://localhost:$port"
 
@@ -243,8 +243,8 @@ kept=/var/lib/locus/kept/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env")
 docker exec "$name-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && mkdir $kept/smoke && echo kept >$kept/smoke/file"
 does 'a snapshot' backup
 snapshot=$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d)
-parts=$(python3 -I -c 'import json, sys; print(*(part for part in json.load(open(sys.argv[1]))["parts"] if part != "link-region"))' "$snapshot/snapshot.json")
-[ "$parts" = 'home teller homes scaffold .env compose' ] || fail "the snapshot holds $parts"
+parts=$(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json")
+[ "$parts" = 'home teller homes scaffold .env compose Caddyfile' ] || fail "the snapshot holds $parts"
 for held in home/home.db home/home.json teller/keyring.json teller/floor teller/policy.json; do
   [ -s "$snapshot/$held" ] || fail "the snapshot lacks $held"
 done
@@ -307,7 +307,7 @@ by=$new
 echo "$new" >"$releases/latest"
 does 'an update' update --yes --continue-as "$new"
 grep -q "image: ghcr.io/cyfrworks/cyfr:$new@" "$home/docker-compose.yml" || fail 'the stack does not name the new release'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$new" ] || fail 'the new release does not run'
+[ "$(of cyfrd '{{.Image}}')" = "$(docker image inspect --format '{{.Id}}' "$image")" ] || fail 'what runs is not the image of the new release'
 answers || fail 'the updated home does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the updated home has other keys'
 [ "$(find "$home/backups" -mindepth 2 -maxdepth 2 -name snapshot.json | wc -l)" = 2 ] || fail 'the update took no snapshot'
@@ -318,10 +318,10 @@ does 'the end of it' down
 # On a machine that lost it all but the snapshot.
 mv "$snapshot" "$work/snapshot"
 docker run --rm --network none --volume "$work:/work" "$tools" rm -rf "/work/$name/data"
-docker volume rm "${name}_homes" "${name}_link-state" >/dev/null
+docker volume rm "${name}_homes" >/dev/null
 does 'putting it back over nothing' restore "$work/snapshot"
 answers || fail 'the home restored over nothing does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the home restored over nothing has other keys'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" != "$new" ] || fail 'the restored home runs another release than its snapshot'
+[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$old" ] || fail 'the restored home runs another release than its snapshot'
 ok 'and the first snapshot brings the release before back, over nothing'
 does 'the end of it' down

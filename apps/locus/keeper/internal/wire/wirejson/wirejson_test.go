@@ -17,13 +17,18 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
 
-// A read document, its value, and Go's own answer where the two ends
-// differ, as the vector states it.
+// A read document and its value.
 type readCase struct {
 	Why   string          `json:"why"`
 	Doc   string          `json:"doc_b64"`
 	Value json.RawMessage `json:"value"`
-	Go    string          `json:"go" wire:"optional"`
+}
+
+// A document, and how many values it has.
+type valuesCase struct {
+	Why    string `json:"why"`
+	Doc    string `json:"doc_b64"`
+	Values int    `json:"values"`
 }
 
 // A refused document.
@@ -47,7 +52,11 @@ type writeCase struct {
 type wireVectors struct {
 	Version         int           `json:"version"`
 	MaxIntegerChars int           `json:"max_integer_chars"`
+	MaxDepth        int           `json:"max_depth"`
+	MaxValues       int           `json:"max_values"`
 	Reads           []readCase    `json:"reads"`
+	TooDeep         []refusedCase `json:"too_deep"`
+	Values          []valuesCase  `json:"values"`
 	Refused         []refusedCase `json:"refused"`
 	Writes          []writeCase   `json:"writes"`
 }
@@ -127,30 +136,45 @@ func TestEveryDocumentReadsAsPrimasReaderReadsIt(t *testing.T) {
 	if len(reads) < 25 {
 		t.Fatalf("%d reads", len(reads))
 	}
-	differences := 0
 	for _, c := range reads {
 		doc, _ := base64.StdEncoding.DecodeString(c.Doc)
 		got, err := Read(doc)
-		switch c.Go {
-		case "too_deep":
-			differences++
-			if !errors.Is(err, ErrTooDeep) {
-				t.Errorf("%s: %v; Go refuses it too_deep", c.Why, err)
-			}
-		case "":
-			want, werr := Read(c.Value)
-			if err != nil || werr != nil || !same(got, want) {
-				t.Errorf("%s: %#v, %v; want %s", c.Why, got, err, c.Value)
-			}
-		default:
-			t.Errorf("%s: no Go answer %q", c.Why, c.Go)
+		want, werr := Read(c.Value)
+		if err != nil || werr != nil || !same(got, want) {
+			t.Errorf("%s: %#v, %v; want %s", c.Why, got, err, c.Value)
 		}
-	}
-	if differences == 0 {
-		t.Error("no read case states the depth the two ends differ at")
 	}
 	if n := vectors(t).MaxIntegerChars; n != maxIntegerText {
 		t.Errorf("the vector's longest integer is %d characters, the reader's %d", n, maxIntegerText)
+	}
+}
+
+func TestEveryDocumentPastTheDepthIsRefusedAsSuch(t *testing.T) {
+	v := vectors(t)
+	if v.MaxDepth != MaxDepth || len(v.TooDeep) == 0 {
+		t.Errorf("the vectors' depth is %d, the reader's %d; %d documents past it", v.MaxDepth, MaxDepth, len(v.TooDeep))
+	}
+	for _, c := range v.TooDeep {
+		doc, _ := base64.StdEncoding.DecodeString(c.Doc)
+		if _, err := Read(doc); !errors.Is(err, ErrTooDeep) {
+			t.Errorf("%s: %v; want too deep", c.Why, err)
+		}
+	}
+}
+
+func TestADocumentIsReadToAsManyValuesAsItsReaderTakes(t *testing.T) {
+	v := vectors(t)
+	if v.MaxValues != MaxValues || len(v.Values) == 0 {
+		t.Errorf("the vectors' most is %d, the reader's %d; %d documents", v.MaxValues, MaxValues, len(v.Values))
+	}
+	for _, c := range v.Values {
+		doc, _ := base64.StdEncoding.DecodeString(c.Doc)
+		if _, err := ReadWithin(doc, c.Values); err != nil {
+			t.Errorf("%s: %v within %d", c.Why, err, c.Values)
+		}
+		if got, err := ReadWithin(doc, c.Values-1); got != nil || !errors.Is(err, ErrTooMany) {
+			t.Errorf("%s: %v within %d; want too many", c.Why, err, c.Values-1)
+		}
 	}
 }
 
@@ -210,18 +234,10 @@ func TestADocumentPastTheDepthIsRefusedBeforeItIsRead(t *testing.T) {
 	if _, err := Read([]byte(past)); !errors.Is(err, ErrTooDeep) {
 		t.Fatalf("past the depth: %v", err)
 	}
-	deeper := MaxDepth + 2
-	at = strings.Repeat("[", deeper) + strings.Repeat("]", deeper)
-	if _, err := ReadTo([]byte(at), deeper); err != nil {
-		t.Fatalf("at a reader's own depth: %v", err)
-	}
-	if _, err := ReadTo([]byte("["+at+"]"), deeper); !errors.Is(err, ErrTooDeep) {
-		t.Fatalf("past a reader's own depth: %v", err)
-	}
 	if _, err := Read([]byte(`"` + strings.Repeat("[", MaxDepth+1) + `"`)); err != nil {
 		t.Fatalf("brackets in a string: %v", err)
 	}
-	if got := Depth([]byte(`["\"[[", {"a":[]}]`)); got != 3 {
+	if got, _ := Measure([]byte(`["\"[[", {"a":[]}]`)); got != 3 {
 		t.Fatalf("an escaped quote ends no string: depth %d", got)
 	}
 }

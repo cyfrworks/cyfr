@@ -4,9 +4,8 @@
 //! What a program asks its person while it works, and what a reply to it
 //! may say.
 //!
-//! The words and the options are the program's own, in its order. Nothing
-//! but the person answers one. No reply authorises a call of the home's own
-//! tools: the Gate decides each of those.
+//! The words and the options are the program's own, in its order. A reply
+//! authorises no call of the home's own tools: the Gate decides each of those.
 
 use prima::json::{Members, Value};
 

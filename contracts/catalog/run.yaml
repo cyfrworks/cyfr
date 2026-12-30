@@ -36,6 +36,7 @@ operations:
         required: [run]
         properties:
           run: { $ref: "#/$defs/RunId" }
+    comes_to: { started: begun }
     words:
       title: Run
       labels: { entry: Reagent, function: Function, input: With }
@@ -75,6 +76,8 @@ operations:
         properties:
           run: { $ref: "#/$defs/RunId" }
           state: { $ref: "#/$defs/State" }
+          answered: { $ref: "#/$defs/Answered" }
+    comes_to: { stopped: done, ended: nothing }
     words:
       title: Stop this run
       labels: { run: Run }
@@ -106,6 +109,10 @@ operations:
         required: [run, uncertain]
         properties:
           run: { $ref: "#/$defs/Run" }
+          # The beginning of what its function was called with, by name, as
+          # JSON: one that ends in … went on. Its person alone is told, and no
+          # turn. Nothing is kept of what a run of a turn was called with.
+          input: { type: string, maxLength: 4096 }
           # What its function returned, as JSON, once it completed.
           output: { type: string, maxLength: 32768 }
           next: { type: integer, minimum: 1, maximum: 9007199254740991 }
@@ -135,8 +142,8 @@ operations:
       properties:
         # Those started before this one.
         before: { $ref: "#/$defs/RunId" }
-        # Those of this entry, at any version.
-        entry: { $ref: "#/$defs/Entry" }
+        # Those of a reagent whose name this is, or is a part of.
+        named: { type: string, minLength: 1, maxLength: 200 }
         # Those that have not ended.
         open: { type: boolean }
     answers:
@@ -153,7 +160,7 @@ operations:
           next: { $ref: "#/$defs/RunId" }
     words:
       title: Your runs
-      labels: { before: Before, entry: Reagent, open: Still going }
+      labels: { before: Before, named: Reagent, open: Still going }
 
 streams:
   # What it said and each state it was in, in order, until it ended.
@@ -187,6 +194,12 @@ $defs:
     maxLength: 41
     x-rust: prima::CardId
     examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  ThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadId
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
   StandingId:
     type: string
     minLength: 40
@@ -204,6 +217,13 @@ $defs:
   State:
     type: string
     enum: [admitted, running, parked, completed, failed, stopped, lapsed, uncertain]
+  # Which case a completed run returned, of a function that is declared to
+  # return a `result`: `err` is the reagent's own word that it did not do what
+  # it was asked. A run that ended before this was kept has none.
+  Answered: { type: string, enum: [ok, err] }
+  CallRefusal:
+    type: string
+    enum: [call_unknown_function, call_missing_argument, call_invalid_arguments, call_unsupported_type, call_arguments_too_large]
   Run:
     type: object
     additionalProperties: false
@@ -214,14 +234,22 @@ $defs:
       entry: { $ref: "#/$defs/Entry" }
       function: { $ref: "#/$defs/Function" }
       state: { $ref: "#/$defs/State" }
+      answered: { $ref: "#/$defs/Answered" }
+      # The first of its input, as run.get has more of it.
+      input: { type: string, maxLength: 200 }
       # The card it waits at.
       card: { $ref: "#/$defs/CardId" }
-      # Why it failed, for whoever reads it.
+      # The reason the call was refused before the reagent ran.
+      call_refusal: { $ref: "#/$defs/CallRefusal" }
+      # Why it failed when it ended without a call refusal.
       reason: { type: string, minLength: 1, maxLength: 1024 }
       # What it came of. It is for whoever looks back, and is no right.
       origin: { type: string, enum: [interactive, programmatic, schedule, webhook, feed] }
       # What of yours started it while you were away.
       standing: { $ref: "#/$defs/StandingId" }
+      # Of one your Aqua started, or that such a run asked for: the thread of
+      # yours the turn was in.
+      thread: { $ref: "#/$defs/ThreadId" }
       # The run that asked for it.
       parent: { $ref: "#/$defs/RunId" }
       started_at: { $ref: "#/$defs/Time" }
@@ -250,4 +278,5 @@ $defs:
     required: [state]
     properties:
       state: { $ref: "#/$defs/State" }
+      answered: { $ref: "#/$defs/Answered" }
       card: { $ref: "#/$defs/CardId" }

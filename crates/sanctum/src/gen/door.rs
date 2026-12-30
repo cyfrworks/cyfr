@@ -71,6 +71,10 @@ pub mod door {
         };
         type Args = DoorAllowArgs;
         type Answer = DoorAllowAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -134,6 +138,10 @@ pub mod door {
         };
         type Args = DoorDemoteArgs;
         type Answer = DoorDemoteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -207,6 +215,10 @@ pub mod door {
         };
         type Args = DoorDenyArgs;
         type Answer = DoorDenyAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -298,6 +310,10 @@ pub mod door {
         };
         type Args = DoorListArgs;
         type Answer = DoorListAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -363,6 +379,10 @@ pub mod door {
         };
         type Args = DoorPromoteArgs;
         type Answer = DoorPromoteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -411,6 +431,8 @@ pub mod door {
         Archived,
         #[serde(rename = "purging")]
         Purging,
+        #[serde(rename = "erased")]
+        Erased,
     }
     ::prima::name_only!(MemberState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -418,6 +440,7 @@ pub mod door {
     pub struct Member {
         pub account: String,
         pub administrator: bool,
+        pub admitted: bool,
         pub bytes: u64,
         pub person: ::prima::PersonId,
         pub state: MemberState,

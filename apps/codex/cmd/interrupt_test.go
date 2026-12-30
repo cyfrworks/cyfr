@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -121,8 +122,12 @@ func TestAccessQuestionsEndOnAnInterrupt(t *testing.T) {
 // sudo's own prompt, on a stand-in machine that takes it whatever the
 // host is.
 func TestAnInterruptedStepPrintsItsSentence(t *testing.T) {
-	s, _ := initProjectOnScreen(t)
-	s.reachable = false
+	t.Chdir(newInitProject(t))
+	if err := os.WriteFile("docker-compose.yml", []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	useFakeEngine(t)
+	standInMachine(t)
 	t.Cleanup(func() { _ = upCmd.Flags().Set("no-pull", "false") })
 	askTerminal = func() bool { return true }
 	askInput = noInput{t}

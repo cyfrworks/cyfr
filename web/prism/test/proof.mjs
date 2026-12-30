@@ -55,6 +55,32 @@ async function slice() {
   assert.equal(await page.call(KERNEL, () => location.pathname + location.hash + document.cookie), "/");
   step("sign-in goes to the account's pages and back; the address is the home's own, the fragment is cleared and no script reads the session");
 
+  // ── back, by the browser's own button ─────────────────────
+  /** Goes back in the tab and says how the page there was loaded: "reload" once the browser had it in its memory. */
+  const back = async () => {
+    const was = await page.call(KERNEL, () => performance.timeOrigin);
+    await page.call(KERNEL, () => void setTimeout(() => history.back()));
+    await page.waitFor(KERNEL, "the application, by Back", (was) => performance.timeOrigin !== was && location.pathname === "/" && document.querySelector("iframe[src^='/_app/']") !== null, was);
+    return page.call(KERNEL, () => [performance.getEntriesByType("navigation")[0].type, document.querySelector("header p").textContent]);
+  };
+  assert.deepEqual(await back(), ["reload", ""]);
+  step("Back after signing in is the application, though the browser had the page that asked to sign in in its memory");
+
+  // Nobody is in any more: to somebody who is, the page of a link is the home.
+  await page.call(KERNEL, click, "button", "Sign out");
+  await page.waitFor(KERNEL, "sign-in, once signed out", () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  await page.goto(`${home.origin}/invite#${home.invite()}`);
+  const joins = () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Join this CYFR" && !made.hidden);
+  const invited = /^http:\/\/127\.0\.0\.1:\d+\/invite$/;
+  await page.waitFor(invited, "the invitation's button", joins);
+  await page.call(invited, () => void setTimeout(() => location.reload()));
+  await page.waitFor(invited, "the invitation's button, after a reload", () => performance.getEntriesByType("navigation")[0].type === "reload");
+  await page.waitFor(invited, "the invitation's button, after a reload", joins);
+  await page.call(invited, click, "button", "Join this CYFR");
+  await sign();
+  assert.deepEqual(await back(), ["reload", ""]);
+  step("an invitation is still there when its page is loaded again, and once it is used Back is the application");
+
   // ── the application's frame ──────────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   const { sandbox, allow } = FRAME_POLICY.application_frame;
@@ -87,7 +113,10 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.equal(await page.call(KERNEL, () => document.querySelectorAll("dialog.form select, dialog.form button.approve").length), 0);
+  const asked = home.heard.length;
+  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
+  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
+  assert.equal(home.heard.length, asked);
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("an API key is no bot: with no chat credential stored, there is nothing to pair");
 
@@ -96,7 +125,7 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
+  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
   await answer("Pair a chat", "Sign");
   await sign();
@@ -253,8 +282,10 @@ async function slice() {
 
 // Its home and its browser are ended however it goes: done, failed, out of time or told to stop.
 await proof(async (keep) => {
-  home = keep(await stubHome({ dist: at("../dist") }));
+  // The account's pages are on a site of their own, as they are for everybody: a browser gives each site a process, and each process its own copy of a tab's storage.
+  home = keep(await stubHome({ dist: at("../dist"), accounts: "https://accounts.test" }));
   page = keep(await browser());
+  await page.serve(home.accounts, home.signPage);
   ({ answer, sign, store } = person(page, KERNEL));
   await slice().catch((why) => {
     console.error(`\nFAILED after ${passed.length} steps`);

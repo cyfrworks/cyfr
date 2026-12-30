@@ -19,12 +19,15 @@
 # `cyfr`. The new side is this tree, made the same way. --image and --locus are this tree's two images where they are built
 # already; the old side has --locus too where its Locus is the same.
 # --old-image and --old-locus are the old side's where they are, each tagged
-# old-<commit> with the one chosen, which plan.sh says beforehand. Each
-# image is labelled with its release's version, so that no image of the one
-# release is taken for the other's. Nothing signs either release, and each
+# old-<commit> with the one chosen, which plan.sh says beforehand. The new
+# release has this tree's images as they are, by the digests they have. The
+# older one's are labelled with its version, so that each has another digest
+# than the new one's even where they are made of the same. Nothing signs either release, and each
 # `cyfr` is built to read releases from a folder (cmd/release_proof.go). A
 # pull of their images, which are in no registry, is answered from Docker's
-# own store. Both releases must say, by `cyfrd admin schema`, that they are of
+# own store. Before that a home of the last published release is opened on this
+# tree, whatever its schema (archived.sh), and --record is given which release
+# that was. Both releases must say, by `cyfrd admin schema`, that they are of
 # one schema: `cyfr` updates between no others.
 #
 # The install is the shipped stack, but for its network: the shipped one is
@@ -91,8 +94,8 @@ ROOT=$(cd "$HERE/../.." && pwd)
 # shellcheck source=tests/update-proof/lib.sh
 . "$HERE/lib.sh"
 
-usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old-image IMAGE] [--old-locus IMAGE]"
-GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS=""
+usage="usage: $0 [--image IMAGE] [--locus IMAGE] [--old-image IMAGE] [--old-locus IMAGE] [--record FILE]"
+GIVEN_IMAGE="" GIVEN_LOCUS="" GIVEN_OLD_IMAGE="" GIVEN_OLD_LOCUS="" RECORD=""
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 64; }
   case "$1" in
@@ -100,6 +103,7 @@ while [ "$#" -gt 0 ]; do
     --locus) GIVEN_LOCUS="$2" ;;
     --old-image) GIVEN_OLD_IMAGE="$2" ;;
     --old-locus) GIVEN_OLD_LOCUS="$2" ;;
+    --record) RECORD="$2" ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift 2
@@ -199,20 +203,30 @@ sweep_dead_runs() {
 # ---------------------------------------------------------------------------
 
 # makes_release SIDE TREE VERSION IMAGE LOCUS CYFR: the release VERSION of the
-# checkout TREE, in RELEASES/VERSION, from its two images, and its `cyfr`.
+# checkout TREE, in RELEASES/VERSION, from its two images, and its `cyfr`. The
+# side `new` is of the very images it is given, and `old` of ones made on them.
 # SIDE_IMAGES has the references of the two by their digests, SIDE_SCHEMA the
 # schema it answers and SIDE_SAYS the version its programs say they are.
 SIDE_IMAGES=() SIDE_SCHEMA="" SIDE_SAYS=""
 makes_release() {
   local side="$1" tree="$2" version="$3" image="$4" locus="$5" cyfr="$6"
   local folder="$RELEASES/$version" its="ghcr.io/cyfrworks/cyfr:$version" its_locus="ghcr.io/cyfrworks/cyfr-locus:$version" digest locus_digest
-  release_build "$its" <<<"FROM $image
+  if [ "$side" = new ]; then
+    release_tag "$its" "$image"
+    release_tag "$its_locus" "$locus"
+  else
+    release_build "$its" <<<"FROM $image
 LABEL org.opencontainers.image.version=$version"
-  release_build "$its_locus" <<<"FROM $locus
+    release_build "$its_locus" <<<"FROM $locus
 LABEL org.opencontainers.image.version=$version"
+  fi
   tree_layout "$tree"
   digest="$(store_digest "$its")" || exit 1
   locus_digest="$(store_digest "$its_locus")" || exit 1
+  if [ "$side" = new ]; then
+    [ "$digest $locus_digest" = "$(image_digest "$image") $(image_digest "$locus")" ] ||
+      fail "release $version is of $digest and $locus_digest, which are not the images it was given"
+  fi
   SIDE_SAYS="$("$tree/$TREE_RELEASE/version.sh")" || fail "$side's tree has no version"
   SIDE_SCHEMA="$("$tree/$TREE_RELEASE/schema.sh" "$SIDE_SAYS" "$its")" || fail "$side's image does not say its schema"
   mkdir -p "$folder"
@@ -488,7 +502,7 @@ mkdir -m 700 "$PERSON"
 (umask 077 && : >"$SECRETS")
 : >"$PROOF/own-pulls"
 
-published="$(published_releases)" || missing "gh cannot list the published releases"
+published="$("$ROOT/scripts/ci/published-releases.sh")" || missing "gh cannot list the published releases"
 # shellcheck disable=SC2086 # one word each
 choice="$(old_side "$ROOT" HEAD $published)" || fail "the old side could not be chosen"
 read -r OLD_KIND OLD_REF <<<"$(head -n 1 <<<"$choice")"
@@ -528,6 +542,8 @@ if [ -z "$GIVEN_OLD_IMAGE" ]; then
   image_of old "$OLD_TREE"
   GIVEN_OLD_IMAGE="$RUN:old"
 fi
+step "a home of the last published release, by the schema it archived"
+"$HERE/archived.sh" "$GIVEN_IMAGE" ${RECORD:+"$RECORD"} || fail "a home of the last release does not open on this tree"
 NET="$(free_net "$(network_subnets) $(ip -4 route 2>/dev/null || true)")" || missing "$NET"
 makes_release old "$OLD_TREE" "$OLD_VERSION" "$GIVEN_OLD_IMAGE" "$old_locus" "$OLD_CYFR"
 old_schema="$SIDE_SCHEMA" old_says="$SIDE_SAYS"

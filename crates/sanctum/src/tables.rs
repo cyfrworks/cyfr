@@ -14,6 +14,7 @@ use arca::{
 use prima::chat::Platform;
 use prima::digest::Digest;
 use prima::link::PeerKey;
+use prima::op::CameTo;
 use prima::teller::{Envelope, Held};
 use prima::{
     AthanorId, CardId, EntryId, Ingress, PersonId, RestoreId, ScopeId, SessionId, ShareId,
@@ -29,8 +30,8 @@ use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
     CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
     DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, Paused, PendingCode, PendingGrant, PersonRow,
-    RateRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow,
-    StandingRow, StandingState, Subject, ThreadKind, ThreadState,
+    SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
+    StandingState, Subject, ThreadKind, ThreadState,
 };
 use crate::witness::takes::{Takes, shuts};
 
@@ -61,7 +62,6 @@ arca::domain! {
         sanctum_disclosures: Security,
         sanctum_decisions: Security,
         sanctum_decision_places: Security,
-        sanctum_rates: Security,
         sanctum_settings: Security,
         sanctum_setup: Security,
         sanctum_link_peers: Security,
@@ -76,7 +76,7 @@ arca::statements! { SanctumTables;
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted' AND NOT (paused = 2 AND read_at = 0)";
     PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active')) ORDER BY person_id";
+    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
     ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused);
     SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused" where "person_id = :person_id";
 
@@ -137,9 +137,12 @@ arca::statements! { SanctumTables;
     DOOR = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE door_id = :door_id";
     DOOR_BY = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE token_hash = :token_hash";
     DOOR_RULES_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind IN ('allow', 'deny') AND door_id > :after ORDER BY door_id LIMIT 101";
-    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND door_id > :after ORDER BY door_id LIMIT 101";
+    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now AND door_id > :after ORDER BY door_id LIMIT 101";
+    INVITATIONS_OVER = query "SELECT count(*) AS count FROM sanctum_door WHERE kind = 'invitation' AND expires_at <= :now";
     ADD_DOOR = insert sanctum_door (door_id, kind, token_hash, label, expires_at, by_person, at);
     DROP_DOOR = delete sanctum_door where "door_id = :door_id";
+    DROP_INVITATIONS_OVER = delete sanctum_door
+        where "rowid IN (SELECT gone.rowid FROM sanctum_door gone WHERE gone.kind = 'invitation' AND gone.expires_at <= :now LIMIT :most)";
     DROP_INVITATIONS_OF = delete sanctum_door where "kind = 'invitation' AND by_person = :by_person";
 
     SESSION = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE session_id = :session_id";
@@ -175,6 +178,8 @@ arca::statements! { SanctumTables;
     SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, entered = :entered, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
 
     DROP_ENTRY = delete sanctum_vault_entries where "entry_id = :entry_id";
+    DROP_ENTRIES_BEGUN = delete sanctum_vault_entries where "athanor_id = :athanor_id AND state = 'authorizing'";
+    DROP_GRANTS_BEGUN = update sanctum_vault_entries set "grant_hash = NULL, grant_attempt = NULL, grant_asked = NULL, grant_expires_at = NULL" where "athanor_id = :athanor_id AND grant_hash IS NOT NULL";
 
     ENVELOPE = query "SELECT binding, sealed FROM sanctum_vault_envelopes WHERE entry_id = :entry_id AND revision = :revision";
     ENVELOPES = query "SELECT entry_id, revision FROM sanctum_vault_envelopes WHERE athanor_id = :athanor_id ORDER BY entry_id, revision";
@@ -184,6 +189,8 @@ arca::statements! { SanctumTables;
 
     SHARE = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
     SHARES_OF = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
+    LIVE_SHARES_OF = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live'";
+    LIVE_SHARES_WITH = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live' AND audience_kind = 'thread' AND audience = :shared_thread_id";
     SHARES_TO = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE state = 'live' AND (audience_kind = 'everyone' OR audience = :person_id OR audience IN (SELECT shared_thread_id FROM sanctum_seats WHERE person_id = :person_id)) ORDER BY share_id";
     ADD_SHARE = insert sanctum_shares (share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at);
     SET_SHARE = update sanctum_shares set "audience_kind = :audience_kind, audience = :audience, cap_each = :cap_each, cap_all = :cap_all, state = :state" where "share_id = :share_id";
@@ -193,16 +200,16 @@ arca::statements! { SanctumTables;
     ADD_SHARE_USE = insert sanctum_share_uses (share_id, person_id, day, athanor_id, uses);
     SET_SHARE_USE = update sanctum_share_uses set "uses = :uses" where "share_id = :share_id AND person_id = :person_id AND day = :day";
 
-    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE card_id = :card_id";
-    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
-    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
-    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
+    CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE card_id = :card_id";
+    CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
+    CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
+    CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
     CARD_EVENTS_AFTER = query "SELECT seq, athanor_id, card_id, revision, state, verdict, deadline FROM sanctum_card_events WHERE athanor_id = :athanor_id AND seq > :seq ORDER BY seq LIMIT 500";
     LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
     ADD_CARD_SEQ = insert sanctum_card_places (id, last);
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
-    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, shown, thread, audience_rev, revision, state, verdict, deadline, seq);
+    ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq);
     SET_CARD = update sanctum_cards set "entry = :entry, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
@@ -246,20 +253,15 @@ arca::statements! { SanctumTables;
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
-    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE decision_id = :decision_id";
-    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
-    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
+    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE decision_id = :decision_id";
+    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
     DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
     LAST_DECISION = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE id = 1";
     SET_LAST_DECISION = update sanctum_decision_places set "last = :last" where "id = 1";
-    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes);
-    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, read_scopes = :read_scopes" where "decision_id = :decision_id";
+    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more);
+    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, came_to = :came_to, read_scopes = :read_scopes" where "decision_id = :decision_id";
     DROP_DECISION = delete sanctum_decisions where "decision_id = :decision_id";
-
-    RATE = query "SELECT caller, bucket, began_at, count FROM sanctum_rates WHERE caller = :caller AND bucket = :bucket";
-    ADD_RATE = insert sanctum_rates (caller, bucket, began_at, count);
-    SET_RATE = update sanctum_rates set "began_at = :began_at, count = :count" where "caller = :caller AND bucket = :bucket";
-    DROP_RATES_BUT = delete sanctum_rates where "began_at <> :began_at";
 
     SETUP = query "SELECT token_hash, spent_at, at FROM sanctum_setup WHERE id = 1";
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
@@ -270,7 +272,7 @@ arca::statements! { SanctumTables;
     SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
-    INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1";
+    INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1 AND NOT (p.paused = 2 AND p.read_at = 0)";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -899,6 +901,7 @@ impl Record for CardRow {
             manifest: read.maybe_parsed("manifest", Digest::parse)?,
             line: read.maybe_text("line")?.map(str::to_owned),
             entry: read.maybe_parsed("entry", EntryId::parse)?,
+            stood: read.maybe_parsed("stood", Digest::parse)?,
             shown: read.text("shown")?.to_owned(),
             thread: read.maybe_parsed("thread", SharedThreadId::parse)?,
             audience_rev: read.maybe_number("audience_rev")?,
@@ -922,6 +925,7 @@ fn card(row: &CardRow) -> Binds {
         ("manifest", maybe(row.manifest, text)),
         ("line", maybe(row.line.as_ref(), text)),
         ("entry", maybe(row.entry, text)),
+        ("stood", maybe(row.stood, text)),
         ("shown", text(&row.shown)),
         ("thread", maybe(row.thread, text)),
         ("audience_rev", maybe(row.audience_rev, number)),
@@ -1003,7 +1007,9 @@ impl Record for DecisionRow {
             at: read.number("at")?,
             ended_at: read.maybe_number("ended_at")?,
             answer_bytes: read.number("answer_bytes")?,
+            came_to: read.maybe_parsed("came_to", |it| CameTo::parse(it).ok_or(()))?,
             read_scopes: read.maybe_text("read_scopes")?.map(str::to_owned),
+            more: read.number("more")?,
         })
     }
 }
@@ -1025,7 +1031,9 @@ fn decision(row: &DecisionRow) -> Binds {
         ("at", number(row.at)),
         ("ended_at", maybe(row.ended_at, number)),
         ("answer_bytes", number(row.answer_bytes)),
+        ("came_to", maybe(row.came_to, |it| text(it.as_str()))),
         ("read_scopes", maybe(row.read_scopes.as_ref(), text)),
+        ("more", number(row.more)),
     ])
 }
 
@@ -1332,30 +1340,6 @@ impl Record for DisclosureRow {
     }
 }
 
-impl Record for RateRow {
-    fn read(row: &Row<'_>) -> Kept<Self> {
-        let read = Read {
-            row,
-            table: "sanctum_rates",
-        };
-        Ok(Self {
-            caller: read.text("caller")?.to_owned(),
-            bucket: read.text("bucket")?.to_owned(),
-            began_at: read.number("began_at")?,
-            count: read.number("count")?,
-        })
-    }
-}
-
-fn rate(row: &RateRow) -> Binds {
-    Binds(vec![
-        ("caller", text(&row.caller)),
-        ("bucket", text(&row.bucket)),
-        ("began_at", number(row.began_at)),
-        ("count", number(row.count)),
-    ])
-}
-
 impl Record for SettingsRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -1450,8 +1434,9 @@ impl Rows<'_, '_> {
     }
 
     /// Everyone the home lets in for whom something goes on at `now` that
-    /// stands on a key of their account, a session, a device or a standing
-    /// that acts, and whoever is paused.
+    /// stands on their account: a session, a device or a standing that acts,
+    /// what others have of them, which is a share, an invitation or the
+    /// client an administrator keeps for the home, and whoever is paused.
     pub(crate) fn people_here(&self, now: u64) -> Kept<Vec<PersonRow>> {
         self.many(PEOPLE_HERE, Binds(vec![("now", number(now))]))
     }
@@ -1555,10 +1540,18 @@ impl Rows<'_, '_> {
         self.many(DOOR_RULES_AFTER, Binds(vec![("after", text(after))]))
     }
 
-    /// The same of the invitations nobody has used, in the order of their
-    /// ids.
-    pub(crate) fn door_invitations_after(&self, after: &str) -> Kept<Vec<DoorRow>> {
-        self.many(DOOR_INVITATIONS_AFTER, Binds(vec![("after", text(after))]))
+    /// The same of the invitations nobody has used that are good at `now`, in
+    /// the order of their ids.
+    pub(crate) fn door_invitations_after(&self, after: &str, now: u64) -> Kept<Vec<DoorRow>> {
+        let binds = Binds(vec![("after", text(after)), ("now", number(now))]);
+        self.many(DOOR_INVITATIONS_AFTER, binds)
+    }
+
+    /// How many invitations are good no more at `now`.
+    pub(crate) fn invitations_over(&self, now: u64) -> Kept<u64> {
+        let binds = Binds(vec![("now", number(now))]);
+        let over: Option<Counted<COUNT>> = self.one(INVITATIONS_OVER, binds)?;
+        Ok(over.map_or(0, |over| over.0))
     }
 
     /// The invitation whose code hashes to `token`.
@@ -1653,6 +1646,24 @@ impl Rows<'_, '_> {
         self.many(SHARES_OF, Binds(vec![("athanor_id", text(athanor))]))
     }
 
+    /// Every live share `athanor` made.
+    pub(crate) fn live_shares_of(&self, athanor: AthanorId) -> Kept<Vec<ShareRow>> {
+        self.many(LIVE_SHARES_OF, Binds(vec![("athanor_id", text(athanor))]))
+    }
+
+    /// Those of them that are with `thread`.
+    pub(crate) fn live_shares_with(
+        &self,
+        athanor: AthanorId,
+        thread: SharedThreadId,
+    ) -> Kept<Vec<ShareRow>> {
+        let binds = vec![
+            ("athanor_id", text(athanor)),
+            ("shared_thread_id", text(thread)),
+        ];
+        self.many(LIVE_SHARES_WITH, Binds(binds))
+    }
+
     /// Every live share whose audience `person` may be of: with them, with
     /// everyone, or with a thread they have a seat in.
     pub(crate) fn shares_to(&self, person: PersonId) -> Kept<Vec<ShareRow>> {
@@ -1700,11 +1711,6 @@ impl Rows<'_, '_> {
     /// What was disclosed to `recipient`.
     pub(crate) fn disclosures_to(&self, recipient: &str) -> Kept<Vec<DisclosureRow>> {
         self.many(DISCLOSURES_TO, Binds(vec![("recipient", text(recipient))]))
-    }
-
-    pub(crate) fn rate(&self, caller: &str, bucket: &str) -> Kept<Option<RateRow>> {
-        let binds = Binds(vec![("caller", text(caller)), ("bucket", text(bucket))]);
-        self.one(RATE, binds)
     }
 
     /// The home's setup token. None for a home that was given none.
@@ -2059,6 +2065,13 @@ impl RowsMut<'_, '_> {
         self.takes(DROP_INVITATIONS_OF, Binds(vec![("by_person", text(by))]))
     }
 
+    /// Drops `most` of the invitations that are good no more at `now`, and says
+    /// how many went. It takes nothing away: they let nobody in.
+    pub(crate) fn drop_invitations_over(&self, now: u64, most: u64) -> Kept<u64> {
+        let binds = Binds(vec![("now", number(now)), ("most", number(most))]);
+        Ok(self.tx.run(DROP_INVITATIONS_OVER, binds)?.0)
+    }
+
     pub(crate) fn add_device(&self, row: &DeviceRow) -> Kept<()> {
         self.run(ADD_DEVICE, device(row))
     }
@@ -2131,23 +2144,6 @@ impl RowsMut<'_, '_> {
             ("recipient", text(recipient)),
         ]);
         self.run(DROP_DISCLOSURES, binds)
-    }
-
-    /// Keeps `row` in the place of what was counted for the same caller and
-    /// bucket before.
-    pub(crate) fn put_rate(&self, row: &RateRow) -> Kept<()> {
-        let change = match self.rate(&row.caller, &row.bucket)? {
-            Some(_) => SET_RATE,
-            None => ADD_RATE,
-        };
-        self.run(change, rate(row))
-    }
-
-    /// Drops what was counted in every window but the one that began at
-    /// `began_at`.
-    pub(crate) fn drop_rates_but(&self, began_at: u64) -> Kept<()> {
-        let binds = Binds(vec![("began_at", number(began_at))]);
-        self.run(DROP_RATES_BUT, binds)
     }
 
     /// Keeps `row` as the home's setup token, in the place of any other.
@@ -2271,6 +2267,16 @@ impl RowsMut<'_, '_> {
     /// and nothing else is of it.
     pub(crate) fn drop_entry(&self, entry: EntryId) -> Kept<()> {
         self.run(DROP_ENTRY, Binds(vec![("entry_id", text(entry))]))
+    }
+
+    /// Drops every grant that waits for `athanor`'s person to be back from a
+    /// provider. An account that is not there yet goes with its grant, and one
+    /// that is stays as it is.
+    pub(crate) fn drop_grants_begun(&self, athanor: AthanorId) -> Kept<()> {
+        for change in [DROP_ENTRIES_BEGUN, DROP_GRANTS_BEGUN] {
+            self.run(change, Binds(vec![("athanor_id", text(athanor))]))?;
+        }
+        Ok(())
     }
 
     /// Keeps an envelope as the one of the revision it was sealed for.
@@ -2455,6 +2461,14 @@ impl RowsMut<'_, '_> {
         self.run(ADD_DECISION, decision(row))
     }
 
+    /// Gives a decision's number to none. It changes a row, and says nothing of
+    /// anyone.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn skip_decision(&self) -> Kept<()> {
+        let next = self.last_decision()? + 1;
+        self.run(SET_LAST_DECISION, Binds(vec![("last", number(next))]))
+    }
+
     pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {
         let names = [
             "decision_id",
@@ -2462,6 +2476,7 @@ impl RowsMut<'_, '_> {
             "refusal",
             "ended_at",
             "answer_bytes",
+            "came_to",
             "read_scopes",
         ];
         self.run(SET_DECISION, decision(row).only(&names))
