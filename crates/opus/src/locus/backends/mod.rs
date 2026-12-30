@@ -28,7 +28,7 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 12;
+pub const VERSION: u64 = 13;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";
@@ -74,6 +74,8 @@ pub const MAX_LEASE_MS: u64 = 60_000;
 pub const MAX_IDLE_MS: u64 = 86_400_000;
 /// The most hosts one program is held to.
 pub const MAX_HOSTS: usize = 32;
+/// The most hosts an answer says a process was refused.
+pub const MAX_REFUSED_HOSTS: usize = 16;
 /// The most bytes a kept home is held to.
 pub const MAX_HOME_BYTES: u64 = 1 << 50;
 

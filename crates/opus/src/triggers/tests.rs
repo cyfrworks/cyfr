@@ -272,7 +272,7 @@ impl Home {
     async fn runs(&self) -> Vec<RunView> {
         let listed = rows::Listed {
             before: None,
-            entry: None,
+            named: None,
             open: false,
             most: 50,
         };

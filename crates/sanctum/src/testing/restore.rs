@@ -140,6 +140,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         manifest: Some(digest("a manifest")),
         line: Some("http:example.com".to_owned()),
         entry: None,
+        stood: None,
         shown: r#"{"title":"Send a request","facts":[]}"#.to_owned(),
         thread: None,
         audience_rev: None,
