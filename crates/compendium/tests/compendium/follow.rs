@@ -919,7 +919,7 @@ const LATER: [(&str, &str); 3] = [
     ("compendium_versions", "scroll_files TEXT"),
     (
         "compendium_versions",
-        "stored_bytes INTEGER NOT NULL DEFAULT 0",
+        "stored_bytes INTEGER NOT NULL DEFAULT 0 CHECK (stored_bytes >= 0)",
     ),
     ("compendium_entries", "activation_revision INTEGER"),
 ];
