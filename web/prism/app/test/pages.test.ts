@@ -1308,6 +1308,23 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   view.end?.();
 });
 
+test("whoever is seated or unseated by the person themselves is told to the list at once", async () => {
+  const { ground: on, kernel } = await ground({ "shared_thread.remove": { unseated: { open: true, person: OTHER_PERSON, thread: SHARED } }, "shared_thread.add": { seated: { person: OTHER_PERSON, thread: SHARED } } });
+  const changes: Json[] = [];
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  manage.open = true;
+  manage.dispatch("toggle");
+  for (let turn = 0; turn < 3; turn++) await settle();
+  await twice(manage, "Remove");
+  await settle();
+  assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
+  (manage.tagged("input")[1] as Page).value = OTHER_PERSON;
+  manage.button("Add someone").click();
+  await settle();
+  assert.deepEqual([kernel.asked("shared_thread.add"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}, {}]]);
+});
+
 test("an open group that is titled as a pair is called never looks like the pair", async () => {
   const { ground: on } = await ground();
   const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {} }, SHARED));
@@ -1631,7 +1648,7 @@ test("files are offered to whoever was chosen of the thread that is chosen, and 
   let sits: unknown = seats;
   let come: (offers: unknown) => void = () => {};
   const { ground: on, kernel } = await ground({
-    "shared_thread.list": { threads: { more: false, threads: [garden, plans].map((thread, at) => ({ thread, title: ["Garden", "Plans"][at], archived: false })) } },
+    "shared_thread.list": { threads: { more: false, threads: [garden, plans].map((thread, at) => ({ thread, title: ["Garden", "Plans"][at], archived: false, others: [OTHER_PERSON], seated: 2 })) } },
     "shared_thread.people": () => sits,
     "file.offers": ({ thread }: Json) => (thread === garden ? { offers: { offers: [] } } : new Promise((resolve) => (come = resolve))),
     "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
@@ -1677,13 +1694,14 @@ test("files are offered to whoever was chosen of the thread that is chosen, and 
 test("shared threads that read alike are told apart by who sits there, and then by when they were begun, and never by an id", async () => {
   const id = (hour: number, end: string) => `sth_${(Date.UTC(2027, 0, 31, hour)).toString(16).padStart(12, "0").replace(/^(.{8})/, "$1-")}-770b-b745-a62792bb87${end}`;
   const [garden, one, other, third] = [id(8, "01"), id(9, "02"), id(10, "03"), id(11, "04")];
-  const { ground: on } = await ground({
-    "shared_thread.list": { threads: { more: false, threads: [[garden, "Garden"], [one, "Plans"], [other, "Plans"], [third, "Plans"]].map(([thread, title]) => ({ thread, title, archived: false })) } },
-    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [ME, ...(thread === third ? [] : [OTHER_PERSON])] } }),
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [[garden, "Garden"], [one, "Plans"], [other, "Plans"], [third, "Plans"]].map(([thread, title]) => ({ thread, title, archived: false, others: thread === third ? [] : [OTHER_PERSON], seated: thread === third ? 1 : 2 })) } },
   });
   const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
   const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
   assert.deepEqual(words, ["Choose one", "Garden", `Plans, with @bob, begun ${at(9)}`, `Plans, with @bob, begun ${at(10)}`, "Plans"]);
+  // Who sits there comes with the list: nothing more is asked for the choices.
+  assert.deepEqual(kernel.asked("shared_thread.people"), []);
 });
 
 test("no two choices read alike, whatever people and threads are called and whenever they were begun", async () => {
@@ -1692,7 +1710,7 @@ test("no two choices read alike, whatever people and threads are called and when
   const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
   const sits: Record<string, string[]> = { [id("01")]: [EVE], [id("02")]: [OTHER_EVE], [id("03")]: [EVE], [id("04")]: [EVE, OTHER_EVE] };
   const { ground: on, kernel } = await ground({
-    "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false })) } },
+    "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false, others: sits[thread], seated: 1 + (sits[thread]?.length ?? 0) })) } },
     "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: sits[thread] ?? [] } }),
     // Two people hold one name: where a person becomes words they are told apart, by the end of their ids and by no account.
     "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: EVE, name: "eve" }, { person: OTHER_EVE, name: "eve" }] } },
@@ -1749,8 +1767,7 @@ test("a choice is found by its name however its accents are spelled", async () =
 test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {
   const [one, other] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
   const { ground: on } = await ground({
-    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false }, { thread: other, title: "Cafe\u0301", archived: false }] } },
-    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [ME, ...(thread === one ? [OTHER_PERSON] : [])] } }),
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false, others: [OTHER_PERSON], seated: 2 }, { thread: other, title: "Cafe\u0301", archived: false, others: [], seated: 1 }] } },
   });
   assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9, with @bob", "Caf\u00e9"]);
 });
@@ -1759,7 +1776,7 @@ test("what is done of an offer once its thread is chosen no more reads nothing o
   const offer = fixtureId("ofr", 2);
   let come: (answer: unknown) => void = () => {};
   const { ground: on, kernel } = await ground({
-    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false }] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false, others: [], seated: 1 }] } },
     "file.offers": { offers: { offers: [{ offer, files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } },
     "file.accept": () => new Promise((resolve) => (come = resolve)),
   });
@@ -2901,7 +2918,7 @@ test("offering files is acknowledged in the quiet status area", async () => {
   const { ground: on, kernel } = await ground({
     "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
     "file.offers": { offers: { offers: [] } },
-    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED.replace("8798", "8799"), title: "Garden", archived: false }, { thread: SHARED, kind: "pair", title: "Plans", archived: false, with: OTHER_PERSON }, { thread: "sth_2", title: "Attic", archived: true }] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED.replace("8798", "8799"), title: "Garden", archived: false, others: [], seated: 1 }, { thread: SHARED, kind: "pair", title: "Plans", archived: false, others: [OTHER_PERSON], seated: 2 }, { thread: "sth_2", title: "Attic", archived: true, others: [], seated: 1 }] } },
   });
   const offered = await shown(files(on));
   const thread = offered.tagged("select")[0] as Page;

@@ -14,8 +14,8 @@ use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
-    Manner, NO_PERSON, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated, drawn,
-    seat_changed, unseat_everywhere,
+    Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated,
+    drawn, seat_changed, unseat_everywhere,
 };
 use crate::tables::paired;
 
@@ -179,14 +179,14 @@ impl Seats for Allow {
 
     fn how(
         &self,
-        _rows: &Rows<'_, '_>,
+        rows: &Rows<'_, '_>,
         thread: SharedThreadId,
         person: PersonId,
     ) -> Result<Sitting, Refusal> {
+        let seats = self.sitting(rows, thread)?;
+        let others = seats.iter().map(|(seated, _)| seated.person);
         let taken = lock(&self.rights.0);
         let room = taken.threads.0.get(&thread).ok_or(NOT_SEATED)?;
-        let other = |(one, two)| if one == person { two } else { one };
-        let with = room.pair.map(other);
         Ok(Sitting {
             aqua_listens: taken.listens.contains(&(person, thread)),
             archived: false,
@@ -194,10 +194,11 @@ impl Seats for Allow {
                 None => SittingKind::Group,
                 Some(_) => SittingKind::Pair,
             },
+            others: others.filter(|it| *it != person).take(OTHERS).collect(),
+            seated: seats.len() as u64,
             thread,
             // Whatever a test calls one is not kept.
             title: room.pair.is_none().then(|| "A shared thread".to_owned()),
-            with,
         })
     }
 

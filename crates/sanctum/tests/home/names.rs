@@ -395,7 +395,7 @@ async fn nobody_learns_an_account_by_the_ids_they_are_told() {
     assert_eq!(listed.len(), 2);
     for sat in listed {
         // Whom a pair is with is their id, and nothing else of them.
-        assert!(sat["with"].is_string(), "{sat}");
+        assert_eq!(sat["others"].as_array().map(Vec::len), Some(1), "{sat}");
         let people = raw(json!({ "thread": sat["thread"] }));
         let there = answer(home.thread(&caller, "people", people).await).to_string();
         assert!(!there.contains("account") && !there.contains("dir.test"));

@@ -298,9 +298,9 @@ test("a shared thread that is begun here stands in the one list, beside a person
 });
 
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
-  const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", archived: false, aqua_listens: true, ...more });
+  const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", seated: 1, others: [], archived: false, aqua_listens: true, ...more });
   const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
-  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: bob }), sits(3, { title: "Attic", archived: true }), sits(4, { title: "@bob" }), sits(5, { kind: "pair", title: "Plans", with: bob })];
+  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", seated: 2, others: [bob] }), sits(3, { title: "Attic", archived: true }), sits(4, { title: "@bob" }), sits(5, { kind: "pair", title: "Plans", seated: 2, others: [bob] }), sits(6, { title: "Week", seated: 4, others: [bob] }), sits(7, { title: "@bob", seated: 2, others: [bob] })];
   const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } }, "shared_thread.everyone": { everyone: { people: [{ person: bob, name: "bob" }], more: false } } });
   const list = body.classed("threads")[0] as Page;
   const labels = () => list.tagged("button").map(({ textContent }) => textContent);
@@ -310,6 +310,10 @@ test("a thread someone else shared is found in the list, by its title or by who 
   // A title somebody wrote is never taken for a person: a group that is titled as the pair is called is drawn as a group, and a pair with a title still says whom it is with.
   const drawn = (label: string) => list.tagged("button").filter(({ textContent }) => textContent === label).map((made) => made.getAttribute("class")).sort();
   assert.deepEqual([drawn("@bob"), drawn("PlansWith @bob")], [["thread-link", "thread-link pair"], ["thread-link pair"]]);
+  // A group says who else sits there, and how many more it leaves out: two of one title are told apart.
+  assert.deepEqual(drawn("WeekWith @bob and 2 more"), ["thread-link"]);
+  // Also where its title is somebody's name: who sits there is said beside it all the same.
+  assert.deepEqual(drawn("@bobWith @bob"), ["thread-link"]);
   assert.ok(asked("shared_thread.list").every((args) => Object.keys(args).length === 0));
   await press("Garden", list);
   assert.equal(heading(), "Garden");

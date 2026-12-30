@@ -14,7 +14,7 @@ import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
 /** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
-export type Shared = { title?: string; with?: string; kind?: "group" | "pair" };
+export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 /** Every shared thread the person sits in, as the home has it: the list of them and whoever chooses among them read this. */
@@ -22,8 +22,9 @@ async function shared({ kernel }: Ground, archived = false): Promise<Map<string,
   const sits = new Map<string, Shared>();
   for (let after: string | undefined, more = true; more; ) {
     const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
-    for (const { thread, title, with: other, ...how } of page.threads) {
-      if (how.archived === archived) sits.set(thread, { kind: how.kind, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
+    for (const { thread, title, others, seated, ...how } of page.threads) {
+      const other = how.kind === "pair" ? others[0] : undefined;
+      if (how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
     }
     after = page.threads.at(-1)?.thread;
     more = page.more && after !== undefined;
@@ -35,9 +36,8 @@ async function shared({ kernel }: Ground, archived = false): Promise<Map<string,
 const begun = (id: string) => new Date(parseInt(id.slice(id.indexOf("_") + 1).replaceAll("-", "").slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 /** Adds what `more` says to each of `these` that reads as another does. */
-async function told<One extends { words: string }>(these: One[], more: (one: One) => string | Promise<string>): Promise<void> {
-  const alike = these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1);
-  await Promise.all((await Promise.all(alike.map(more))).map((said, at) => void ((alike[at] as One).words += said)));
+function told<One extends { words: string }>(these: One[], more: (one: One) => string): void {
+  for (const one of these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1)) one.words += more(one);
 }
 
 /** Who else sits in `thread`, each by what they are called. Two of one name are told apart where a person becomes words, and nowhere else. */
@@ -62,27 +62,19 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
     }
     before = page.next;
   }
-  await told(found, ({ thread }) => `, begun ${begun(thread)}`);
+  told(found, ({ thread }) => `, begun ${begun(thread)}`);
   return found.map(({ thread, words }) => [thread, words]);
 }
 
 /** The shared threads to choose among: each by its title, and two people's with whom. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
 export async function sharedChoices(ground: Ground): Promise<Choice[]> {
   const { people } = ground;
-  const threads = [...(await shared(ground))].map(([thread, { title, with: other }]) => {
+  const threads = [...(await shared(ground))].map(([thread, { title, with: other, others = [], seated = 1 }]) => {
     const seat = other === undefined ? undefined : people.name(other);
-    return { thread, words: title === undefined ? (seat ?? unnamed(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
+    return { thread, some: people.among(others, seated - 1), words: title === undefined ? (seat ?? unnamed(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
   });
-  /** Some of who sits there, or nobody where that cannot be read: the rest tells it apart. */
-  const some = async (thread: string) => {
-    const others = (await seated(ground, thread).catch(() => [])).map(({ words }) => words).sort();
-    return others.length > 3 ? `${others.slice(0, 3).join(", ")} and ${others.length - 3} more` : others.join(", ");
-  };
-  await told(threads, async ({ thread }) => {
-    const others = await some(thread);
-    return others && `, with ${others}`;
-  });
-  await told(threads, ({ thread }) => `, begun ${begun(thread)}`);
+  told(threads, ({ some }) => (some === undefined ? "" : `, with ${some}`));
+  told(threads, ({ thread }) => `, begun ${begun(thread)}`);
   return threads.map(({ thread, words }) => [thread, words]);
 }
 
@@ -182,23 +174,26 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     this.#focused = undefined;
-    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string) => {
+    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
       const current = (place.thread ?? "today") === this.#here;
       const made = button(label, () => go(place), {
-        class: seat ? "thread-link pair" : "thread-link",
-        title: seat && seat !== label ? `${label} · With ${seat}` : label,
-        "aria-description": seat ? `With ${seat} alone` : undefined,
+        class: pair ? "thread-link pair" : "thread-link",
+        title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
+        "aria-description": seat ? (pair ? `With ${seat} alone` : `With ${seat}`) : undefined,
         "aria-current": current ? "page" : undefined,
       });
       // Of what it says, the title alone is cut short: whom a pair is with always stands.
-      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), seat && seat !== label && el("small", {}, `With ${seat}`)));
+      // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
+      const beside = seat !== undefined && (!pair || seat !== label);
+      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, `With ${seat}`)));
       if (current || this.#focused === undefined) this.#focused = made;
       return made;
     };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
-    const shared = (id: string, { title, with: other }: Shared) => {
-      const seat = other === undefined ? undefined : people.name(other);
-      return open(title ?? seat ?? unnamed(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat);
+    // A group says who else sits there, so that two of one title are told apart.
+    const shared = (id: string, { title, with: other, others = [], seated = 1 }: Shared) => {
+      const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
+      return open(title ?? seat ?? unnamed(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
     };
     const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;

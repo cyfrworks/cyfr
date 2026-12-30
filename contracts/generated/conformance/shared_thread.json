@@ -190,6 +190,14 @@
         },
         {
           "args": {
+            "people": {
+              "$repeat": [
+                [
+                  "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                ],
+                100
+              ]
+            },
             "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
@@ -205,10 +213,114 @@
         },
         {
           "args": [
+            {
+              "$repeat": [
+                [
+                  "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                ],
+                100
+              ]
+            },
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "title": "a"
+          },
+          "expect": "accepted",
+          "why": "people left out"
+        },
+        {
+          "args": {
+            "people": null,
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people null"
+        },
+        {
+          "args": {
+            "people": [],
+            "title": "a"
+          },
+          "expect": "accepted",
+          "why": "people empty"
+        },
+        {
+          "args": {
+            "people": {
+              "$repeat": [
+                [
+                  "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                ],
+                101
+              ]
+            },
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people one item past its most"
+        },
+        {
+          "args": {
+            "people": {},
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people an object"
+        },
+        {
+          "args": {
+            "people": [
+              ""
+            ],
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people with an item empty"
+        },
+        {
+          "args": {
+            "people": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people with an item one character past its most"
+        },
+        {
+          "args": {
+            "people": [
+              "usr_01a09fee-045b-770b-b745-a62792bb8798a"
+            ],
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people with an item its example drawn out past its most"
+        },
+        {
+          "args": {
+            "people": [
+              "x"
+            ],
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people with an item of another kind"
+        },
+        {
+          "args": {
+            "people": [
+              1
+            ],
+            "title": "a"
+          },
+          "expect": "refused",
+          "why": "people with an item a number"
         },
         {
           "args": {},
@@ -374,9 +486,17 @@
                       "aqua_listens": true,
                       "archived": true,
                       "kind": "pair",
+                      "others": {
+                        "$repeat": [
+                          [
+                            "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                          ],
+                          8
+                        ]
+                      },
+                      "seated": 1000000,
                       "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798",
-                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "with": "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
                   ],
                   100

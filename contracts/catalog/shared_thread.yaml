@@ -74,8 +74,11 @@ operations:
     words:
       title: Everyone here
 
+  # Whoever is named is seated in the commit that makes the thread, or
+  # nobody is and there is no thread: each is someone the home lets in, and
+  # together with the caller no more than a thread seats.
   shared_thread.create:
-    summary: Start a shared thread, with you in it.
+    summary: Start a shared thread, with you in it and whoever you name.
     effect: write
     planes: [external]
     caller: person
@@ -90,6 +93,10 @@ operations:
       required: [title]
       properties:
         title: { $ref: "#/$defs/Title" }
+        people:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/$defs/PersonId" }
     answers:
       created:
         type: object
@@ -100,7 +107,7 @@ operations:
     comes_to: { created: done }
     words:
       title: New shared thread
-      labels: { title: Title }
+      labels: { title: Title, people: People }
 
   # Two people have one pair, and asking again finds it.
   shared_thread.pair:
@@ -299,13 +306,19 @@ $defs:
   Sitting:
     type: object
     additionalProperties: false
-    required: [thread, kind, archived, aqua_listens]
+    required: [thread, kind, seated, others, archived, aqua_listens]
     properties:
       thread: { $ref: "#/$defs/SharedThreadId" }
       kind: { type: string, enum: [group, pair] }
       # One of two people has none until either gives it one.
       title: { $ref: "#/$defs/Title" }
-      # Of a pair: who the other one is.
-      with: { $ref: "#/$defs/PersonId" }
+      # How many sit there, the caller among them.
+      seated: { type: integer, minimum: 1, maximum: 1000000 }
+      # Who else sits there, in the order of their ids: the first eight of
+      # them. Of a pair it is the other one.
+      others:
+        type: array
+        maxItems: 8
+        items: { $ref: "#/$defs/PersonId" }
       archived: { type: boolean }
       aqua_listens: { type: boolean }

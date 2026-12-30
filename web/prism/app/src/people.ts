@@ -20,6 +20,8 @@ export type Me = AthanorGetAnswer["athanor"];
 export const AGAIN_MS = 5 * 60_000;
 /** How soon they are read again while someone shown has none: a home asks a registry about whoever just came in. After the last of these it is `AGAIN_MS`. */
 export const SOON_MS = [2_000, 10_000, 60_000];
+/** How many of those who sit somewhere one line names before it counts the rest. */
+const FEW = 3;
 /** The fewest letters of an id that tell apart two people nothing else does. */
 const TAIL = 4;
 
@@ -144,6 +146,14 @@ export class People {
     this.#nameless.add(person);
     this.#soon = 0;
     if (!this.#reading && this.#calledOff) this.#again();
+  }
+
+  /** Of the `all` others who sit somewhere, the first few of `some` and how many more there are, as one line: none where nobody else does. */
+  among(some: string[], all: number): string | undefined {
+    if (some.length === 0) return undefined;
+    const few = some.slice(0, FEW);
+    const named = few.map((person) => this.name(person)).join(", ");
+    return all > few.length ? `${named} and ${all - few.length} more` : named;
   }
 
   /** Who said something. */

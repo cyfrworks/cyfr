@@ -47,6 +47,9 @@ pub(crate) const PAIR_STAYS: Refusal = Refusal::new(
     Reason::new("pair_is_of_two"),
     "This thread is between two people, and stays so.",
 );
+/// How many of the others who sit in a thread its row in a list names.
+pub(crate) const OTHERS: usize = 8;
+
 /// What stands for the title of two people's thread that nobody titled.
 const UNTITLED_PAIR: &str = "Two people";
 
@@ -117,18 +120,25 @@ impl SharedThreads {
         Self { core }
     }
 
-    /// Makes a thread with its maker seated in it, in the transaction that
-    /// holds their athanor open. The thread keeps the `key` of the call that
-    /// makes it, so that the same call again is answered with it.
+    /// Makes a thread with its maker seated in it and each of `people`
+    /// beside them, in the transaction that holds the maker's athanor open.
+    /// One of them who cannot be seated fails it all. The thread keeps the
+    /// `key` of the call that makes it, so that the same call again is
+    /// answered with it.
     pub fn make<'x>(
         &self,
         tx: &WriteTx<'x>,
         maker: &AthanorGrant<'x>,
         title: &str,
+        people: &[PersonId],
         key: Option<&CallKey>,
     ) -> Result<SharedThreadId, Refusal> {
-        let maker = maker.athanor();
-        self.core.judge.make(&self.core, tx, maker, title, key)
+        let (maker, judge) = (maker.athanor(), &self.core.judge);
+        let thread = judge.make(&self.core, tx, maker, title, key)?;
+        for person in people {
+            judge.add(&self.core, tx, thread, *person)?;
+        }
+        Ok(thread)
     }
 
     /// The one thread two people have between them: made when they have
@@ -272,7 +282,7 @@ impl SharedThreads {
         person: PersonId,
     ) -> Result<String, Refusal> {
         let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
-        let untitled = sits.with.map(|_| UNTITLED_PAIR.to_owned());
+        let untitled = matches!(sits.kind, SittingKind::Pair).then(|| UNTITLED_PAIR.to_owned());
         Ok(sits.title.or(untitled).unwrap_or_default())
     }
 
@@ -623,8 +633,8 @@ impl Seats for Live {
     ) -> Result<Sitting, Refusal> {
         let row = open(rows, thread)?.ok_or(NOWHERE)?;
         let seat = rows.seat(thread, person)?.ok_or(NOWHERE)?;
-        let other = |(one, two)| if one == person { two } else { one };
-        let with = row.pair_of.map(other);
+        let seats = rows.seats(thread)?;
+        let others = seats.iter().map(|seat| seat.person);
         Ok(Sitting {
             aqua_listens: seat.aqua_listens,
             archived: seat.archived,
@@ -632,9 +642,10 @@ impl Seats for Live {
                 ThreadKind::Group => SittingKind::Group,
                 ThreadKind::Pair => SittingKind::Pair,
             },
+            others: others.filter(|it| *it != person).take(OTHERS).collect(),
+            seated: seats.len() as u64,
             thread,
             title: Some(row.title).filter(|title| !title.is_empty()),
-            with,
         })
     }
 

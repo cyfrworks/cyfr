@@ -471,6 +471,7 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-group h2 { padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
 .thread-link > span { min-width: 0; overflow-wrap: anywhere; }
 .thread-link small { display: block; color: var(--ink-secondary); font-size: 12px; font-weight: var(--weight-normal); }
+.thread-link:not(.pair) small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
@@ -1156,11 +1157,10 @@ summary::-webkit-details-marker { display: none; }
   :is(.rail, .threads) .glyph { width: 20px; height: 20px; }
   .thread-link > span { max-width: 100%; }
   .thread-link .thread-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
-  .thread-link:not(.pair) small { display: none; }
-  /* A pair's title takes one line where whom it is with stands under it. Where nobody titled it, the title is who it is with, and wraps whole as that line does. */
-  .thread-link.pair:has(small) .thread-title { -webkit-line-clamp: 1; }
+  /* A title takes one line where a line stands under it. A pair nobody titled is called by who it is with, and that wraps whole as its line does. */
+  .thread-link:has(small) .thread-title { -webkit-line-clamp: 1; }
   .thread-link.pair:not(:has(small)) .thread-title { display: block; overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: none; }
-  .thread-link.pair small { display: block; overflow-wrap: anywhere; }
+  .thread-link.pair small { overflow-wrap: anywhere; }
   .thread-group h2 { padding-inline: 0; font-size: 11px; line-height: 1.2; text-align: center; }
   .new-thread > summary { border-color: transparent; background: transparent; color: var(--ink-secondary); }
   .new-thread > summary::after { content: none; }
