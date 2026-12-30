@@ -40,16 +40,16 @@ function told<One extends { words: string }>(these: One[], more: (one: One) => s
   for (const one of these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1)) one.words += more(one);
 }
 
-/** Who else sits in `thread`, each by what they are called. Two of one name are told apart where a person becomes words, and nowhere else. */
-export async function seated({ kernel, people }: Ground, thread: string): Promise<{ person: string; words: string }[]> {
-  const found: { person: string; words: string }[] = [];
+/** Who else sits in `thread` to choose among, by what each is called as that is asked. */
+export async function seated({ kernel, people }: Ground, thread: string): Promise<() => Choice[]> {
+  const found: string[] = [];
   for (let after: string | undefined, more = true; more; ) {
     const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
-    for (const person of page.people) if (person !== people.me?.person) found.push({ person, words: people.name(person) });
+    found.push(...page.people.filter((person) => person !== people.me?.person));
     after = page.people.at(-1);
     more = page.more && after !== undefined;
   }
-  return found;
+  return () => found.map((person) => [person, people.name(person)]);
 }
 
 /** The threads of a person's own to choose among, the newest first, and which of them is with whom of the crew. A Daily one is of its day alone, and what goes on is said in none. */
@@ -66,16 +66,19 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
   return found.map(({ thread, words }) => [thread, words]);
 }
 
-/** The shared threads to choose among: each by its title, and two people's with whom. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
-export async function sharedChoices(ground: Ground): Promise<Choice[]> {
+/** The shared threads to choose among, by what each is called as that is asked: by its title, and two people's with whom. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
+export async function sharedChoices(ground: Ground): Promise<() => Choice[]> {
   const { people } = ground;
-  const threads = [...(await shared(ground))].map(([thread, { title, with: other, others = [], seated = 1 }]) => {
-    const seat = other === undefined ? undefined : people.name(other);
-    return { thread, some: people.among(others, seated - 1), words: title === undefined ? (seat ?? unnamed(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
-  });
-  told(threads, ({ some }) => (some === undefined ? "" : `, with ${some}`));
-  told(threads, ({ thread }) => `, begun ${begun(thread)}`);
-  return threads.map(({ thread, words }) => [thread, words]);
+  const sits = [...(await shared(ground))];
+  return () => {
+    const threads = sits.map(([thread, { title, with: other, others = [], seated = 1 }]) => {
+      const seat = other === undefined ? undefined : people.name(other);
+      return { thread, some: people.among(others, seated - 1), words: title === undefined ? (seat ?? unnamed(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
+    });
+    told(threads, ({ some }) => (some === undefined ? "" : `, with ${some}`));
+    told(threads, ({ thread }) => `, begun ${begun(thread)}`);
+    return threads.map(({ thread, words }) => [thread, words]);
+  };
 }
 
 export class Threads {

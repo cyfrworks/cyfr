@@ -447,14 +447,48 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.http", Function: "api#fetch" });
-  assert.equal(kernel.asked("webhook.create")[0]?.signed_with, fixtureId("ent", 1));
-  assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
+  assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("nobody is asked to sign for a webhook the home would not make, and the form says why and what would do", async () => {
+  const [others, digest] = [["api#push"], `sha256:${"a".repeat(64)}`];
+  const said: Record<string, Json> = {
+    "r:local.hook api#push": { is: "takes", digest, others },
+    "r:local.hook api#text": { is: "takes_none", others },
+    "r:local.hook push": { is: "unknown", others },
+    "r:local.http api#fetch": { is: "takes_none", others: [] },
+    "r:local.off:1.0.0 api#push": { is: "unused", others: [] },
+  };
+  const { ground: on, kernel } = await ground({
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+    "entry.inspect": ({ entry, webhook }: Json) => {
+      const answer = said[`${entry} ${webhook}`];
+      return answer ? { webhook: { fills: "webhook", ...answer } } : refusal("entry_not_found", "You have no such entry.", "not_found");
+    },
+  });
+  const made = await shown(automation(on));
+  const tries = async (values: Record<string, string>) => {
+    await fill(made, "New webhook", values);
+    return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
+  };
+  const called = "Function that takes the delivery";
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" });
+  assert.equal(await tries({}), "Which function of the reagent it starts is missing.");
+  assert.equal(await tries({ [called]: "api#text" }), "api#text takes no webhook's delivery. Choose one that does: api#push.");
+  assert.equal(await tries({ [called]: "push" }), "r:local.hook has no function called push to start. Choose one that does: api#push.");
+  assert.match(await tries({ Reagent: "r:local.http", [called]: "api#fetch" }), /^api#fetch takes no webhook's delivery\. No function of r:local\.http takes .* or a note to your Aqua\.$/);
+  assert.equal(await tries({ Reagent: "r:local.off:1.0.0", [called]: "api#push" }), "No version of r:local.off:1.0.0 is in use. Choose one first.");
+  assert.equal(await tries({ Reagent: "r:local.gone" }), "You have no such entry.");
+  assert.equal(await tries({ Reagent: "r:local.hook", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
+  assert.deepEqual(kernel.asked("webhook.create"), []);
+  await tries({ With: '{"branch":"main"}' });
+  assert.deepEqual(kernel.asked("webhook.create").map((one) => ({ starts: one.starts, digest: one.digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest }]);
 });
 
 test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
@@ -501,23 +535,23 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
   const made = await shown(automation(on));
-  const none = { Reagent: "", Function: "", [WHERE]: "", "Which says": "" };
-  for (const [title, op, first] of [["New schedule", "schedule.set", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", { Called: "Pushes", "Signed with": signing }]] as const) {
+  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": signing }]] as const) {
+    const none = { Reagent: "", [called]: "", [WHERE]: "", "Which says": "" };
     for (const [target, said] of [
       [{}, /^What it starts is missing/],
       [{ Reagent: "r:local.http" }, /^Which function/],
-      [{ Function: "api#fetch" }, /^Which reagent/],
+      [{ [called]: "api#fetch" }, /^Which reagent/],
       [{ [WHERE]: THREAD }, /^What the note says/],
       [{ "Which says": "Look" }, /^Which thread/],
-      [{ Reagent: "r:local.http", Function: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
-      [{ Reagent: "r:local.http", Function: "api#fetch", "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", "Which says": "Look" }, /clear the other/],
     ] as [Record<string, string>, RegExp][]) {
       await fill(made, title, { ...first, ...none, ...target });
       assert.match(form(made, title).classed("trouble")[0]?.textContent ?? "", said, `${title} ${JSON.stringify(target)}`);
     }
     assert.deepEqual(kernel.asked(op), []);
     // The draft is still there, and one thing taken out of it is enough.
-    await fill(made, title, { Reagent: "", Function: "", [WHERE]: THREAD });
+    await fill(made, title, { Reagent: "", [called]: "", [WHERE]: THREAD });
     assert.deepEqual(kernel.asked(op).map(({ starts }) => starts), [{ thread: { thread: THREAD, note: "Look" } }]);
   }
 });
@@ -1757,6 +1791,55 @@ test("no two choices read alike, whatever people and threads are called and when
   await shown(view);
   assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…87e1)", "@eve (…87e2)"]);
   assert.equal(kernel.asked("file.offers").length, 1);
+});
+
+test("an open form of Files says who somebody is as that changes, and keeps who was chosen and what was written", async () => {
+  const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb8702", "usr_01a09fee-045b-770b-b745-a62792ba8702"];
+  const [pair, group, late] = [fixtureId("sth", 1), fixtureId("sth", 2), fixtureId("sth", 3)];
+  const everyone = { more: false, people: [{ person: ME, name: "me" }, { person: EVE, name: "eve" }, { person: OTHER_EVE }] as { person: string; name?: string }[] };
+  let come: (people: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.everyone": () => ({ everyone }),
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: pair, kind: "pair", archived: false, others: [EVE], seated: 2 }, { thread: group, kind: "group", title: "Plans", archived: false, others: [EVE, OTHER_EVE], seated: 3 }, { thread: late, kind: "group", title: "Late", archived: false, others: [EVE], seated: 2 }] } },
+    "shared_thread.people": ({ thread }: Json) => (thread === late ? new Promise((resolve) => (come = resolve)) : { people: { more: false, people: [ME, EVE, OTHER_EVE] } }),
+    "file.offers": { offers: { offers: [] } },
+    "file.offer": { offered: { offer: fixtureId("ofr", 1), expires_at: 1 } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (from: Page, of: string) => {
+    from.value = of;
+    from.dispatch("change");
+    await shown(view);
+  };
+  await chooses(thread, group);
+  const open = form(made, "Offer files to someone");
+  open.open = true;
+  const [to, paths] = [open.tagged("select")[0] as Page, open.tagged("input")[0] as Page];
+  await chooses(to, EVE);
+  paths.value = "plans/week.md";
+  const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const nobody = "Someone (…8702)";
+  assert.deepEqual([words(thread), words(to)], [["Choose one", "@eve", "Plans", "Late"], ["Choose one", "@eve", nobody]]);
+
+  // Somebody else holds the same name by now: both are told apart, in either list.
+  everyone.people[2] = { person: OTHER_EVE, name: "eve" };
+  await on.people.refresh();
+  assert.deepEqual([words(thread), words(to)], [["Choose one", "@eve (…b8702)", "Plans", "Late"], ["Choose one", "@eve (…b8702)", "@eve (…a8702)"]]);
+  assert.deepEqual([thread.value, to.value, paths.value, open.open], [group, EVE, "plans/week.md", true]);
+  open.button("Offer files to someone").click();
+  await shown(view);
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: group, to: EVE, files: ["plans/week.md"] }]);
+
+  // While who sits in another thread is still being read, a name that changes brings back nobody of the last one.
+  await chooses(thread, late);
+  everyone.people[2] = { person: OTHER_EVE, name: "ada" };
+  await on.people.refresh();
+  assert.deepEqual([words(to), to.value, words(thread)[1]], [["Loading…"], "", "@eve"]);
+  come({ people: { more: false, people: [ME, EVE] } });
+  await shown(view);
+  assert.deepEqual(words(to), ["Choose one", "@eve"]);
 });
 
 test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {

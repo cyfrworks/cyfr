@@ -8,6 +8,7 @@
 //! often it is sent, for as long as the webhook is there.
 
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WriteTx};
+use compendium::{DELIVERY_ARGUMENT, takes_delivery};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
 use prima::{Class, Reason, Refusal, Revision, ScopeSet, StandingId, b64};
@@ -87,6 +88,11 @@ const TAKES_NONE: Refusal = Refusal::new(
     Reason::new("function_takes_no_delivery"),
     "This function takes no webhook's delivery.",
 );
+const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("entry_changed"),
+    "This reagent is another than was looked at. Look at it again.",
+);
 const TAKEN_BY_IT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_names_webhook"),
@@ -102,9 +108,6 @@ const PASSED: [&str; 6] = [
     "x-gitlab-event",
     "x-request-id",
 ];
-/// The parameter a function is given a delivery in, and the type it is of.
-const PARAMETER: &str = "webhook";
-const DELIVERY: &str = "webhook-request";
 
 const SLUG_BYTES: usize = 18;
 const MAC_BYTES: usize = 32;
@@ -211,20 +214,6 @@ fn presented(sent: &Sent, headers: &[(String, String)]) -> Option<PresentedMac> 
     Some(PresentedMac::new(mac.to_vec()))
 }
 
-/// Whether `function`, of a functions document, takes a delivery.
-fn takes_delivery(function: &json::Value) -> bool {
-    let params = function.get("params").and_then(json::Value::as_list);
-    let of = |value: &json::Value, name| {
-        let text = value.get(name).and_then(json::Value::as_text);
-        text.map(str::to_owned)
-    };
-    params.unwrap_or_default().iter().any(|param| {
-        let record = param.get("type").and_then(|ty| ty.get("record"));
-        of(param, "name").as_deref() == Some(PARAMETER)
-            && record.and_then(|record| of(record, "name")).as_deref() == Some(DELIVERY)
-    })
-}
-
 /// What a webhook starts, as every trigger's row says it.
 fn starts(said: &webhook::Starts) -> Starts {
     match said {
@@ -312,7 +301,7 @@ impl Delivery {
             Starts::Reagent(reagent) => {
                 let mut input = reagent.input.value().clone();
                 if let json::Value::Object(arguments) = &mut input {
-                    arguments.insert(PARAMETER.to_owned(), request.document(&webhook));
+                    arguments.insert(DELIVERY_ARGUMENT.to_owned(), request.document(&webhook));
                 }
                 input
             }
@@ -482,9 +471,17 @@ impl Webhooks<'_> {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
             let starts = starts(&args.starts);
+            if let (Some(seen), Starts::Reagent(reagent)) = (&args.digest, &starts) {
+                let entries = opus.compendium.entries();
+                match entries.content(&rows, &reagent.entry) {
+                    Ok(now) if now.to_string() != *seen => return Err(CHANGED_SINCE),
+                    // What is wrong with it is said below.
+                    Ok(_) | Err(_) => {}
+                }
+            }
             let reagent = triggers::reagent(&opus, &rows, &starts)?;
             if let Some((reagent, function)) = &reagent {
-                if reagent.input.value().get(PARAMETER).is_some() {
+                if reagent.input.value().get(DELIVERY_ARGUMENT).is_some() {
                     return Err(TAKEN_BY_IT);
                 }
                 if !takes_delivery(function) {
