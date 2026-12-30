@@ -1153,6 +1153,7 @@ async fn what_an_older_home_had_due_goes_on_when_it_is_updated() {
                 ("due", Value::Text(&when)),
                 ("starts", Value::Text(&starts)),
                 ("entry", Value::Text(HTTP)),
+                ("source_scopes", Value::Text("[]")),
                 ("standing_id", Value::Text(&named)),
             ];
             ScopedTx::run(&rows, SET_SCHEDULE, row)?;
