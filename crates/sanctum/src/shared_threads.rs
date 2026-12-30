@@ -15,7 +15,8 @@ use arca::{
     AthanorGrant, Domain, End, EndingCap, Head, ReadTx, SeatCheck, StandingRev, Tx, WriteTx,
 };
 use prima::{
-    AthanorId, Class, Operation, PersonId, Reason, Refusal, Revision, SharedThreadId, ThreadRef,
+    AthanorId, Class, Operation, PersonId, Reason, Refusal, Revision, ScopeId, SharedThreadId,
+    ThreadRef,
 };
 
 use crate::entropy;
@@ -359,8 +360,19 @@ pub(crate) fn seat_changed(
         seated,
     };
     events::seat_changed(rows, changed, rev)?;
-    rows.signal(SHARED_THREADS);
+    changes(rows, thread);
+    // Nobody watches a thread before they sit there.
+    if let Some(theirs) = rows.athanor_of(person)? {
+        rows.signal(SHARED_THREADS.within(ScopeId::Athanor(theirs.id)));
+    }
     Ok(())
+}
+
+/// Tells whoever watches shared threads, and whoever watches `thread`, that
+/// it or who sits there is another.
+pub(crate) fn changes(rows: &RowsMut<'_, '_>, thread: SharedThreadId) {
+    rows.signal(SHARED_THREADS);
+    rows.signal(SHARED_THREADS.within(ScopeId::Shared(thread)));
 }
 
 /// What is decided of seats: the judge that ships reads the home's rows, and a
@@ -724,7 +736,7 @@ impl Seats for Live {
         let mut row = open(&rows, thread)?.ok_or(NOWHERE)?;
         title.clone_into(&mut row.title);
         rows.set_thread(&row)?;
-        rows.signal(SHARED_THREADS);
+        changes(&rows, thread);
         Ok(())
     }
 
@@ -741,7 +753,7 @@ impl Seats for Live {
         seat.aqua_listens = manner.aqua_listens.unwrap_or(seat.aqua_listens);
         seat.archived = manner.archived.unwrap_or(seat.archived);
         rows.set_seat(&seat)?;
-        rows.signal(SHARED_THREADS);
+        changes(&rows, thread);
         Ok(())
     }
 

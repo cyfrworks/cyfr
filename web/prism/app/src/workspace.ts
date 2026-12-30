@@ -66,6 +66,7 @@ export function workspace(transport: Transport): void {
       // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
       if (!live && wasLive) threads.lost();
       if (live && !wasLive && people.me) threads.back();
+      if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = was;
@@ -277,7 +278,7 @@ export function workspace(transport: Transport): void {
     }
     strip.inert = false;
     go(first);
-    void threads.read();
+    threads.follow();
     void people.refresh();
   }
 

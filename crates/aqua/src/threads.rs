@@ -11,9 +11,9 @@ use sanctum::CallKey;
 
 use crate::cards::DAY_MS;
 use crate::tables::{
-    ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, DROP_WAITS, LAST_CARD, LAST_CHANGE,
-    LAST_MESSAGES, MessageRow, NamedRow, SET_THREAD, STOP_THREAD, THREAD, THREAD_MADE, THREADS,
-    ThreadKind, ThreadRow, WAITING_THREADS, integer, maybe,
+    ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, DROP_WAITS, EVERY_THREAD, LAST_CARD,
+    LAST_CHANGE, LAST_MESSAGES, LISTED, MessageRow, NamedRow, SET_THREAD, STOP_THREAD, THREAD,
+    THREAD_MADE, THREADS, ThreadKind, ThreadRow, WAITING_THREADS, integer, maybe,
 };
 
 pub(crate) const NO_THREAD: Refusal = Refusal::new(
@@ -135,6 +135,7 @@ impl Threads {
             ("at", integer(at.0)),
         ];
         rows.run(ADD_THREAD, row)?;
+        rows.signal(LISTED.within(rows.scope()));
         Ok(thread)
     }
 
@@ -167,6 +168,7 @@ impl Threads {
         ];
         rows.run(ADD_THREAD, row)?;
         rows.signal(CARD_CHANGED);
+        rows.signal(LISTED.within(rows.scope()));
         Ok(thread)
     }
 
@@ -194,6 +196,11 @@ impl Threads {
         Ok(rows.many(THREADS, of)?)
     }
 
+    /// Every one there is, those put away among them.
+    pub(crate) fn every(rows: &impl ScopedRead) -> Result<Vec<ThreadRow>, Refusal> {
+        Ok(rows.many(EVERY_THREAD, ())?)
+    }
+
     pub(crate) fn change(
         rows: &AthanorTx<'_, '_>,
         id: ThreadId,
@@ -215,6 +222,7 @@ impl Threads {
         ];
         rows.run(SET_THREAD, row)?;
         rows.signal(CARD_CHANGED);
+        rows.signal(LISTED.within(rows.scope()));
         Ok(thread)
     }
 }

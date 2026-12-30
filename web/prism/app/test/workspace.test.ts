@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { test } from "node:test";
-import { fixtureId, idAt } from "../../test/fixture-names.ts";
+import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 
 import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
@@ -33,6 +33,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
   let keptDraft = draft;
+  let mark = fixtureDigest(1);
   const port = {
     onmessage: null as ((event: MessageEvent) => void) | null,
     start() {},
@@ -54,9 +55,15 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
   };
-  async function answer(under: number, { t, id, op, args, draft, thread, blob, act }: Json): Promise<void> {
+  async function answer(under: number, { t, id, op, args, draft, thread, blob, act, stream }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: act === "pick" && "pick" in answers ? await answers.pick : { state: "closed" } });
     if (t === "draft") keptDraft = draft;
+    // A home says of the lists that they changed, and begins with how they stand.
+    if (t === "sub" && stream === "thread.changes") {
+      if (answers["thread.changes"] === "refused") return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "conflict", reason: "too_many", message: "Too much is open.", stage: "handler" } } });
+      tells({ epoch: under, msg: { t: "ev", id, seq: "1", data: { item: { refresh: true, data: { mark } } } } });
+      return tells({ epoch: under, msg: { t: "ev", id, seq: "2", data: { snapshot: { at: 1, revision: 0 } } } });
+    }
     if (t === "asset") {
       const why = checkedCall("canvas.asset", { thread, blob });
       const refusal = why
@@ -80,16 +87,22 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   await turns();
   const asked = (op: string) => posted.filter((message) => message.op === op).map(({ args }) => args);
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
+  /** The lists are not as they were. */
+  const moves = async () => {
+    mark = fixtureDigest(posted.length);
+    says({ t: "ev", id: reading().findLast(({ stream }) => stream === "thread.changes")?.id, seq: String(posted.length), data: { item: { refresh: false, data: { mark } } } });
+    await turns();
+  };
   const heading = () => body.classed("page")[0]?.tagged("h1")[0]?.textContent;
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
-  return { body, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
+  return { body, moves, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
-  // The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["cards.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  // That the lists changed is heard of first. The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["cards.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -140,11 +153,11 @@ test("each page is a press away, and what one read is read no more once another 
   const current = body.tagged("button").filter((made) => made.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
   // The strip has the threads over the pages.
   assert.deepEqual(current, ["Move the blog", "Threads"]);
-  // Only the current thread and its canvas still have open readings.
+  // Only the current thread and its canvas still have open readings, and whether the lists changed.
   const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
   const shown = THREAD.replace("8798", "8799");
-  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.events", shown]]);
+  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.changes", undefined], ["thread.events", shown]]);
 });
 
 test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {
@@ -1531,8 +1544,8 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
   const work = (nth: number) => ({ id: name(nth), kind: "workspace", title: `Work ${nth}`, archived: false, at: 1 });
   const garden = { thread: SHARED, kind: "group", title: "Garden", seated: 1, others: [], archived: false, aqua_listens: false };
   const held = later<unknown>();
-  const older = { threads: { threads: [work(1)] } };
-  const kernel = new FakeKernel({ "thread.list": ({ before }: Json) => (before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
+  const older = { threads: { threads: [work(1)], next: name(1) } };
+  const kernel = new FakeKernel({ "thread.list": ({ before }: Json) => (before === name(1) ? { threads: { threads: [] } } : before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
   page();
   const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
   const list = threads.element as unknown as Page;
@@ -1562,6 +1575,70 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
   await turns();
   assert.deepEqual([links(), kernel.asked("thread.list").length], [["Today", "Work 2", "Work 1", "Orchard"], asked + 1]);
   assert.doesNotMatch(list.textContent, /could not be read/);
+});
+
+test("what others make, title and change of who sits where is in the strip and at the open thread by itself, and is not read where nothing changed", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const { type, open, stands } = composer(at);
+  const links = () => at.body.classed("thread-title").map(({ textContent }) => textContent);
+  const reads = () => at.asked("shared_thread.list").length;
+  await open("Garden");
+  type("half a thought");
+  const [before, seats] = [reads(), at.asked("shared_thread.people").length];
+  // Somebody else titles it, gives a third a seat, and begins another with this person.
+  const orchard = { ...garden, title: "Orchard", seated: 3, others: [OTHER_PERSON, fixtureId("usr", 3)] };
+  answers["shared_thread.list"] = { threads: { threads: [orchard, { ...garden, thread: SHARED.replace("8798", "8790"), title: "Plans for spring" }], more: false } };
+  await at.moves();
+  assert.deepEqual([at.heading(), links().filter((title) => /Orchard|Garden|Plans/.test(title))], ["Orchard", ["Orchard", "Plans for spring"]]);
+  // Who sits in the open one is read anew, and what is written there stays.
+  assert.deepEqual([reads(), at.asked("shared_thread.people").length, stands()[0]], [before + 1, seats + 1, "half a thought"]);
+  // Back in reach the home says how the lists stand by then: as they were, they are read as ever, and no second time.
+  at.home("lost");
+  at.home("live");
+  await at.turns();
+  assert.equal(reads(), before + 2);
+  // A new session is told anew.
+  at.home("lost");
+  at.home("live", { epoch: 2 });
+  await at.turns();
+  answers["shared_thread.list"] = { threads: { threads: [{ ...orchard, title: "Meadow" }], more: false } };
+  await at.moves();
+  assert.equal(at.heading(), "Meadow");
+});
+
+test("the list is as long after a change as its person read it, and the keyboard stays at the thread it is at", async () => {
+  const name = (nth: number) => THREAD.replace("8798", nth.toString(16).padStart(4, "0"));
+  const work = (nth: number, title = `Work ${nth}`) => ({ id: name(nth), kind: "workspace", title, archived: false, at: 1 });
+  let title = "Work 1";
+  const at = await opened(1200, { "thread.list": ({ before, archived }: Json) => ({ threads: archived ? { threads: [] } : before === name(2) ? { threads: [work(1, title)], next: name(1) } : { threads: [work(2)], next: name(2) } }) });
+  const list = at.body.classed("threads")[0] as Page;
+  const titles = () => list.classed("thread-title").map(({ textContent }) => textContent);
+  await at.press("Older", list);
+  assert.deepEqual(titles(), ["Today", "Work 2", "Work 1"]);
+  list.button("Work 2").focus();
+  title = "Taxes";
+  await at.moves();
+  assert.deepEqual([titles(), (document.activeElement as unknown) === list.button("Work 2")], [["Today", "Work 2", "Taxes"], true]);
+});
+
+test("changes that come while the list is being read have it read once more, and a list that nobody tells of is read all the same", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const before = at.asked("shared_thread.list").length;
+  const held = later<unknown>();
+  answers["shared_thread.list"] = held.promise;
+  for (let change = 0; change < 5; change++) await at.moves();
+  assert.equal(at.asked("shared_thread.list").length, before + 1);
+  answers["shared_thread.list"] = { threads: { threads: [{ ...garden, title: "Orchard" }], more: false } };
+  held.resolve({ threads: { threads: [garden], more: false } });
+  await at.turns();
+  assert.deepEqual([at.asked("shared_thread.list").length, at.body.classed("thread-title").some(({ textContent }) => textContent === "Orchard")], [before + 2, true]);
+
+  const untold = await opened(1200, { ...inGarden(), "thread.changes": "refused" });
+  const list = untold.body.classed("threads")[0] as Page;
+  assert.ok(list.classed("thread-title").some(({ textContent }) => textContent === "Garden"));
+  assert.match(list.textContent, /Too much is open\./);
 });
 
 test("a person's own threads are listed though those they share cannot be read", async () => {
@@ -1628,7 +1705,7 @@ test("the shared threads of a list that was read again since say nothing over th
 
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
-  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "Your own threads could not be read. No thread.list.", 0]);
+  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().map(({ stream }) => stream)], ["Today", "Your own threads could not be read. No thread.list.", ["thread.changes"]]);
   const composer = body.tagged("textarea")[0] as Page;
   composer.value = "hello";
   composer.dispatch("input");

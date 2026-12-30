@@ -625,6 +625,8 @@ pub struct Head {
     name: &'static str,
     /// The one kind of record it is of, where `name` is a consumer's.
     of: Option<RecordKind>,
+    /// The one scope whose changes it counts, or every scope's.
+    within: Option<ScopeId>,
 }
 
 impl Head {
@@ -632,7 +634,24 @@ impl Head {
     pub const PARKED: Self = Self::new("arca.parked");
 
     pub const fn new(name: &'static str) -> Self {
-        Self { name, of: None }
+        Self {
+            name,
+            of: None,
+            within: None,
+        }
+    }
+
+    /// The same for `scope` alone: whoever watches it is woken by nothing
+    /// that happens elsewhere. It rises where it is signalled itself.
+    pub const fn within(self, scope: ScopeId) -> Self {
+        Self {
+            within: Some(scope),
+            ..self
+        }
+    }
+
+    pub(crate) const fn is_scoped(self) -> bool {
+        self.within.is_some()
     }
 
     /// The head of a kind of record, which rises with each one.
@@ -646,6 +665,7 @@ impl Head {
         Self {
             name: consumer.name,
             of: Some(kind),
+            within: None,
         }
     }
 

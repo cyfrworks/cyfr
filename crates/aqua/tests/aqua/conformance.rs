@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use aqua::ops::{
     CardAct, CardList, CardOpenLink, CardsChanges, CrewInspect, CrewList, CrewSet,
-    MessageAttachment, MessageSend, MessageSendArgs, NoteAdd, NoteList, NoteRemove, ThreadCreate,
-    ThreadEvents, ThreadList, ThreadStop, ThreadUpdate,
+    MessageAttachment, MessageSend, MessageSendArgs, NoteAdd, NoteList, NoteRemove, ThreadChanges,
+    ThreadCreate, ThreadEvents, ThreadList, ThreadStop, ThreadUpdate,
 };
 use arca::AthanorRead;
 use prima::op::{Bounded, CallerClass, Effect, Reduces, ScopeClass, TurnApproval};
@@ -256,6 +256,7 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<CardList>().await;
     homes.operation::<CardOpenLink>().await;
     homes.stream::<CardsChanges>().await;
+    homes.stream::<ThreadChanges>().await;
     homes.stream::<ThreadEvents>().await;
 
     // And there is no other.

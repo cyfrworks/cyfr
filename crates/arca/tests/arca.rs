@@ -426,6 +426,36 @@ async fn a_signal_rises_once_its_transaction_commits() {
     assert_eq!(*heard.borrow(), 1);
 }
 
+/// What is of one scope wakes whoever watches that scope, and nobody else.
+#[tokio::test]
+async fn a_signal_of_one_scope_rises_for_whoever_watches_that_one() {
+    const HEAD: Head = Head::new("note.changed");
+    let (athanor, thread, _) = ids();
+    let [own, shared] = [ScopeId::Athanor(athanor), ScopeId::Shared(thread)];
+    let store = testkit::store();
+    let everywhere = store.signal(HEAD);
+    let heard = [own, shared].map(|scope| store.signal(HEAD.within(scope)));
+    let writes = async |scope| {
+        let written = store.write(Lane::Normal, move |tx| {
+            tx.athanor(&testkit::athanor(tx, athanor))
+                .signal(HEAD.within(scope));
+            Ok::<_, StoreError>(())
+        });
+        written.await.unwrap();
+    };
+    writes(own).await;
+    assert_eq!(heard.each_ref().map(|it| *it.borrow()), [1, 0]);
+    assert_eq!(*everywhere.borrow(), 0);
+    // Once nobody watches it, it is as one that never rose.
+    drop(heard);
+    writes(own).await;
+    let mut again = store.signal(HEAD.within(own));
+    assert!(!again.has_changed().unwrap());
+    writes(own).await;
+    assert!(again.has_changed().unwrap());
+    again.mark_unchanged();
+}
+
 #[tokio::test]
 async fn a_transaction_reads_the_clock_once() {
     let clock = testkit::clock();

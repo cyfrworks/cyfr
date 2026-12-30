@@ -14,8 +14,8 @@ use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
-    Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated,
-    drawn, seat_changed, unseat_everywhere,
+    Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, Seated, Seats, Unseated, changes, drawn,
+    seat_changed, unseat_everywhere,
 };
 use crate::tables::paired;
 
@@ -260,10 +260,10 @@ impl Seats for Allow {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        _thread: SharedThreadId,
+        thread: SharedThreadId,
         _title: &str,
     ) -> Result<(), Refusal> {
-        core.rows_mut(tx).signal(SHARED_THREADS);
+        changes(&core.rows_mut(tx), thread);
         Ok(())
     }
 
@@ -271,11 +271,11 @@ impl Seats for Allow {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        _thread: SharedThreadId,
+        thread: SharedThreadId,
         _person: PersonId,
         _manner: Manner,
     ) -> Result<(), Refusal> {
-        core.rows_mut(tx).signal(SHARED_THREADS);
+        changes(&core.rows_mut(tx), thread);
         Ok(())
     }
 

@@ -54,6 +54,8 @@ arca::statements! { AquaTables;
     THREADS = query "SELECT t.* FROM own_aqua_threads t
         WHERE t.archived = :archived AND t.thread_id < :before
         ORDER BY t.thread_id DESC LIMIT :limit";
+    // Those put away among them.
+    EVERY_THREAD = query "SELECT t.* FROM own_aqua_threads t ORDER BY t.thread_id";
     ADD_THREAD = insert aqua_threads (thread_id, kind, day, title, archived, member, idem, at);
     SET_THREAD = update aqua_threads set "title = :title, archived = :archived"
         where "thread_id = :thread";
@@ -310,6 +312,10 @@ pub(crate) const EVENTS: Head = Head::new("aqua.thread.events");
 /// Rises with every thread card that is put or changed, and with every thread
 /// that is made, renamed or put away: with all a canvas draws of either.
 pub(crate) const CARD_CHANGED: Head = Head::new("aqua.card.changed");
+
+/// Rises within an athanor with every thread there that is made, renamed or
+/// put away, and with every change of the crew: with all `thread.list` tells.
+pub(crate) const LISTED: Head = Head::new("aqua.thread.listed");
 
 /// A number as a column holds it. None of these comes near a column's end.
 pub(crate) fn integer(number: u64) -> Value<'static> {

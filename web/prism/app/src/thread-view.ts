@@ -825,8 +825,11 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     listens.checked = is.aqua_listens === true;
     listens.disabled = is.asks === true;
     listening.hidden = is.aqua_listens === undefined;
+    // Somebody was given a seat or left, whoever did that.
+    const isOther = is.seated !== undefined && known.seated !== undefined && (is.seated !== known.seated || is.others?.join() !== known.others?.join());
     known = is;
     if (shared) shows();
+    if (shared && isOther) read();
     whoSits();
   }
   stands(kept);

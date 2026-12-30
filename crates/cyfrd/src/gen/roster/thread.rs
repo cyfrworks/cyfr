@@ -62,6 +62,16 @@ pub(super) mod thread {
             let owner = owner.clone();
             table
                 .stream::<
+                    ::aqua::ops::ThreadChanges,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.changes(grant, after).await })
+                });
+        }
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
                     ::aqua::ops::ThreadEvents,
                 >(move |grant, after| {
                     let owner = owner.clone();
@@ -75,6 +85,7 @@ pub(super) mod thread {
         held.operation::<::aqua::ops::ThreadList>().await;
         held.operation::<::aqua::ops::ThreadStop>().await;
         held.operation::<::aqua::ops::ThreadUpdate>().await;
+        held.stream::<::aqua::ops::ThreadChanges>().await;
         held.stream::<::aqua::ops::ThreadEvents>().await;
     }
 }

@@ -10,6 +10,7 @@ import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
+import { reading } from "./reading.ts";
 import { isShared, why } from "./thread.ts";
 import { type Choice, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
@@ -154,6 +155,16 @@ export class Threads {
   }, { class: "thread-history" });
   #here: string | undefined;
   #focused: HTMLButtonElement | undefined;
+  /** The buttons of the threads that are shown, by what each opens. */
+  #links = new Map<string, HTMLButtonElement>();
+  /** What tells that the list is not as it was, and by which mark it was told last. */
+  #changes: ReturnType<typeof reading> | undefined;
+  #mark: string | undefined;
+  /** The mark that was the last one as the list was begun to be read. Nothing where it never was. */
+  #under: { mark: string | undefined } | undefined;
+  /** The list is being read because it is not as it was, and whether it changed again since. */
+  #hearing: { again: boolean } | undefined;
+  readonly #stopped = el("div", {});
   /** The last reading of each part of the list. */
   readonly #readings = { own: 0, shared: 0 };
   /** The parts that could not be read. */
@@ -166,13 +177,14 @@ export class Threads {
     this.#ground = ground;
     this.#changed = changed;
     this.element.append(
-      this.#groups, this.#trouble, this.#again, this.#begin(), this.#put,
+      this.#groups, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put,
     );
     ground.people.says(this.element, () => this.#draw());
   }
 
   /** Lists those that were put away, or those that are in use. */
   #turn(archived: boolean): void {
+    if (archived !== this.#archived) this.#own = [];
     this.#archived = archived;
     this.#put.textContent = archived ? "Show those in use" : "Show those put away";
   }
@@ -263,18 +275,57 @@ export class Threads {
     }
   }
 
-  /** Reads the list from its start: the person's own, and those they share. */
+  /**
+   * Follows whether the list is as it was, whoever changed it. The home says that much and no more, so the list is read
+   * again, by what its person may read then. The first word of it has the list read the first time.
+   */
+  follow(): void {
+    this.#changes?.end();
+    this.#changes = reading(this.#ground.kernel, "the changes of your threads", "thread.changes", {}, {
+      item: (item) => void ("item" in item && this.#hears(item.item.data.mark)),
+      reread: () => {},
+      // Without it the list is read once all the same.
+      live: (is) => void (is || this.#under || this.read()),
+    });
+    this.#stopped.replaceChildren(this.#changes.element);
+  }
+
+  #hears(mark: string): void {
+    this.#mark = mark;
+    if (this.#under?.mark === mark) return;
+    // One reading at a time: where much changes, each would have the one before it count for nothing.
+    if (this.#hearing) return void (this.#hearing.again = true);
+    const hearing = (this.#hearing = { again: false });
+    void this.read().finally(() => {
+      this.#hearing = undefined;
+      if (hearing.again) this.#hears(this.#mark as string);
+    });
+  }
+
+  /** Reads the list, as far as it is shown: the person's own, and those they share. */
   async read(): Promise<void> {
+    this.#under = { mark: this.#mark };
     await Promise.all([this.#readOwn(), this.#readShared()]);
   }
 
-  /** Reads the person's own, from the newest, or `on` from where the list ended. */
+  /** The person's own, from the newest as far as they are listed, or `on` from where the list ended. */
+  async #pages(on: boolean): Promise<{ threads: Thread[]; next?: string | undefined }> {
+    const [archived, most] = [this.#archived, on ? 0 : this.#own.length];
+    const threads: Thread[] = [];
+    let before = on ? this.#next : undefined;
+    do {
+      const { threads: page } = await this.#ground.kernel.call("thread.list", { ...(archived ? { archived } : {}), ...(before ? { before } : {}) });
+      threads.push(...page.threads);
+      before = page.next;
+    } while (before !== undefined && threads.length < most);
+    return { threads, next: before };
+  }
+
   #readOwn(on = false): Promise<void> {
-    const asked = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
-    return this.#part("own", asked, ({ threads }, reading) => {
-      for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#says(listed.id, own(listed));
-      this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
-      this.#next = threads.next;
+    return this.#part("own", this.#pages(on), ({ threads, next }, reading) => {
+      for (const listed of threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#says(listed.id, own(listed));
+      this.#own = [...(on ? this.#own : []), ...threads.map(({ id }) => id)];
+      this.#next = next;
       if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
@@ -388,6 +439,9 @@ export class Threads {
 
   #draw(): void {
     const { go, people } = this.#ground;
+    // Whoever goes through the list by the keyboard stays at the thread they are at, whatever changes about it.
+    const [at] = [...this.#links].find(([, link]) => link === document.activeElement) ?? [];
+    this.#links = new Map();
     this.#focused = undefined;
     const today = this.today;
     const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
@@ -403,6 +457,7 @@ export class Threads {
       const beside = seat !== undefined && (!pair || seat !== label);
       made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, `With ${seat}`)));
       if (current || this.#focused === undefined) this.#focused = made;
+      this.#links.set(place.thread ?? "today", made);
       return made;
     };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
@@ -431,6 +486,7 @@ export class Threads {
       ...groups.filter((group) => group !== false),
       ...(more ? [more] : []),
     );
+    if (at !== undefined) this.#links.get(at)?.focus();
   }
 
   /** Begins a thread: one's own, one with a member of the crew, one to share, or one with another person. */

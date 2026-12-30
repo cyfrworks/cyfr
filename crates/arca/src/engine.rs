@@ -55,6 +55,22 @@ impl Heads {
         let sender = heads.entry(head).or_insert_with(|| watch::Sender::new(0));
         sender.clone()
     }
+
+    /// Tells whoever watches `head`. What is of one scope is kept for as long
+    /// as somebody does: there may be as many as there are scopes.
+    fn rises(&self, head: Head) {
+        let mut heads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !head.is_scoped() {
+            let sender = heads.entry(head).or_insert_with(|| watch::Sender::new(0));
+            sender.send_modify(|count| *count += 1);
+        } else if let Some(sender) = heads.get(&head) {
+            if sender.receiver_count() == 0 {
+                heads.remove(&head);
+            } else {
+                sender.send_modify(|count| *count += 1);
+            }
+        }
+    }
 }
 
 /// How long after a panic another at the same statement ends the opening.
@@ -367,7 +383,7 @@ impl Engine {
                 let _ = catch_unwind(AssertUnwindSafe(tell));
             }
             for head in raised {
-                self.heads.of(head).send_modify(|count| *count += 1);
+                self.heads.rises(head);
             }
         }
         Ok(())

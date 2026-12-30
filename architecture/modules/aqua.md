@@ -108,6 +108,8 @@ Six operation families span the two persistence crates—one file each in `contr
 
 **`message.send` carries what its author points at.** `pointing?` is a `prima::canvas::Pointing` ([canvas.md](canvas.md) §4.10), accepted from a person and refused from a channel. It is of the canvas of the thread the message names, also when the message is sent `aside`. It is stored with the message and comes back in `thread.events`.
 
+**`thread.changes` says that a person's lists are not as they were.** It is a projection of one item, `mark`: a digest of what `thread.list` and `shared_thread.list` would answer that person now, those put away among them. It names no thread and no person, and says nothing of what changed; whoever hears another mark reads the lists, by the right they have then. The mark is made when the stream is opened, and after that only when one of the scopes it is of is told of a change: the person's athanor (`aqua.thread.listed`), and each shared thread they sit in, with every seat they are given (`sanctum.shared_thread.changed`). What happens in a thread they do not sit in wakes nothing of theirs. It ends with the session it was opened in, and with the person's right.
+
 A message needs words or a file. `message.send` takes an empty body with one or more attachments and refuses a blank one without attachments as `message_empty`. An attachment-only message gives the brain the attached filenames. A text-only channel gets a prompt to write something if it sends a blank message.
 
 ### 3.3 Ports implemented
@@ -167,7 +169,7 @@ Only reactions that must execute reliably use outbox records with a named consum
 |---|---|---|
 | `aqua.message.posted` | outbox | `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`) |
 | `aqua.turn.ended` | outbox | `aqua.next`; `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`); `sanctum.run` (to withdraw the turn's open cards) |
-| `aqua.card.changed`, and each stream's head | `Signal` only | None: active stream subscribers re-read the row |
+| `aqua.card.changed`, `aqua.thread.listed` within its athanor, and each stream's head | `Signal` only | None: active stream subscribers re-read the row |
 
 Eleven outbox consumers run across the two persistence crates—eight in `crates/aqua` and three in `crates/aqua-memory`:
 

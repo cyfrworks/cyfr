@@ -33,6 +33,7 @@ use crate::cards::{Arguments, Confirmed};
 use crate::deck;
 use crate::devices::Connection;
 use crate::live::{Holder, holder};
+use crate::ops::shared_thread::Sitting;
 use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
@@ -2134,6 +2135,25 @@ impl<S: Stream> Grant<S> {
             return Err(ENDED);
         }
         self.core.read(tx, &self.basis, self.reach)
+    }
+
+    /// The shared threads its person sits in, each as they have it, where
+    /// `read` would open their own athanor: a stream that is of one thread
+    /// says nothing of the others.
+    pub fn sittings<'x>(&self, tx: &ReadTx<'x>) -> Result<Vec<Sitting>, Refusal> {
+        if self.ends.revoked.is_cancelled() {
+            return Err(ENDED);
+        }
+        if self.reach != Reach::Own {
+            return Err(NO_ROWS);
+        }
+        let seats = self.core.seats(tx, &self.basis)?;
+        let rows = self.core.rows(tx);
+        let sitting = |seat: &SeatCheck<'x>| {
+            let judge = &self.core.judge;
+            judge.how(&rows, seat.thread(), seat.person())
+        };
+        seats.iter().map(sitting).collect()
     }
 }
 
