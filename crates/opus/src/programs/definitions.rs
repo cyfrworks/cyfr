@@ -512,14 +512,15 @@ impl Programs<'_> {
     }
 
     /// The hosts the program `name` of `rows` asked for by name, as it is now,
-    /// and did not reach: those this opening of the home heard of.
+    /// and did not reach: those this opening of the home heard of. The revision
+    /// it is at is said with them.
     pub(crate) fn refusals(
         &self,
         rows: &impl ScopedRead,
         name: &str,
-    ) -> Result<Vec<program::Refusal>, Refusal> {
+    ) -> Result<(u64, Vec<program::Refusal>), Refusal> {
         let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
-        let refused = self.opus.held.refused(&program.server);
+        let refused = self.opus.held.refused(&program.server, program.revision);
         let told = refused.into_iter().map(|it| program::Refusal {
             host: it.of.host,
             reason: match it.of.reason {
@@ -528,7 +529,7 @@ impl Programs<'_> {
             },
             at: it.at,
         });
-        Ok(told.collect())
+        Ok((program.revision, told.collect()))
     }
 
     /// Has the program that is as `program` says from here on be given the

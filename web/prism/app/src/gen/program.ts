@@ -61,14 +61,14 @@ export type ProgramListAnswer = { programs: { programs: Array<Program> } };
 export interface ProgramRefusalsArgs {
   program: Name;
 }
-export type ProgramRefusalsAnswer = { refusals: { refusals: Array<Refusal> } };
+export type ProgramRefusalsAnswer = { refusals: { refusals: Array<Refusal>; revision: Revision } };
 
 /** Open a program's terminal, type there, or end a session of the program. */
 export interface ProgramSessionArgs {
   act: Act;
   program: Name;
 }
-export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened: { session: SessionName } };
+export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened: { revision?: Revision; session: SessionName } };
 
 /** Change what a program of yours runs and what it is given. */
 export interface ProgramUpdateArgs {
