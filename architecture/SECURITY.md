@@ -338,7 +338,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 
 Egress rules:
 
-- Cloud metadata, link-local, loopback, and home-internal networks are denied before allow rules by Prima's unified address policy (`locus-guard` enforces its own rules for programs and builds).
+- Cloud metadata (Azure's platform address `168.63.129.16` among it), link-local, loopback, and home-internal networks are denied before allow rules by Prima's unified address policy (`locus-guard` enforces its own rules for programs and builds).
 - Private network addresses are reachable only if explicitly allowlisted by the host operator; Teller loads that list from its own configuration file.
 - Hostnames resolve once and connect via the pinned IP while preserving the original hostname for TLS SNI/verification and `Host` headers.
 - `locus-guard` holds a program session or build with named hosts to them without terminating TLS: it reads the one server name of the ClientHello, dials the address the program dialled only where the session's hosts hold that name at that address, sends the client's own bytes, and passes the rest both ways. It holds no key and no certificate, and the program verifies the server itself.

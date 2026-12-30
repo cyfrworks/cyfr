@@ -112,7 +112,8 @@ package guard
 // guard) are held as before (CYFR_GUARD, in OUTPUT): a packet of a tracked
 // connection passes, and a new one is refused the metadata, the control
 // plane and the island's subnets, and every private address but the
-// namespace's loopback and the private hosts. What it sends into a space
+// namespace's loopback and the private hosts. Its resolver alone passes
+// before those refusals, at port 53. What it sends into a space
 // is refused, the ICMP that answers a space's refused packet, the reset of a
 // connection its route no longer passes and the answers of its route's
 // listener, both on a connection carrying that route's mark, and a connection
@@ -159,6 +160,11 @@ const (
 	reject4 = "icmp-admin-prohibited"
 	reject6 = "icmp6-adm-prohibited"
 )
+
+// azureResolver is the resolver of an Azure network, on the platform's own
+// address, which is a metadata one. Docker's resolver asks the host's from
+// this namespace where the host names one that is not on its loopback.
+const azureResolver = "168.63.129.16:53"
 
 // rule is one static rule: the family's tool and its arguments.
 type rule struct {
@@ -296,16 +302,18 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	v6("-A", chainOwn, "-o", "sp+", "-j", "REJECT", "--reject-with", reject6)
 	v4("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
 	v6("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
-	// A resolver the guard was given, a person's VM's guard's the host's
-	// guard on a link-local address, is the one address and port of what
-	// follows its own processes reach, the guard asking its routes' names
-	// among them.
+	// The one address and port of what follows that its own processes
+	// reach, the guard asking its routes' names among them: the resolver it
+	// was given, a person's VM's guard's the host's guard on a link-local
+	// address, or else Azure's.
+	resolver := azureResolver
 	if isl.resolver != "" {
-		ap := netip.MustParseAddrPort(isl.resolver)
-		log.Info("resolver %s passes this namespace's own processes", isl.resolver)
-		for _, proto := range []string{"udp", "tcp"} {
-			v4("-A", chainOwn, "-d", ap.Addr().String()+"/32", "-p", proto, "--dport", strconv.Itoa(int(ap.Port())), "-j", "ACCEPT")
-		}
+		resolver = isl.resolver
+		log.Info("resolver %s passes this namespace's own processes", resolver)
+	}
+	ap := netip.MustParseAddrPort(resolver)
+	for _, proto := range []string{"udp", "tcp"} {
+		v4("-A", chainOwn, "-d", ap.Addr().String()+"/32", "-p", proto, "--dport", strconv.Itoa(int(ap.Port())), "-j", "ACCEPT")
 	}
 	for _, cidr := range metadataV4 {
 		reject(chainOwn, cidr)
