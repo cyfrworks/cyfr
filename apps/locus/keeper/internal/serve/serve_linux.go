@@ -138,11 +138,6 @@ func Main(args []string) int {
 			}
 		}
 	}
-	if !cfg.Starts() {
-		log.Error("refusing to start: homes have no folder for their files in %s, so no role would run", cfg.Locus)
-		return ExitConfig
-	}
-
 	raw, err := os.ReadFile("/proc/self/status")
 	if err != nil {
 		log.Error("reading /proc/self/status: %v", err)
@@ -167,8 +162,8 @@ func Main(args []string) int {
 		log.Error("refusing to start: PR_SET_CHILD_SUBREAPER: %v", err)
 		return ExitConfig
 	}
-	// Before any file is opened: what confines the container says why one
-	// would not open.
+	// Before any folder of the host's is looked at: what confines the container
+	// says why one would not open.
 	enforced, err := stage.Confinement()
 	if err != nil {
 		log.Error("refusing to start: %v", err)
@@ -176,6 +171,10 @@ func Main(args []string) int {
 	}
 	if !enforced {
 		log.Info("this host enforces no AppArmor, so nothing stands in the place of Docker's masks, which the container's system paths unmask: the keeper alone, never a space, may write /proc/sys")
+	}
+	if !cfg.Starts() {
+		log.Error("refusing to start: homes have no folder for their files in %s, so no role would run", cfg.Locus)
+		return ExitConfig
 	}
 	var homeRoots []string
 	for _, r := range cfg.Roles {

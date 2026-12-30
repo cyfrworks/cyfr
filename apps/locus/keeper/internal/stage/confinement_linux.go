@@ -57,8 +57,8 @@ const (
 // appArmorLabel is this process's AppArmor label, or "" where the host
 // enforces no AppArmor, which two of the kernel's answers say together: there
 // is no label, its file not there, or EINVAL for a module that is off, and the
-// module is not on. A label that cannot be read, or is not there while the
-// module is on, is an error, never "".
+// module is not there or says "N". A label that cannot be read, or is not there
+// while the module says anything else, is an error, never "".
 func appArmorLabel(read func(string) ([]byte, error)) (string, error) {
 	raw, err := read(labelFile)
 	if err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.EINVAL) {
@@ -73,10 +73,15 @@ func appArmorLabel(read func(string) ([]byte, error)) (string, error) {
 		return "", nil
 	case err != nil:
 		return "", fmt.Errorf("the container has no AppArmor label, and whether this host's AppArmor is on cannot be read: %w", err)
-	case strings.TrimSpace(string(on)) == "Y":
-		return "", errors.New("this host's AppArmor is on, and the container has no AppArmor label, so nothing shows that this release's profile is enforced. Start the stack again")
 	}
-	return "", nil
+	switch says := strings.TrimSpace(string(on)); says {
+	case "N":
+		return "", nil
+	case "Y":
+		return "", errors.New("this host's AppArmor is on, and the container has no AppArmor label")
+	default:
+		return "", fmt.Errorf("the container has no AppArmor label, and whether this host's AppArmor is on is not known from %q", says)
+	}
 }
 
 // profileName is the name of the profile the file at path names, "" when
@@ -97,11 +102,8 @@ func profileName(read func(string) ([]byte, error), path string) string {
 func Confinement() (enforced bool, err error) { return confinement(os.ReadFile) }
 
 func confinement(read func(string) ([]byte, error)) (enforced bool, err error) {
-	label, err := appArmorLabel(read)
-	if err != nil {
-		return true, err
-	}
-	if label == "" {
+	label, unread := appArmorLabel(read)
+	if unread == nil && label == "" {
 		if raw, err := read(modulesFile); err == nil && strings.Contains(string(raw), dockerSELinuxType) {
 			return false, fmt.Errorf("this Docker daemon runs with selinux-enabled, which Locus does not support (the container's SELinux label is %q). Run it on a host whose Docker daemon does not have that setting, or give it a Docker daemon of its own. Turning the setting off in this daemon would take SELinux's separation from every other container it runs",
 				strings.TrimRight(string(raw), "\x00\n"))
@@ -112,9 +114,13 @@ func confinement(read func(string) ([]byte, error)) (enforced bool, err error) {
 	if name == "" {
 		return true, fmt.Errorf("the image names no AppArmor profile at %s", ProfileNameFile)
 	}
+	under := fmt.Sprintf("Run `%s` on the host, and start the stack under it as docker-compose.yml names it from .env's CYFR_LOCUS_APPARMOR, which cyfr up and cyfr update write",
+		fmt.Sprintf(LoadProfile, name))
+	if unread != nil {
+		return true, fmt.Errorf("%w, so nothing shows that this release's profile %s is enforced. %s", unread, name, under)
+	}
 	if label != name+" (enforce)" {
-		return true, fmt.Errorf("the container runs under the AppArmor label %q, not this release's profile %s (enforce). Run `%s` on the host, and start the stack under it as docker-compose.yml names it from .env's CYFR_LOCUS_APPARMOR, which cyfr up and cyfr update write",
-			label, name, fmt.Sprintf(LoadProfile, name))
+		return true, fmt.Errorf("the container runs under the AppArmor label %q, not this release's profile %s (enforce). %s", label, name, under)
 	}
 	return true, nil
 }

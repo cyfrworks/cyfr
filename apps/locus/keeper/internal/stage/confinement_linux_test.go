@@ -48,7 +48,9 @@ func TestTheKeeperStartsWithoutAppArmorOrUnderItsProfileAlone(t *testing.T) {
 		{"AppArmor on, its label's file not there", answers{modulesFile: "docker-default (enforce)\n", enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
 		{"AppArmor on, its label refused as if it were off", answers{labelFile: unix.EINVAL, enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
 		{"AppArmor on, a blank label", answers{labelFile: "\n", enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
-		{"no label, and a module that does not say", answers{enabledFile: unix.EACCES}, true, "whether this host's AppArmor is on cannot be read"},
+		{"no label, and a module that cannot be asked", answers{enabledFile: unix.EACCES}, true, "whether this host's AppArmor is on cannot be read"},
+		{"no label, and a module that says neither", answers{labelFile: unix.EINVAL, enabledFile: "0\n"}, true, `whether this host's AppArmor is on is not known from "0"`},
+		{"no label, and a module that says nothing", answers{labelFile: unix.EINVAL, enabledFile: ""}, true, "whether this host's AppArmor is on is not known"},
 		{"AppArmor, this profile", answers{modulesFile: profile + " (enforce)\n", labelFile: profile + " (enforce)\n"}, true, ""},
 		{"AppArmor beside SELinux, this profile", answers{modulesFile: selinux, labelFile: profile + " (enforce)\n"}, true, ""},
 		{"AppArmor, Docker's own profile", answers{labelFile: "docker-default (enforce)\n"}, true, `the AppArmor label "docker-default (enforce)", not this release's profile ` + profile},
@@ -80,6 +82,10 @@ func TestTheKeeperStartsWithoutAppArmorOrUnderItsProfileAlone(t *testing.T) {
 			}
 			if c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)) {
 				t.Errorf("the refusal is %v, want it to say %q", err, c.refusal)
+			}
+			// What an AppArmor host is to do is said by name.
+			if enforced && err != nil && c.answers[ProfileNameFile] == nil && (!strings.Contains(err.Error(), "/etc/apparmor.d/"+profile) || !strings.Contains(err.Error(), "CYFR_LOCUS_APPARMOR")) {
+				t.Errorf("the refusal %q does not name the profile to load and the setting it is started under", err)
 			}
 		})
 	}
