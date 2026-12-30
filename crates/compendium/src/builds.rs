@@ -1242,13 +1242,16 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
         };
         let rows = tx.athanor(&grant);
         let stored = match (version, staged) {
-            (Some((version, _)), Some(Ok(staged))) => {
-                // Refused before anything of it is written.
-                rows::holds(&rows, &version)
-                    .and_then(|_| rows::store(&rows, &version, staged))
-                    .map(|()| version.digest)
-            }
-            (_, Some(Err(why))) => Err(why),
+            // One that is there already, as another build of the same source
+            // leaves it, takes no room. Another of its name refuses it before
+            // anything of it is written.
+            (Some((version, _)), Some(staged)) => match rows::holds(&rows, &version) {
+                Ok(true) => Ok(version.digest),
+                Ok(false) => staged
+                    .and_then(|staged| rows::store(&rows, &version, staged))
+                    .map(|()| version.digest),
+                Err(why) => Err(why),
+            },
             _ => Err(NOT_FOUND),
         };
         let (outcome, artifact) = match (stored, why) {

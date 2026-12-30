@@ -29,6 +29,7 @@ use sanctum::testing::{self, FakeCustody, NoQuota, Parts, athanor_of, people, pe
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
+use crate::entries::At;
 use crate::seed::{EMPTY_WIT, component};
 use crate::support::{Home, entry, me};
 
@@ -685,6 +686,62 @@ async fn a_build_ends_on_a_disk_that_filled_up_meanwhile() {
         arca::testkit::look_at_disk(home.sanctum.store());
         assert_eq!(home.heard().await.len(), 1, "{why}");
     }
+}
+
+/// Two that were ordered of one source make one version, for which there is room
+/// once. Both are built, and only what is not there yet is refused for want of
+/// room.
+#[tokio::test]
+async fn a_build_whose_version_is_there_by_then_takes_no_room() {
+    let next = MANIFEST.replace("1.0.0", "1.1.0");
+    let large = |mark: &str| {
+        let mut made = output(mark);
+        let wit = made.iter_mut().find(|(path, _)| path.ends_with(".wit"));
+        let more = format!("// {}\n", "x".repeat(100_000));
+        wit.unwrap().1.extend(more.into_bytes());
+        Ok(made)
+    };
+    let builds = FakeBuilds::default()
+        .builds(FakeBuilds::sources(&sources(MANIFEST)), large("built"))
+        .builds(FakeBuilds::sources(&sources(&next)), large("next"));
+    let builds = Arc::new(builds);
+    let parts = Home::parts();
+    let clock = parts.clock.clone();
+    let home = Home::of(builds.clone(), parts);
+    let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+    home.write("r:local.made", 0, &files).await.unwrap();
+    let quota = Arc::new(At(150_000));
+    let held = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let orders = async || {
+        clock.advance_ms(1);
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = home.admit::<BuildCompile>(args).await;
+        BuildHandlers::compile(&held, call).await.map(drop).unwrap();
+    };
+    orders().await;
+    orders().await;
+    home.tasks.settle().await;
+    let built = |heard: Vec<(String, serde_json::Value)>| {
+        let said = heard.into_iter().map(|(_, said)| said["built"].clone());
+        said.collect::<Vec<_>>()
+    };
+    assert_eq!(built(home.heard().await), [true, true]);
+    let (state, versions) = stands(&home, "r:local.made").await;
+    assert!(state.unwrap() == (BuildState::Built, None));
+    assert_eq!(versions, 1);
+
+    let files = [("cyfr-manifest.json", next.as_str())];
+    home.write("r:local.made", 2, &files).await.unwrap();
+    orders().await;
+    home.tasks.settle().await;
+    assert_eq!(built(home.heard().await), [false]);
+    let full = Some("storage_quota_reached".to_owned());
+    let (state, versions) = stands(&home, "r:local.made").await;
+    assert!(state.unwrap() == (BuildState::Refused, full));
+    assert_eq!(versions, 1);
 }
 
 /// What is left of the room as a build ends.
