@@ -1496,11 +1496,12 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// what was too large by then came back.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
-    match why {
-        Why::GrantRefused => {}
-        Why::TooLarge if sent => return ANSWER_TOO_LARGE,
-        _ if sent => return UNCERTAIN,
-        _ => {}
+    if sent && why != Why::GrantRefused {
+        return if why == Why::TooLarge {
+            ANSWER_TOO_LARGE
+        } else {
+            UNCERTAIN
+        };
     }
     let (class, reason, message) = match why {
         // The home asked what this wire has no place for, or of another
