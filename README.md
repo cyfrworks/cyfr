@@ -131,7 +131,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Today** is your daily thread with Aqua, one a day.
 - **Your threads** are for one piece of work each. **Begin a thread** makes one.
 - **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own.
-- **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can add or remove people, rename it and draw on its canvas. No Aqua answers there. You can ask yours about a shared thread, beside it, and only you read the answer. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
+- **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can add or remove people, rename it and draw on its canvas. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
 
 **Pages**
 

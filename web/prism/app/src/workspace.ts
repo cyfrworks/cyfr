@@ -162,6 +162,11 @@ export function workspace(transport: Transport): void {
           void threads.read();
         },
         stale: () => void threads.look(),
+        asked(thread) {
+          if (threads.today === thread) return;
+          threads.begun(thread);
+          void threads.read();
+        },
         async update(change) {
           if (!named) return;
           await threads.change(named, change);

@@ -16,8 +16,13 @@ export interface Draft {
   readonly files: readonly Attachment[];
   readonly pointing?: Pointing | undefined;
 }
-/** What became of one that was sent: the message it is, and whether that went to another thread than this, or why it did not go. */
-export type Outcome = { message: string; elsewhere?: true } | { why: string };
+/** What a person asked their own Aqua alone: the message it is, and the thread of theirs where it is said and answered. */
+export interface Asked {
+  message: string;
+  thread: string;
+}
+/** What became of one that was sent: the message it is, and what was asked with it where it went to the person's own Aqua and not to this thread, or why it did not go. */
+export type Outcome = { message: string; asked?: Asked } | { why: string };
 /** One that is not sent and is not what is being written: it went and came back, or was written before that. */
 export interface Unsent {
   draft: Draft;
@@ -40,8 +45,10 @@ export class Desk {
   sending: Draft | undefined;
   /** What did not go, while something else was being written. */
   unsent: Unsent[] = [];
-  /** What became of the last one, until the next is sent: where it went, or why it is written again. */
-  last: Outcome | undefined;
+  /** Why the last one is written again, or why no files came for it, until the next is sent. */
+  last: { why: string } | undefined;
+  /** What went last, where that was asked of the person's own Aqua alone. It stands until its person goes there, or something else is sent. */
+  asked: Asked | undefined;
   /** Its person chooses files for what is being written. They are that draft's from when they are asked for: it is not sent before they are there, or are let go of. */
   picking: AbortController | undefined;
   /** Its person sits in the thread no more: nothing is written there. */
@@ -98,7 +105,8 @@ export class Desk {
     const outcome = await say(draft);
     this.sending = undefined;
     if (this.isOver) return outcome;
-    if (!("why" in outcome) || this.gives({ draft, why: outcome.why })) this.last = outcome;
+    if (!("why" in outcome)) this.asked = outcome.asked;
+    else if (this.gives({ draft, why: outcome.why })) this.last = outcome;
     this.#tells();
     return outcome;
   }
@@ -129,7 +137,7 @@ export class Desk {
 
   /** Nothing lies here any more, and nothing will. */
   ends(): void {
-    [this.isOver, this.draft, this.unsent, this.last] = [true, BLANK, [], undefined];
+    [this.isOver, this.draft, this.unsent, this.last, this.asked] = [true, BLANK, [], undefined, undefined];
     this.without();
   }
 

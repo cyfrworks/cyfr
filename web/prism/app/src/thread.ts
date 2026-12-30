@@ -143,7 +143,7 @@ export class Thread {
         ...(pointing ? { pointing } : {}),
       });
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
-      if (thread !== undefined && sent.thread !== thread) return { message: sent.message, elsewhere: true };
+      if (thread !== undefined && sent.thread !== thread) return { message: sent.message, asked: { message: sent.message, thread: sent.thread } };
       if (this.#ended) return { message: sent.message };
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
       // The thread may have said it already, as the home has it, and else does soon: when it was said is the home's to say.
