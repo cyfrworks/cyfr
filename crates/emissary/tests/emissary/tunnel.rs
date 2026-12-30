@@ -237,7 +237,7 @@ async fn what_the_link_passes_on_is_its_peers_and_reaches_as_far_as_that_peer_do
     // nothing else. What there is not is refused as what there is.
     let page = house.linked(peer(1), Ask::get("/setup")).await;
     assert_eq!(page.status, 200);
-    for served in ["/", "/login", "/invite", "/_k/0123456789abcdef.js"] {
+    for served in ["/", "/login", "/invite", "/_k/404fabe7b6d099cf.js"] {
         assert_eq!(house.linked(peer(2), Ask::get(served)).await.status, 200);
     }
     let sync = Kernel::asks().through(peer(1));

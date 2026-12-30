@@ -35,12 +35,6 @@ func Refuse(code string, payload map[string]string) *Refusal {
 	return r
 }
 
-// Stale is the refusal of a change shown before how CYFR is reached moved
-// to now, as the switch refuses it (access_stale).
-func Stale(now Words) *Refusal {
-	return Refuse("access_stale", map[string]string{"words": wordsText(now)})
-}
-
 // Message is the sentence the CLI prints for r: a row's from its template,
 // a boot refusal's as Sentence has it. A payload no variant takes reads as the
 // code.

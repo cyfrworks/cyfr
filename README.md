@@ -77,7 +77,7 @@ http://localhost:4000/setup#<64 letters and digits>
 
 Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
-The link is told once and kept nowhere. If you lost it, or `cyfr up` showed only a link that begins with `cyfr://`, make a new one:
+The link is told once and kept nowhere. If you lost it, make a new one:
 
 ```bash
 cyfr setup-link
@@ -85,13 +85,13 @@ cyfr setup-link
 
 A CYFR that runs is stopped for some seconds for it, so it asks first; `--yes` does not ask. The link before it opens nothing any more. Whoever opens a setup link administers this CYFR, also one that has people already. So it is also the way back in when no administrator is left, and nobody else should have it.
 
-**Over SSH.** The address `http://localhost:4000` answers on the server alone. Run `cyfr setup-link` in your SSH session. It prints an `ssh` command like the one below, then the link:
+**Over SSH.** The address `http://localhost:4000` answers on the server alone. So in an SSH session `cyfr up` prints an `ssh` command like the one below, then the setup link:
 
 ```bash
 ssh -L 4000:127.0.0.1:4000 you@your-server
 ```
 
-Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr setup-link` then prints a link at that address.
+Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr up` asks whether you want one, and prints the setup link at it too.
 
 ### 4. Give Aqua a model
 
@@ -138,7 +138,6 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **At its terminal** | A program you type to |
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
-| **The browser your Aqua uses** | A browser |
 
 Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
 
@@ -202,7 +201,7 @@ server {
 }
 ```
 
-**The link.** `cyfr up` also prints a link that begins with `cyfr://`, and turns on the service behind it. It is for the CYFR app, which no release ships. A browser does not open it, so use the setup link and an address from the table above. `cyfr access link off` turns the service off.
+**The link.** CYFR has a tunnel for an app of its own, which no release ships yet, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
 
 ## Letting people in
 
@@ -224,7 +223,7 @@ What `cyfr up` starts:
 | `cyfrd` | CYFR itself |
 | `teller` | Keeps the keys, and is the only one that can open a credential |
 | `locus`, `locus-guard` | Run reagents, builds and programs, and hold their way to the network |
-| `link` | The way in for the CYFR app, while its link is on |
+| `link` | The tunnel of [CYFR's link](#reaching-it-from-other-devices), where you turned it on |
 | `caddy` or `tailscale` | HTTPS, for a domain or a tailnet address |
 
 CYFR is published on `127.0.0.1` alone. `GET /api/health/ready` answers whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never cross. `cyfr down` stops it.
@@ -311,7 +310,7 @@ A release runs only on a database that its own version of the database's layout 
 cyfr uninstall
 ```
 
-It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. The last lines name each, with the command that removes it.
+It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. A CYFR app on this computer stays too, with its data and keys, and so does a `cyfr-screen` service. The last lines name each, and how to remove it.
 
 ## Hosting many CYFRs
 
@@ -387,6 +386,18 @@ cosign verify-blob \
   checksums.txt &&
 awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 ```
+
+### Verifying the browser kernel a CYFR serves
+
+1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `VERSION` to that release tag and run the `cosign verify-blob` command above, ending at `checksums.txt`. Continue only if the signature verifies.
+2. Fetch the first page of your CYFR and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
+3. Check the SHA-256 of the downloaded script against the verified release entry.
+
+   ```bash
+   awk '$2 == "prism-kernel.js"' checksums.txt | sha256sum --check --strict
+   ```
+
+4. Check that the top-level page contains exactly one script tag, that its `src` is the path you verified, and that there is no inline script. Reload with the browser's Network panel open and the cache disabled. Check the initiators to confirm the top-level page loads only that script. The application iframe has its own scripts.
 
 ## License
 

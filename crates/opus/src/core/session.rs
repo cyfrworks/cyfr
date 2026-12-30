@@ -110,6 +110,8 @@ impl Over {
     pub(crate) const RENEWED: Self = Self::of("renewed");
     /// Its program did not do what it was there for, or stopped as if it had.
     pub(crate) const UNREADY: Self = Self::of("unready");
+    /// Its driver could not carry a question the program asked.
+    pub(crate) const ASKED: Self = Self::of("driver:asked");
     /// What it ran in was not shown to be what it was.
     pub(crate) const UNATTESTED: Self = Self::of("unattested");
     /// Its person has as many sessions masked as may be at once.

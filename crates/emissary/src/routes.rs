@@ -244,9 +244,6 @@ mod tests {
         let table = contracts_json("admission.json");
         let mut held = BTreeSet::new();
         for entry in table["entries"].as_array().unwrap() {
-            if entry["served_by"] != "emissary" {
-                continue;
-            }
             let name = entry["name"].as_str().unwrap();
             let routes = entry["routes"].as_array().unwrap();
             assert_eq!(

@@ -24,23 +24,24 @@ import (
 // It takes no other lock and does no I/O: the table may read it under its
 // own lock, never the other way round.
 type buffers struct {
-	mu    sync.Mutex
-	bound uint64
-	total uint64
-	outs  map[*output]uint64 // each session's holding as last charged
+	mu         sync.Mutex
+	bound      uint64
+	total      uint64
+	outs       map[*output]uint64 // each session's holding as last charged
+	maskStderr func(lb.StderrSnapshot, []string) string
 }
 
-// output is one session's output as the role holds it, guarded by its
-// buffers' lock: its buffer, its framer (a run session's lines) or masker
-// (a terminal's bytes), its process's end as the answers tell it, and the
-// channel its readers wait on, closed and replaced at each change.
+// output is one session's output as the role holds it. The session's event
+// goroutine alone uses its framer or masker. The buffers lock guards the
+// published buffer, the process's end, and the channel readers wait on,
+// closed and replaced at each change.
 type output struct {
 	home    string // whose session's it is
 	id      string
 	secrets []string
 	buf     *lb.Buffer
 	lines   *lb.Lines
-	masker  *lb.Masker
+	masker  terminalMasker
 
 	ended    bool
 	exitCode *int
@@ -49,8 +50,14 @@ type output struct {
 	gone     bool // forgotten: never charged to the count again
 }
 
+// terminalMasker is the stream of masked bytes for one terminal.
+type terminalMasker interface {
+	Chunk([]byte) []byte
+	End() []byte
+}
+
 func newBuffers(bound uint64) *buffers {
-	return &buffers{bound: bound, outs: map[*output]uint64{}}
+	return &buffers{bound: bound, outs: map[*output]uint64{}, maskStderr: lb.StderrSnapshot.Tail}
 }
 
 // open is the output of a session of home's, masking with its owner's secrets,
@@ -90,16 +97,21 @@ func (b *buffers) forget(o *output) {
 // stdout buffers what the process wrote to its stdout, framed and masked,
 // and answers whether a line past its bound must kill it.
 func (b *buffers) stdout(o *output, data []byte) (killed bool) {
+	var lines []string
+	if o.lines != nil {
+		lines, killed = o.lines.Write(data)
+	} else {
+		data = o.masker.Chunk(data)
+	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if o.lines != nil {
-		var lines []string
-		lines, killed = o.lines.Write(data)
 		for _, line := range lines {
 			o.buf.Append([]byte(line))
 		}
 	} else {
-		o.buf.Append(o.masker.Chunk(data))
+		o.buf.Append(data)
 	}
 	b.changedLocked(o)
 	return killed
@@ -118,19 +130,24 @@ func (b *buffers) stderr(o *output, data []byte) {
 // what ended it for memory where its own end was known (byService false).
 // It answers whether the last line was past its bound.
 func (b *buffers) end(o *output, exit protocol.Exited, byService bool) (killed bool) {
+	var last []byte
+	if o.lines != nil {
+		var line string
+		var ok bool
+		if line, ok, killed = o.lines.Flush(); ok {
+			last = []byte(line)
+		}
+	} else {
+		last = o.masker.End()
+	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if o.ended {
 		return false
 	}
-	if o.lines != nil {
-		var line string
-		var ok bool
-		if line, ok, killed = o.lines.Flush(); ok {
-			o.buf.Append([]byte(line))
-		}
-	} else if rest := o.masker.End(); len(rest) > 0 {
-		o.buf.Append(rest)
+	if last != nil {
+		o.buf.Append(last)
 	}
 	o.ended = true
 	if !byService {
@@ -273,13 +290,13 @@ func (b *buffers) state(o *output) (ended bool, endedBy string) {
 	return o.ended, o.endedBy
 }
 
-// stderrReport is a status's stderr of o: a scratch program's masked tail,
-// or a kept one's count of bytes.
-func (b *buffers) stderrReport(o *output, kept bool) (tail string, bytes uint64) {
+// stderrSnapshot takes a scratch program's stderr for a status, or just the
+// byte count for a kept program.
+func (b *buffers) stderrSnapshot(o *output, kept bool) (lb.StderrSnapshot, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if kept {
-		return "", o.buf.StderrBytes()
+		return lb.StderrSnapshot{}, o.buf.StderrBytes()
 	}
-	return o.buf.StderrTail(o.secrets), 0
+	return o.buf.StderrSnapshot(), 0
 }

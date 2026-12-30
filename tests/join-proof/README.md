@@ -27,7 +27,7 @@ not.
 | Step | What holds |
 |---|---|
 | `operator` | the operator makes the account `@join-op`, sets the home up by its setup link and is the one person it names, its administrator |
-| `invited` | the operator makes an invitation. A newcomer with no account opens the home's own request at `/account/new`, makes `@join-b` there, and presses "Open your CYFR", which signs that request with the new passkey. With the invitation's code the home lets them in: a live athanor, no administrator, one session at `https://h.test`. The home then names two people, one of them its administrator |
+| `invited` | the operator makes an invitation. A newcomer with no account opens the home's own request at `/account/sign`, presses "Get your @name", makes `@join-b` there, and presses "Open your CYFR", which signs that request with the new passkey. With the invitation's code the home lets them in: a live athanor, no administrator, one session at `https://h.test`. The home then names two people, one of them its administrator |
 | `spent` | the invitation is listed no more. Another account that brings it is refused (`not_admitted`), and is let in by an invitation of its own |
 | `confirm` | the newcomer asks for a token for a chat app (`channel.create`), which its person signs for each time. A browser with no passkey of theirs signs for nothing, and nothing is made. Theirs does, in the tab that asked, and the token is made once |
 
