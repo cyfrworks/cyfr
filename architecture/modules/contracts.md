@@ -137,9 +137,11 @@ Every catalog entry must explicitly declare the fields that govern admission, ho
 | `kernel_only` | When `true`, only a trusted host's own code may invoke it: each of Prism's hosts refuses it from the application ([prism.md](prism.md) §3.1, §4.7); applies to both operations and streams | None (required on every `external` operation and stream) |
 | `turn_approval` | Guard policy when invoked on the `turn` plane (`none`, `scoped`, `once_only`): `none` executes directly, `scoped` checks/raises a standing-approvable `Line`, and `once_only` raises a `Line` restricted to once (`allow_once` or `deny` only, never `allow_always`, and allowed on Prism's system surface alone) | Required on every operation with the `turn` plane; forbidden without `turn` |
 | `fresh` | Confirmation-table row required for step-up verification | Absent |
+| `refuses` | The reasons of its family's own that it is refused for and that its caller can do something about, a closed set. The generator writes them as a type of Prism's application, which has one table of words with an entry for each (`refusals.ts`) | Absent |
 | `reduces_authority` | When `true`, the operation only removes or restricts authority and stays admitted when storage is depleted; `by_card` is reserved for `system.settle`, where the verdict and card decide; `by_arguments` is reserved for `channel.update`, `vault.update`, and `pairing.settle`, where the arguments decide ([arca.md](arca.md) §4.6) | `false` |
 | `effect`, `replay` | Side-effect class (`read`, `write`, `execute`, `destructive`, `external`) and retry behavior (`safe`, `keyed`, `never`) when a response is lost. Operations whose answer returns a one-time secret stored only as a hash (`channel.pair`, `channel.create`, `invitation.create`) use `replay: never`. | None (required) |
 | `recorded` | Whether calls are audit-logged; `false` is allowed only on `read` operations | `true` |
+| `comes_to` | What each answer of a recorded operation says came of the call, which is all its record keeps of the answer ([sanctum.md](sanctum.md) §3.4): `done` is what was asked, `begun` is what goes on or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, and `nothing` is that nothing was changed. `{ done_unless: <field> }` names a boolean of the answer that says itself that it failed. It covers every answer and no other | Absent only where `recorded: false` |
 
 No operation accepts an athanor ID as an argument: `scope: athanor` always targets the caller's own athanor. Operations with `scope: shared` or `scope: thread` name the target thread, and the Gate verifies the caller's seat.
 
@@ -184,6 +186,7 @@ Every operation exposed on the `turn` plane declares `turn_approval`:
 | Any operation argument carrying an athanor ID | `scope: athanor` always derives the target athanor from the caller |
 | `x-rust` outside the canonical approved path allowlist, any label on a sealed secret, or annotations on `oneOf` wrapper objects | Prevents non-canonical type aliases (such as `prima::id::AthanorId`) or wrapper unwrapping from bypassing semantic checks |
 | `recorded: false` on a non-`read` operation; `reduces_authority` on a `read`; `by_card` anywhere other than `system.settle`; `by_arguments` anywhere other than `channel.update`, `vault.update`, and `pairing.settle` | The combination is semantically invalid |
+| A recorded operation whose `comes_to` leaves out one of its answers, or names one it does not have; `comes_to` on an unrecorded one; a `done_unless` that is no required boolean of its answer; `asked` of any other answer than `asked` | A person is told of each call what came of it, and only its owner knows which answer means that nothing did |
 | `fresh` on a `read`, or on an operation without the `external` plane | Reads need no confirmation, and non-external callers cannot sign one |
 | `scope: shared` or `scope: thread` without an argument naming the thread | The Gate has no thread to verify a seat against |
 
@@ -200,7 +203,7 @@ Every catalog file enforces eight structural invariants:
 1. Every name has the form `family.action`, is lowercase and globally unique, and carries the same meaning for every caller.
 2. Each family belongs to exactly one crate. Only that crate's owner modifies its catalog file.
 3. Every object schema is closed (`additionalProperties: false`), and every string, list, and number declares explicit bounds.
-4. An omitted optional argument leaves the current value unchanged. `null` is rejected unless the schema explicitly defines what clearing it means.
+4. An omitted optional argument leaves the current value unchanged, unless the operation replaces a whole definition. There it means what it means for a new one, and the family has a read, `<family>.inspect`, on the `external` plane alone. It answers the definition in the `$defs` the change takes, with the `revision` that goes back as `seen` and that nothing else of its person's ever had, and names a credential by its entry. *(Not built yet for `program`, `schedule`, and `feed`.)* `null` is rejected unless the schema explicitly defines what clearing it means.
 5. An operation returns one of its declared answer variants. Refusals are never modeled as answer variants.
 6. `words` holds every user-facing sentence for the operation, both inside and outside system cards. Surfaces add no copy of their own.
 7. Any destructive operation names its target: it declares a `resource`, and the argument that holds it is required.
@@ -232,9 +235,9 @@ The generator emits one isolated fragment per family in each of six places, and 
 - **The digest.** `catalog_digest` is `sha256:` and 64 lowercase hexadecimal characters: SHA-256 over the canonical JSON (RFC 8785) of `{"v": 1, "families": {…}}`, where each family, by name, is the **projection** of its catalog file. `contracts-gen` computes it once and writes the same constant into `cyfrd`, both hosts, and the application.
 - **The projection** is the family's file as JSON, changed in two ways and no other:
   1. **Defaults are written out.** Every member of an operation or a stream that `catalog.schema.json` gives a default—`reduces_authority`, `recorded`, and any other the schema names—is set to that default where the file leaves it out. Saying a default and leaving it out are then one catalog. A member the schema gives no default is never added.
-  2. **Documentation is removed at these positions, named by path:** `operations.<name>.summary`, `operations.<name>.words` (the operation's own title, sentence, and labels), `operations.<name>.cases`, `streams.<name>.summary`, `streams.<name>.cases`, and the `examples` keyword where it stands as a keyword of a schema.
+  2. **Documentation is removed at these positions, named by path:** `operations.<name>.summary`, `operations.<name>.words` (the operation's own title, sentence, and labels), `operations.<name>.cases`, `operations.<name>.comes_to` (what a home writes down of an answer, which it sends to nobody), `streams.<name>.summary`, `streams.<name>.cases`, and the `examples` keyword where it stands as a keyword of a schema.
 - **Everything else is the wire and stays.** A payload property that happens to be called `words`, `summary`, `examples`, or `cases` is a member of some `properties` and is kept with its schema. So is every type, bound, `required` list, and `$ref`; `x-rust`, `x-document`, and `x-sealed`; `kernel_only`, `fresh`, `replay`, `turn_approval`, and every other authority member; `door`; and each stream's lane, kind, and replay window.
-- **Pinned in pairs.** `catalog_digest.json` holds a base catalog, its projection, and its digest, with two sets of edits. Edits that keep the digest: an operation's `summary`, its `words`, its `cases`, a stream's `summary` and `cases`, a schema's `examples`, a default written out, and reordered members. Edits that change it: the type of a payload property named `words`, an `x-document` limit, `x-sealed`, `x-rust`, `door`, `kernel_only`, a `maxLength`, and a `required` entry.
+- **Pinned in pairs.** `catalog_digest.json` holds a base catalog, its projection, and its digest, with two sets of edits. Edits that keep the digest: an operation's `summary`, its `words`, its `cases`, its `comes_to`, a stream's `summary` and `cases`, a schema's `examples`, a default written out, and reordered members. Edits that change it: the type of a payload property named `words`, an `x-document` limit, `x-sealed`, `x-rust`, `door`, `kernel_only`, a `maxLength`, and a `required` entry.
 
 Developers and CI drive `contracts-gen` with three subcommands:
 
@@ -243,6 +246,8 @@ cargo run -p contracts-gen -- write     regenerate everything
 cargo run -p contracts-gen -- check     fail if anything differs, naming the file and the operation
 cargo run -p contracts-gen -- diff main list operations, streams, and `admission.json` entries/doors added, removed, or changed, authority fields first
 ```
+
+All three refuse a tree whose `contracts/gen/src` is not what the program was built from, and name the file that is another. A built copy may be run in any worktree, and one of other sources would write its own form, find it right, and judge a change by rules that are no longer these.
 
 ### 4.3 Changing a contract
 

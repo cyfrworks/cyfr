@@ -164,6 +164,7 @@ impl Tree for Kept {
                     Err(why) if why.class == Class::NotFound => return Err(KEEPS_CHANGING),
                     whole => whole?,
                 };
+                by.joins(&whole, contents.len()).await?;
                 let there = there.map(|file| (file.revision, file.drew_on));
                 let (seen, had) = there.unwrap_or_default();
                 (whole, Some(seen), had)
@@ -180,7 +181,7 @@ impl Tree for Kept {
                 let mut all = had;
                 all.absorb(drew_on);
                 match tree::write(rows, &path, seen, staged, &all)? {
-                    Wrote::Written(_) => Ok(()),
+                    Wrote::Written(_) | Wrote::Had(_) => Ok(()),
                     Wrote::Changed(_) => Err(KEEPS_CHANGING),
                 }
             };

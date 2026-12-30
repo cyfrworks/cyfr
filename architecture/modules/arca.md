@@ -58,7 +58,7 @@ pub struct Opening {            // answered once per process by Store::open
     pub standing: FileStanding, // Fresh | Continued | RestoreDeclared(id)
 }
 pub enum OpenError { Held, RolledBack { row: Option<Mark>, floor: Mark }, UnknownMigration,
-                     Elsewhere, Unreached, Unclaimed, Behind, Unrestorable, /* … */ }   // the last five: §4.10
+                     Elsewhere, Unreached, ClaimTooLarge, Unclaimed, Behind, Unrestorable, /* … */ }
 pub enum LeaseLost { RanOut, Claimed, Unshipped }                                     // §4.1, §4.10
 
 impl Store {
@@ -118,6 +118,9 @@ impl<'x> WriteTx<'x> {
     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x>;
     pub fn purge(&self, cap: &PurgeCap<'x>) -> PurgeTx<'_, 'x>;      // §4.4: deletes, and nothing else
     pub fn now(&self) -> WallTime;               // read once per transaction
+    pub fn has_changed(&self) -> bool;                              // whether any row was changed so far
+    pub fn before_commit(&self, name: &'static str, f: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static);
+                                                                    // the last step of the transaction, once under a name (§4.2)
     pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
 }
 impl<'x> ReadTx<'x> {                            // the same doors, for reading
@@ -262,7 +265,7 @@ Single-writer ownership of the home's SQLite file is enforced by a time-bounded 
 | Parameter | Value |
 |---|---|
 | Lease length | 15 s |
-| Renewal interval | Every 5 s, on the reserved runtime, in the `Control` lane |
+| Renewal interval | Every 5 s, on the reserved runtime, before every lane of the writer (§4.2) |
 | Belief margin | 1 s: the holder stops trusting its local lease belief 1 s before the row's expiry |
 | Clock for belief | `CLOCK_BOOTTIME`, read **before** issuing the write; advances across host suspend, unlike `Instant` |
 
@@ -288,11 +291,14 @@ Lease acquisition, renewal, clean release, and terminal loss follow a one-way fa
 
 One dedicated OS thread owns the sole SQLite write connection and executes closures queued by callers:
 
-1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the audited operation is refused rather than dropping its audit record.
-2. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
-3. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. Lease renewals therefore wait at most one closure deadline, safely inside the 5 s renewal period.
-4. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
-5. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
+1. **The lease comes first.** Its renewal waits in a slot of its own, which the writer takes before anything else. What the shipping thread asks of a home kept in object storage (§4.10) has the next slot, before every lane. Each asks for one thing at a time, so at most one waits in each, and no number of queued changes delays them.
+2. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the record is refused and its owner decides what becomes of it. Sanctum refuses the operation, or counts what it was a record of. It records what takes authority away in `Control`, with the change itself, so a full `Audit` lane holds none of that up ([sanctum.md](sanctum.md) §4.1).
+3. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
+4. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. A lease renewal therefore waits for at most the closure that is running (2 s for the longest budget there is, and for the shipping thread's while it waits for the storage), safely inside the 5 s renewal period.
+5. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
+6. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
+
+**The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
 
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
@@ -356,8 +362,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `sanctum.athanor.follow` | Startup detects a newer shipped release for an existing live athanor | `compendium.fill` advances release-following seed entries (exiting `78` if a shipped version's bytes/WIT mutated in place) · `aqua.fill` updates an unmodified soul and rules |
 | `sanctum.athanor.purging` | Erasure of an archived athanor begins | `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` each delete all of their rows in that scope using a `PurgeCap` · `sanctum.purge` waits until all five pass the record, then deletes its own rows and the athanor last |
 | `sanctum.shared_thread.purging` | Erasure of a shared thread with no remaining members begins | `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` do the same for that shared thread, where Compendium keeps nothing · `sanctum.purge` waits until all four pass the record, then deletes its own rows and the thread last |
-| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns |
+| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns · `aqua.next` begins what waited behind one |
 | `sanctum.seat.changed` | A seat in a shared thread is granted or removed | `aqua.seat` ends that person's turns in the thread · `opus.offer` closes open file offers between people who no longer share a thread |
+| `sanctum.person.resumed` | The account of a person who was paused is read again | `aqua.next` begins and takes up what waited of theirs |
 | `sanctum.card.settled` | A card is settled, expires, or is withdrawn | `opus.card` resumes or ends the waiting attempt · `aqua.card` resumes the waiting turn, or starts one for a left card |
 | `compendium.entry.activated` | Another entry version becomes active | `sanctum.entry` withdraws open cards and drops standing answers issued under another digest |
 | `compendium.entry.deactivated` | An entry is switched off and keeps its versions | `sanctum.entry` performs the same cleanup for the digest that was active · `opus.entry` suspends schedules, webhooks, and feeds running it |
@@ -369,7 +376,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `opus.webhook.received` | A webhook bound to a thread receives a delivery | `aqua.wake` posts the note and starts the turn |
 | `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
 | `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
-| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
 **Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
@@ -408,7 +415,12 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Up-front space reservation.** `stage` reserves bytes in `storage_reserve.held_bytes` first so two concurrent large uploads cannot both pass space checks for space that fits only one.
 - **Object storage.** Blobs are read from local disk alone. For a home that is kept in object storage as well, `stage` also stores the bytes there before it answers (§4.10).
 - **Scope vs. payer.** The scope governs who can read the bytes; the payer (`charged_to`) is the owning athanor for personal scopes, or the contributing member's athanor for shared threads. An offered file snapshot lives in the shared thread's scope and charges the sender; the accepted copy lives in the recipient's athanor and charges the recipient.
-- **Quota accounting.** `Quota` (implemented by Sanctum) evaluates the payer's usage before the first byte is accepted by summing that payer's `blobs` rows. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write cannot fail mid-operation. Absent quotas mean unlimited only where the limit type explicitly allows it; zero means no allowance.
+- **Quota accounting.** The writer reads the payer's ceiling from Sanctum's quota policy in the transaction that charges the bytes. The displayed total and the quota each sum declared row bytes, live blob charges, and held stagings. An abandoned staging stops counting in both as soon as its last holder drops it. The writer also counts outstanding blob reservations when admitting growth. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write can spend what it reserved. An absent ceiling means unlimited. A zero ceiling refuses new blob reservations and ordinary charged row writes.
+
+**Bytes in rows.** A domain declares `row_bytes { table.stored_bytes }` for an athanor table. The column declares `INTEGER NOT NULL CHECK (stored_bytes >= 0)` and holds the number of bytes charged for that row. The statement that stores the data also supplies its byte count. The charge belongs to the row's athanor. Deletes, cascades, and purges release the charge in the transaction that removes the row.
+
+- For an insert or update, obtain `blobs.allowance(payer).await` before the write transaction, then call `rows.run_charged(change, params, RowQuota::Within(&allowance))`. The writer checks any increase against the same ceiling as blobs, using the settings as this transaction sees them. It sums the payer's bytes once for the batch and adjusts that temporary total as rows and blobs change. A write over the quota rolls back the transaction with `storage_quota_reached`.
+- For a write that ends work or takes authority away, call `rows.run_charged(change, params, RowQuota::Ending)` on the Control lane. The bytes count even when the payer exceeds the allowance.
 
 ### 4.6 The storage reserve
 
@@ -422,7 +434,7 @@ Arca maintains a preallocated reserve file on each filesystem root so authority 
 - **Trip before release.** The depletion latch flips to `Depleted` before the reserve file is deleted so the reclaimed disk space is available strictly for revocation commits and their WAL growth.
 - **Hysteresis against flapping.** Returning to `Ok` requires `mark_bytes` **plus** the reserve size so reclaimed space never falsely looks like healthy headroom.
 - **In-memory latch.** The latch is computed at startup and refreshed every 5 s in memory. `storage_reserve` stores thresholds and staged byte promises, never the latch itself, because the exact moment the latch flips is when database writes may begin failing.
-- **Exempt operations.** Lease renewals, revocations, shutdown writes, and declared restore transitions (which only reduce authority) bypass the depletion latch.
+- **Exempt operations.** Lease renewals and whatever is written in the `Control` lane (revocations, shutdown writes, and declared restore transitions, which only reduce authority) bypass the depletion latch. `Normal` and `Audit` do not. Each transaction asks as it begins and again before it commits, so what waited while the disk filled up is not written.
 - **Card settlement rules.** `system.settle` is judged by verdict and card: *deny* and *cancel* are always admitted, *allow* and *approve* are rejected while depleted, and a confirmation signature is admitted only if the underlying operation itself has `reduces_authority: true`.
 - **No false revocations.** If a revocation still fails to commit despite the reserve, CYFR returns an error; it never reports a right as revoked unless the revocation committed durably.
 
@@ -434,7 +446,7 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 - Any recorded migration whose digest mismatches the current release refuses startup, as does any recorded migration number unknown to this release (preventing an older binary from opening a newer database).
 - Migrations never roll backward; recovering from a faulty release restores the pre-update snapshot taken by `cyfr update`.
 - Migrations contain SQL only. Any schema change requiring decryption, network calls, or runtime exceeding its declared budget indicates a flawed design.
-- Shipped migrations are immutable.
+- Shipped migrations are immutable. Each release archives the digest of every one and the database they make, and `update-proof` holds the tree to the last release's (`tests/update-proof/archived.sh`).
 
 ### 4.8 Opening
 
@@ -500,6 +512,7 @@ A home may be kept in its hosting group's object storage as well as on its own d
 It is the only fence. S3 conditions apply to one key, so no claim can keep a stale node from writing other keys; instead, a segment or a copy belongs to the home only once this record names it. What a node that lost the home still writes is named by nothing and is swept.
 
 - **It has one form.** A reader writes what it read again and takes it only if the bytes are the same, so the home and `cyfr-hostd` never read one record as two. Anything else at the key is no claim, and the home does not open by it.
+- **It fits its readers.** The home and `cyfr-hostd` read and write claims of at most 64 KiB. Above 32 KiB an opening claims the home and takes a private SQLite snapshot, including its committed journal, before it opens the writer. The snapshot replaces the log through the claim's current segment. If storage does not answer, the opening exits with `Unreached` (`75`) and the supervisor tries again. A copy that needs operator action, such as a missing live blob, exits with `ClaimTooLarge` (`78`). A full disk reports the space required. A failed copy keeps the claim's runs for the next try. This applies to an opening on the owner, to a handover, and to a takeover.
 - **Every change is one conditional write** in the place of the version its writer read (`If-Match`, or `If-None-Match: *` for the first). `write` is random each time, so no version ever comes back.
 - **A write nobody heard of is never settled by reading alone,** since it may still land later. It is written again in the place of the same version, and only one of them can be there. If an earlier one is found to have landed, the claim counts from when *that* write began.
 
@@ -516,7 +529,7 @@ Any other node opens nothing, writes nothing, and exits `76`. An opening takes `
 1. Read the claim. If it cannot be read in 10 s, exit `75`; it is never taken for won.
 2. Where this node has no `home.db`, or has the home by *offered* or *takes over*, fetch the copy and the log up to `at`, hold every piece to its digest and the log to its chain, fetch every live blob, and rename the file into place. A fetch that was cut short goes on where it was. A claim below the floor is refused before anything is fetched, and a fetched file that is, before a blob is written, a journal is removed or the file is renamed: whatever is here stays as it is, and nothing is put where nothing was.
 3. Refuse, with nothing written, a claim or a file below Teller's floor, a file behind `at`, and whoever has the home aside while a restore of it is declared, which is looked for on this disk before the claim is even read. A node that has the home by *offered* or *takes over* is refused in the same way (`RestoreDeclared`) before anything is fetched: what was restored here is not written over by what another node hands on. A declared restore lifts the first two for the opening that serves it. A file that is exactly at `at` may be of an earlier generation than the floor: the opening that was served last may have had nothing acknowledged, and any node would have the same from the storage. It may not have a lower `authority_rev`: what was taken away and told of is given back to nobody for having been lost.
-4. Write the claim with the new generation, then take the lease at exactly that generation, whatever lease a dead holder left in the file. If the claim changed since it was read, start again from step 1: the change may be this node's own last write, sent by an opening that was killed and landed late.
+4. Write the claim with the new generation. For a long claim, finish the snapshot and name it in the claim before taking the lease. Take the lease at exactly the claim's generation, whatever lease a dead holder left in the file. If the claim changed since it was read, start again from step 1. The change may be this node's own last write, sent by an opening that was killed and landed late.
 
 **A home with no file is new only where its claim says so.** `fresh` is set by the claim of an opening that found no file and no claim, and is gone once anything is acknowledged. Without it, a home that has neither a file nor a copy has lost them, and is refused (`Unrestorable`): one that was populated before it was first claimed never comes back empty.
 
@@ -544,7 +557,7 @@ Writing the claim never gives an unshipped commit more time, and an acknowledgme
 
 - It is made on its own thread from the live file, in 4 MiB pieces named by their digests, so unchanged pieces are not sent again and an interrupted copy resumes.
 - The file may be folded into meanwhile: the copy counts from the last full fold before it began, and the log after that place holds every page that changed since. Shipping, folding, and the claim therefore never wait for a copy.
-- A copy that lacks a blob somebody holds is never named: a blob that is missing or damaged on this disk keeps the copy before, and the home tries again.
+- A copy that lacks a blob somebody holds is never named: a blob that is missing or damaged on this disk keeps the copy before, and the home tries again. The failed-copy log and `cyfrd admin dump` show the claim's current size, the size above which a copy must succeed before the home serves, and the time of the last successful copy from the claim. A copy carries the time it began uploading, which is when its retention interval starts.
 - After a copy, and daily, whatever is 24 hours old and referred to by nothing is deleted. Erased content leaves the storage within a copy plus 24 hours, however often the home opened and closed in between.
 - **No key is used twice.** A deletion that nobody heard of may still be done long after. So each piece and each blob is put at a key that ends in a mark of its own (the opening's generation and a count), also when the same bytes were there before; the list of a copy names its pieces with their marks, and of a blob's keys the greatest is the last. What is there already is counted on only where it is listed and nobody can have deleted it: pieces of the named copy, anything younger than 24 hours, and blobs of the history the home is in.
 - `Store::upkeep` says whether the home is at a copy or a sweep, and when it is to be next: 7 days after the last copy was made, and, where something was too young to delete, as soon as the oldest of it is old enough, or a day after that copy where that comes first. `cyfrd` does not rest during the one and reports the other as its next wake, so a home that is closed most of the time is opened for it. One that failed is tried again a minute later, and later each time up to an hour; the home is at work during each try and rests between two, and one that closed is due again within the hour.

@@ -339,9 +339,6 @@ async fn keeping() -> (Home, Caller, PersonId) {
     (home, me, bob)
 }
 
-const NOT_AS_SHOWN: fn() -> (Class, String, Stage) =
-    || at(Class::Stale, "share_changed", Stage::Handler);
-
 /// Whoever signs to share a credential shares it as they were shown it. One
 /// that is called otherwise, was entered anew or goes elsewhere by the time it
 /// would be shared is shared with nobody, whether it changed while the card
@@ -363,12 +360,10 @@ async fn what_is_shared_is_the_credential_that_was_shown() {
             answer(home.signs(&me, &alice(), card).await);
         }
         if does != Does::Nothing {
-            let refused = why(home.share_call(&me, with(card, args.clone())).await);
-            assert_eq!(refused, NOT_AS_SHOWN(), "{does:?} {signs_first}");
+            let anew = asked(home.share_call(&me, with(card, args.clone())).await);
+            assert_ne!(anew, card, "{does:?} {signs_first}");
             let listed = home.share_list(&me, json!({})).await;
             assert_eq!(listed["shares"]["yours"], json!([]));
-            let anew = asked(home.share_call(&me, raw(args.clone())).await);
-            assert_ne!(anew, card);
             answer(home.signs(&me, &alice(), anew).await);
             card = anew;
         }
@@ -430,9 +425,8 @@ async fn what_is_shared_with_a_thread_is_shared_from_the_seat_it_was_asked_from(
         answer(home.removes(&bob, thread, gone).await);
         answer(home.adds(&bob, thread, gone).await);
         if leaves {
-            assert_eq!(why(call(Some(card)).await), NOT_AS_SHOWN(), "{makes}");
-            let anew = asked(call(None).await);
-            assert_ne!(anew, card);
+            let anew = asked(call(Some(card)).await);
+            assert_ne!(anew, card, "{makes}");
             answer(home.signs(&me, &alice(), anew).await);
             answer(call(Some(anew)).await);
         } else {
@@ -464,14 +458,14 @@ async fn whom_a_share_is_with_is_changed_from_what_it_was() {
     let (first, other) = (to(EVERYONE()), to(json!({ "person": third })));
     let (card, beside) = (signed(&first).await, signed(&other).await);
     answer(home.audience_call(&me, with(beside, other)).await);
-    let refused = why(home.audience_call(&me, with(card, first.clone())).await);
-    assert_eq!(refused, NOT_AS_SHOWN());
+    let anew = asked(home.audience_call(&me, with(card, first.clone())).await);
+    assert_ne!(anew, card);
     assert_eq!(home.offered(bob, share).await, None);
 
     let card = signed(&first).await;
     Does::EntersAnew.to(&home, &me).await;
-    let refused = why(home.audience_call(&me, with(card, first)).await);
-    assert_eq!(refused, NOT_AS_SHOWN());
+    let anew = asked(home.audience_call(&me, with(card, first)).await);
+    assert_ne!(anew, card);
     assert_eq!(home.offered(bob, share).await, None);
     assert!(home.offered(third, share).await.is_some());
 
@@ -480,7 +474,7 @@ async fn whom_a_share_is_with_is_changed_from_what_it_was() {
     let card = signed(&last).await;
     answer(home.unshare(&me, share).await);
     let refused = why(home.audience_call(&me, with(card, last)).await);
-    assert_eq!(refused, at(Class::Conflict, "share_ended", Stage::Handler));
+    assert_eq!(refused, at(Class::Conflict, "share_ended", Stage::Fresh));
 }
 
 /// A call with a key that was done is told what it did, whatever became of the
@@ -900,4 +894,31 @@ async fn a_use_is_counted_by_the_commit_it_is_of() {
     assert!(failed.await.is_err());
     assert_eq!(home.uses(bob).await, Ok(()));
     used_up(home.uses(bob).await);
+}
+
+/// Whoever is told to name a path below the root before they share does that
+/// in place, and shares it then. The root itself is none.
+#[tokio::test]
+async fn a_path_that_is_named_as_asked_is_enough_to_share() {
+    let (home, me, _) = owned().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let args = || json!({ "subject": KEY, "audience": EVERYONE() });
+    let shares = async || {
+        let card = asked(home.share_call(&me, raw(args())).await);
+        answer(home.signs(&me, &alice(), card).await);
+        home.share_call(&me, with(card, args())).await
+    };
+    let names = async |paths: Value| {
+        let mut to = a_key("OpenAI", "api_key", KEY, 1)["destination"].take();
+        to["paths"] = paths;
+        home.seals();
+        let change = json!({ "entry": KEY, "destination": to });
+        answer(home.update(&me, change).await)["updated"]["revision"].take()
+    };
+    for _ in 0..2 {
+        assert_eq!(why(shares().await).1, "credential_unbounded");
+        assert_eq!(names(json!(["/"])).await, 1);
+    }
+    assert_eq!(names(json!(["/v1"])).await, 2);
+    answer(shares().await);
 }

@@ -193,10 +193,11 @@ Every upward dependency is inverted through an explicit trait port:
 | Outbox consumer declarations and cursors | `arca::ConsumerSpec` | Constant in each consuming domain | Stateless |
 | Entry facts needed by the Gate (whether a release exists, and its manifest digest) | `sanctum::EntryFacts` | `compendium::ports::Facts` | Stateless (uses caller's transaction) |
 | External tool-server schemas during admission | `sanctum::ToolProxy` | `opus::ports::ToolTable` | Stateless (uses caller's transaction) |
+| What a change to a person's definition adds, for its confirmation | `sanctum::Definitions` | `opus::ports::DefinitionTable` | Stateless (uses caller's transaction) |
 | Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over `opus::ports::Fences` and `aqua::ports::Fences` | Stateless (uses caller's `AthanorRead` inside the transaction) |
 | Dispatching an admitted call or stream by name | `sanctum::Handlers` (and stream subscription) | `cyfrd` dispatch mailbox | Bounded channel |
 | Fetching account-directory log bytes | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |
-| Sending unattached outbound HTTP requests for external tool servers | `opus::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
+| Sending an outbound HTTP request that carries no credential, to a registry or an external tool server | `sanctum::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
 | What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
 | Reading one person's file at one revision when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
@@ -217,7 +218,7 @@ Port rules:
 
 - **Ports are required constructor arguments.** Missing a required port fails compilation; there are no setters, globals, runtime registrations, or silent defaults.
 - **Deferred dispatch via `Handlers`.** Because one operation can invoke another by name, `Handlers` wraps the sending half of a bounded mailbox constructed up front. The roster—built last with all handlers and the receiving half—spawns a task per incoming call so nested operations never deadlock on a full queue. Nothing sends before the Gate opens: execution starts after boot, while channel wiring is fixed at construction.
-- **Data-reading ports take a transaction-branded witness, never a bare ID.** `EntryFacts`, `ToolProxy`, `CaptureSource`, and `OwnThreads` are synchronous, execute inside the caller's transaction, and hold no store handle of their own. Access scope comes solely from Sanctum's witness minted in that same transaction; a bare `PersonId` authorizes nothing:
+- **Data-reading ports take a transaction-branded witness, never a bare ID.** `EntryFacts`, `ToolProxy`, `Definitions`, `CaptureSource`, and `OwnThreads` are synchronous, execute inside the caller's transaction, and hold no store handle of their own. Access scope comes solely from Sanctum's witness minted in that same transaction; a bare `PersonId` authorizes nothing:
 
   ```rust
   pub trait CaptureSource: Send + Sync {
@@ -398,7 +399,7 @@ A stale process cannot admit work, dispense credentials, emit results, or overwr
 
 ### 6.2 One writer
 
-Each home uses one SQLite database file served by one dedicated writer thread with three priority lanes: **control** (lease renewal, revocation, shutdown) always first, then **normal**, then **audit**. Every write closure runs to completion under a bounded deadline so lease renewal waits at most one bounded write. There is no secondary database engine and no client-server SQL database.
+Each home uses one SQLite database file served by one dedicated writer thread. Lease renewal comes before everything that waits. Three priority lanes follow: **control** (revocation, shutdown), **normal**, and **audit**. Every write closure runs to completion under a bounded deadline, so lease renewal waits for what is running and for no queue. There is no secondary database engine and no client-server SQL database.
 
 ### 6.3 Publication
 
@@ -422,7 +423,8 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 
 ### 6.8 Backup and restore
 
-- **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume. Snapshots carry full home sensitivity.
+- **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume, and the stack's own configuration files with their permissions. Snapshots carry full home sensitivity, and their folder is private to the operator.
+- **What is put back is what was checked.** A restore works from a private copy of the snapshot, made and checked whole before anything stops. The stack's folder ends with exactly the snapshot's configuration; a refused restore leaves every file there as it was.
 - **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. The home's rollback witness—Teller, or `cyfr-hostd` over `witness.sock` for a home it hosts—records every opening and every acknowledged authority-reducing commit, and a file behind either is refused; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.

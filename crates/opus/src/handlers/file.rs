@@ -139,7 +139,16 @@ impl From<Offering> for FileOfferAnswer {
 impl From<Wrote> for FileWriteAnswer {
     fn from(wrote: Wrote) -> Self {
         match wrote {
-            Wrote::Written(Stands { revision, size, .. }) => Self::Written { revision, size },
+            Wrote::Written(Stands { revision, size, .. }) => Self::Written {
+                revision,
+                size,
+                already: None,
+            },
+            Wrote::Had(Stands { revision, size, .. }) => Self::Written {
+                revision,
+                size,
+                already: Some(true),
+            },
             Wrote::Changed(Stands { revision, size, .. }) => Self::Changed { revision, size },
         }
     }
@@ -183,12 +192,17 @@ impl FileHandlers for Opus {
 
     fn list(&self, call: Admitted<FileList>) -> BoxFuture<'_, Result<FileListAnswer, Refusal>> {
         Box::pin(async move {
-            let found = self.files().list(call, FILES + 1).await?;
+            let (found, whole) = self.files().list(call, FILES + 1).await?;
             let (found, more) = page(found, FILES);
             let last = found.last().filter(|_| more);
             Ok(FileListAnswer::Files {
                 next: last.map(|last| last.name().to_owned()),
                 files: found.into_iter().map(Into::into).collect(),
+                whole: whole.map(|whole| file::Whole {
+                    files: whole.files,
+                    size: whole.size,
+                    digest: whole.digest.to_string(),
+                }),
             })
         })
     }

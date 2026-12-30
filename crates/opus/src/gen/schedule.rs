@@ -69,6 +69,15 @@ pub mod schedule {
         };
         type Args = ScheduleDeleteArgs;
         type Answer = ScheduleDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ScheduleDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -182,9 +191,9 @@ pub mod schedule {
             if let Some(value) = &self.schedule {
                 ::prima::op::check_written("schedule", value, 40, 40)?;
             }
-            ::prima::op::Bounded::check(&self.starts)?;
+            ::prima::op::check_within("starts", &self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
-            ::prima::op::Bounded::check(&self.when)?;
+            ::prima::op::check_within("when", &self.when)?;
             Ok(())
         }
     }
@@ -245,6 +254,15 @@ pub mod schedule {
         };
         type Args = ScheduleSetArgs;
         type Answer = ScheduleSetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleSetAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ScheduleSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -384,7 +402,7 @@ pub mod schedule {
     impl ::prima::op::Bounded for Schedule {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.last {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("last", value)?;
             }
             if let Some(value) = &self.next {
                 ::prima::op::check_integer(
@@ -395,9 +413,9 @@ pub mod schedule {
                 )?;
             }
             ::prima::op::check_written("schedule", &self.schedule, 40, 40)?;
-            ::prima::op::Bounded::check(&self.starts)?;
+            ::prima::op::check_within("starts", &self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
-            ::prima::op::Bounded::check(&self.when)?;
+            ::prima::op::check_within("when", &self.when)?;
             Ok(())
         }
     }
@@ -446,10 +464,10 @@ pub mod schedule {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Reagent(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("reagent", held)?;
                 }
                 Self::Thread(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("thread", held)?;
                 }
             }
             Ok(())
@@ -473,7 +491,7 @@ pub mod schedule {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Cron(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("cron", held)?;
                 }
                 Self::At(held) => {
                     ::prima::op::check_integer(

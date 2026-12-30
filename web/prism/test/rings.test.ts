@@ -80,7 +80,7 @@ function rings(store = new FakeStore()) {
     },
     clock,
   );
-  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
+  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
   const guard = new Guard(() => now);
   const forms = new Forms(confirmations, () => layer.open, guard);
@@ -91,6 +91,7 @@ function rings(store = new FakeStore()) {
       confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
+    isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
@@ -109,7 +110,7 @@ function rings(store = new FakeStore()) {
   sync.sub("system.cards", {}, {
     ev(_seq, item) {
       const card = layer.take(item);
-      if (card) void confirmations.heard(card);
+      if (card) confirmations.heard(card);
     },
     end: () => confirmations.unheard(),
   });
@@ -248,7 +249,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const filled = first.app.form("pair_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
+  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");

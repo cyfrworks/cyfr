@@ -31,6 +31,7 @@ pub(crate) const MAX_COUNTERS: usize = 256;
 /// The most bytes an answer spans. A report of the most counters, each as
 /// long as one is, is under it.
 const MAX_ANSWER_BYTES: usize = 256 * 1024;
+const MAX_ANSWER_VALUES: usize = MAX_ANSWER_BYTES / 4;
 /// How long one answer is waited for.
 const ASK_WITHIN: Duration = Duration::from_secs(5);
 
@@ -108,7 +109,9 @@ fn request_body(after: u64) -> String {
 
 /// The report an answer at `status` has. Any other answer has none.
 pub(crate) fn read(status: u16, body: &[u8]) -> Option<Report> {
-    let answer = json::read_carried(body).ok().filter(|_| status == 200)?;
+    let answer = json::read_carried(body, MAX_ANSWER_VALUES)
+        .ok()
+        .filter(|_| status == 200)?;
     let members = answer.as_object().filter(|members| members.len() == 2)?;
     (members.get("v")?.as_integer()? == VERSION).then_some(())?;
     Report::read(members.get("report")?)
@@ -336,6 +339,7 @@ mod tests {
                 "machine_bytes",
                 "machine_ceiling_bytes",
                 "processors",
+                "relay_bytes",
                 "room_wait_ms",
                 "stale_ms",
             ],

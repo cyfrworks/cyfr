@@ -450,6 +450,20 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
     );
 }
 
+/// A post with possible delivery stays among the brain's uncertain posts.
+#[tokio::test(start_paused = true)]
+async fn a_brain_post_with_uncertain_delivery_is_never_retried() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    home.backends.refuses(Operation::Send, Code::Uncertain);
+    let no = brain.post(saying("p", "Once.")).await.unwrap_err();
+    assert_eq!(no.class, Class::Uncertain);
+    let (_, left) = over(&mut brain).await;
+    assert_eq!(left.uncertain, ["p"]);
+    assert!(program.heard("post").is_empty());
+}
+
 /// The service refused it, so the program surely was not given it.
 #[tokio::test(start_paused = true)]
 async fn a_post_the_program_surely_was_not_given_is_given_again() {
@@ -701,10 +715,10 @@ async fn the_service_is_told_which_brain_only_waits() {
     assert!(!home.backends.waits(&process));
 }
 
-/// It began something by itself, as it rests or just before: whoever waits
-/// for that is told once, and the turn that goes on with it hears of it.
+/// It began something by itself, as it rests or just before: the turn that
+/// goes on with it hears of it.
 #[tokio::test]
-async fn a_brain_that_wakes_is_told_of_and_goes_on() {
+async fn a_brain_that_wakes_goes_on() {
     for rests_first in [true, false] {
         let (home, _) = Home::with_brain().await;
         let _speaks = home.speaks();
@@ -722,11 +736,6 @@ async fn a_brain_that_wakes_is_told_of_and_goes_on() {
             assert_eq!(hears(&mut brain).await, "woke");
             assert_eq!(brain.rest().await, None);
         }
-        let woke = home.opus.programs().woke().await;
-        assert_eq!(
-            (woke.person, &*woke.program, woke.thread),
-            (home.me, "thinker", thread(1))
-        );
         let turn = home.turn(2, 1);
         let mut brain = home
             .thinks(&turn, going_on("session-1", &[]))

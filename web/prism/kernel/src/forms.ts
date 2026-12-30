@@ -8,10 +8,11 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, NOT_KEPT } from "./confirm.ts";
+import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, type Held, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
+import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -57,10 +58,16 @@ const NO_PROVIDER = "This CYFR has no client at any provider yet. An administrat
 /** The most secrets one bundle is made of. */
 const BUNDLED = 16;
 
+/** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
+const OWN = "external";
+const NO_BOT = "Add your bot's token as a credential first.";
+/** What a token of one's own is let to: what any paired chat is. */
+const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
-type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
 /** A field for one line of text, which nothing but its person fills in. */
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
@@ -85,7 +92,7 @@ export class Forms {
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", () => this.end());
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. */
@@ -104,7 +111,7 @@ export class Forms {
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
     const hosts = line({ required: "", placeholder: "api.openai.com" });
-    const paths = line({ placeholder: "/v1" });
+    const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
     const methods = line({ required: "" });
     const provider = line({ maxlength: "80", placeholder: "openai.com" });
     const seen = el("input", { type: "checkbox" });
@@ -113,7 +120,7 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)];
+    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths, one on each line", paths), field("Methods", methods)];
     const whose = () => field("Provider (optional)", provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -137,7 +144,7 @@ export class Forms {
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
-      for (const left of rest.querySelectorAll("input")) if (left !== hosts && left !== paths) left.value = "";
+      for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
       [bundled, seen.checked, methods.value] = [[], false, KINDS[of][1] ?? ""];
       provider.required = of === "oauth_client";
       this.status.textContent = "";
@@ -148,19 +155,20 @@ export class Forms {
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
         registry: () => [field("Secret", secret), ...goes()],
-        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes)", scopes)],
+        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes, with a space between)", scopes)],
         oauth_client: () => [field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
       if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
     };
+    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods)]);
     /** Has the form say what is so of a credential that is there: all of it but what it holds. */
     const opens = ({ destination, client, ...its }: Held) => {
       [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
-      if (destination) [hosts.value, paths.value, methods.value] = [destination.hosts, destination.paths, destination.methods].map((said) => said.join(", ")) as [string, string, string];
+      if (destination) shows(destination);
       [id.value, page.value, exchange.value] = [client?.id ?? "", client?.sign_in_url ?? "", client?.exchange_url ?? ""];
-      scopes.value = (its.scopes ?? []).join(" ");
+      scopes.value = bySpaces.shown(its.scopes ?? []);
       at.replaceChildren(el("option", { value: provider.value }, provider.value));
       says();
     };
@@ -170,9 +178,7 @@ export class Forms {
     const said = () => {
       const { scheme, port } = held?.destination ?? { scheme: "https", port: 443 };
       const destination = { ...destinationOf(hosts.value, paths.value, methods.value, held?.destination), scheme, port };
-      hosts.value = destination.hosts.join(", ");
-      paths.value = destination.paths.join(", ");
-      methods.value = destination.methods.join(", ");
+      shows(destination);
       return destination;
     };
     /** What is in `control`, and exactly what `was` there where its person left that alone. */
@@ -189,8 +195,8 @@ export class Forms {
         const named = kept(name, held?.name);
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
-          const asked = list(scopes.value, held?.scopes);
-          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, destination: said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
+          const asked = bySpaces.read(scopes.value, held?.scopes);
+          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, destination: said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
@@ -247,27 +253,38 @@ export class Forms {
     );
   }
 
-  /** Asks which chat to pair with which bot, of those whose token its person stored. */
+  /** Asks which chat to pair with which bot, of those whose token its person stored, or what to call a script or an app of theirs that needs none. */
   async pair(called?: AbortSignal): Promise<Filled> {
     const before = this.#open;
     const entries = await this.#confirmations.list("vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (!entries || called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
-    const [platform, bot, also] = [choice(Object.entries(CHATS).map(([app, [name]]) => [app, name])), live("chat"), el("div")];
+    const platform = choice([...Object.entries(CHATS).map(([app, [name]]): [string, string] => [app, name]), [OWN, "A script or app of your own"]]);
+    const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
     let beside = (): Record<string, string> => ({});
-    platform.addEventListener("change", () => {
+    const chosen = () => {
+      // What was said of the one chosen before is not of this one.
+      this.status.textContent = "";
       const [, [arg, label, kind] = []] = CHATS[platform.value] ?? [];
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
-      also.replaceChildren(...(label && held ? [field(label, held)] : []));
-    });
+      if (platform.value === OWN) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
+      else if (!bot.value) needs.replaceChildren(el("p", {}, NO_BOT));
+      else needs.replaceChildren(field("Bot", bot), ...(label && held ? [field(label, held)] : []));
+    };
+    platform.addEventListener("change", chosen);
+    chosen();
     return this.ask(
       "Pair a chat",
-      bot.value ? "Whoever sends the code to your bot can talk to your Aqua as you." : "Add your bot's token as a credential first.",
-      bot.value ? [field("Chat app", platform), field("Bot", bot), also] : [],
-      () => this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }),
+      "Whoever sends the code to your bot, or holds the token of your script, can talk to your Aqua as you.",
+      [field("Chat app", platform), needs],
+      async () => {
+        if (platform.value === OWN) return this.#confirmations.call("channel.create", { label: name.value.trim() });
+        if (!bot.value) return { refusal: refused("setup_required", "bot_required", NO_BOT) };
+        return this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
+      },
       called,
     );
   }
@@ -277,13 +294,17 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed. */
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it. */
   done(asked: Asked | undefined, outcome: Outcome): void {
+    // Another card is asked for it, which says that something changed since.
+    const card = cardOf(outcome);
+    if (card !== undefined && this.#confirmations.holds(card)) return;
     if ("refusal" in outcome) {
-      // What is answered once and whose answer was lost is not asked for twice: its person starts it again.
-      const anew = { "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
-      const again = outcome.refusal.class === "uncertain" && anew;
-      return void this.ask("That was not done", outcome.refusal.message, [], undefined, undefined, again ? ["Start again", again] : undefined);
+      // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
+      const isLost = outcome.refusal.class === "uncertain";
+      const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
+      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
+      return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
     if (asked?.op === "vault.authorize") {
@@ -295,17 +316,24 @@ export class Forms {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", asked?.args.subject],
       "channel.pair": ["Send this code to your bot", given.code],
+      "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
     const [title, what] = said[asked?.op ?? ""] ?? [];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
-    const { channel, verify_token: word } = given;
+    const { channel, verify_token: word, token } = given;
     const posts = word
       ? [
           el("p", {}, "First give the chat app these two. They are shown once."),
           el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
         ]
-      : [];
+      : token
+        ? [
+            el("p", {}, LETS),
+            el("p", {}, "What it writes, and your Aqua's answer, stand in your Daily thread of today. CYFR's README has a script that asks and hears the answer, under “A script of yours”."),
+            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${location.origin.replace("http", "ws")}/sync`)),
+          ]
+        : [];
     if (title && what) void this.ask(title, String(what), posts);
   }
 
@@ -333,7 +361,7 @@ export class Forms {
       if (!submit || send.disabled) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const at = document.activeElement as Partial<HTMLElement> | null;
-      const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
+      const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
       void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
@@ -360,7 +388,7 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
-    for (const field of this.dialog.querySelectorAll("input")) field.value = "";
+    for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();
   }

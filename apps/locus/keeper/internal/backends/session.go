@@ -48,6 +48,7 @@ const (
 	causeHome  // its home reset, retired, over its cap or gone
 	causeRemoval
 	causeRelay // its relay lost or not attached
+	causeStdinTimeout
 	causeRoom  // its program waited, and other work needs its place
 	causeFault // its own goroutine's recovered panic
 )
@@ -219,10 +220,14 @@ func (s *session) handle(e keeperclient.Event) {
 			t.bufs.stderr(s.out, e.Data)
 		}
 		s.spawn.Taken()
+	case keeperclient.EventHostRefused:
+		t.bufs.refused(s.out, e.Refused)
 	case keeperclient.EventExited:
-		t.exited(s, e.Exit)
+		t.exited(s, e)
 	case keeperclient.EventRelayFault:
-		t.end(s, causeRelay, 0)
+		if !e.ExitAlreadyReported {
+			t.relayFault(s, e.Code == keeperclient.RelayStdinTimeout)
+		}
 	case keeperclient.EventGiveWay:
 		t.giveWay(s)
 	case keeperclient.EventReleased, keeperclient.EventChannelLost:
@@ -233,43 +238,48 @@ func (s *session) handle(e keeperclient.Event) {
 // holds is whether anything of s is held yet, the table's lock its caller's.
 func (s *session) holds() bool { return s.stage != stageReleased && s.stage != stageRefused }
 
-// write writes data to the process's stdin within ctx, its request's: it waits
-// there for its turn, and once that has come it is written whole, apart from
-// every other write, whatever becomes of its request, since a part of a line is
-// none. It is handed on a frame at a time, so what waits of it for a program that
-// does not read waits here, and held, its request's room, with it.
-func (s *session) write(ctx context.Context, data []byte, held *listener.Held) error {
+// write waits for its turn in the request's context. Once started it keeps
+// that turn and the request's room until it writes every frame or a write
+// fails. It reports whether a complete frame could have reached the program.
+func (s *session) write(ctx context.Context, data []byte, held *listener.Held) (bool, error) {
 	if s.spawn == nil {
-		return errors.New("backends: the session has no spawn")
+		return false, errors.New("backends: the session has no spawn")
 	}
 	select {
 	case s.turn <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil { // both had come
 		<-s.turn
-		return err
+		return false, err
 	}
-	wrote, over := make(chan error, 1), held.Keep()
+	type result struct {
+		delivered bool
+		err       error
+	}
+	wrote, over := make(chan result, 1), held.Keep()
 	s.t.running.Add(1)
 	go func() {
 		defer s.t.running.Done()
 		defer over()
 		defer func() { <-s.turn }()
-		var err error
+		var r result
 		for piece := range slices.Chunk(data, frame.MaxPayload) {
-			if err = s.spawn.Write(s.t.ctx, frame.StreamStdin, piece); err != nil {
+			r.err = s.spawn.Write(s.t.ctx, frame.StreamStdin, piece)
+			if r.err != nil {
+				r.delivered = r.delivered || errors.Is(r.err, keeperclient.ErrStdinMayHaveBeenDelivered)
 				break
 			}
+			r.delivered = true
 		}
-		wrote <- err
+		wrote <- r
 	}()
 	select {
-	case err := <-wrote:
-		return err
+	case r := <-wrote:
+		return r.delivered, r.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 }
 

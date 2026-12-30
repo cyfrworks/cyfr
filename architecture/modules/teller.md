@@ -211,7 +211,7 @@ Once connected, request and response bodies stream both ways within the job's li
 | Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
-| Upstream never ends | The job's deadline and byte limit terminate it |
+| Upstream never ends | The job's deadline and byte limit terminate it; the home marks the call `uncertain`, and says of the limit that the answer went past it |
 
 ### 4.5 Exchange
 
@@ -247,7 +247,7 @@ When a run or program session requires direct access to a disclosable credential
 - **What this does not stop.** `cyfrd` decides who is shown what, so a compromised one can disclose a disclosable value to a run or a program it chose to give it away ([Security](../SECURITY.md) §1.3).
 - **What `mask` keeps back:** whoever writes the text was given the values, and may be answered line by line. So `mask` keeps back only an ending that could begin a value, until the next byte settles it. `cyfrd`, which passes the text on, is told by that where a disclosable value begins, and can so read one a byte at a time ([Security](../SECURITY.md) §5.2). A response to `send` is never passed on this way (§4.4).
 - **Stateless mask recovery:** `mask` rebuilds its match set from envelopes at session start—covering only fields that `disclose` may answer (for `oauth`, the access token alone, never the refresh token)—so a restarted Teller masks identically to the previous process. `cyfrd` names the envelopes from its disclosure rows.
-- **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding—matched longest first. Secrets shorter than four bytes are masked raw only. These rules are pinned by the masking sections of `locus_backends.json`.
+- **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding. Secrets shorter than four bytes are masked raw only. `mask` matches them longest first, as the masking sections of `locus_backends.json` pin; in what comes from outside, a response to `send` (§4.4) and what a socket's peer says (§4.7), every byte that a form covers is masked, and forms that overlap or touch are one mask.
 
 ### 4.7 Socket
 

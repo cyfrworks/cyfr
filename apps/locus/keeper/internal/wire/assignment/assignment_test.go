@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/wire/authority"
@@ -47,16 +48,10 @@ type tokenCase struct {
 	Token   string          `json:"token"`
 	Payload json.RawMessage `json:"payload"`
 	Reason  string          `json:"reason"`
-	// Go is the Go reader's own answer where the two ends differ: on a
-	// read case alone.
-	Go *struct {
-		Error string `json:"error"`
-	} `json:"go"`
 }
 
-// cases are a section's token cases, each with exactly its kind's members:
-// a marker a reader does not know, or one on a case of another kind, fails.
-func cases(t *testing.T, raw json.RawMessage, least int, required []string, marked bool) []tokenCase {
+// cases are a section's token cases, each with exactly its kind's members.
+func cases(t *testing.T, raw json.RawMessage, least int, required []string) []tokenCase {
 	t.Helper()
 	var out []tokenCase
 	for _, r := range wiretest.Cases(t, raw, least) {
@@ -65,19 +60,12 @@ func cases(t *testing.T, raw json.RawMessage, least int, required []string, mark
 			t.Fatal(err)
 		}
 		for name := range members {
-			known := name == "go" && marked
-			for _, k := range required {
-				known = known || k == name
-			}
-			if !known {
+			if !slices.Contains(required, name) {
 				t.Fatalf("a case with a member its kind has not, %s: %s", name, r)
 			}
 		}
 		var c tokenCase
 		wiretest.Decode(t, r, &c, required)
-		if c.Go != nil && c.Go.Error != ErrMalformed.Error() {
-			t.Fatalf("a marked case whose go.error is no refusal of the reader's: %s", r)
-		}
 		out = append(out, c)
 	}
 	return out
@@ -173,31 +161,20 @@ func TestEveryAssignmentReadsAsTheServiceReadsIt(t *testing.T) {
 	top := authVectors(t)
 	reads, service := top.AssignmentReads, top.AssignmentServiceReads
 	all := append([]tokenCase{{Why: "the signed token", Token: top.Assignment.Token}},
-		cases(t, reads.Valid, 6, []string{"why", "token", "payload"}, false)...)
-	all = append(all, cases(t, service.Read, 4, []string{"why", "token"}, true)...)
-	all = append(all, cases(t, service.Carried, 8, []string{"why", "token"}, false)...)
-	differences := 0
+		cases(t, reads.Valid, 6, []string{"why", "token", "payload"})...)
+	all = append(all, cases(t, service.Read, 3, []string{"why", "token"})...)
+	all = append(all, cases(t, service.Carried, 8, []string{"why", "token"})...)
 	for _, c := range all {
-		err := read(t, c.Why, c.Token, c.Payload)
-		switch {
-		case c.Go != nil:
-			differences++
-			if err == nil || err.Error() != c.Go.Error {
-				t.Errorf("%s: %v; Go refuses it %s", c.Why, err, c.Go.Error)
-			}
-		case err != nil:
+		if err := read(t, c.Why, c.Token, c.Payload); err != nil {
 			t.Errorf("%s: %v", c.Why, err)
 		}
 	}
-	if differences == 0 {
-		t.Error("no token states the depth the two ends differ at")
-	}
-	for _, c := range cases(t, reads.Invalid, 50, []string{"why", "token", "reason"}, false) {
+	for _, c := range cases(t, reads.Invalid, 50, []string{"why", "token", "reason"}) {
 		if _, err := Read(c.Token); err == nil || err.Error() != c.Reason {
 			t.Errorf("%s: %v, want %s", c.Why, err, c.Reason)
 		}
 	}
-	for _, c := range cases(t, service.Refused, 15, []string{"why", "token"}, false) {
+	for _, c := range cases(t, service.Refused, 15, []string{"why", "token"}) {
 		if _, err := Read(c.Token); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: %v, want malformed", c.Why, err)
 		}

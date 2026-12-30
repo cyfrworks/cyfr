@@ -24,12 +24,15 @@ export class FakeKernel {
   comes: Json = { state: "done" };
   picked: PickedFile[] = [];
   readonly picks: { accept: string[]; many: boolean }[] = [];
+  /** What calls the last pick off. */
+  picking: AbortSignal | undefined;
   draft(text: string): boolean {
     this.hosted.push(["draft", text]);
     return true;
   }
-  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
+  async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
     this.picks.push(arg);
+    this.picking = called;
     return this.picked;
   }
 
@@ -84,6 +87,11 @@ export class FakeKernel {
   /** Has the home say something on a stream, by its thread, its run or its name. */
   says(key: string, item: Json, seq: number): void {
     this.reading.get(key)?.item(item, String(seq));
+  }
+
+  /** Has the home stop a stream, by the same: refused it says why. */
+  stops(key: string, reason: string, message?: string): void {
+    this.reading.get(key)?.end(reason, message);
   }
 
   async openLink(url: string): Promise<boolean> {

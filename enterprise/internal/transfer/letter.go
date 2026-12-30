@@ -5,10 +5,8 @@ package transfer
 
 import (
 	"context"
-	"slices"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
-	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -57,9 +55,6 @@ type said struct {
 	// witness of the node it leaves has it: with Generation, how far the home had
 	// come. One that lacks it says nothing of that, which is not the same as none.
 	AuthorityRev *int64 `json:"authority_rev,omitempty"`
-	// Nodes are those at which the home may keep something, of those that run virtual
-	// machines for others: what of whom, is not said.
-	Nodes []string `json:"nodes,omitempty"`
 	// Why is why the home is not taken.
 	Why string `json:"why,omitempty"`
 }
@@ -82,7 +77,7 @@ func (s said) Has(kind string) bool {
 	case bundle:
 		only.KID, only.Bundle, only.Generation, only.AuthorityRev, is = s.KID, s.Bundle, s.Generation, s.AuthorityRev, is && marked && s.KID != "" && len(s.Bundle) > 0
 	case handedOff:
-		only.KID, only.Generation, only.AuthorityRev, only.Nodes, is = s.KID, s.Generation, s.AuthorityRev, s.Nodes, is && marked && s.KID != "" && areNodes(s.Nodes)
+		only.KID, only.Generation, only.AuthorityRev, is = s.KID, s.Generation, s.AuthorityRev, is && marked && s.KID != ""
 	case claimed, routed:
 		only.Generation, is = s.Generation, is && s.Generation > 0
 	case refused:
@@ -92,11 +87,6 @@ func (s said) Has(kind string) bool {
 		return false
 	}
 	return is && letters.Same(s, only)
-}
-
-// areNodes is whether each is a node's id, and is there once, in their order.
-func areNodes(ids []string) bool {
-	return !slices.ContainsFunc(ids, func(id string) bool { return !identity.IsID(id) }) && slices.IsSorted(ids) && len(slices.Compact(slices.Clone(ids))) == len(ids)
 }
 
 // IsID is whether the text is written as a transfer's id is.

@@ -35,6 +35,7 @@ impl Asking for Allow {
             call: (admission.named.clone(), admission.digest),
             resource: None,
             details: BTreeMap::new(),
+            stood: None,
             used_in: PhantomData,
         })
     }
@@ -84,6 +85,26 @@ impl Asking for Allow {
         })
     }
 
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
     fn define<'x>(
         &self,
         _core: &Core,
@@ -94,6 +115,17 @@ impl Asking for Allow {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// Nobody takes anything back here.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     /// One bound to where the server is.
@@ -237,6 +269,26 @@ impl Asking for Refuse {
         Err(self.why.clone())
     }
 
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn define<'x>(
         &self,
         _core: &Core,
@@ -247,6 +299,17 @@ impl Asking for Refuse {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
+    }
+
+    /// Nothing was given.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn tool_server(
@@ -335,6 +398,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             log,
             read_at: 0,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {
@@ -410,6 +474,17 @@ pub async fn may_do(sanctum: &Sanctum, entry: EntryId, scopes: &[&str]) {
     made.await;
 }
 
+/// Has a stored credential be called `name`.
+pub async fn renames(sanctum: &Sanctum, entry: EntryId, name: &str) {
+    let name = name.to_owned();
+    let renamed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.name = name;
+        rows.set_entry(&row)
+    });
+    renamed.await;
+}
+
 /// Has a restore of the home hold a stored credential back.
 pub async fn holds_back(sanctum: &Sanctum, entry: EntryId) {
     let held = kept(sanctum, move |rows, _| {
@@ -468,6 +543,37 @@ pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
                 line: format!("{}{nth:03}", answer.line),
                 about: format!("{}{nth:03}", answer.about),
                 ..answer.clone()
+            })?;
+        }
+        Ok(())
+    });
+    given.await;
+}
+
+/// Has `many` tool servers have `entry`, by turns sent with their requests and
+/// shown to them, as it stands.
+pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize) {
+    let given = kept(sanctum, move |rows, _| {
+        let row = rows.entry(entry)?.expect("the credential is stored");
+        let bound = crate::deck::bound(&row).ok();
+        for nth in 0..many {
+            let kind = if nth % 2 == 0 { "credential" } else { "secret" };
+            rows.put_answer(&crate::rows::AnswerRow {
+                id: format!("ans_{nth:044x}"),
+                athanor: row.athanor,
+                caller: Some(Digest::of(format!("s{nth}").as_bytes())),
+                line: format!("{kind}:{entry}:{nth}"),
+                kind: kind.to_owned(),
+                allow: true,
+                entry: Some(entry),
+                share: None,
+                thread: None,
+                audience_rev: None,
+                bound,
+                named: format!("Tool server s{nth}"),
+                about: "Use it".to_owned(),
+                until: None,
+                definition: Some(format!("toolserver:s{nth}")),
             })?;
         }
         Ok(())

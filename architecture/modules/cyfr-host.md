@@ -55,7 +55,7 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 | `cyfrd admin schema` | None (no home, file, or lock) | Prints two compile-time lines: this release's migration fingerprint (`CYFR_SCHEMA=`) and release identifier (`CYFR_RELEASE=`) |
 | `cyfrd admin holders` | Database file (read-only, without a lock) | Prints the active lease holder as `CYFR_LIVE_SLOTS=<json>` |
 | `cyfrd admin roster` | Running home via its admin socket | Prints open state and activation ID as `CYFR_ROSTER=<json>` |
-| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, and lane waits |
+| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, lane waits, and home notices |
 | `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
 | `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
 | `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller and its witness, which say the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage, Teller, or witness does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
@@ -99,7 +99,7 @@ Contradictions are refused by name: a `proxy` listener without trusted proxy add
 | 70 | Runtime fault: escalated panic, watchdog stall, unfollowed release (`release_unfollowed`), or detected corruption | Restart with backoff |
 | 75 | Transient failure: another opening holds the lease, Teller or the rollback witness did not answer, or the object storage a home is kept in did not answer, or did not acknowledge a commit within 15 s | Retry |
 | 76 | Claim lost: the claim in object storage names another node ([Arca](arca.md) §4.10) | Leave it closed and report it—retrying is wrong because the home is or may be open elsewhere |
-| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, a file behind its floor or its witness, a witness of another home's, a file behind its claim, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act |
+| 78 | Refused configuration or barrier: invalid description, incompatible release schema, mutated shipped release (`release_changed`), restore bar set, a file behind its floor or its witness, a witness of another home's, a file behind its claim, a claim over its size limit, a claimed home described without `replica` or with no whole copy to be had, or a restore that cannot commit | Do not restart; an operator must act |
 
 Exit code `78` matches the code pinned by `restore_barrier.json`.
 
@@ -216,7 +216,7 @@ pub enum Policy { Never, OnFault { max: u32, within: Duration }, Always { backof
 | `Tunnel` | A Unix socket in the volume shared with `cyfr-link` | Link peers and link control |
 | `HomeSocket` | Descriptor 4 from `cyfr-hostd` | A hosted home's single hostname |
 
-`cyfrd` accepts connections, seals the ingress and peer into an `AcceptedIngress`, and hands it to Emissary. Any crate may inspect `prima::Ingress`, but only `listen.rs` can construct `AcceptedIngress` ([Prima](prima.md) §3.1)—request bytes cannot alter it, and Emissary cannot forge one. `run/admin.sock` stays inside `cyfrd`. Every accept loop bounds open connections per ingress and per peer.
+`cyfrd` accepts connections, seals the ingress and peer into an `AcceptedIngress`, and hands it to Emissary. Any crate may inspect `prima::Ingress`, but only `listen.rs` can construct `AcceptedIngress` ([Prima](prima.md) §3.1)—request bytes cannot alter it, and Emissary cannot forge one. `run/admin.sock` stays inside `cyfrd`. Every accept loop bounds open connections per ingress and per peer: 1,024 of a listener and 512 of one peer, unless the description's `limits` say otherwise. A peer is an address or an OS user, so a proxy, `cyfr-link`, and `cyfr-hostd` are one each; Emissary counts the clients behind them ([Emissary](emissary.md) §4.11).
 
 ### 4.6 Wiring
 
@@ -227,7 +227,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
     let quota   = base.quota();
     let custody = Custody::new(&d.teller);
     let locus   = Arc::new(LocusClient::new(d.locus));          // its `LocusDial` is `locus::Dial` (§4.10)
-    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `opus::OutwardHttp`
+    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `sanctum::OutwardHttp`
     let (sending, receiving) = mailbox();                       // the two halves of `Handlers`
 
     let sanctum = Arc::new(base.open(Ports {
@@ -239,7 +239,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
         directory: Arc::new(PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?),
         custody, tasks: tasks.clone(),
     }));
-    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
+    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), outward.clone(), quota.clone()));
     let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
     let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
@@ -278,7 +278,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
 
 ### 4.8 Telemetry
 
-Structured logs write via `tracing` to standard error as JSON lines, with spans carrying IDs and classifications ([Security](../SECURITY.md) §13). Metrics are exposed as counters and histograms at `/api/health/metrics` on the `Loopback` ingress alone. `cyfrd admin dump` prints active scopes, queue depths, and lane waits for a running home. There is no remote shell into a home and no debug operation in the catalog.
+Structured logs write via `tracing` to standard error as JSON lines, with spans carrying IDs and classifications ([Security](../SECURITY.md) §13). Metrics are exposed as counters and histograms at `/api/health/metrics` on the `Loopback` ingress alone. `cyfrd admin dump` prints active scopes, queue depths, lane waits, and home notices for a running home. There is no remote shell into a home and no debug operation in the catalog.
 
 ### 4.9 Edge cases
 

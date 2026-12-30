@@ -6,10 +6,9 @@
 
 use std::net::IpAddr;
 
-use arca::testkit::read_by_hand;
 use prima::confirm::Reference;
 use prima::teller::CredentialKind;
-use prima::{EntryId, Reason, ShareId, SharedThreadId};
+use prima::{EntryId, Reason, SessionId, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
@@ -107,23 +106,6 @@ impl Home {
         let people = self.sanctum.people().at(client);
         people.sign_in(answer).await.err()
     }
-
-    /// Who, what and how often, as the rows of a home in a file have it.
-    fn rates(&self) -> Vec<(String, String, u64)> {
-        let (folder, _) = self.file.as_ref().expect("the home is in a file");
-        let rows = read_by_hand(&folder.0, "SELECT * FROM sanctum_rates");
-        let mut rates: Vec<_> = rows
-            .into_iter()
-            .map(|row| {
-                let row: BTreeMap<_, _> = row.into_iter().collect();
-                assert_eq!(row.len(), 4);
-                let count = row["count"].parse().unwrap();
-                (row["caller"].clone(), row["bucket"].clone(), count)
-            })
-            .collect();
-        rates.sort();
-        rates
-    }
 }
 
 /// `signed`, as a browser hands it over.
@@ -133,10 +115,6 @@ fn handed(signed: &str) -> SignInAnswer {
         origin: ORIGIN.to_owned(),
         ingress: Ingress::Loopback,
     }
-}
-
-fn client_of(address: &str) -> String {
-    format!("client {}", Digest::of(address.as_bytes()))
 }
 
 #[tokio::test]
@@ -261,7 +239,7 @@ async fn every_operation(
         PairingRemove: json!({ "device": "a" }),
         PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
         PairingWaiting: json!({}),
-        SessionEnd: json!({}),
+        SessionEnd: json!({ "session": SessionId::mint(1, [1; 10]) }),
         SessionList: json!({}),
         SessionLock: json!({ "proof": {} }),
         SessionUnlock: json!({}),
@@ -286,7 +264,7 @@ async fn every_operation(
         SystemSettle: json!({ "card": card, "revision": 0, "verdict": "deny" }),
         VaultAuthorize: json!({
             "entry": entry, "revision": 1, "name": "a", "provider": "a",
-            "destination": destination,
+            "destination": destination, "returns": "browser",
         }),
         VaultIntake: json!({}),
         VaultList: json!({}),
@@ -366,46 +344,74 @@ async fn room_is_looked_at_once_its_caller_may_ask() {
 
 #[tokio::test]
 async fn so_many_challenges_are_asked_for_from_one_place_in_a_minute() {
-    let home = home_in_a_file();
+    let home = home();
     let left = home.at_a_minute();
     let people = |client| home.sanctum.people().at(client);
     let asks = async |client| people(client).challenge(ORIGIN).await.map(drop);
     for _ in 0..CHALLENGES {
         asks(from(1)).await.unwrap();
     }
-    let counted = |address: &str, count| (client_of(address), "challenge".to_owned(), count);
-    let full = [counted("192.0.2.1", 30)];
-    assert_eq!(home.rates(), full);
-    // Whoever is refused is counted no more, and nobody else is refused.
+    // Nobody else is refused with them.
     for _ in 0..3 {
         assert_eq!(asks(from(1)).await, Err(too_often(left)));
     }
-    assert_eq!(home.rates(), full);
     asks(from(2)).await.unwrap();
     asks(Client::Here).await.unwrap();
-    let mut all = [
-        counted("192.0.2.1", 30),
-        counted("192.0.2.2", 1),
-        counted("here", 1),
-    ];
-    all.sort();
-    assert_eq!(home.rates(), all);
-    // The rows say it, and not this opening's memory.
-    let again = testing::beneath(&home.sanctum).open(Parts::default().ports());
-    let asked = again.people().at(from(1)).challenge(ORIGIN).await;
-    assert_eq!(asked.map(drop), Err(too_often(left)));
 
     home.clock.advance_ms(MINUTE_MS - 1_500);
     assert_eq!(asks(from(1)).await, Err(too_often(2)));
     home.clock.advance_ms(1_500);
-    // Whoever is first in a minute clears away the minutes before.
-    asks(from(3)).await.unwrap();
-    assert_eq!(home.rates(), [counted("192.0.2.3", 1)]);
-    asks(from(1)).await.unwrap();
+    for _ in 0..CHALLENGES {
+        asks(from(1)).await.unwrap();
+    }
     // A clock that is set back keeps nobody out.
     home.clock.set_back_ms(30 * MINUTE_MS);
     asks(from(1)).await.unwrap();
-    assert_eq!(home.rates(), [counted("192.0.2.1", 1)]);
+}
+
+/// Whoever the home does not know tries as often as they like and from
+/// wherever they like, and the home's file is as it was: also while it has
+/// no room, when what is left is kept for what takes authority away.
+#[tokio::test]
+async fn whoever_is_not_known_yet_writes_nothing_by_trying() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let kept = || {
+        let (folder, _) = home.file.as_ref().unwrap();
+        let size = |name| std::fs::metadata(folder.0.join(name)).map_or(0, |it| it.len());
+        ["home.db", "home.db-wal"].map(size)
+    };
+    let ticket = Secret::new("A".repeat(43));
+    let nobodys = Secret::new("a token".to_owned());
+    for depleted in [false, true] {
+        if depleted {
+            home.depletes();
+        }
+        let before = kept();
+        for nth in 0..50 {
+            let client = from(nth);
+            let people = home.sanctum.people().at(client);
+            let asked = people.challenge(ORIGIN).await.unwrap();
+            let signed = home.signed_with(&bob(), &asked.request);
+            assert!(people.sign_in(signed).await.is_err());
+            let code = Secret::new(format!("guess {nth}"));
+            assert!(people.join(handed("nothing"), &code).await.is_err());
+            let channels = home.sanctum.channels().at(client);
+            assert!(channels.token(&nobodys, Ingress::Proxy).await.is_err());
+            let devices = home.sanctum.devices().at(client);
+            let redeemed = devices.redeem(&ticket, ORIGIN, Ingress::Loopback).await;
+            assert!(redeemed.is_err());
+            home.sanctum.delivered_from(client).unwrap();
+            let writes = Written {
+                user: format!("stranger {nth}"),
+                ..written("1")
+            };
+            assert!(home.redeems_in(&writes, "AAAAAAAAAA").await.is_err());
+        }
+        assert_eq!(kept(), before, "depleted: {depleted}");
+    }
 }
 
 /// What does not sign anybody in is counted like what does, by where it is
@@ -586,7 +592,7 @@ async fn so_many_codes_are_written_to_a_bot_by_one_writer_in_a_minute() {
 
 #[tokio::test]
 async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
-    let home = home_in_a_file();
+    let home = home();
     let me = home.alice().await;
     let person = person_of(&me);
     let chat = testing::chat_of(&home.sanctum, person).await;
@@ -596,9 +602,6 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     for _ in 0..CALLS {
         answer(home.probe(&me, raw(json!({}))).await);
     }
-    let write = |of: String, count| (of, "call_write".to_owned(), count);
-    let execute = |of: String, count| (of, "call_execute".to_owned(), count);
-    assert_eq!(home.rates(), [write(person.to_string(), 120)]);
     for _ in 0..3 {
         let refused = home.probe(&me, raw(json!({}))).await;
         assert_eq!(refusal(refused), too_often(left));
@@ -626,18 +629,10 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
     for _ in 0..CALLS + 1 {
         asked(done::<Remove>(gate, &me, raw(json!({}))).await);
     }
-    // A read that is not written down writes nothing.
+    // So is a read that is not written down.
     for _ in 0..CALLS + 1 {
         drop(gate.admit::<VaultList>(&me, raw(json!({}))).await.unwrap());
     }
-    let mut counted = vec![
-        write(person.to_string(), 120),
-        write(person_of(&other).to_string(), 1),
-        write(chat.to_string(), 1),
-        execute(person.to_string(), 1),
-    ];
-    counted.sort();
-    assert_eq!(home.rates(), counted);
 
     home.clock.advance_ms(MINUTE_MS);
     answer(home.probe(&me, raw(json!({}))).await);
@@ -647,21 +642,18 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
 /// One that is refused before the home was asked for room is not.
 #[tokio::test]
 async fn a_call_that_waits_for_its_card_is_counted_and_a_refused_one_is_not() {
-    let home = home_in_a_file();
+    let home = home();
     let me = home.alice().await;
     let left = home.at_a_minute();
     let put = || home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
-    let before = home.rates();
     for _ in 0..3 {
         let refused = home.put(&me, raw(json!({}))).await;
         assert_eq!(refusal(refused).stage, Stage::Shaped);
     }
-    assert_eq!(home.rates(), before);
+    // As many still wait for their card as if nothing had been refused.
     for _ in 0..CALLS {
         asked(put().await);
     }
-    let me = person_of(&me).to_string();
-    assert_eq!(home.rates(), [(me, "call_write".to_owned(), 120)]);
     assert_eq!(refusal(put().await), too_often(left));
 }
 
@@ -700,12 +692,6 @@ async fn a_device_that_calls_too_often_keeps_nobody_from_removing_it() {
     }
     let refused = home.probe(&device, raw(json!({}))).await;
     assert_eq!(refusal(refused), too_often(left));
-    let counted = (
-        format!("device {}", alice.device_kid()),
-        "call_write".to_owned(),
-        CALLS as u64,
-    );
-    assert!(home.rates().contains(&counted), "{:?}", home.rates());
 
     answer(home.probe(&me, raw(json!({}))).await);
     home.removes_device(&me, &alice).await;
@@ -725,8 +711,7 @@ async fn a_call_refused_for_want_of_room_is_not_counted_and_a_pause_never_is() {
         .await;
     let (channel, code) = home.pairs(&me).await;
     home.redeems(&code).await.unwrap();
-    home.at_a_minute();
-    let before = home.rates();
+    let left = home.at_a_minute();
     let update =
         async |args: Value| call!(home, &me, ChannelUpdate, ChannelHandlers::update, raw(args));
     home.has_room(false);
@@ -740,11 +725,18 @@ async fn a_call_refused_for_want_of_room_is_not_counted_and_a_pause_never_is() {
         let refused = update(gives[number % gives.len()].clone()).await;
         assert_eq!(why(refused), no_room, "the call numbered {number}");
     }
-    assert_eq!(home.rates(), before);
     let pauses = json!({ "channel": channel, "paused": true });
     let paused = json!({ "updated": { "channel": channel, "allow_once": false, "paused": true } });
     assert_eq!(answer(update(pauses).await), paused);
-    assert_eq!(home.rates(), before);
+    // None of it was one of the minute's calls.
+    home.has_room(true);
+    for _ in 0..CALLS {
+        answer(home.probe(&me, raw(json!({}))).await);
+    }
+    assert_eq!(
+        refusal(home.probe(&me, raw(json!({}))).await),
+        too_often(left)
+    );
 }
 
 /// Alice and Bob in one home, each with a chat that may allow once, a device
@@ -1091,13 +1083,13 @@ async fn so_many_tickets_and_deliveries_come_from_one_place_in_a_minute() {
     }
 
     for _ in 0..DELIVERIES {
-        home.sanctum.delivered_from(through(1)).await.unwrap();
+        home.sanctum.delivered_from(through(1)).unwrap();
     }
-    let often = home.sanctum.delivered_from(through(1)).await;
+    let often = home.sanctum.delivered_from(through(1));
     assert_eq!(often, Err(too_often(left)));
     for place in [through(2), from(1), Client::Here] {
-        home.sanctum.delivered_from(place).await.unwrap();
+        home.sanctum.delivered_from(place).unwrap();
     }
     home.clock.advance_ms(MINUTE_MS);
-    home.sanctum.delivered_from(through(1)).await.unwrap();
+    home.sanctum.delivered_from(through(1)).unwrap();
 }

@@ -16,9 +16,9 @@ use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
     Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
-    EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, RateRow, SeatRow,
-    SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
-    ThreadKind, ThreadState,
+    EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, SeatRow, SessionRow,
+    SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, ThreadKind,
+    ThreadState,
 };
 use crate::tables::RowsMut;
 
@@ -64,6 +64,7 @@ fn new_person(at: u8, account: &str, log: String) -> PersonRow {
         log,
         read_at: 0,
         paused: crate::rows::Paused::No,
+        closed_after: None,
     }
 }
 
@@ -140,7 +141,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         manifest: Some(digest("a manifest")),
         line: Some("http:example.com".to_owned()),
         entry: None,
-        entry_bound: None,
+        stood: None,
         shown: r#"{"title":"Send a request","facts":[]}"#.to_owned(),
         thread: None,
         audience_rev: None,
@@ -306,7 +307,8 @@ fn things(
                 },
                 scopes: Vec::new(),
                 redirect_uri: format!("{HOME}/back"),
-                instead: Digest::of(b"nothing"),
+                instead: None,
+                session: SessionId::mint(1, [1; 10]),
             },
             expires_at: 1 << 50,
         }),
@@ -481,12 +483,6 @@ fn things(
     for (at, person, ended) in [(1, me, false), (2, me, true), (3, filled.other, false)] {
         rows.add_session(&session(at, person, ended))?;
     }
-    rows.put_rate(&RateRow {
-        caller: "somebody".to_owned(),
-        bucket: "sign_in".to_owned(),
-        began_at: 2,
-        count: 3,
-    })?;
     rows.put_settings(&SettingsRow {
         settings: "{}".to_owned(),
         revision: 1,

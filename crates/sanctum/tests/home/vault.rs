@@ -5,7 +5,7 @@
 
 use prima::teller::{CredentialKind, TellerRefusal};
 use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate, system};
-use sanctum::testing::{holds_back, sealed, shown_to};
+use sanctum::testing::{holds_back, renames, sealed, shown_to};
 use sanctum::{MacScheme, PresentedMac, Raw, Reader, VaultEntry};
 
 use super::shares::lendable;
@@ -538,8 +538,8 @@ async fn a_replacement_shows_what_stands_there_now() {
 }
 
 /// A credential that a restore holds back is put in use by a replacement, and
-/// its card says so. The commit is held to that: one that was held back since,
-/// or was given back since, is looked at again.
+/// its card says so. One that was held back since, or was given back since, is
+/// signed for anew.
 #[tokio::test]
 async fn a_replacement_says_that_it_puts_what_is_held_back_in_use() {
     let held_back = (
@@ -566,9 +566,13 @@ async fn a_replacement_says_that_it_puts_what_is_held_back_in_use() {
             assert_eq!(home.whole(&me, KEY).await["state"], "live");
         } else {
             holds_back(&home.sanctum, entry).await;
-            home.seals();
-            let stale = at(Class::Stale, "revision_not_next", Stage::Handler);
-            assert_eq!(why(home.put(&me, with(card, put(2))).await), stale);
+            let again = asked(home.put(&me, with(card, put(2))).await);
+            assert_ne!(again, card);
+            assert!(
+                says_of_before(&home, &me, put(2))
+                    .await
+                    .contains(&held_back)
+            );
             assert_eq!(home.whole(&me, KEY).await["state"], "suspended");
         }
     }
@@ -582,9 +586,9 @@ async fn a_replacement_says_that_it_puts_what_is_held_back_in_use() {
     let card = asked(home.put(&me, raw(put.clone())).await);
     answer(home.signs(&me, &alice(), card).await);
     answer(door::gives_back(&home, &me, &alice(), KEY.to_owned()).await);
-    home.seals();
-    let stale = at(Class::Stale, "revision_not_next", Stage::Handler);
-    assert_eq!(why(home.put(&me, with(card, put)).await), stale);
+    let again = asked(home.put(&me, with(card, put.clone())).await);
+    assert_ne!(again, card);
+    assert!(!says_of_before(&home, &me, put).await.contains(&held_back));
 }
 
 /// What there was is told from what there was not by itself, and not by how a
@@ -625,27 +629,72 @@ async fn a_bundle_is_not_kept_from_code() {
 }
 
 /// What is stored takes the place of what its person was shown it does. One
-/// that is called otherwise since, or that is used first since, is looked at
-/// again, and stands as it was.
+/// that is called otherwise since, or that is used first since, stands as it
+/// was until they sign for that: a card that waits is withdrawn for another,
+/// and one that was signed lets nothing on.
 #[tokio::test]
 async fn a_replacement_is_of_what_its_person_was_shown() {
     let named = json!({ "entry": KEY, "name": "Work" });
+    // Written as it was by whatever shows it.
+    let unseen = json!({ "entry": KEY, "name": "Open\u{200b}AI" });
     let first = json!({ "entry": KEY, "default": true });
-    for change in [named, first] {
+    for change in [named, unseen, first] {
         let home = home();
         let me = home.alice().await;
         home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
         let mut other = a_key("Hook", "signing", KEY, 2);
         other.as_object_mut().unwrap().remove("destination");
-        let card = asked(home.put(&me, raw(other.clone())).await);
-        answer(home.signs(&me, &alice(), card).await);
+        let waits = asked(home.put(&me, raw(other.clone())).await);
         answer(home.update(&me, change).await);
+        let card = asked(home.put(&me, raw(other.clone())).await);
+        assert_ne!(card, waits);
+        let state = testing::card_state(&home.sanctum, waits).await;
+        assert_eq!(state, "withdrawn");
+        assert_eq!(asked(home.put(&me, raw(other.clone())).await), card);
+
+        answer(home.signs(&me, &alice(), card).await);
+        let back = json!({ "entry": KEY, "name": "Before" });
+        answer(home.update(&me, back).await);
         let before = home.whole(&me, KEY).await;
-        home.seals();
-        let stale = at(Class::Stale, "revision_not_next", Stage::Handler);
-        assert_eq!(why(home.put(&me, with(card, other)).await), stale);
+        let again = asked(home.put(&me, with(card, other.clone())).await);
+        assert_ne!(again, card);
         assert_eq!(home.whole(&me, KEY).await, before);
+        answer(home.signs(&me, &alice(), again).await);
+        home.seals();
+        answer(home.put(&me, with(again, other)).await);
     }
+}
+
+/// The commit is held to the same: what becomes another thing while the teller
+/// seals what takes its place stays, and nothing is stored.
+#[tokio::test]
+async fn a_replacement_is_of_what_stands_there_as_it_is_written() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let put = a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(home.put(&me, raw(put.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    let sanctum = home.sanctum.clone();
+    let seals = move |_: &Job| {
+        let renamed = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().build();
+            let entry = EntryId::parse(KEY).unwrap();
+            runtime.unwrap().block_on(renames(&sanctum, entry, "Work"));
+        });
+        renamed.join().unwrap();
+        Answer::Sealed {
+            envelope: Envelope(SEALED.to_owned()),
+        }
+    };
+    let _ = home.teller.clone().goes_by(seals, Vec::new());
+    let outdated = at(Class::Conflict, "confirmation_outdated", Stage::Handler);
+    assert_eq!(why(home.put(&me, with(card, put)).await), outdated);
+    let stands = home.whole(&me, KEY).await;
+    assert_eq!(
+        (&stands["name"], &stands["revision"]),
+        (&json!("Work"), &json!(1))
+    );
 }
 
 /// A credential that is stored again and may then do more than others were
@@ -795,6 +844,30 @@ async fn a_default_is_compared_as_what_it_will_be() {
             .await,
     );
     assert!(first(KEY).await && !first(third).await);
+}
+
+/// Naming no path and naming `/` are one: neither is a change of the other,
+/// and the secret is not sealed again for it.
+#[tokio::test]
+async fn every_path_spelled_another_way_changes_nothing() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let before = home.whole(&me, KEY).await;
+    let asked = home.teller.asked().len();
+    for paths in [&["/"][..], &[]] {
+        let same = json!({ "entry": KEY, "destination": to_paths(paths) });
+        let unchanged = json!({ "updated": { "entry": KEY, "revision": 1 } });
+        assert_eq!(answer(home.update(&me, same).await), unchanged);
+    }
+    assert_eq!(home.whole(&me, KEY).await, before);
+    assert_eq!(home.teller.asked().len(), asked);
+    // Nor does a card say that it was otherwise.
+    let mut again = a_key("OpenAI", "api_key", KEY, 2);
+    again["destination"] = to_paths(&["/"]);
+    let said = says_of_before(&home, &me, again).await;
+    let labels: Vec<_> = said.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Takes the place of"]);
 }
 
 /// Narrowing has the teller seal the same secret for less, as the next
@@ -1028,10 +1101,14 @@ async fn a_depleted_home_narrows_a_credential_and_ends_one_and_changes_nothing_e
         .await
     };
     assert_eq!(why(widens().await), no_room);
+    // Nothing is written of any of them until there is room, and nothing of
+    // its key is kept then.
+    assert_eq!(testing::decided(&home.sanctum).await.len(), since);
+    home.has_room(true);
+    assert_eq!(testing::tallied(&home.sanctum).await, 1);
     let written = testing::decided(&home.sanctum).await.split_off(since);
     let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
     assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
-    home.has_room(true);
     let widened = at(Class::Forbidden, "binding_widened", Stage::Handler);
     assert_eq!(why(widens().await), widened);
     home.depletes();

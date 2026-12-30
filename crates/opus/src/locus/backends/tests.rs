@@ -10,7 +10,7 @@ use prima::locus::envelope::AUTH_HEADER;
 use prima::locus::recipient::Disclosed;
 use prima::mac::{Envelope, WINDOW_MS, key_from_hex};
 use prima::testkit::{self, hex, integer, text, vectors};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use super::answer::{
     Answer, Closed, DiskAnswer, EndedBy, Greeting, HomeAnswer, KeptHomes, Opened, PacksHeld,
@@ -59,6 +59,7 @@ fn every_section_has_its_reader() {
         "packs_put",
         "reconcile",
         "recv",
+        "refused_hosts",
         "refusals",
         "release",
         "remove_disk",
@@ -168,6 +169,7 @@ fn every_bound_is_the_vectors() {
         ("max_programs", MAX_PROGRAMS as u64),
         ("max_pty_size", MAX_PTY_SIZE),
         ("max_recv_wait_ms", MAX_RECV_WAIT_MS),
+        ("max_refused_hosts", MAX_REFUSED_HOSTS as u64),
         ("max_session_bytes", MAX_SESSION_BYTES as u64),
         ("max_sessions", bounds::MAX_SESSIONS as u64),
         ("max_status_answer_bytes", MAX_STATUS_ANSWER_BYTES as u64),
@@ -510,7 +512,43 @@ fn a_close_is_signed_as_the_version_that_opened() {
 }
 
 #[test]
-fn an_answer_that_a_process_ended_may_say_that_memory_ended_it() {
+fn an_answer_says_the_hosts_its_process_was_refused() {
+    let vectors = vectors("locus_backends");
+    let section = vectors.section("refused_hosts");
+    let read = |case: &Json| {
+        let body = text(&case["body"]).as_bytes();
+        match text(&case["type"]) {
+            "recv" => read_answer::<Reading<String>>(body).map(|it| it.refused_hosts),
+            "output" => read_answer::<Reading<Vec<u8>>>(body).map(|it| it.refused_hosts),
+            other => panic!("{other}"),
+        }
+    };
+    for case in testkit::cases(&section["valid"]) {
+        let hosts = read(case).unwrap();
+        let hosts = hosts
+            .iter()
+            .map(|it| json!({ "host": it.host, "reason": it.reason.name() }));
+        assert_eq!(hosts.collect::<Json>(), case["hosts"]);
+        let written = match text(&case["type"]) {
+            "recv" => answers::<Reading<String>>(&case["body"]).body(),
+            _ => answers::<Reading<Vec<u8>>>(&case["body"]).body(),
+        };
+        assert_eq!(written, text(&case["body"]));
+    }
+    for case in testkit::cases(&section["invalid"]) {
+        let unread = read(case).unwrap_err();
+        let why = (unread.why.name(), unread.of);
+        assert_eq!(
+            why,
+            (text(&case["error"]), "refused_hosts"),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
+fn a_terminal_answer_may_say_what_ended_the_process() {
     let vectors = vectors("locus_backends");
     let section = vectors.section("ended_by");
     fn by(kind: &str, body: &str) -> Result<Option<EndedBy>, Unread> {

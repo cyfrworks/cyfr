@@ -36,6 +36,7 @@ operations:
         required: [share]
         properties:
           share: { $ref: "#/$defs/ShareId" }
+    comes_to: { shared: done }
     words:
       title: Share this
       sentence: They can use it. It stays yours, and you can stop sharing at any time.
@@ -67,6 +68,7 @@ operations:
         required: [share]
         properties:
           share: { $ref: "#/$defs/ShareId" }
+    comes_to: { shared: done }
     words:
       title: Change who this is shared with
       sentence: They can use it. It stays yours, and you can stop sharing at any time.
@@ -96,6 +98,7 @@ operations:
         required: [share]
         properties:
           share: { $ref: "#/$defs/ShareId" }
+    comes_to: { revoked: done }
     words:
       title: Stop sharing
       labels: { share: Share }

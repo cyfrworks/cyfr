@@ -6,16 +6,15 @@
 //! of the rows as they are by then, and is refused where the card said
 //! anything else.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use prima::confirm::{Detail, MAX_ITEMS};
-use prima::digest::Digest;
 use prima::teller::CredentialKind;
 use prima::{Class, Reason, Refusal};
 
-use crate::cards::{Also, Confirmed};
-use crate::deck::{self, Goes, inert};
+use crate::cards::Also;
+use crate::deck::{self, Goes, Stands, inert};
 use crate::grants;
 use crate::handlers::kind_word;
 use crate::rows::{EntryRow, EntryState};
@@ -26,9 +25,6 @@ use crate::tables::Rows;
 pub(crate) const GONE: &str = "What it holds is gone for good once this is done.";
 /// What an account that is connected again does to it.
 pub(crate) const STAYS: &str = "It stays as it is until you have signed in.";
-
-/// What the name of each detail here begins with, and of none elsewhere.
-const WAS: &str = "was_";
 
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
@@ -86,7 +82,7 @@ fn known(row: &EntryRow) -> [Was; 12] {
     if !grants::are_scopes(&scopes) {
         scopes = vec![format!("{} things, more than a card names", scopes.len())];
     }
-    let paths = if is_sent && to.paths.is_empty() {
+    let paths = if is_sent && to.has_every_path() {
         vec!["Every path".to_owned()]
     } else {
         to.paths.iter().map(ToString::to_string).collect()
@@ -139,16 +135,13 @@ fn known(row: &EntryRow) -> [Was; 12] {
     ]
 }
 
-/// What becomes of the tool servers and programs that have `held`, each by
-/// what its person calls it, once `now` stands there.
-fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Also>, Refusal> {
-    let mut each: BTreeMap<String, Goes> = BTreeMap::new();
-    for (answer, goes) in deck::given_of(rows, held, now)? {
-        // One that has it for several things is as the worst off of them.
-        let worst = each.entry(inert(&answer.named)).or_insert(goes);
-        *worst = (*worst).max(goes);
-    }
-    let mut shown = Vec::new();
+/// What becomes of the tool servers and programs that have `held` once `now`
+/// stands there: each way one has it is said by itself, under what comes of
+/// that way, as the commit decides each by itself (`deck::gives_instead`).
+fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Was>, Refusal> {
+    let given = deck::given_of(rows, held, now)?;
+    let each: BTreeSet<_> = given.iter().map(|(it, _)| &it.definition).collect();
+    let mut had = Vec::new();
     for (goes, name, label) in [
         (Goes::On, "was_had_by", "Goes on with the new one"),
         (
@@ -158,16 +151,18 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Al
         ),
         (Goes::No, "was_had", "Stops until you set it up again"),
     ] {
-        let named = each.iter().filter(|(_, it)| **it == goes);
-        let named = Was::of(name, label, named.map(|(named, _)| named));
-        if named.items.len() > MAX_ITEMS {
+        let ways = given.iter().filter(|(_, it)| *it == goes);
+        let ways: BTreeSet<_> = ways
+            .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))
+            .collect();
+        if each.len() > MAX_ITEMS || ways.len() > MAX_ITEMS {
             return Err(TOO_MANY);
         }
-        if !named.items.is_empty() {
-            shown.push(named.shown());
+        if !ways.is_empty() {
+            had.push(Was::of(name, label, ways));
         }
     }
-    Ok(shown)
+    Ok(had)
 }
 
 /// How many accounts were connected through the client `held` and can be
@@ -197,61 +192,37 @@ pub(crate) fn instead(
     held: Option<&EntryRow>,
     now: &EntryRow,
     fate: &str,
-) -> Result<Vec<Also>, Refusal> {
+) -> Result<Stands, Refusal> {
     // One whose person has not come back from its provider is none yet.
     let Some(held) = held.filter(|row| row.state != EntryState::Authorizing) else {
-        return Ok(Vec::new());
+        return Ok(Stands::default());
     };
-    let of = format!("{}. {fate}", inert(&held.name));
-    let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
-    // As they are kept, and not as they are written: a provider may be called
-    // what is said where there is none.
     let both = known(held).into_iter().zip(known(now));
-    let otherwise = both.filter(|(was, will)| was.items != will.items);
-    shown.extend(otherwise.map(|(was, _)| was.shown()));
+    let mut was: Vec<_> = both
+        .filter_map(|(was, will)| (was.items != will.items).then_some(was))
+        .collect();
     if held.preferred && !now.preferred {
         let no_more = "It is now, and is no more once this is done.";
-        shown.push(Also::says("was_first", "Used first", no_more));
+        was.push(Was::of("was_first", "Used first", [no_more]));
     }
     if shares::end_with(rows, held, now)? {
         let end = "They end once this is done.";
-        shown.push(Also::says("was_shared", "What you share of it", end));
+        was.push(Was::of("was_shared", "What you share of it", [end]));
     }
-    shown.extend(had_by(rows, held, now)?);
-    match cut_off(rows, held, now)? {
-        0 => {}
-        1 => shown.push(Also::says(
-            "was_through",
-            "Accounts connected through it",
-            "1. It has to be connected again.",
-        )),
-        many => shown.push(Also::says(
-            "was_through",
-            "Accounts connected through it",
-            format!("{many}. Each has to be connected again."),
-        )),
+    was.extend(had_by(rows, held, now)?);
+    let through = match cut_off(rows, held, now)? {
+        0 => None,
+        1 => Some("1. It has to be connected again.".to_owned()),
+        many => Some(format!("{many}. Each has to be connected again.")),
+    };
+    if let Some(through) = through {
+        let label = "Accounts connected through it";
+        was.push(Was::of("was_through", label, [through]));
     }
-    debug_assert!(shown.iter().all(|it| it.name.starts_with(WAS)));
-    Ok(shown)
-}
-
-/// Whether `signed` said just this of what stands there: nothing that is so no
-/// more, and nothing less than is so.
-pub(crate) fn is_as_signed(signed: &Confirmed<'_>, instead: &[Also]) -> bool {
-    let said = signed.details.keys().filter(|name| name.starts_with(WAS));
-    said.count() == instead.len() && signed.shows(instead)
-}
-
-/// The digest of what a card said of what stands there, to be held to it once
-/// its person is back from somewhere else.
-pub(crate) fn digest(instead: &[Also]) -> Result<Digest, Refusal> {
-    let said: Vec<_> = instead
-        .iter()
-        .map(|it| match &it.value {
-            Detail::Text(text) => (it.name, std::slice::from_ref(text)),
-            Detail::List(items) => (it.name, items.as_slice()),
-        })
-        .collect();
-    let said = serde_json::to_string(&said).map_err(|_| deck::UNSHOWN)?;
-    Ok(Digest::of(said.as_bytes()))
+    // What is shown leaves out what nobody would see: it is held to as kept.
+    let kept: Vec<_> = was.iter().map(|it| (it.name, it.items.clone())).collect();
+    let of = format!("{}. {fate}", inert(&held.name));
+    let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
+    shown.extend(was.into_iter().map(Was::shown));
+    Stands::of(shown, &(held.id, &held.name, kept))
 }

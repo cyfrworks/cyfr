@@ -16,6 +16,7 @@ use prima::json::{Members, Value, object};
 use prima::locus::host_api::{Callback, MAX_ANSWER_BYTES};
 use prima::seal::sealed_len;
 use prima::task::BoxFuture;
+use prima::teller::MAX_FORM_BYTES;
 use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
@@ -31,28 +32,86 @@ use crate::{Opus, rows};
 
 /// The attempt whose act a tree performs.
 #[derive(Clone)]
-pub(crate) struct By(Of);
+pub(crate) struct By {
+    of: Of,
+    opus: Opus,
+    /// Whether it was shown a credential by when it asked for the act. What
+    /// it brings was said before that, or it is looked through.
+    is_shown: bool,
+}
+
+/// Why a write was not done that would have left a credential in a file, as
+/// the run's person reads it among what the run did.
+const CREDENTIAL_IN_FILE: &str = "file_holds_credential";
+
+/// What a file was to have holds a credential that the run which writes it
+/// was shown. None of it is stored.
+const HOLDS_WHAT_WAS_SHOWN: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new(CREDENTIAL_IN_FILE),
+    "This holds a credential the run was shown, which is written to no file.",
+);
+
+/// Where what stood in a file and the last `brought` bytes of `whole`, which
+/// are new, meet: the bytes before the join that a form could begin in and
+/// go on into what is new, and those behind it that such a form could end
+/// in. That is the longest form any credential may have, less one byte, on
+/// either side: the home is told of no credential how long it is.
+fn joined(whole: &[u8], brought: usize) -> &[u8] {
+    let (stood, reach) = (whole.len() - brought, MAX_FORM_BYTES - 1);
+    &whole[stood.saturating_sub(reach)..whole.len().min(stood + reach)]
+}
+
+/// The teller could not look through what a file was to have, so nobody can
+/// say what is in it. None of it is stored.
+const UNLOOKED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("file_unlooked"),
+    "Nobody could look through this just now, and it was not written.",
+);
 
 impl By {
-    /// Lets it into the athanor its files are in, if in `tx` the attempt is
-    /// still the one open and answered for. A tree enters by this in every
-    /// transaction that performs some of the act, and by nothing else.
-    pub(crate) fn enter<'x>(&self, tx: &WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
+    /// The attempt, if in `tx` it is still the one open and answered for.
+    fn live<'t, 'x>(&self, tx: &'t WriteTx<'x>) -> Result<Live<'t, 'x>, Refusal> {
         const OVER: Refusal = Refusal::new(
             Class::Stale,
             Reason::new("attempt_over"),
             "What asked for this has ended.",
         );
-        match self.0.live(tx, false) {
-            Ok(live) => Ok(live.grant),
+        match self.of.live(tx, false) {
+            Ok(live) => Ok(live),
             Err(Gone::Failed(why)) => Err(why),
             Err(Gone::Lost | Gone::Ended) => Err(OVER),
         }
     }
 
+    /// Lets it into the athanor its files are in, if in `tx` the attempt is
+    /// still the one open and answered for. A tree enters by this in every
+    /// transaction that performs some of the act, and by nothing else.
+    pub(crate) fn enter<'x>(&self, tx: &WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
+        Ok(self.live(tx)?.grant)
+    }
+
     /// Whose act it is, for what the act's answer has it read.
     pub(crate) fn run(&self) -> RunId {
-        self.0.run
+        self.of.run
+    }
+
+    /// Whether what the attempt brings may go behind what a file has:
+    /// `whole`, of which the last `brought` bytes are new. All that is new
+    /// was looked through before its person was asked (`Opus::brought`). So
+    /// an attempt that was shown a credential has the teller look where the
+    /// two meet, through the bytes on either side that one form could be in,
+    /// and is refused where masking would change any of them. What stood
+    /// further back was looked through when it was written, or is not of
+    /// this run. A tree asks this before it stores any of what it adds to a
+    /// file, so no form of what a run was shown is whole in a file by what
+    /// the run wrote there, in however many writes.
+    pub(crate) async fn joins(&self, whole: &[u8], brought: usize) -> Result<(), Refusal> {
+        if !self.is_shown || whole.len() == brought {
+            return Ok(());
+        }
+        self.opus.unshown(&self.of, joined(whole, brought)).await
     }
 }
 
@@ -115,8 +174,9 @@ pub(crate) trait Tree: Send + Sync {
 
     /// Stores what the file at `path` is to have, in the `room` there is for
     /// it: `contents`, whatever it has now, or those behind that where `act`
-    /// adds to it, which keeps what it drew on. It is in no file until it is
-    /// put there.
+    /// adds to it, which keeps what it drew on. Nothing is stored of what is
+    /// added to a file before the attempt may put it behind what is there
+    /// (`By::joins`), and it is in no file until it is put there.
     fn brings<'a>(
         &'a self,
         by: &'a By,
@@ -191,6 +251,9 @@ fn too_large(what: &str, bytes: u64, most: u64) -> Answer {
 /// What a guest is told of an act that was not done, or nothing where nobody
 /// can say.
 fn refused(why: &Refusal) -> Answer {
+    if *why == HOLDS_WHAT_WAS_SHOWN {
+        return Answer::guest("storage_denied", &why.message);
+    }
     let kind = match why.class {
         Class::Uncertain => return Answer::Unsure,
         Class::NotFound => "not_found",
@@ -211,6 +274,27 @@ fn refused(why: &Refusal) -> Answer {
 }
 
 impl Opus {
+    /// The attempt `of`, as a tree performs its act.
+    fn by(&self, of: &Of, is_shown: bool) -> By {
+        By {
+            of: of.clone(),
+            opus: self.clone(),
+            is_shown,
+        }
+    }
+
+    /// Whether `bytes` hold nothing the attempt `of` was shown: the teller
+    /// looks through them, and they are refused where masking would change
+    /// any of them. A file is no text to mask a part of. Where the teller
+    /// cannot look, nobody can say, and that is refused too.
+    async fn unshown(&self, of: &Of, bytes: &[u8]) -> Result<(), Refusal> {
+        match self.masked((of.run, of.fence), bytes, false).await {
+            Ok(masked) if masked == bytes => Ok(()),
+            Ok(_) => Err(HOLDS_WHAT_WAS_SHOWN),
+            Err(_) => Err(UNLOOKED),
+        }
+    }
+
     /// One act on one path of the run's person's files.
     pub(super) async fn stored(&self, of: Of, args: &Members) -> Answer {
         let Some(stored) = read_storage(args) else {
@@ -235,16 +319,25 @@ impl Opus {
     /// A yes to a write is to the file there was, and with another there its
     /// person is asked again. What is added goes behind the file there is.
     async fn brought(&self, of: Of, stored: &Arc<Stored>) -> Answer {
-        let (by, tree, act) = (By(of.clone()), &self.tree, stored.act);
+        let (tree, act) = (&self.tree, stored.act);
         let contents = stored.contents.clone().unwrap_or_default();
         let bytes = contents.len() as u64;
+        let mut is_looked = false;
         for _ in 0..TRIES {
             let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
             let undecided = self.step(move |tx| Self::undecided(tx, &at, &asked, &*its));
-            let path = match undecided.await {
-                Ok(path) => path,
+            let (path, is_shown) = match undecided.await {
+                Ok(undecided) => undecided,
                 Err(answer) => return answer,
             };
+            let by = self.by(&of, is_shown);
+            // Nobody is asked about what is not written whatever they say.
+            if path.is_some() && is_shown && !is_looked {
+                if let Err(why) = self.unshown(&of, &contents).await {
+                    return self.not_brought(of, &why).await;
+                }
+                is_looked = true;
+            }
             // Whatever it was charged for before is given back by now.
             let room = match &path {
                 Some(path) => tree.room(&by, path, act, bytes).await,
@@ -350,7 +443,7 @@ impl Opus {
 
     /// Tells what is there, once its person lets that be told.
     async fn told(&self, of: Of, stored: &Arc<Stored>) -> Answer {
-        let (by, tree, named) = (By(of.clone()), &self.tree, stored.path.as_str());
+        let (by, tree, named) = (self.by(&of, false), &self.tree, stored.path.as_str());
         let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
         let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
             let live = at.live(tx, false)?;
@@ -424,9 +517,19 @@ impl Opus {
     }
 
     /// What its guest is told of an act that was not done, for `why`.
-    /// Refused because the attempt is over, it is told so by its rows.
+    /// Refused because the attempt is over, it is told so by its rows. That
+    /// a file was to hold what the run was shown is said where the run's
+    /// person reads what it does, by a reason of its own: it is no path that
+    /// was denied.
     async fn undone(&self, of: Of, why: &Refusal) -> Answer {
-        let still = self.step(move |tx| Ok(of.live(tx, false).map(drop)?));
+        let told = *why == HOLDS_WHAT_WAS_SHOWN;
+        let still = self.step(move |tx| {
+            let live = of.live(tx, false)?;
+            if told {
+                denied(&live, CREDENTIAL_IN_FILE)?;
+            }
+            Ok(())
+        });
         match still.await {
             Ok(()) => refused(why),
             Err(answer) => answer,
@@ -434,19 +537,20 @@ impl Opus {
     }
 
     /// The path the run asks to write to, where it is still to be decided
-    /// whether it may. A number that needs no decision is answered as it
-    /// stands, whether or not there is room by now.
+    /// whether it may, and whether its attempt was shown a credential. A
+    /// number that needs no decision is answered as it stands, whether or
+    /// not there is room by now.
     fn undecided(
         tx: &WriteTx<'_>,
         of: &Of,
         stored: &Stored,
         tree: &dyn Tree,
-    ) -> Step<Option<String>> {
+    ) -> Step<(Option<String>, bool)> {
         let live = of.live(tx, false)?;
         let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
         let stands = standing(line.as_ref(), guarded.digest);
-        Ok((stands == Standing::Decide).then_some(path))
+        Ok(((stands == Standing::Decide).then_some(path), live.holder))
     }
 
     /// The path that is reached, and what its person is asked about it, if
@@ -558,6 +662,25 @@ mod tests {
         };
         assert!(answer(most) <= MAX_ANSWER_BYTES);
         assert!(answer(most + 200) > MAX_ANSWER_BYTES);
+    }
+
+    /// A form that ends in the first byte that is new begins no further back
+    /// than what is looked through does, and one that begins in the last byte
+    /// that stood ends no later.
+    #[test]
+    fn where_what_is_added_meets_what_stood_all_one_form_could_be_in_is_looked_through() {
+        let (form, around) = (vec![b'f'; MAX_FORM_BYTES], b"more".repeat(9));
+        // The longest form there may be, with all but one byte of it in what
+        // stood, and with all but one in what is new.
+        let whole = [&around[..], &form[..], &around[..]].concat();
+        let stood = around.len() + form.len() - 1;
+        let looked = joined(&whole, whole.len() - stood);
+        assert!(looked.starts_with(&form));
+        let looked = joined(&whole, whole.len() - around.len() - 1);
+        assert!(looked.ends_with(&form));
+        assert!(looked.len() <= 2 * (MAX_FORM_BYTES - 1));
+        // Of a file and an addition shorter than that, all of both.
+        assert_eq!(joined(&around, 9), around);
     }
 
     #[test]

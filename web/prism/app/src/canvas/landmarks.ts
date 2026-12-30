@@ -9,7 +9,7 @@
 
 import { called, figure, kindName } from "./controls.ts";
 import type { CanvasStore } from "./store.ts";
-import type { Here, Hold, NodeId, NodeView, Point } from "./types.ts";
+import type { Here, Hold, Kinds, NodeId, NodeView, Point } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
 
 /** Something said in the thread, as a landmark tells it. */
@@ -187,34 +187,40 @@ function landmark(view: NodeView, store: CanvasStore, picture: (node: NodeId) =>
 }
 
 /**
- * What stands in a thread's world. A group is only the ground of what it
- * holds, and what a card or a scene holds is inside it: the card is one
- * landmark, and is opened to reach the rest.
+ * The nodes that stand in a thread's world, what joins them, and how many
+ * there was no room for. A group is only the ground of what it holds, and
+ * what a card or a scene holds is inside it: the card is one landmark, and
+ * is opened to reach the rest.
  */
-export function surveyed(store: CanvasStore, messages: readonly Spoken[], picture: (node: NodeId) => Landmark["picture"] = () => undefined): Survey {
-  const landmarks: Landmark[] = [];
-  const links: { from?: Hold; to?: Hold }[] = [];
+export function itemsOf(store: CanvasStore): { items: NodeView[]; joins: Kinds["connector"][]; more: number } {
+  const [items, joins]: [NodeView[], Kinds["connector"][]] = [[], []];
   let more = 0;
   const walk = (container?: NodeId): void => {
     for (const view of store.inside(container)) {
       if (view.hidden) continue;
-      const kind = kindOf(view);
       const connector = propsOf(view, "connector");
-      if (connector) links.push({ ...(connector.from ? { from: connector.from } : {}), ...(connector.to ? { to: connector.to } : {}) });
-      if (kind === "group") walk(view.node);
+      if (connector) joins.push(connector);
+      if (kindOf(view) === "group") walk(view.node);
       else if (isDrawnOnly(view)) continue;
-      else if (landmarks.length >= STANDING) more++;
-      else landmarks.push(landmark(view, store, picture));
+      else if (items.length >= STANDING) more++;
+      else items.push(view);
     }
   };
   walk();
+  return { items, joins, more };
+}
+
+/** What stands in a thread's world, and what each of it says. */
+export function surveyed(store: CanvasStore, messages: readonly Spoken[], picture: (node: NodeId) => Landmark["picture"] = () => undefined): Survey {
+  const { items, joins, more } = itemsOf(store);
+  const landmarks = items.map((view) => landmark(view, store, picture));
   const standing = new Set(landmarks.map(({ id }) => id));
   /** The landmark a hold is of: the node itself, or what it is inside. */
   const holder = (hold: Hold | undefined): string | undefined => {
     for (let node = hold?.node, depth = 0; node !== undefined && depth < 16; node = store.view(node)?.inside, depth++) if (standing.has(node)) return node;
     return undefined;
   };
-  const joined = links.flatMap(({ from, to }) => {
+  const joined = joins.flatMap(({ from, to }) => {
     const [one, other] = [holder(from), holder(to)];
     return one !== undefined && other !== undefined && one !== other ? [{ from: one, to: other }] : [];
   });

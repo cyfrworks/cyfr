@@ -147,12 +147,14 @@ use std::marker::PhantomData;
 use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq, SharedThreadId};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
+use crate::db::defect;
 use crate::domain::{Change, Domain, End, Query};
-use crate::engine::{Engine, Place, unsigned};
+use crate::engine::{Engine, Place};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
 use crate::holding::Row as Claimed;
-use crate::store::{OpeningId, WallTime};
+use crate::storage::RowQuota;
+use crate::store::{Lane, OpeningId, WallTime};
 use crate::witness::{AthanorGrant, Brand, EndingCap, PurgeCap, SeatCheck, SecurityCap};
 
 /// A value bound to a statement or read from a column.
@@ -254,6 +256,9 @@ pub trait Tx<'x>: Opened {
 /// What is told in memory of what was committed.
 pub(crate) type Tell = Box<dyn FnOnce() + Send>;
 
+/// What is done last of all in a transaction, and commits with it.
+type Last = Box<dyn for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError>>;
+
 /// The writer's transaction. Its opening checked that this process holds
 /// the home's lease, so a write that does not is not one.
 ///
@@ -264,10 +269,13 @@ pub(crate) type Tell = Box<dyn FnOnce() + Send>;
 /// ```
 pub struct WriteTx<'x> {
     engine: &'x Engine,
+    lane: Lane,
     now: WallTime,
     /// What to tell and to signal once it commits.
     told: RefCell<Vec<Tell>>,
     raised: RefCell<Vec<Head>>,
+    /// What is done last of all in it, by the name it was asked for under.
+    lasts: RefCell<Vec<(&'static str, Last)>>,
     /// What it published and what it let go of. It commits if the rows say
     /// the same of each.
     claimed: RefCell<Vec<Claimed>>,
@@ -285,12 +293,14 @@ pub struct ReadTx<'x> {
 
 impl<'x> WriteTx<'x> {
     /// The transaction `engine` has open, once it found the home its own.
-    pub(crate) fn begin(engine: &'x Engine) -> Self {
+    pub(crate) fn begin(engine: &'x Engine, lane: Lane) -> Self {
         Self {
             engine,
+            lane,
             now: engine.machine.wall(),
             told: RefCell::default(),
             raised: RefCell::default(),
+            lasts: RefCell::default(),
             claimed: RefCell::default(),
             reduced: Cell::default(),
             _brand: PhantomData,
@@ -303,6 +313,15 @@ impl<'x> WriteTx<'x> {
 
     pub(crate) fn claimed(&self) -> Vec<Claimed> {
         self.claimed.borrow().clone()
+    }
+
+    /// A read-only view of the writer's transaction.
+    pub(crate) fn read_only(&self) -> ReadTx<'x> {
+        ReadTx {
+            engine: self.engine,
+            now: self.now,
+            _brand: PhantomData,
+        }
     }
 
     /// What is owed once it has committed.
@@ -344,10 +363,12 @@ impl<'x> WriteTx<'x> {
     pub fn end<D: Domain>(&self, cap: EndingCap<'x, D>) -> Result<(), StoreError> {
         let whose = Place::Shared(ScopeId::Shared(cap.thread()), cap.person());
         let end = cap.end();
-        self.ends(end, whose, cap.thing(), end.over()).map(drop)
+        self.ends_one(end, whose, cap.thing(), end.over()).map(drop)
     }
 
-    fn ends<D: Domain>(
+    /// Ends `thing` of `whose` so that it is `state`, if `end` finds it open, and
+    /// lets go of what its rows held.
+    fn ends_one<D: Domain>(
         &self,
         end: &End<D>,
         whose: Place,
@@ -423,6 +444,33 @@ impl<'x> WriteTx<'x> {
     /// runs, so it waits for nothing itself.
     pub fn after_commit(&self, tell: impl FnOnce() + Send + 'static) {
         self.told.borrow_mut().push(Box::new(tell));
+    }
+
+    /// Whether it changed any row so far.
+    pub fn has_changed(&self) -> bool {
+        self.engine.has_changed()
+    }
+
+    /// Has `last` run once everything else of this is done, and before it
+    /// commits: what that writes commits with the rest or not at all, and
+    /// where it fails nothing does. It runs once under one `name`, however
+    /// often it is asked for, and not for a transaction that comes to nothing
+    /// by its own word.
+    pub fn before_commit(
+        &self,
+        name: &'static str,
+        last: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static,
+    ) {
+        let mut lasts = self.lasts.borrow_mut();
+        if lasts.iter().all(|(other, _)| *other != name) {
+            lasts.push((name, Box::new(last)));
+        }
+    }
+
+    /// Does what is to be done last of all.
+    pub(crate) fn ends(&self) -> Result<(), StoreError> {
+        let lasts = self.lasts.take();
+        lasts.into_iter().try_for_each(|(_, last)| last(self))
     }
 
     pub(crate) fn raise(&self, head: Head) {
@@ -633,6 +681,36 @@ impl<'t, 'x> AthanorRead<'t, 'x> {
 }
 
 impl AthanorTx<'_, '_> {
+    /// Writes a row whose table declares its charged byte column. The statement
+    /// sets that column along with the data it accounts for.
+    pub fn run_charged<D: Domain>(
+        &self,
+        change: &'static Change<D>,
+        params: impl Params,
+        quota: RowQuota<'_>,
+    ) -> Result<Changed, StoreError> {
+        let (engine, place) = self.place();
+        let statement = change.statement();
+        let ScopeId::Athanor(payer) = self.scope else {
+            unreachable!("an athanor transaction always has an athanor scope");
+        };
+        if !engine.db.names.charges(statement.shape) {
+            return Err(defect(statement.name, "the table declares no row bytes"));
+        }
+        let write = || engine.declared(D::PREFIX, statement, place, &params, &mut |_| Ok(()));
+        match quota {
+            RowQuota::Within(allowance) if allowance.covers(engine.opening, payer) => {
+                let limit = allowance.limit(self.tx)?;
+                engine.within_bytes(payer, limit, write)
+            }
+            RowQuota::Ending if self.tx.lane == Lane::Control => write(),
+            _ => Err(defect(
+                statement.name,
+                "the storage allowance does not cover this write",
+            )),
+        }
+    }
+
     fn began(&self) -> WallTime {
         self.tx.now
     }
@@ -728,7 +806,7 @@ impl<'x> SharedTx<'_, 'x> {
         state: &str,
     ) -> Result<Changed, StoreError> {
         let whose = Place::Shared(self.scope, self.person);
-        self.tx.ends(end, whose, thing, state)
+        self.tx.ends_one(end, whose, thing, state)
     }
 
     fn began(&self) -> WallTime {
@@ -805,6 +883,12 @@ fn run<D: Domain>(
     change: &Change<D>,
     params: &dyn Params,
 ) -> Result<Changed, StoreError> {
+    if engine.db.names.charges(change.statement().shape) {
+        return Err(defect(
+            change.statement().name,
+            "the statement needs a row quota",
+        ));
+    }
     engine.declared(
         D::PREFIX,
         change.statement(),
@@ -916,15 +1000,10 @@ impl<'t> SecurityRead<'t, '_> {
     }
 
     /// How many bytes `payer` is charged for: what they have stored, and
-    /// what is staged for them. Sanctum says it to that person and to
+    /// what is held in staging for them. Sanctum says it to that person and to
     /// whoever administers the home, and nothing says what the bytes are.
     pub fn stored(&self, payer: AthanorId) -> Result<u64, StoreError> {
-        let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
-                   WHERE charged_to = ? AND state IN ('staged', 'live')";
-        let stored = self.engine.own("blobs", |db| {
-            db.row(sum, [payer.to_string()], |row| unsigned(row, 0))
-        })?;
-        Ok(stored.unwrap_or(0))
+        self.engine.stored_bytes(payer, &self.engine.had())
     }
 }
 
@@ -954,6 +1033,13 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
     /// Owes a reaction in `scope`, or in the home itself.
     pub fn emit(&self, scope: Option<ScopeId>, record: OutboxRecord) -> Result<Seq, StoreError> {
         self.tx.emit(scope, &record)
+    }
+
+    /// The place of the last record the home was given, by this transaction
+    /// or an earlier one, whether or not it is kept still. Whatever is
+    /// recorded after this has a later one, whatever the clock says.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
     }
 
     pub fn signal(&self, head: Head) {

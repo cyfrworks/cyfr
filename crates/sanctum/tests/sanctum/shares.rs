@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use arca::Lane;
+use prima::dest::PathPrefix;
 use prima::teller::{Answer, CredentialKind, Envelope, Job};
 use prima::{Class, EntryId, PersonId, Refusal, ShareId, SharedThreadId, Stage};
 use sanctum::ops::{
@@ -225,11 +226,14 @@ async fn an_account_is_not_shared() {
 }
 
 #[tokio::test]
-async fn a_credential_that_names_no_path_is_not_shared() {
-    let mut unbounded = lendable();
-    unbounded.destination.paths.clear();
-    let why = Rows::refuses(CredentialKind::ApiKey, unbounded).await;
-    assert_eq!(why, "credential_unbounded");
+async fn a_credential_that_goes_to_every_path_is_not_shared() {
+    for paths in [&[][..], &["/"], &["/v1", "/"]] {
+        let mut unbounded = lendable();
+        let paths = paths.iter().map(|path| PathPrefix::parse(path).unwrap());
+        unbounded.destination.paths = paths.collect();
+        let why = Rows::refuses(CredentialKind::ApiKey, unbounded).await;
+        assert_eq!(why, "credential_unbounded");
+    }
 }
 
 #[tokio::test]
@@ -344,7 +348,10 @@ async fn an_audience_is_someone_else_here_a_thread_its_owner_sits_in_or_everyone
         json!({ "everyone": {} }),
     ] {
         // It may be shared so, and nobody was shown what it is of.
-        assert_eq!(asks(audience).await.reason.as_str(), "share_changed");
+        assert_eq!(
+            asks(audience).await.reason.as_str(),
+            "confirmation_outdated"
+        );
     }
 }
 

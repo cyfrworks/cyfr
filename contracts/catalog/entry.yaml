@@ -42,10 +42,11 @@ operations:
     words:
       title: Entries
 
-  # Without a version, the active one is described. With `file`, one file of
-  # the source its person writes; with `log`, what a build said; and with
-  # `functions`, what a reagent does. An answer is within one frame of the
-  # kernel's socket, so what may be longer comes in pieces.
+  # Without a version, the active one is described. With `file`, one file: of
+  # the source its person writes, or, of a scroll at its version, one that
+  # version holds. With `log`, what a build said; and with `functions`, what a
+  # reagent does. An answer is within one frame of the kernel's socket, so what
+  # may be longer comes in pieces.
   entry.inspect:
     summary: One reagent, tincture or scroll, its versions, its source and its last build.
     effect: read
@@ -69,8 +70,13 @@ operations:
         # Where a piece of the file or the log begins: the `next` of the one
         # before.
         from: { type: integer, minimum: 0, maximum: 1048576 }
-        # The last file of the source's page before.
+        # The last file of the page before: of the source, or, with a scroll's
+        # version, of that version's files.
         after: { $ref: "#/$defs/Path" }
+        # With a scroll's version: the files that a page or a piece before was
+        # of, by their digest. Every one but the first names them. Where the
+        # version is another by now, nothing is read.
+        digest: { $ref: "#/$defs/Digest" }
         functions: { type: boolean }
     answers:
       entry:
@@ -103,6 +109,18 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
           content: { $ref: "#/$defs/Content" }
           next: { $ref: "#/$defs/Next" }
+      # A file of a scroll's version.
+      held:
+        type: object
+        additionalProperties: false
+        required: [version, digest, path, content]
+        properties:
+          version: { $ref: "#/$defs/Version" }
+          # Of all of the version's files.
+          digest: { $ref: "#/$defs/Digest" }
+          path: { $ref: "#/$defs/Path" }
+          content: { $ref: "#/$defs/Content" }
+          next: { $ref: "#/$defs/Next" }
       functions:
         type: object
         additionalProperties: false
@@ -126,6 +144,7 @@ operations:
         file: File
         log: Build
         from: From
+        digest: Digest
         after: After
         functions: Functions
 
@@ -144,6 +163,26 @@ operations:
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
+    refuses:
+      - credentials_unavailable
+      - local_stays_home
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_digest_wrong
+      - registry_has_none
+      - registry_image_invalid
+      - registry_missing
+      - registry_not_chosen
+      - registry_refused
+      - registry_took_down
+      - registry_unavailable
+      - registry_unreachable
+      - signature_missing
+      - signature_refused
     args:
       type: object
       additionalProperties: false
@@ -151,7 +190,8 @@ operations:
       properties:
         # Without a version, the latest release the registry has.
         entry: { $ref: "#/$defs/Entry" }
-        # Another registry than the one its namespace comes from.
+        # Another registry than the one its namespace comes from, of those
+        # you use or this CYFR has for everyone.
         registry: { $ref: "#/$defs/Address" }
     answers:
       pulled:
@@ -173,6 +213,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
       sentence: It is stored and does not run until you choose it.
@@ -234,6 +275,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { unpublished: nothing, published: done, asked: asked }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
@@ -282,6 +324,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
@@ -324,6 +367,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
       sentence: It is not used until you choose a version again. Every version stays.
@@ -363,6 +407,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { removed: done, asked: asked }
     words:
       title: Remove this
       sentence: Its versions, its source and what it kept are gone for good.
@@ -407,6 +452,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { forked: done, asked: asked }
     words:
       title: Make your own
       labels: { entry: From, into: Yours }
@@ -458,6 +504,20 @@ $defs:
       manifest: { x-document: { maxBytes: 65536 } }
       # Of the manifest: what a consent is given to.
       digest: { $ref: "#/$defs/Digest" }
+      # A scroll's, which a program reads.
+      files: { $ref: "#/$defs/Files" }
+  Files:
+    type: object
+    additionalProperties: false
+    required: [digest, files, more]
+    properties:
+      # Of all of them.
+      digest: { $ref: "#/$defs/Digest" }
+      files:
+        type: array
+        maxItems: 64
+        items: { $ref: "#/$defs/File" }
+      more: { type: boolean }
   Stored:
     type: object
     additionalProperties: false

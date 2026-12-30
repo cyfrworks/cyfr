@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use arca::testkit::{Clock, MARK, by_hand, clock, opening_in, read_by_hand, seated};
 use arca::{
     BlobColumn, Domain, DomainSpec, HolderId, Lane, LeaseKeeper, Migration, Quota, ScopedTx,
-    SearchIndex, Statements, Table, TableScope, Value,
+    SearchIndex, Statements, StorageCeiling, Table, TableScope, Value,
 };
 use compendium::ops::{
     EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
@@ -25,7 +25,8 @@ use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal, ScopeId};
 use sanctum::testing::{
-    Directory, NoQuota, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
+    Directory, NoQuota, Outside, Parts, alice, archive, athanor_kept, athanor_of, deny, people,
+    resident,
 };
 use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
@@ -42,15 +43,16 @@ struct Ceiling {
 }
 
 impl Quota for Ceiling {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         let of = self.of.lock().unwrap().clone();
         let of = of.filter(|(athanor, _)| *athanor == payer);
         Box::pin(async move {
-            Ok(match of {
+            let ceiling = match of {
                 None => CapacityCeiling::Unlimited,
                 Some((_, ceiling)) => CapacityCeiling::At(ceiling?),
-            })
+            };
+            Ok(ceiling.into())
         })
     }
 }
@@ -110,7 +112,13 @@ impl Place {
         });
         let builds = Arc::new(FakeBuilds::default());
         let shipped = shipped.to_vec();
-        let compendium = Compendium::new(sanctum.clone(), builds, ceiling.clone(), shipped);
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            ceiling.clone(),
+            shipped,
+        );
         Open {
             sanctum,
             compendium: Arc::new(compendium),
@@ -604,49 +612,61 @@ async fn an_athanor_whose_versions_do_not_tell_what_it_lacks_is_given_up_on_for_
 }
 
 /// Theirs is left whole, nobody waits for them, and they are brought it once
-/// they have room.
+/// they have room: whether there is none for any of it, or for the first of two
+/// and not for both.
 #[tokio::test]
 async fn a_person_who_is_full_keeps_what_runs_and_shuts_the_home_to_nobody() {
     let first = ships(&["r:local.a:1.0.0"]);
     let next = ships(&["r:local.a:1.1.0", "r:local.b:1.0.0"]);
-    let place = Place::made(&first).await;
-    let open = place.opens(&first);
-    let hers = open.athanor(&open.alice().await).await;
-    resident(&open.sanctum, someone()).await;
-    let theirs = athanor_of(someone());
-    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
-    open.closes().await;
+    // What the first of the two takes: its artifact, and what its row keeps.
+    let takes = "SELECT sum(artifact_bytes + stored_bytes) FROM compendium_versions";
+    let takes = Place::made(&next[..1]).await.count(takes);
+    for more in [0, takes] {
+        let place = Place::made(&first).await;
+        let open = place.opens(&first);
+        let hers = open.athanor(&open.alice().await).await;
+        resident(&open.sanctum, someone()).await;
+        let theirs = athanor_of(someone());
+        assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
+        open.closes().await;
 
-    let sizes =
-        format!("SELECT sum(size) FROM blobs WHERE charged_to = '{hers}' AND state = 'live'");
-    let has = place.count(&sizes);
-    let of_hers = format!("SELECT * FROM compendium_versions WHERE athanor_id = '{hers}'");
-    let before = read_by_hand(&place.0, &of_hers);
-    let open = place.opens(&next);
-    // There is room for the first of the two, and not for both.
-    let a = u64::try_from(
-        std::fs::read(
-            release("one", "a", "1.1.0", "").join("entries/local/r/a/1.1.0/reagent.wasm"),
-        )
-        .unwrap()
-        .len(),
-    )
-    .unwrap();
-    open.ceiling_of(hers, Ok(has + a));
-    let followed = open.follows().await.unwrap();
-    assert_eq!((followed.brought, waiting(followed)), (1, (1, 0)));
-    assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
-    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
-    assert_eq!(open.runs(hers, "r:local.b").await, None);
-    assert_eq!(open.runs(theirs, "r:local.a").await, version("1.1.0"));
-    assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
-    open.closes().await;
-    assert_eq!(read_by_hand(&place.0, &of_hers), before);
+        let has = place.count(&format!(
+            "SELECT (SELECT sum(size) FROM blobs WHERE charged_to = '{hers}' AND state = 'live')
+                + (SELECT sum(stored_bytes) FROM compendium_versions WHERE athanor_id = '{hers}')"
+        ));
+        let of_hers = || {
+            let versions = format!("SELECT * FROM compendium_versions WHERE athanor_id = '{hers}'");
+            let blobs =
+                format!("SELECT * FROM blobs WHERE charged_to = '{hers}' AND state = 'live'");
+            [versions, blobs].map(|of| read_by_hand(&place.0, &of))
+        };
+        let before = of_hers();
+        let open = place.opens(&next);
+        open.ceiling_of(hers, Ok(has + more));
+        let followed = open.follows().await.unwrap();
+        assert_eq!((followed.brought, waiting(followed)), (1, (1, 0)), "{more}");
+        assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
+        assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+        assert_eq!(open.runs(hers, "r:local.b").await, None);
+        assert_eq!(open.runs(theirs, "r:local.a").await, version("1.1.0"));
+        assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
+        open.closes().await;
+        assert_eq!(of_hers(), before, "{more}");
 
-    let (open, _) = place.followed(&next).await;
-    assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
-    assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
-    open.closes().await;
+        // The first alone is brought in that very room, where there is any.
+        let open = place.opens(&next[..1]);
+        open.ceiling_of(hers, Ok(has + more));
+        let waits = usize::from(more == 0);
+        assert_eq!(open.follows().await.map(waiting), Ok((waits, 0)), "{more}");
+        let runs = if more == 0 { "1.0.0" } else { "1.1.0" };
+        assert_eq!(open.runs(hers, "r:local.a").await, version(runs));
+        open.closes().await;
+
+        let (open, _) = place.followed(&next).await;
+        assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
+        assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+        open.closes().await;
+    }
 }
 
 /// One nobody may enter is passed over, and one whose file is put back is as
@@ -810,8 +830,11 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
 #[tokio::test]
 async fn what_nobody_holds_any_more_makes_room_for_what_a_release_brings() {
     let place = Place::made(&ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"])).await;
-    let stored = "SELECT sum(size) FROM blobs WHERE state = 'live'";
-    let room = place.count(stored);
+    let artifacts = "SELECT sum(size) FROM blobs WHERE state = 'live'";
+    let beside = "SELECT sum(stored_bytes) FROM compendium_versions";
+    let stored = || (place.count(artifacts), place.count(beside));
+    let had = stored();
+    let room = had.0 + had.1;
     let next = ships(&["r:local.a:1.0.0", "r:local.c:1.0.0"]);
     let opens = async || {
         let open = place.opens(&next);
@@ -830,13 +853,14 @@ async fn what_nobody_holds_any_more_makes_room_for_what_a_release_brings() {
         let gone = format!("DELETE FROM compendium_{table} WHERE entry = 'r:local.b'");
         by_hand(&place.0, &gone);
     }
-    assert_eq!(place.count(stored), room);
+    // What its row said is gone with it, and its artifact is there still.
+    assert_eq!(stored(), (had.0, had.1 / 2));
     let (open, hers) = opens().await;
     assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
     assert_eq!(open.runs(hers, "r:local.c").await, version("1.0.0"));
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
     open.closes().await;
-    assert_eq!(place.count(stored), room);
+    assert_eq!(stored(), had);
     assert_eq!(place.count("SELECT count(*) FROM blobs"), 2);
 }
 
@@ -879,28 +903,45 @@ const fn table(name: &'static str, scope: TableScope) -> Table {
 /// none of the tables that a later migration makes.
 fn first(more: &[arca::Statement]) -> DomainSpec {
     let now = compendium::DOMAIN;
-    let is_there = |table: &&Table| !more.is_empty() || table.name != LATER_TABLE.0;
+    let is_there = |table: &&Table| {
+        !more.is_empty() || LATER_TABLES.iter().all(|(later, _)| table.name != *later)
+    };
     let tables: Vec<Table> = now.tables.iter().filter(is_there).cloned().collect();
     DomainSpec {
         migrations: First::MIGRATIONS,
         tables: [tables.as_slice(), First::TABLES].concat().leak(),
         blobs: [now.blobs, First::BLOBS].concat().leak(),
+        row_bytes: if more.is_empty() { &[] } else { now.row_bytes },
         statements: [more, First::ALL].concat().leak(),
         ..now
     }
 }
 
-/// The table that a later migration makes, and what is in it.
-const LATER_TABLE: (&str, &str) = (
-    "compendium_source_revisions",
-    "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id, revision)",
-);
+/// The tables that later migrations make, and what is in each.
+const LATER_TABLES: [(&str, &str); 2] = [
+    (
+        "compendium_source_revisions",
+        "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id, revision)",
+    ),
+    (
+        "compendium_changes",
+        "athanor_id TEXT NOT NULL, entry TEXT NOT NULL, changes TEXT NOT NULL,
+         stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0),
+         PRIMARY KEY (athanor_id, entry)",
+    ),
+];
+
+/// The column that a later migration takes from a table of the first.
+const GONE: (&str, &str) = ("compendium_activations", "changes");
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
 const LATER: [(&str, &str); 3] = [
     ("compendium_versions", "scroll_files TEXT"),
-    ("compendium_entries", "changes TEXT"),
+    (
+        "compendium_versions",
+        "stored_bytes INTEGER NOT NULL DEFAULT 0 CHECK (stored_bytes >= 0)",
+    ),
     ("compendium_entries", "activation_revision INTEGER"),
 ];
 
@@ -922,7 +963,7 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     };
     let shipped = ships(&["r:local.a:1.0.0", "t:local.c:1.0.0"]);
     // Its rows are written by the statements there are now, for which it has
-    // the later columns and the later table until it is closed.
+    // the later columns and tables, and none that is gone, until it is closed.
     let now = compendium::DOMAIN.statements;
     place.opens_with(first(&[]), &[]).closes().await;
     for (table, column) in LATER {
@@ -931,11 +972,14 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
             &format!("ALTER TABLE {table} ADD COLUMN {column}"),
         );
     }
-    let (table, columns) = LATER_TABLE;
-    by_hand(
-        &place.0,
-        &format!("CREATE TABLE {table} ({columns}) STRICT"),
-    );
+    for (table, columns) in LATER_TABLES {
+        by_hand(
+            &place.0,
+            &format!("CREATE TABLE {table} ({columns}) STRICT"),
+        );
+    }
+    let (of, gone) = GONE;
+    by_hand(&place.0, &format!("ALTER TABLE {of} DROP COLUMN {gone}"));
     let open = place.opens_with(first(now), &shipped);
     let alice = open.alice().await;
     assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
@@ -987,7 +1031,17 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
             &format!("ALTER TABLE {table} DROP COLUMN {named}"),
         );
     }
-    by_hand(&place.0, &format!("DROP TABLE {}", LATER_TABLE.0));
+    for (table, _) in LATER_TABLES {
+        by_hand(&place.0, &format!("DROP TABLE {table}"));
+    }
+    by_hand(
+        &place.0,
+        &format!("ALTER TABLE {of} ADD COLUMN {gone} TEXT"),
+    );
+    // What they changed of an entry's defaults is kept, and counted.
+    let changes = r#"{"days":5}"#;
+    let changed = format!("UPDATE {of} SET {gone} = '{changes}' WHERE entry = 'r:local.a'");
+    by_hand(&place.0, &changed);
 
     let (open, _) = place.followed(&shipped).await;
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
@@ -997,4 +1051,7 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     open.closes().await;
     assert_eq!(there(), 0);
     assert_eq!(place.written(), entries);
+    let kept =
+        format!("SELECT sum(stored_bytes) FROM compendium_changes WHERE changes = '{changes}'");
+    assert_eq!(place.count(&kept), changes.len() as u64);
 }

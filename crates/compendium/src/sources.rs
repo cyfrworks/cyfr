@@ -222,14 +222,38 @@ fn edited(mut files: Files, path: &str, content: Option<Vec<u8>>) -> Result<File
     Ok(files)
 }
 
+/// What a write makes of a source.
+struct Edit {
+    /// Of what the file is to hold, if it is to be there: what it hashes to, and
+    /// how many bytes it is.
+    content: Option<(Digest, usize)>,
+    /// It removes a file that is not there.
+    removes_nothing: bool,
+    /// The source has it already.
+    same: bool,
+    /// All of the source with it.
+    archive: Vec<u8>,
+}
+
+impl Edit {
+    fn of(before: Files, path: &str, content: Option<Vec<u8>>) -> Result<Self, Refusal> {
+        let said = content
+            .as_deref()
+            .map(|content| (Digest::of(content), content.len()));
+        let removes_nothing = content.is_none() && !before.contains_key(path);
+        let files = edited(before.clone(), path, content)?;
+        Ok(Self {
+            content: said,
+            removes_nothing,
+            same: files == before,
+            archive: bundle::write(&files),
+        })
+    }
+}
+
 impl Sources {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
-    }
-
-    /// The files of `tree`.
-    pub(crate) async fn files(core: &Core, tree: &BlobRef) -> Result<Files, Refusal> {
-        bundle::read(&core.bytes(tree).await?, TREE_BOUNDS)
     }
 
     /// Writes a file of a source or removes one, at the revision the caller
@@ -241,23 +265,22 @@ impl Sources {
         }
         let op = Arc::new(op);
         let entry = op.args().entry.clone();
-        let content = content(op.args())?;
-        let (scope, tree, before) = self.reads(&op).await?;
-        let (at, path) = (Revision(op.args().at), &op.args().path);
-        let asks = writing(&entry, path, content.as_deref(), tree.as_ref())?;
-        let removes_nothing = content.is_none() && !before.contains_key(path);
-        let files = edited(before.clone(), path, content.clone())?;
+        let content = Arc::new(content(op.args())?);
+        let (scope, tree) = self.reads(&op).await?;
+        let edit = self.edit(&op, tree.as_ref(), content.clone()).await??;
+        let at = Revision(op.args().at);
+        let asks = writing(&entry, &op.args().path, edit.content, tree.as_ref())?;
         let stands = revision(tree.as_ref());
-        if removes_nothing && stands == at {
+        if edit.removes_nothing && stands == at {
             return Err(NO_FILE);
         }
         // What the source has already is not written again, whoever wrote it:
         // the answer to the write before this one may have been lost.
-        if stands != at || files == before {
-            return Ok(Acted::Done(told(tree.as_ref(), files == before)));
+        if stands != at || edit.same {
+            return Ok(Acted::Done(told(tree.as_ref(), edit.same)));
         }
         let core = self.core.clone();
-        let fits = core.fits(payer(scope)?, bundle::write(&files)).await?;
+        let fits = core.fits(payer(scope)?, edit.archive).await?;
         let cards = core.sanctum.cards();
         let asked = cards.asks(&op, {
             let (op, entry) = (op.clone(), entry.clone());
@@ -292,28 +315,42 @@ impl Sources {
         }
         // Another came first, and this one writes no more: what the source
         // holds by now says only what it is answered.
-        let (_, tree, before) = self.reads(&of).await?;
-        let files = edited(before.clone(), &of.args().path, content);
-        let same = files.is_ok_and(|files| files == before);
+        let (_, tree) = self.reads(&of).await?;
+        let edit = self.edit(&of, tree.as_ref(), content).await?;
+        let same = edit.is_ok_and(|edit| edit.same);
         Ok(Acted::Done(told(tree.as_ref(), same)))
     }
 
-    /// The source that `op` is of as it stands, whose it is, and its files.
+    /// What the source that stands as `tree` is with `content` written as `op`
+    /// has it, or why it cannot be.
+    async fn edit(
+        &self,
+        op: &Arc<Admitted<SourceWrite>>,
+        tree: Option<&Tree>,
+        content: Arc<Option<Vec<u8>>>,
+    ) -> Result<Result<Edit, Refusal>, Refusal> {
+        let path = op.args().path.clone();
+        let edits = move |before: Files| Edit::of(before, &path, Option::clone(&content));
+        match tree {
+            Some(tree) => {
+                let edits = move |archive: Vec<u8>| Ok(edits(bundle::read(&archive, TREE_BOUNDS)?));
+                self.core.opens(&tree.files, edits).await
+            }
+            None => self.core.computes(move || Ok(edits(Files::new()))).await,
+        }
+    }
+
+    /// The source that `op` is of as it stands, and whose it is.
     async fn reads(
         &self,
         op: &Arc<Admitted<SourceWrite>>,
-    ) -> Result<(ScopeId, Option<Tree>, Files), Refusal> {
+    ) -> Result<(ScopeId, Option<Tree>), Refusal> {
         let op = op.clone();
         let read = self.core.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             Ok::<_, Refusal>((rows.scope(), find(&rows, &op.args().entry)?))
         });
-        let (scope, tree) = read.await?;
-        let files = match &tree {
-            Some(tree) => Self::files(&self.core, &tree.files).await?,
-            None => Files::new(),
-        };
-        Ok((scope, tree, files))
+        read.await
     }
 }
 
@@ -339,15 +376,15 @@ fn revision(tree: Option<&Tree>) -> Revision {
 fn writing(
     entry: &EntryRef,
     path: &str,
-    content: Option<&[u8]>,
+    content: Option<(Digest, usize)>,
     tree: Option<&Tree>,
 ) -> Result<About, Refusal> {
     let at = tree.map(|tree| (tree.revision.0, tree.files.digest));
-    let said = (path, content.map(Digest::of), at);
+    let said = (path, content.map(|(digest, _)| digest), at);
     let facts = match content {
-        Some(content) => {
+        Some((_, bytes)) => {
             let mut facts = Fact::pieces("File", path);
-            facts.push(Fact::said("Size", format!("{} bytes", content.len())));
+            facts.push(Fact::said("Size", format!("{bytes} bytes")));
             facts
         }
         None => Fact::pieces("Removes", path),

@@ -34,6 +34,7 @@ arca::domain! {
         opus_deliveries: Athanor,
         opus_feeds: Athanor,
         opus_feed_results: Athanor,
+        opus_definitions: Athanor,
         opus_programs: Athanor,
         opus_sessions: Athanor,
         opus_attached: Home,
@@ -111,31 +112,32 @@ arca::statements! { OpusTables;
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open.
-    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
+    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+        r.read_scopes, r.started_at, r.ended_at, r.output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
-    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
+    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+        r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
-        WHERE r.run_id < :before AND (:entry IS NULL OR r.entry = :entry OR r.entry LIKE :entry || ':%')
+        WHERE r.run_id < :before AND (:named IS NULL OR instr(lower(r.entry), :named) > 0)
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
-    // What a page draws of the last ones. Of what each returned, only whether
-    // it is one case of two, and which.
+    // What one was called with, as far as it is kept.
+    INPUT = query "SELECT r.input FROM own_opus_runs r WHERE r.run_id = :run_id AND r.input IS NOT NULL";
+    // What a page draws of the last ones.
     RECENT_RUNS = query "SELECT r.run_id, r.parent_id, r.entry, r.function, r.origin, r.started_at, r.ended_at,
-            coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal,
-            CASE WHEN substr(r.output, 1, 6) = '{\"ok\":' THEN 'ok'
-                WHEN substr(r.output, 1, 7) = '{\"err\":' THEN 'err' END AS answered
+            coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal, r.answered
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
-    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
-        root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
-        output, ended_at);
+    // The column `connection` is written and read by nothing: to drop it would
+    // write every run there is anew as the home opens.
+    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, thread_id, parent_id,
+        root_id, depth, call_key, call_digest, read_scopes, started_at, ended, refusal,
+        output, ended_at, input, answered);
     // The first end stands.
-    END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, ended_at = :ended_at"
+    END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, answered = :answered, ended_at = :ended_at"
         where "run_id = :run_id AND ended IS NULL";
     TREE = query "SELECT r.run_id, r.parent_id, r.ended FROM own_opus_runs r
         WHERE r.root_id = :root_id ORDER BY r.run_id";
@@ -148,7 +150,7 @@ arca::statements! { OpusTables;
         WHERE r.call_key > :begins AND r.call_key < :ends
         AND substr(r.call_key, length(:begins) + 1) NOT GLOB '*[^0-9]*'
         ORDER BY r.run_id DESC LIMIT 1";
-    CALLED = query "SELECT r.run_id, r.call_digest, r.connection, r.ended
+    CALLED = query "SELECT r.run_id, r.call_digest, r.ended
         FROM own_opus_runs r WHERE r.call_key = :call_key";
     // Whether an attempt of a run of this athanor is open and still held at
     // the time given for both of its deadlines, or this very transaction
@@ -502,12 +504,15 @@ arca::statements! { OpusTables;
     TOOL_SERVER_ASKED = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
         s.tools_digest, s.answered_by, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
         FROM own_opus_tool_servers s WHERE s.ask_id = :ask_id AND s.revision = :revision";
+    LAST_REVISION = query "SELECT d.revision FROM own_opus_definitions d";
+    ADD_DEFINITIONS = insert opus_definitions (revision);
+    REVISED_DEFINITIONS = update opus_definitions set "revision = :revision" where "revision < :revision";
     // The change a call made, while no other was made after it.
     TOOL_SERVER_CALLED = query "SELECT s.name, s.revision FROM own_opus_tool_servers s
         WHERE s.call_key = :call_key";
     ADD_TOOL_SERVER = insert opus_tool_servers (name, ask_id, reached, patterns, revision, state,
         reason, tools_digest, answered_by, call_key);
-    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = revision + 1, state = 'unasked', reason = NULL, tools_digest = NULL, answered_by = NULL, call_key = :call_key"
+    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = :revision, state = 'unasked', reason = NULL, tools_digest = NULL, answered_by = NULL, call_key = :call_key"
         where "name = :name AND revision = :seen";
     SET_TOOL_SERVER_STATE = update opus_tool_servers set "state = :state, reason = :reason, tools_digest = :tools_digest, answered_by = :answered_by"
         where "name = :name";
@@ -547,8 +552,8 @@ arca::statements! { OpusTables;
         faulted_at, fault_no, call_key);
     // From the revision its person changed it from, and from no other. What
     // it did as it was before is held against it no more.
-    SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
-        where "name = :name AND revision = :revision";
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
+        where "name = :name AND revision = :seen";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"

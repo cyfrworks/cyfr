@@ -104,10 +104,10 @@ impl ChatBridge for App {
         &'a self,
         _cx: &'a BridgeCx,
         out: Outbound,
+        _taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         self.shows.send(out).unwrap();
-        let message = "shown".to_owned();
-        Box::pin(async { Ok(Delivered { message }) })
+        Box::pin(async { Delivered::of(vec!["shown".to_owned()], None) })
     }
 }
 

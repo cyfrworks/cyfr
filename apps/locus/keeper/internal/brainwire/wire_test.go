@@ -4,8 +4,10 @@
 package brainwire
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,11 +15,14 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
 type wireVectors struct {
 	Version       int                 `json:"version"`
 	MaxLineBytes  int                 `json:"max_line_bytes"`
+	MaxLineValues int                 `json:"max_line_values"`
 	MaxIDBytes    int                 `json:"max_id_bytes"`
 	MaxList       int                 `json:"max_list"`
 	MaxDetail     int                 `json:"max_detail_bytes"`
@@ -95,6 +100,12 @@ type wireVectors struct {
 		LineBytes int    `json:"line_bytes"`
 		Reason    string `json:"reason"`
 	} `json:"refuse"`
+	Asks []struct {
+		Name   string `json:"name"`
+		Values int    `json:"values"`
+		Depth  int    `json:"depth"`
+		Reads  bool   `json:"reads"`
+	} `json:"asks"`
 	ReasonCut struct {
 		Examples []struct {
 			Kind   string `json:"kind"`
@@ -152,6 +163,89 @@ func specOf(s Spec) vector {
 	return vector{Fields: s.fields, Optional: optional, Types: types}
 }
 
+// askOf is an ask of so many values, or as deep.
+func askOf(values, depth int) *Event {
+	much := "[" + strings.Repeat("[", depth-3) + strings.Repeat("]", depth-3) + "]"
+	if values > 0 {
+		// The line, its five members and the arguments' one.
+		much = "[" + strings.TrimSuffix(strings.Repeat("0,", values-7), ",") + "]"
+	}
+	return NewEvent("ask").Set("gen", 1).Set("ask", "a").Set("name", "run_start").Set("arguments", json.RawMessage(`{"a":`+much+`}`))
+}
+
+func TestAnAskIsWrittenWithAsMuchAsCYFRReadsOfOne(t *testing.T) {
+	v := loadWireVectors(t)
+	if len(v.Asks) == 0 {
+		t.Fatal("no asks")
+	}
+	for _, c := range v.Asks {
+		_, err := EncodeEvent(askOf(c.Values, max(c.Depth, 3)))
+		if c.Reads && err != nil || !c.Reads && !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: %v", c.Name, err)
+		}
+	}
+}
+
+// Why a command was not done can end in anything the system or a program
+// says. It is written within its bound, its kind kept.
+func TestWhateverARefusalSaysIsWrittenWithinItsBound(t *testing.T) {
+	for _, c := range []struct{ said, begins, ends string }{
+		{"It did not start: no such file.", "It did not start: no such file.", ""},
+		{"It did not start: " + strings.Repeat("x", 1<<20), "It did not start: xxx", cutMark},
+		{"It did not start: " + strings.Repeat("a line\n", 1<<16) + "quota exhausted", "It did not start: " + cutMark + "\n", "quota exhausted"},
+		{strings.Repeat("é", 1<<20), "éé", cutMark},
+		{strings.Repeat("\xffa", MaxDetailBytes), "\uFFFDa\uFFFDa", cutMark},
+		// A terminal's code is no words, wherever the cut would fall and
+		// whatever is in it.
+		{strings.Repeat("x", MaxDetailBytes-5) + "\x1b]0;A\x07 and more", "xxx", "x a" + cutMark},
+		{strings.Repeat("x", MaxDetailBytes-5) + "\x1b[31m and more", "xxx", "x a" + cutMark},
+		{"\x1b]0;a: b\x07" + strings.Repeat("x", MaxDetailBytes+1), "xxx", "x" + cutMark},
+	} {
+		var out bytes.Buffer
+		if err := NewConn("test", &out, io.Discard).Refuse("r", c.said); err != nil {
+			t.Fatalf("%.40q is not written: %v", c.said, err)
+		}
+		_, members, err := ReadLine(bytes.TrimSuffix(out.Bytes(), []byte("\n")), Events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Str(members, "reason"); len(got) > MaxDetailBytes || !strings.HasPrefix(got, c.begins) || !strings.HasSuffix(got, c.ends) {
+			t.Errorf("%.40q is written as %.80q, %d bytes", c.said, got, len(got))
+		}
+	}
+}
+
+// A program can be given a credential, and what it says is masked before its
+// holder reads it. What was within its bound as it was written is read still.
+func TestWhatIsMaskedOnItsWayIsWithinItsBoundStill(t *testing.T) {
+	for _, secret := range []string{"demo1234", "demo-demo-demo-1234"} {
+		words := strings.Repeat(secret+" ", 8)
+		words += strings.Repeat("x", MaxDetailBytes-len("It failed: ")-len(words))
+		sentence := Reason("It failed", []byte(words))
+		if len(sentence) != MaxDetailBytes {
+			t.Fatalf("%d bytes", len(sentence))
+		}
+		var out bytes.Buffer
+		c := NewConn("test", &out, io.Discard)
+		failed := NewEvent("error").Set("type", "provider_error").Set("message", sentence)
+		if err := errors.Join(c.Refuse("r", sentence), c.Emit(failed)); err != nil {
+			t.Fatal(err)
+		}
+		lines, killed := locusbackends.NewLines([]string{secret}).Write(out.Bytes())
+		if killed || len(lines) != 2 {
+			t.Fatalf("%d lines, killed %v", len(lines), killed)
+		}
+		for _, line := range lines {
+			if strings.Contains(line, secret) || strings.Count(line, maskMarker) != 8 {
+				t.Errorf("%.80q is not masked", line)
+			}
+			if _, _, err := ReadLine([]byte(line), Events); err != nil {
+				t.Errorf("%.80q: %v", line, err)
+			}
+		}
+	}
+}
+
 func sorted(s []string) []string {
 	out := append([]string{}, s...)
 	sort.Strings(out)
@@ -160,7 +254,7 @@ func sorted(s []string) []string {
 
 func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 	v := loadWireVectors(t)
-	if v.Version != Version || v.MaxLineBytes != MaxLineBytes || v.MaxIDBytes != MaxIDBytes || v.MaxList != MaxList ||
+	if v.Version != Version || v.MaxLineBytes != MaxLineBytes || v.MaxLineValues != MaxLineValues || v.MaxIDBytes != MaxIDBytes || v.MaxList != MaxList ||
 		v.MaxDetail != MaxDetailBytes || v.VersionWait != VersionWait.Milliseconds() || v.UpdateWait != UpdateWait.Milliseconds() {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}

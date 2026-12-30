@@ -13,9 +13,9 @@ use prima::{
     Stage,
 };
 
-use super::{BINDING, read};
+use super::read;
 use crate::cards::{Also, Arguments};
-use crate::deck::{self, inert};
+use crate::deck::{self, Stands, inert};
 use crate::gate::{CallKey, Found};
 use crate::ops::share::{
     Audience as Named, AudienceEveryone, Caps, Offered, Share, ShareAudienceArgs, ShareCreateArgs,
@@ -41,12 +41,6 @@ const ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("share_ended"),
     "This is shared no more. Share it again instead.",
-);
-
-const CHANGED: Refusal = Refusal::new(
-    Class::Stale,
-    Reason::new("share_changed"),
-    "What you share changed since you were asked, or your seat there did. Look at it again.",
 );
 
 pub(crate) const fn audience_of(named: &Named) -> Audience {
@@ -117,16 +111,15 @@ struct Lending<'a> {
 
 impl Lending<'_> {
     /// What the confirmation of it says beside what was asked for: which
-    /// credential it is where the call names a share alone, where that goes,
-    /// and the digest of what is lent as it stands. That is the credential as
-    /// its person named, entered and narrowed it, the revision of its share,
-    /// and since when they sit in the thread it is lent to. Fails for what is
-    /// lent to nobody however it is signed.
+    /// credential it is where the call names a share alone, and where that
+    /// goes. What is lent stands as its person named, entered and narrowed it,
+    /// at the revision of its share, and since they sit in the thread it is
+    /// lent to. Fails for what is lent to nobody however it is signed.
     fn shown(
         &self,
         rows: &Rows<'_, '_>,
         (person, athanor): (PersonId, AthanorId),
-    ) -> Result<Vec<Also>, Refusal> {
+    ) -> Result<Stands, Refusal> {
         let row = shares::may_share(rows, athanor, self.entry)?;
         shares::may_share_with(rows, person, self.audience)?;
         let seat = match self.audience {
@@ -134,15 +127,11 @@ impl Lending<'_> {
             Audience::Person(_) | Audience::Everyone => None,
         };
         let (revision, since) = (self.by.map(|it| it.revision), seat.map(|it| it.since));
-        let bound = (deck::bound(&row)?, &row.name, revision, since);
-        let bound = serde_json::to_vec(&bound).map_err(|_| deck::UNSHOWN)?;
         let named = format!("{} ({})", inert(&row.name), row.id);
         let named = self.by.map(|_| Also::says("lent", "Credential", named));
         let mut shown: Vec<_> = named.into_iter().collect();
         shown.extend(goes(&row.destination));
-        let bound = Digest::of(&bound).to_string();
-        shown.push(Also::says(BINDING, "Bound as", bound));
-        Ok(shown)
+        Stands::of(shown, &(deck::bound(&row)?, &row.name, revision, since))
     }
 }
 
@@ -172,7 +161,7 @@ pub(crate) fn lending(
     found: &Found,
     decl: &OpDecl,
     asked: Arguments<'_>,
-) -> Result<Vec<Also>, Refusal> {
+) -> Result<Stands, Refusal> {
     let whose = (found.person, found.athanor);
     let shown = if decl.name == ShareCreate::NAME {
         let args: ShareCreateArgs = read(asked)?;
@@ -193,7 +182,7 @@ pub(crate) fn lending(
             lent.shown(rows, whose)
         })
     } else {
-        return Ok(Vec::new());
+        return Ok(Stands::default());
     };
     shown.map_err(|why| why.at(Stage::Fresh))
 }
@@ -290,9 +279,7 @@ fn create(
         audience,
     };
     let shown = lent.shown(&rows, (call.person(), grant.athanor()))?;
-    if !call.consume_confirmation(tx)?.shows(&shown) {
-        return Err(CHANGED);
-    }
+    call.consume_confirmation(tx)?.holds_for(&shown)?;
     let caps = args.caps.as_ref();
     let row = ShareRow {
         id: ShareId::mint(now, drawn),
@@ -359,9 +346,7 @@ impl ShareHandlers for Sanctum {
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it, and is good for what its
             // person was shown and nothing else.
-            if !call.consume_confirmation(tx)?.shows(&shown) {
-                return Err(CHANGED);
-            }
+            call.consume_confirmation(tx)?.holds_for(&shown)?;
             shares::share_with(&rows, row, audience)?;
             Ok(ShareAudienceAnswer::Shared { share })
         }))

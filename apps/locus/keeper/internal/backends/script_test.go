@@ -517,6 +517,7 @@ type scriptSpawn struct {
 	done    bool // Next answered ErrSpawnDone
 	wake    chan struct{}
 	panics  bool // Taken panics, once: a fault inside the session's loop
+	write   func([]byte) error
 
 	req    protocol.Request // what it was asked for with
 	graces []int64          // under k's lock: the grace of each release of it asked
@@ -588,7 +589,15 @@ func (s *scriptSpawn) Taken() {
 	}
 }
 
-func (s *scriptSpawn) Write(context.Context, byte, []byte) error { return nil }
+func (s *scriptSpawn) Write(_ context.Context, _ byte, data []byte) error {
+	s.mu.Lock()
+	write := s.write
+	s.mu.Unlock()
+	if write != nil {
+		return write(data)
+	}
+	return nil
+}
 
 func (s *scriptSpawn) Signal(sig string) error {
 	s.k.mu.Lock()

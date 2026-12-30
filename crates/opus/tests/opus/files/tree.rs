@@ -5,6 +5,16 @@
 
 use super::*;
 
+/// What a write is answered where it wrote, and where the file had that
+/// already.
+fn wrote(revision: u64, size: u64) -> Value {
+    json!({ "written": { "revision": revision, "size": size } })
+}
+
+fn had(revision: u64, size: u64) -> Value {
+    json!({ "written": { "revision": revision, "size": size, "already": true } })
+}
+
 fn put(path: &str, text: &str) -> Value {
     json!({ "path": path, "content": { "text": text } })
 }
@@ -75,35 +85,27 @@ async fn a_write_is_made_from_what_was_seen_and_is_the_same_asked_twice() {
     let home = Home::new().await;
     let me = home.sender;
     let args = |text, seen: u64| with(put("data/a", text), "seen", seen);
-    let written =
-        |revision: u64, size: u64| json!({ "written": { "revision": revision, "size": size } });
     let changed =
         |revision: u64, size: u64| json!({ "changed": { "revision": revision, "size": size } });
     // A new one is new once, and a write that is asked again was made.
-    for _ in 0..2 {
-        assert_eq!(home.ask(me, "write", args("one", 0)).await, written(1, 3));
+    for came in [wrote, had] {
+        assert_eq!(home.ask(me, "write", args("one", 0)).await, came(1, 3));
     }
     assert_eq!(home.ask(me, "write", args("other", 0)).await, changed(1, 3));
-    for _ in 0..2 {
-        assert_eq!(home.ask(me, "write", args("three", 1)).await, written(2, 5));
+    for came in [wrote, had] {
+        assert_eq!(home.ask(me, "write", args("three", 1)).await, came(2, 5));
     }
     assert_eq!(home.ask(me, "write", args("four", 1)).await, changed(2, 5));
     assert_eq!(home.text(me, "data/a").await.as_deref(), Some("three"));
     // One that says nothing of what it saw writes over whatever is there.
-    assert_eq!(
-        home.ask(me, "write", put("data/a", "x")).await,
-        written(3, 1)
-    );
+    assert_eq!(home.ask(me, "write", put("data/a", "x")).await, wrote(3, 1));
     // One that is not there was not seen.
     let gone = with(put("data/gone", "x"), "seen", 3);
     assert_eq!(home.ask(me, "write", gone).await, changed(0, 0));
 
     // Asked again with no room left, a write that was made is still one.
     home.rooms.at(me, 1);
-    assert_eq!(
-        home.ask(me, "write", put("data/a", "x")).await,
-        written(3, 1)
-    );
+    assert_eq!(home.ask(me, "write", put("data/a", "x")).await, had(3, 1));
     let refused = home.refused(me, "write", put("data/a", "y")).await;
     assert_eq!(refused, "storage_quota_reached");
     assert_eq!(home.used(me).await, 1);
@@ -114,17 +116,15 @@ async fn what_goes_behind_a_file_goes_there_once() {
     let home = Home::new().await;
     let me = home.sender;
     let args = |text, behind: u64| with(put("data/log", text), "behind", behind);
-    let written =
-        |revision: u64, size: u64| json!({ "written": { "revision": revision, "size": size } });
     let changed =
         |revision: u64, size: u64| json!({ "changed": { "revision": revision, "size": size } });
     // Each piece of an upload, with its answer lost and asked again.
     for (at, (piece, behind)) in (1..).zip([("one,", 0), ("two,", 4), ("three", 8)]) {
         let size = behind + piece.len() as u64;
-        for _ in 0..2 {
+        for came in [wrote, had] {
             assert_eq!(
                 home.ask(me, "write", args(piece, behind)).await,
-                written(at, size)
+                came(at, size)
             );
         }
     }
@@ -136,15 +136,37 @@ async fn what_goes_behind_a_file_goes_there_once() {
     }
     let of = |seen: u64| with(args("!", 13), "seen", seen);
     assert_eq!(home.ask(me, "write", of(2)).await, changed(3, 13));
-    assert_eq!(home.ask(me, "write", of(3)).await, written(4, 14));
-    assert_eq!(home.ask(me, "write", of(3)).await, written(4, 14));
+    assert_eq!(home.ask(me, "write", of(3)).await, wrote(4, 14));
+    assert_eq!(home.ask(me, "write", of(3)).await, had(4, 14));
     // Behind no file is where one begins.
     let nothing = with(put("data/none", "x"), "behind", 1);
     assert_eq!(home.ask(me, "write", nothing).await, changed(0, 0));
     let empty = with(put("data/empty", ""), "behind", 0);
-    for _ in 0..2 {
-        assert_eq!(home.ask(me, "write", empty.clone()).await, written(5, 0));
+    for came in [wrote, had] {
+        assert_eq!(home.ask(me, "write", empty.clone()).await, came(5, 0));
     }
+}
+
+/// Who brings a file a piece at a time goes on from what it wrote itself. A
+/// file of somebody else's that is alike as far as that says that it was there
+/// already, at a revision the one who brings the file never wrote.
+#[tokio::test]
+async fn a_piece_that_was_there_already_is_told_from_one_of_this_very_upload() {
+    let home = Home::new().await;
+    let me = home.sender;
+    let args = |text, seen: u64| with(put("data/a", text), "seen", seen);
+    let behind = |text, at: u64, seen: u64| with(args(text, seen), "behind", at);
+    // Another file there is the first piece, whole.
+    home.writes(me, "data/a", "one,").await;
+    assert_eq!(home.ask(me, "write", args("one,", 0)).await, had(1, 4));
+    // Its person says to replace it, and the second piece finds one that
+    // somebody else put there meanwhile: as long, and with the same end.
+    assert_eq!(home.ask(me, "write", args("two,", 1)).await, wrote(2, 4));
+    let theirs = home.ask(me, "write", put("data/a", "not,three")).await;
+    assert_eq!(theirs, wrote(3, 9));
+    let came = home.ask(me, "write", behind("three", 4, 2)).await;
+    assert_eq!(came, had(3, 9));
+    assert_eq!(home.text(me, "data/a").await.unwrap(), "not,three");
 }
 
 #[tokio::test]
@@ -251,6 +273,67 @@ async fn nothing_is_a_file_and_a_folder_and_nothing_is_moved_over_another() {
     let deleted = home.ask(me, "delete", json!({ "path": "data/z/" })).await;
     assert_eq!(deleted, json!({ "deleted": { "files": 2 } }));
     assert_eq!(home.used(me).await, 15);
+}
+
+/// Its person is told what is in a folder, and says yes to that: another that
+/// stands in its place by then, or one more file in it, does not go for it.
+#[tokio::test]
+async fn a_folder_is_deleted_as_it_was_seen_and_not_as_another_in_its_place() {
+    let home = Home::new().await;
+    let me = home.sender;
+    for path in ["data/a/one", "data/a/b/two", "data/other/three"] {
+        home.writes(me, path, path).await;
+    }
+    let looks = async |folder: &str| {
+        let args = json!({ "folder": folder, "whole": true });
+        home.ask(me, "list", args).await["files"]["whole"].take()
+    };
+    let whole = looks("data/a/").await;
+    assert_eq!((&whole["files"], &whole["size"]), (&json!(2), &json!(22)));
+    assert_eq!(looks("data/none/").await, Value::Null);
+    let listed = home.ask(me, "list", json!({ "folder": "data/a/" })).await;
+    assert_eq!(listed["files"]["whole"], Value::Null);
+
+    // It is its person's own to look at and to delete by, and no turn's.
+    for (named, args) in [
+        ("list", json!({ "folder": "data/a/", "whole": true })),
+        (
+            "delete",
+            json!({ "path": "data/a/", "whole": whole["digest"] }),
+        ),
+    ] {
+        let refused = home.asks_in_a_turn(me, named, args).await;
+        assert_eq!(super::why(refused), "whole_is_a_persons", "{named}");
+    }
+
+    // It went, and another took its place.
+    let delete = json!({ "path": "data/a/", "whole": whole["digest"] });
+    let moves = async |path: &str, to: &str| {
+        home.ask(me, "move", json!({ "path": path, "to": to }))
+            .await
+    };
+    moves("data/a/", "data/kept/").await;
+    moves("data/other/", "data/a/").await;
+    let refused = home.refused(me, "delete", delete.clone()).await;
+    assert_eq!(refused, "folder_changed");
+    assert_eq!(home.everything(me).await.len(), 3);
+
+    // What was seen came back, with one more in it.
+    moves("data/a/", "data/other/").await;
+    moves("data/kept/", "data/a/").await;
+    home.writes(me, "data/a/new", "").await;
+    let refused = home.refused(me, "delete", delete.clone()).await;
+    assert_eq!(refused, "folder_changed");
+    let gone = home.ask(me, "delete", json!({ "path": "data/a/new" }));
+    assert_eq!(gone.await, json!({ "deleted": { "files": 1 } }));
+
+    // And it goes as it was seen. Asked again, there is none to go.
+    for files in [2, 0] {
+        let deleted = home.ask(me, "delete", delete.clone()).await;
+        assert_eq!(deleted, json!({ "deleted": { "files": files } }));
+    }
+    let file = json!({ "path": "data/other/three", "whole": whole["digest"] });
+    assert_eq!(home.refused(me, "delete", file).await, "file_is_no_folder");
 }
 
 #[tokio::test]
