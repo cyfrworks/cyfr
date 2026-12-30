@@ -110,7 +110,6 @@ export class Stored {
   /** The page is left. */
   end(): void {
     globalThis.removeEventListener("focus", this.#back);
-    this.#lists.clear();
   }
 
   /** Those that `now` gives of all there are, for as long as whoever chooses of them `isThere`. */
