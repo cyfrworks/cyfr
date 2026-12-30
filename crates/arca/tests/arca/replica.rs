@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use arca::testkit::{Fault, Point, Storage, is_shipped};
+use arca::testkit::{Fault, Point, Storage, committed, is_shipped, is_there};
 use arca::{BlobRef, FileStanding, HolderId, LeaseLost, OpenError, Replica};
 use prima::Mark;
 use prima::digest::Digest;
@@ -2239,4 +2239,45 @@ async fn is_whole(folder: &Folder, storage: &Storage, how: &str) {
         !left.into_iter().any(|name| name.contains("pulled")),
         "{how}"
     );
+}
+
+/// What is committed is sent before whatever waited for the writer by then: a
+/// home that is kept there is lost without that, as it is without its lease.
+/// Whoever sends asks for one thing at a time, and is not kept from any by
+/// more than what the writer is at.
+#[tokio::test]
+async fn what_is_committed_is_sent_before_all_that_waits() {
+    let (folder, clock, storage) = (Folder::new(), testkit::clock(), storage());
+    let opening = kept(&folder, &clock, &storage.replica("one")).await;
+    let store = opening.store.clone();
+    // Whatever whoever sends has asked for by now, it was before the commit.
+    let mut busy = Holds::the_writer(&store, Lane::Control);
+    soon(&mut busy.begun).await.unwrap();
+    let commits = Holds::then(&store, Lane::Control, |tx| {
+        add(&tx.athanor(&testkit::athanor(tx, ids().0)), 1, "a note")
+    });
+    let after = [(); 6].map(|()| Holds::the_writer(&store, Lane::Control));
+    waits_in(&store, &["control"], 1 + after.len()).await;
+    busy.ends().await;
+    commits.ends().await;
+    let committed = committed(&store);
+    let mut left = after.len();
+    for mut holds in after {
+        soon(&mut holds.begun).await.unwrap();
+        left -= 1;
+        // While this has the writer it is asked for what is to be sent, unless
+        // that is there.
+        let sends = async {
+            while !is_there(&store, committed) && waiting(&store, &["ships", "control"]) <= left {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        soon(sends).await;
+        assert!(
+            left > 0 || is_there(&store, committed),
+            "it waited for all of them"
+        );
+        holds.ends().await;
+    }
+    drop((store, opening));
 }

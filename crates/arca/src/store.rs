@@ -27,7 +27,7 @@ use crate::holding;
 use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::plan::Plans;
-use crate::queue::{Queue, Refused};
+use crate::queue::{Queue, Refused, Slot};
 use crate::replica::{CopyStatus, Pace, Replica, Shared, Upkeep};
 use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
@@ -139,9 +139,9 @@ pub enum OpenError {
 /// Which of the writer's queues a transaction waits in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
-    /// The lease, shutdown, a declared restore, and whatever only takes
-    /// authority away: always first, and done though the disk is nearly full
-    /// (`ReserveState::Depleted`).
+    /// Shutdown, a declared restore, and whatever only takes authority away:
+    /// before the others, and done though the disk is nearly full
+    /// (`ReserveState::Depleted`). The lease's renewal waits for none of it.
     Control,
     /// Everything else. It is refused while the reserve is depleted.
     Normal,
@@ -210,13 +210,18 @@ pub(crate) struct Whole {
 }
 
 impl Workers {
-    pub(crate) fn ask(&self, lane: Lane, reads: bool, job: Job) -> Result<(), StoreError> {
+    pub(crate) fn ask(
+        &self,
+        slot: impl Into<Slot>,
+        reads: bool,
+        job: Job,
+    ) -> Result<(), StoreError> {
         match self {
             Self::Threads {
                 writer, reading, ..
             } => {
                 let queue = if reads { reading } else { writer };
-                queue.push(lane, job).map_err(|why| match why {
+                queue.push(slot, job).map_err(|why| match why {
                     Refused::Full => StoreError::Unavailable,
                     Refused::Closed => StoreError::NotOwner,
                 })
@@ -233,13 +238,13 @@ impl Workers {
     /// The same for a thread that waits for the answer.
     pub(crate) fn ask_now<T: Send + 'static>(
         &self,
-        lane: Lane,
+        slot: impl Into<Slot>,
         reads: bool,
         work: impl FnOnce(&Engine) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
         let (to, answer) = mpsc::channel();
         let job = move |engine: &Engine| drop(to.send(work(engine)));
-        self.ask(lane, reads, Box::new(job))?;
+        self.ask(slot, reads, Box::new(job))?;
         answer.recv().unwrap_or(Err(StoreError::NotOwner))
     }
 
@@ -485,7 +490,7 @@ impl Store {
     /// nobody answers was asked of a home that is closed.
     pub(crate) async fn ask<T, E>(
         &self,
-        lane: Lane,
+        slot: impl Into<Slot>,
         reads: bool,
         work: impl FnOnce(&Engine) -> Result<T, E> + Send + 'static,
     ) -> Result<T, E>
@@ -498,7 +503,7 @@ impl Store {
             // Whoever asked may have stopped waiting.
             let _ = to.send(work(engine));
         };
-        self.0.workers.ask(lane, reads, Box::new(job))?;
+        self.0.workers.ask(slot, reads, Box::new(job))?;
         answer.await.unwrap_or(Err(StoreError::NotOwner.into()))
     }
 
@@ -573,6 +578,8 @@ impl Store {
                 handling,
                 ..
             } => vec![
+                ("lease", writer.waits(Slot::Lease)),
+                ("ships", writer.waits(Slot::Ships)),
                 ("control", writer.waits(Lane::Control)),
                 ("normal", writer.waits(Lane::Normal)),
                 ("audit", writer.waits(Lane::Audit)),
@@ -689,7 +696,7 @@ impl LeaseKeeper {
             // write it is time already spent.
             let asked = self.in_time()?;
             let renew = move |engine: &Engine| engine.renew(asked);
-            let mut renewing = pin!(self.store.ask(Lane::Control, false, renew));
+            let mut renewing = pin!(self.store.ask(Slot::Lease, false, renew));
             let renewed = loop {
                 // An alarm does not count while the machine sleeps, so the
                 // clock is read again and again.

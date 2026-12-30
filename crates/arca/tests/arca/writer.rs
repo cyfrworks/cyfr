@@ -620,6 +620,30 @@ async fn however_many_openings_write_at_once_none_writes_after_the_next() {
     assert_eq!((turns[0], *turns.last().unwrap()), (1, OPENINGS));
 }
 
+/// The lease is renewed as soon as the writer is done with what it is at,
+/// whatever waited before that was asked for and whatever comes first of it: no
+/// flood of changes ends the home.
+#[tokio::test]
+async fn the_lease_is_renewed_before_all_that_waits() {
+    let folder = Folder::new();
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &testkit::clock()).unwrap();
+    let Opening {
+        store, mut lease, ..
+    } = opening;
+    let mut first = Holds::the_writer(&store, Lane::Normal);
+    soon(&mut first.begun).await.unwrap();
+    let next = Holds::the_writer(&store, Lane::Control);
+    waits_in(&store, &["control"], 1).await;
+    let renewed = tokio::spawn(async move { lease.renew().await.map(|()| lease) });
+    waits_in(&store, &["lease", "control"], 2).await;
+    first.ends().await;
+    // The next has the writer by then, or comes to it, and lets go of it once
+    // the lease is renewed.
+    let lease = soon(renewed).await.unwrap().unwrap();
+    next.ends().await;
+    lease.release().await.unwrap();
+}
+
 /// Decisions that wait to be written down are only so many. One more is
 /// refused, and those that wait are not lost.
 #[tokio::test]
