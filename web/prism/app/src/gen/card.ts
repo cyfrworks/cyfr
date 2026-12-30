@@ -47,6 +47,7 @@ export interface Card {
   after: Array<ThreadCardId>;
   answer?: Answered;
   asks: "none" | "one" | "many" | "words";
+  by: PersonId;
   card: ThreadCardId;
   card_kind: string;
   choices?: Array<string>;
@@ -73,6 +74,7 @@ export interface Change {
 
 export interface Dismiss {
   card: ThreadCardId;
+  seen: Revision;
 }
 
 export interface Now {
@@ -81,6 +83,8 @@ export interface Now {
 }
 
 export type Params = string;
+
+export type PersonId = string;
 
 export type Question = string;
 

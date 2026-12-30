@@ -16,9 +16,12 @@ import { Page, page, settle } from "./page.ts";
 type Json = Record<string, any>;
 const OWN = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARED = OWN.replace("thr_", "sth_");
-const ASKS = { open() {}, copy() {} };
+const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
+const SHOWN = { asks: { open() {}, copy() {} }, aqua: (person: string) => (person === ME ? "Your Aqua" : "bob’s Aqua") };
+/** Has the home say that the cards of a thread changed, as it does whoever changed one. */
+const changed = (kernel: FakeKernel, thread: string) => kernel.says(`cards.changes ${thread}`, { item: { refresh: false, data: { id: thread, kind: "reset", revision: 2, at: "2026-12-05T09:41:00Z" } } }, 2);
 
-const card = (id: string, more: Partial<Card> = {}): Card => ({ card: id, key: "C1", revision: 1, card_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1, ...more });
+const card = (id: string, more: Partial<Card> = {}): Card => ({ card: id, by: ME, key: "C1", revision: 1, card_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1, ...more });
 const where = (more: Partial<Card> = {}): Card => card("tcd_1", { card_kind: "question", title: "Where should it run?", text: "I recommend **Fly**.", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", ...more });
 
 /** A home that holds `cards`, and answers what is done with them as `acts` says. */
@@ -31,8 +34,8 @@ function home(cards: Card[], acts: unknown = (args: Json) => ({ acted: { cards: 
   });
   return { kernel, held };
 }
-const drawn = async (cards: Cards, id: string, placed?: { title: string; card_kind: string }): Promise<Page> => {
-  const view = cardView(cards, id, ASKS, placed);
+const drawn = async (cards: Cards, id: string, placed?: { title: string; card_kind: string; by: string }, open?: () => void): Promise<Page> => {
+  const view = cardView(cards, id, { ...SHOWN, ...(placed ? { placed } : {}), ...(open ? { open } : {}) });
   await settle();
   return view.element as unknown as Page;
 };
@@ -42,19 +45,20 @@ const said = (on: Page) => [on.classed("tc-said")[0]?.textContent, on.classed("t
 test("a card is read of the home by whoever draws it, and shows what it says, what it asks and how it stands", async () => {
   const { kernel } = home([where(), card("tcd_2", { card_kind: "task", title: "Write the pages", key: "C2", mark: "done", stands: "done" })]);
   const cards = new Cards(kernel.as, OWN);
-  const first = cardView(cards, "tcd_1", ASKS, { title: "Where should it run?", card_kind: "question" }).element as unknown as Page;
+  const first = cardView(cards, "tcd_1", { ...SHOWN, placed: { title: "Where should it run?", card_kind: "question", by: "Your Aqua" } }).element as unknown as Page;
   // Until the home has answered, it is what the thread said of it, and that it is being read.
-  assert.equal(first.textContent, "questionWhere should it run?Reading this card…");
+  assert.equal(first.classed("tc-head")[0]?.textContent, "Your AquaquestionWhere should it run?Reading this card…");
   await settle();
   assert.deepEqual(kernel.calls, [["card.list", { thread: OWN, card: "tcd_1" }]]);
-  assert.equal(first.classed("tc-head")[0]?.textContent, "question · C1Waits for youWhere should it run?I recommend Fly.");
+  assert.equal(first.classed("tc-head")[0]?.textContent, "Your Aquaquestion · C1Waits for youWhere should it run?I recommend Fly.");
   assert.equal(first.tagged("strong")[0]?.textContent, "Fly");
   assert.deepEqual(choices(first), [["Netlify", false], ["Fly", false]]);
   assert.deepEqual((first.tagged("input") as Page[]).map((input) => input.getAttribute("type")), ["radio", "radio"]);
 
   const done = await drawn(cards, "tcd_2");
-  assert.equal(done.textContent, "task · C2DoneWrite the pages");
-  assert.deepEqual([done.tagged("textarea").length, done.tagged("button").filter((made) => !made.parentElement?.hidden).length], [0, 0]);
+  assert.equal(done.textContent, "Your Aquatask · C2DoneWrite the pagesDismiss");
+  assert.equal(done.classed("acts")[0]?.hidden, true);
+  assert.equal(done.tagged("textarea").length, 0);
   // The same card drawn twice, in the thread and on its canvas, is read once.
   await drawn(cards, "tcd_1");
   assert.equal(kernel.asked("card.list").length, 2);
@@ -131,9 +135,9 @@ test("a card that cannot be read says so with the way to try again, and one that
   const { kernel, held } = home([where()]);
   kernel.answers["card.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
   const cards = new Cards(kernel.as, OWN);
-  const made = await drawn(cards, "tcd_1", { title: "Where should it run?", card_kind: "question" });
-  assert.equal(made.textContent, "questionWhere should it run?Your CYFR is busy. Try again.Try again");
-  assert.equal(made.classed("trouble")[0]?.getAttribute("role"), "alert");
+  const made = await drawn(cards, "tcd_1", { title: "Where should it run?", card_kind: "question", by: "Your Aqua" });
+  assert.equal(made.classed("tc-head")[0]?.textContent, "Your AquaquestionWhere should it run?Your CYFR is busy. Try again.Try again");
+  assert.deepEqual([made.classed("trouble")[0]?.getAttribute("role"), made.classed("acts")[0]?.hidden], ["alert", true]);
   kernel.answers["card.list"] = () => ({ cards: { cards: [held.get("tcd_1")] } });
   made.button("Try again").click();
   await settle();
@@ -141,14 +145,14 @@ test("a card that cannot be read says so with the way to try again, and one that
 
   // One that was read and cannot be read again stands as it was read, and says that it may be another.
   kernel.answers["card.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
-  cards.openAgain();
+  changed(kernel, OWN);
   await settle();
   assert.match(made.classed("tc-head")[0]?.textContent ?? "", /Where should it run\?.*Your CYFR is busy\. Try again\. It may be another by now\.Read again$/);
   assert.deepEqual(choices(made), [["Netlify", false], ["Fly", false]]);
 
   kernel.answers["card.list"] = refusal("thread_card_not_found", "There is no such card.", "not_found");
-  const gone = await drawn(cards, "tcd_9", { title: "Old", card_kind: "note" });
-  assert.equal(gone.textContent, "noteOldThis card is in this thread no more.");
+  const gone = await drawn(cards, "tcd_9", { title: "Old", card_kind: "note", by: "bob’s Aqua" });
+  assert.equal(gone.classed("tc-head")[0]?.textContent, "bob’s AquanoteOldThis card is in this thread no more.");
 });
 
 test("a dismissal is asked for twice, and drops the card for good", async () => {
@@ -159,13 +163,13 @@ test("a dismissal is asked for twice, and drops the card for good", async () => 
   held.set("tcd_1", where({ revision: 2, waits: false, stands: "dropped" }));
   made.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual(kernel.asked("card.act"), [{ thread: OWN, acts: [{ dismiss: { card: "tcd_1" } }] }]);
+  assert.deepEqual(kernel.asked("card.act"), [{ thread: OWN, acts: [{ dismiss: { card: "tcd_1", seen: 1 } }] }]);
   assert.deepEqual(said(made), ["Dismissed. Your Aqua was told.", ""]);
   assert.equal(made.classed("pill")[0]?.textContent, "Dismissed");
   assert.deepEqual([made.classed("tc-form")[0]?.hidden, made.classed("acts")[0]?.hidden], [true, true]);
 });
 
-test("cards are read four at a time, only those that stand open are read again, and none once nobody draws them", async () => {
+test("cards are read four at a time, all that is drawn is read again when the home says the cards changed, and none once nobody draws them", async () => {
   const all = Array.from({ length: 6 }, (_, nth) => card(`tcd_${nth}`, nth === 5 ? { mark: "done", stands: "done" } : {}));
   const { kernel, held } = home(all);
   const waits: (() => void)[] = [];
@@ -179,20 +183,107 @@ test("cards are read four at a time, only those that stand open are read again, 
   }
   assert.equal(kernel.asked("card.list").length, 6);
 
+  // What the stream first says of the cards is read by nobody: each is read alone, by whoever draws it.
   kernel.calls.length = 0;
+  kernel.says(`cards.changes ${OWN}`, { item: { refresh: true, data: { id: "tcd_0", kind: "card", revision: 1 } } }, 1);
+  kernel.says(`cards.changes ${OWN}`, { snapshot: { at: 1, revision: 1 } }, 2);
+  assert.equal(kernel.calls.length, 0);
   ends[0]?.();
-  cards.openAgain();
+  changed(kernel, OWN);
+  // One that stood closed is read as well: its Aqua may have opened it again.
   assert.deepEqual(kernel.asked("card.list").map(({ card: id }) => id), ["tcd_1", "tcd_2", "tcd_3", "tcd_4"]);
+  while (waits.length > 0) {
+    waits.shift()?.();
+    await settle();
+  }
+  assert.deepEqual(kernel.asked("card.list").map(({ card: id }) => id), ["tcd_1", "tcd_2", "tcd_3", "tcd_4", "tcd_5"]);
   // Out of reach nothing is asked, and all that is drawn is read anew once the home is back.
-  while (waits.length > 0) waits.shift()?.();
-  await settle();
   kernel.calls.length = 0;
   cards.reach(false, false);
-  cards.openAgain();
+  changed(kernel, OWN);
   assert.equal(kernel.calls.length, 0);
   cards.reach(true, false);
   assert.equal(kernel.asked("card.list").length, 4);
   cards.end();
+  assert.equal(kernel.reading.has(`cards.changes ${OWN}`), false);
   cards.read("tcd_1");
   assert.equal(kernel.asked("card.list").length, 4);
+});
+
+test("two people who have a shared card open both see it answered once one of them answers, without the other doing anything", async () => {
+  const { kernel, held } = home([where()]);
+  // Each page follows the thread's cards for itself.
+  const follows: { item(item: unknown, seq: string): void }[] = [];
+  const follow = kernel.follow.bind(kernel);
+  kernel.follow = (stream, subject, on) => (follows.push(on), follow(stream, subject, on));
+  const [hers, his] = [new Cards(kernel.as, SHARED), new Cards(kernel.as, SHARED)];
+  const [her, him] = [await drawn(hers, "tcd_1"), await drawn(his, "tcd_1")];
+  (him.tagged("textarea")[0] as Page).value = "half an answer";
+  (her.tagged("input")[1] as Page).checked = true;
+  held.set("tcd_1", where({ revision: 2, waits: false, answer: { picked: ["Fly"], words: "", at: 1_800_000_000_000 } }));
+  her.button("Answer").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  // The home says to everyone who follows that the cards changed.
+  for (const on of follows) on.item({ item: { refresh: false, data: { id: SHARED, kind: "reset", revision: 2, at: "" } } }, "2");
+  for (let turn = 0; turn < 3; turn++) await settle();
+  for (const page of [her, him]) {
+    assert.match(page.classed("tc-answer")[0]?.textContent ?? "", /^Answered Fly · /);
+    assert.deepEqual([page.classed("tc-form")[0]?.hidden, page.tagged("textarea").length, page.classed("pill").length], [true, 0, 0]);
+  }
+  // A card its Aqua opened again asks again, on a page that last read it closed.
+  held.set("tcd_1", where({ revision: 3, question: "ffffffffffffffff" }));
+  for (const on of follows) on.item({ item: { refresh: false, data: { id: SHARED, kind: "reset", revision: 3, at: "" } } }, "3");
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([choices(him), him.classed("pill")[0]?.textContent], [[["Netlify", false], ["Fly", false]], "Waits for an answer"]);
+});
+
+test("what the home took is final on the page at once, in every drawing, whatever becomes of the reading that follows", async () => {
+  for (const reread of ["late", "refused"]) {
+    const { kernel, held } = home([where()]);
+    const cards = new Cards(kernel.as, OWN);
+    const [first, second] = [await drawn(cards, "tcd_1"), await drawn(cards, "tcd_1")];
+    let answer = (_: unknown) => {};
+    kernel.answers["card.list"] = reread === "late" ? new Promise((resolve) => (answer = resolve)) : refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+    (first.tagged("input")[0] as Page).checked = true;
+    first.button("Answer").click();
+    for (let turn = 0; turn < 3; turn++) await settle();
+    for (const page of [first, second]) assert.deepEqual([page.classed("tc-form")[0]?.hidden, page.tagged("textarea").length, page.classed("pill").length, page.classed("acts")[0]?.hidden], [true, 0, 0, false], reread);
+    assert.equal(kernel.asked("card.act").length, 1);
+    if (reread === "refused") {
+      // The card stands as the home took it, and says that it could not be read again, with the way to do so.
+      assert.match(second.classed("tc-head")[0]?.textContent ?? "", /Your CYFR is busy\. Try again\. It may be another by now\.Read again$/);
+      continue;
+    }
+    held.set("tcd_1", where({ revision: 2, waits: false, answer: { picked: ["Netlify"], words: "", at: 1_800_000_000_000 } }));
+    answer({ cards: { cards: [held.get("tcd_1")] } });
+    for (let turn = 0; turn < 3; turn++) await settle();
+    assert.match(second.classed("tc-answer")[0]?.textContent ?? "", /^Answered Netlify · /);
+  }
+});
+
+test("a card drawn where it may be cut off is read there and answered only once it is opened whole, and a dismissal names the card as it was shown", async () => {
+  const { kernel, held } = home([where({ by: "usr_other" })], { refused: { reason: "stale", at: 0, revision: 2 } });
+  const cards = new Cards(kernel.as, SHARED);
+  let opens = 0;
+  const brief = await drawn(cards, "tcd_1", undefined, () => opens++);
+  // On a canvas it says who put it, what it asks and that it waits, and offers nothing to press but the way to all of it.
+  assert.equal(brief.classed("tc-head")[0]?.textContent, "bob’s Aquaquestion · C1Waits for an answerWhere should it run?I recommend Fly.");
+  assert.deepEqual([brief.tagged("input").length, brief.tagged("textarea").length, brief.tagged("button").map((made) => made.textContent)], [0, 0, ["Open this card"]]);
+  brief.button("Open this card").click();
+  assert.equal(opens, 1);
+
+  // Its Aqua changes it between the two presses of Dismiss: the home is told which card was shown, and drops nothing else.
+  const whole = await drawn(cards, "tcd_1");
+  whole.button("Dismiss").click();
+  held.set("tcd_1", where({ by: "usr_other", revision: 2, title: "Where should all of it run?" }));
+  whole.button("Dismiss: press again").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([kernel.asked("card.act"), said(whole)], [[{ thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 1 } }] }], ["", "This card changed while you looked at it. Read it as it is now."]]);
+  assert.equal(whole.tagged("h3")[0]?.textContent, "Where should all of it run?");
+  // The next two presses are of the card as it is shown now.
+  kernel.answers["card.act"] = { acted: { cards: [{ card: "tcd_1", revision: 3 }] } };
+  whole.button("Dismiss").click();
+  whole.button("Dismiss: press again").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(kernel.asked("card.act").at(-1), { thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 2 } }] });
 });

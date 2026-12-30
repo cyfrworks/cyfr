@@ -32,6 +32,8 @@ export interface Drawing {
   asks: Asks;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with this pointing. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
+  /** Opens a card of the thread whole, over the board: what its node leaves room for may be less than the card says. */
+  showCard(card: string): void;
   /** Shows everyone who used a control. */
   showActs(node: NodeId): void;
   /** What was last done with a control, once it was read of the home: a node says only how many used it, and at which revision last. */
@@ -141,9 +143,13 @@ function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outco
   return (came) => came === "over" || drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
 }
 
-/** A card of the canvas, and the card of the thread it shows: that one is the thread's, read and answered as it is there. */
+/** What a person's Aqua is called beside what it put somewhere. */
+export const aquaOf = (drawing: Pick<Drawing, "name">, person: string): string => (drawing.name(person) === "You" ? "Your Aqua" : `${drawing.name(person)}’s Aqua`);
+
+/** A card of the canvas, and the card of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
 function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; end?: () => void } {
-  const shown = card.shows === undefined ? undefined : cardView(drawing.cards, card.shows, drawing.asks);
+  const { shows } = card;
+  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { asks: drawing.asks, aqua: (person) => aquaOf(drawing, person), open: () => drawing.showCard(shows) });
   return {
     content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
     ...(shown?.end ? { end: shown.end } : {}),

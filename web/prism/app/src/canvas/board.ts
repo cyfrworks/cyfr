@@ -10,7 +10,7 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
-import type { Cards } from "../cards.ts";
+import { type Cards, cardView } from "../cards.ts";
 import { type View, button, el } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
@@ -19,7 +19,7 @@ import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, called, mount, sliderFigure } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, aquaOf, called, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import type { Spoken } from "./landmarks.ts";
@@ -164,7 +164,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const stack = el("div", { class: "cv-stack", hidden: "" });
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
-  const body = el("div", { class: "cv-body" }, stage, stack, alone, acts);
+  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "A card of this thread", hidden: "" });
+  const body = el("div", { class: "cv-body" }, stage, stack, alone, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
   const lens = () => options.appearance?.get().lens ?? "studio";
   const follow = el("input", { type: "checkbox" });
@@ -259,6 +260,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       options.askAqua(view.pointing() ?? about);
     },
     showActs,
+    showCard,
     lastAct,
     select: (node, row) => choose(node, undefined, row),
     moving: (node, value) => {
@@ -454,6 +456,25 @@ export function canvasView(options: CanvasOptions): CanvasView {
       () => {},
     );
     return undefined;
+  }
+
+  /** The card of the thread that is open over the board, and what ends its drawing. */
+  let openCard: View | undefined;
+  function closeCard(): void {
+    openCard?.end?.();
+    openCard = undefined;
+    opened.hidden = true;
+    opened.replaceChildren();
+  }
+  /** Opens a card of the thread whole, where all of it is read and it is answered or dismissed. */
+  function showCard(card: string): void {
+    closeCard();
+    acts.hidden = true;
+    openCard = cardView(options.cards, card, { asks: options.asks, aqua: (person) => aquaOf(drawing, person) });
+    const close = button("Close", closeCard);
+    opened.replaceChildren(openCard.element, close);
+    opened.hidden = false;
+    close.focus();
   }
 
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */
@@ -983,6 +1004,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       presence.end();
       viewports.end();
       for (const { made } of mounted.values()) made.end?.();
+      closeCard();
       for (const node of pictures.keys()) dropPicture(node);
     },
   };

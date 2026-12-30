@@ -497,6 +497,7 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
             picked: labels,
             words: answer.words,
         }),
+        by: card.person,
         asks: match asks {
             Asks::None => CardAsks::None,
             Asks::One => CardAsks::One,
@@ -571,11 +572,13 @@ fn fitted(mut card: Card) -> Result<Card, Refusal> {
 }
 
 /// The cards of `thread` that `args` ask for, with all they were written
-/// from.
+/// from. A person who asks for one card alone reads it `whole`: a turn is
+/// told no more of a card than one answer to it holds.
 fn list_cards(
     rows: &impl ScopedRead,
     thread: ThreadRef,
     args: &CardListArgs,
+    whole: bool,
 ) -> Result<(CardListAnswer, ScopeSet), Refusal> {
     let reach = Reach::of(rows, thread)?;
     let is_closed = args.closed.unwrap_or(false);
@@ -598,7 +601,7 @@ fn list_cards(
         let written_from = card.source_scopes.clone();
         let card = listed(&reach, stands, card);
         // The first is told whatever it holds, so that the next is reached.
-        let card = if cards.is_empty() {
+        let card = if cards.is_empty() && !whole {
             fitted(card)?
         } else {
             card
@@ -695,12 +698,13 @@ impl CardHandlers for Aqua {
         let sanctum = self.engine.sanctum.clone();
         Box::pin(self.engine.store().read(move |tx| {
             let args = call.args();
+            let whole = args.card.is_some() && call.execution().is_none();
             let (scope, (cards, read)) = match args.thread {
                 Some(at @ ThreadRef::Shared(thread)) => {
                     let seat = call.seat(tx, thread)?;
                     sanctum.shared_threads().hears(tx, &call, &seat)?;
                     let rows = tx.shared(&seat);
-                    (rows.scope(), list_cards(&rows, at, args)?)
+                    (rows.scope(), list_cards(&rows, at, args, whole)?)
                 }
                 own => {
                     let rows = tx.athanor(&call.enter(tx)?);
@@ -711,7 +715,7 @@ impl CardHandlers for Aqua {
                         }
                         (None, _) => return Err(NO_THREAD_NAMED),
                     };
-                    (rows.scope(), list_cards(&rows, thread, args)?)
+                    (rows.scope(), list_cards(&rows, thread, args, whole)?)
                 }
             };
             // Whoever reads a card has read its thread, and all the card was

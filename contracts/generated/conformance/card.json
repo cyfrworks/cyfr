@@ -66,7 +66,8 @@
                 [
                   {
                     "dismiss": {
-                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "seen": 9007199254740991
                     }
                   }
                 ],
@@ -101,7 +102,8 @@
                 [
                   {
                     "dismiss": {
-                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                      "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                      "seen": 9007199254740991
                     }
                   }
                 ],
@@ -270,7 +272,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 9007199254740991
                 }
               }
             ],
@@ -1526,6 +1529,7 @@
               {
                 "dismiss": {
                   "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 1,
                   "x_unknown": 1
                 }
               }
@@ -1540,7 +1544,8 @@
             "acts": [
               {
                 "dismiss": [
-                  "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                  "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  9007199254740991
                 ]
               }
             ],
@@ -1553,7 +1558,9 @@
           "args": {
             "acts": [
               {
-                "dismiss": {}
+                "dismiss": {
+                  "seen": 1
+                }
               }
             ],
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
@@ -1566,7 +1573,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": null
+                  "card": null,
+                  "seen": 1
                 }
               }
             ],
@@ -1580,7 +1588,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": ""
+                  "card": "",
+                  "seen": 1
                 }
               }
             ],
@@ -1594,7 +1603,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  "card": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "seen": 1
                 }
               }
             ],
@@ -1608,7 +1618,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798a"
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798a",
+                  "seen": 1
                 }
               }
             ],
@@ -1622,7 +1633,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": "x"
+                  "card": "x",
+                  "seen": 1
                 }
               }
             ],
@@ -1636,7 +1648,8 @@
             "acts": [
               {
                 "dismiss": {
-                  "card": 1
+                  "card": 1,
+                  "seen": 1
                 }
               }
             ],
@@ -1644,6 +1657,95 @@
           },
           "expect": "refused",
           "why": "acts with an item dismiss card a number"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen left out"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": null
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen null"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 0
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen one below its least"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 9007199254740992
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen one past its most"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": 1.5
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen a fraction"
+        },
+        {
+          "args": {
+            "acts": [
+              {
+                "dismiss": {
+                  "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
+                  "seen": "1"
+                }
+              }
+            ],
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "acts with an item dismiss seen a text"
         },
         {
           "args": {
@@ -1803,6 +1905,7 @@
                         }
                       },
                       "asks": "words",
+                      "by": "usr_01a09fee-045b-770b-b745-a62792bb8798",
                       "card": "tcd_01a09fee-045b-770b-b745-a62792bb8798",
                       "card_kind": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "choices": {

@@ -199,6 +199,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const journals = new Map<string, { seq: number; data: Json }[]>();
   /** The cards an Aqua put in a thread, each as `card.list` says it. */
   const threadCards = new Map<string, { thread: string; card: Json }>();
+  let cardsSeq = 0;
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   /** The credentials it holds, as it lists them. */
@@ -254,8 +255,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const [card, at] = [id("tcd"), Date.now()];
     const asks = more.asks ?? "none";
     const question = asks === "none" ? {} : { question: createHash("sha256").update(JSON.stringify([title, more.text ?? "", asks, more.choices ?? []])).digest("hex").slice(0, 16) };
-    threadCards.set(card, { thread: of, card: { card, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    threadCards.set(card, { thread: of, card: { card, by: ME, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    cardsChanged(of);
     return { id: card, at, author: { aqua: ME }, card_kind, title };
+  }
+
+  /** Says to whoever follows a thread's cards that they changed: what they are is read with `card.list`. */
+  function cardsChanged(of: string): void {
+    publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
   }
 
   function say(data: Json, of = thread): number {
@@ -414,13 +421,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
           const { card } = held;
           if (card.stands !== "open") return { refusal: refusal("conflict", "thread_card_closed", "This card is closed.", "handler") };
-          if (act.answer ? act.answer.question !== card.question : act.change && act.change.base !== card.revision) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
+          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
           if (act.answer && card.answer) return { refusal: refusal("conflict", "thread_card_answered", "This was answered already.", "handler") };
           if (act.answer) Object.assign(card, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => card.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
           if (act.dismiss) Object.assign(card, { waits: false, stands: "dropped" });
           if (act.change) Object.assign(card, act.change.set);
           acted.push({ card: card.card, revision: ++card.revision });
         }
+        cardsChanged(args.thread);
         return { ok: { acted: { cards: acted } } };
       }
       case "message.send": {
@@ -538,7 +546,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (frame.stream === "system.cards") {
             readings.add(reading);
             for (const card of cards.values()) if (card.state === "open") deliver(reading, ++cardSeq, card);
-          } else if (["thread.events", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
+          } else if (["thread.events", "cards.changes", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
             const of: string = frame.args.thread;
             reading.of = of;
             reading.credit = frame.credit ?? 0;
@@ -546,6 +554,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
             if (frame.stream === "thread.events") {
               // Without a cursor, from the first that is kept.
               for (const { seq, data } of journalOf(of)) if (frame.cursor === undefined || seq > Number(frame.cursor)) deliver(reading, seq, data);
+            } else if (frame.stream === "cards.changes") {
+              // The cards as they stand, and from then on that they changed and nothing else.
+              for (const { thread: at, card } of threadCards.values()) if (at === of) deliver(reading, ++cardsSeq, { item: { refresh: true, data: { ...card, id: card.card, kind: "card" } } });
+              deliver(reading, ++cardsSeq, { snapshot: { at: Date.now(), revision: cardsSeq } });
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }

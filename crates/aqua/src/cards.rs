@@ -505,7 +505,10 @@ impl Cards {
                         said.push(told_change(&key, &card, change));
                     }
                 }
-                Act::Dismiss(_) => {
+                Act::Dismiss(dismiss) => {
+                    if card.revision != dismiss.seen {
+                        return stale;
+                    }
                     card.dismissed_at = Some(now);
                     said.push((format!("Dismissed {key}"), quoted(&card.title)));
                 }

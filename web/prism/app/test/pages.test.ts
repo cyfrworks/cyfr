@@ -263,31 +263,30 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
 });
 
-test("a card its Aqua changed is read again when the turn ends, and a thread that is closed reads none", async () => {
-  const task = { card: "tcd_1", key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+test("a card its Aqua changed is drawn as it is now once the home says the thread's cards changed, and a thread that is closed reads none", async () => {
+  const task = { card: "tcd_1", by: ME, key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   let held: Json = task;
   const { ground: on, kernel } = await ground({ "card.list": () => ({ cards: { cards: [held] } }) });
   const view = threadView(on, { known() {}, changed() {} }, THREAD);
   const made = await shown(view);
   kernel.says(THREAD, { card: { id: "tcd_1", card_kind: "task", title: "Move the blog", at: 1, author: { aqua: ME } } }, 1);
-  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
   await settle();
-  const placed = () => made.classed("thread-card")[0]?.textContent;
-  assert.deepEqual([kernel.asked("card.list").length, placed()], [1, "task · C1Move the blogDismiss"]);
+  const placed = () => made.classed("tc-head")[0]?.textContent;
+  const changed = () => kernel.says(`cards.changes ${THREAD}`, { item: { refresh: false, data: { id: THREAD, kind: "reset", revision: 2, at: "" } } }, 2);
+  assert.deepEqual([kernel.asked("card.list").length, placed()], [1, "Your Aquatask · C1Move the blog"]);
   held = { ...task, revision: 2, mark: "done", stands: "done", closed_at: 2 };
-  kernel.says(THREAD, { turn: { id: "t", state: "answered" } }, 3);
+  changed();
   await settle();
-  assert.deepEqual([kernel.asked("card.list").length, placed()], [2, "task · C1DoneMove the blogDismiss"]);
-  assert.equal(made.classed("thread-card")[0]?.classed("acts")[0]?.hidden, true);
-  // What is done is not read again, and nothing is once nobody looks.
-  kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 4);
+  assert.deepEqual([kernel.asked("card.list").length, placed(), made.classed("thread-card")[0]?.classed("acts")[0]?.hidden], [2, "Your Aquatask · C1DoneMove the blog", true]);
+  // Nothing is read once nobody looks.
   view.end?.();
+  changed();
   await settle();
   assert.equal(kernel.asked("card.list").length, 2);
 });
 
 test("a thread is said in, its cards read and answered where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
-  const move = { card: "tcd_1", key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const move = { card: "tcd_1", by: ME, key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
@@ -299,6 +298,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
   await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
   assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aquaquestion · C1Waits for an answerMove it?YesNoAnswerDismiss"]]);
+  assert.equal(items()[2]?.classed("by")[0]?.textContent, "Your Aqua");
   const first = items()[0];
   // The card is the home's: read where it was put, and answered there as the question that was read.
   const placed = items()[2] as Page;

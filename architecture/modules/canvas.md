@@ -366,7 +366,7 @@ The catalog is closed: an unknown kind or property is refused at decoding. A kin
 
 The shape follows A2UI: a flat list of components from a closed host catalog, bound to data, with no code. Two of its features have no counterpart here. Nothing like `sendDataModel` exists: only what a person sends leaves their screen. No renderer `functions` exist: a control names no function, operation, or address. **No kind takes a secret**, and `form` has no masked field.
 
-**`card.shows` is an ID and nothing more.** The thread card stays Aqua's. Whoever draws the node reads it with `card.list {thread, card}` for the same thread and under their own right, and answers it with `card.act`. Prism draws it as it draws the same card where the thread says it was put, and reads it again after its person acts on it and when a turn in the thread ends. One that is not in this thread, or is gone, is drawn as a placeholder, and one that could not be read as a failure with the way to read it again. Canvas neither reads nor checks it.
+**`card.shows` is an ID and nothing more.** The thread card stays Aqua's. Whoever draws the node reads it with `card.list {thread, card}` for the same thread and under their own right, and answers it with `card.act`. Prism reads it again whenever `cards.changes` says that the thread's cards changed, and says whose Aqua put it there. In a node it is read and no more: its person opens it whole, over the board, to answer or dismiss it, since a node may leave less room than the card says. One that is not in this thread, or is gone, is drawn as a placeholder, and one that could not be read as a failure with the way to read it again. Canvas neither reads nor checks it.
 
 **2D board:**
 

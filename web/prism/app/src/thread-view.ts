@@ -81,8 +81,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let shown = new Map<number, Shown>();
   /** The thread's cards, once it is known which thread this is: the thread and its canvas draw the same ones. */
   let cards: Cards | undefined;
-  /** What the Aqua's turn was when the thread was last drawn. */
-  let turnWas: string | undefined;
   let known = named;
   /** Nobody looks at it any more: a picture that comes now would be let go by nobody. */
   let over = false;
@@ -283,10 +281,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
-    // A turn that ends, or waits, may have changed any card that stands open.
-    const turnNow = state.turn && `${state.turn.id} ${state.turn.state}`;
-    if (turnNow !== turnWas && state.turn?.state !== "working") cards?.openAgain();
-    turnWas = turnNow;
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
       canvas?.spoke();
@@ -356,11 +350,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   }
 
-  /** A card where it was put: who put it there, and the card itself as the home has it now. A card is heard of in a thread that is known. */
+  /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
   function drawCard(card: PlacedCard): View {
-    const view = cardView(cards as Cards, card.id, ground.asks, card);
+    const view = cardView(cards as Cards, card.id, { asks: ground.asks, aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: people.by(card.author) } });
     const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
-    return { element: el("li", attributes, el("span", { class: "by" }, people.by(card.author)), view.element), end: () => view.end?.() };
+    return { element: el("li", attributes, view.element), end: () => view.end?.() };
   }
 
   async function say(): Promise<void> {

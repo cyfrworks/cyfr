@@ -453,6 +453,7 @@ pub mod card {
         )]
         pub answer: Option<Answered>,
         pub asks: CardAsks,
+        pub by: ::prima::PersonId,
         pub card: ::prima::ThreadCardId,
         pub card_kind: String,
         #[serde(
@@ -515,6 +516,7 @@ pub mod card {
             if let Some(value) = &self.answer {
                 ::prima::op::Bounded::check(value)?;
             }
+            ::prima::op::check_written("by", &self.by, 40, 40)?;
             ::prima::op::check_written("card", &self.card, 40, 40)?;
             ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
             if let Some(value) = &self.choices {
@@ -588,6 +590,7 @@ pub mod card {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Dismiss {
         pub card: ::prima::ThreadCardId,
+        pub seen: u64,
     }
     ::prima::object_only!(Dismiss);
     impl ::std::fmt::Debug for Dismiss {
@@ -598,6 +601,12 @@ pub mod card {
     impl ::prima::op::Bounded for Dismiss {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("card", &self.card, 40, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }

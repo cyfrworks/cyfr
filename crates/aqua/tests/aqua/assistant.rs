@@ -1002,7 +1002,7 @@ async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_wi
     home.send(&person(me()), "k1", asks).await.unwrap();
     home.carry().await;
     let card = super::cards::list(&home, thread, json!({})).await.remove(0);
-    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card } }] });
+    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card, "seen": card.revision } }] });
     let acted = op!(&home, CardHandlers::act, CardAct, "a1", drops);
     assert!(matches!(acted, CardActAnswer::Acted { .. }));
     let sources = written_from(&home, thread).await;

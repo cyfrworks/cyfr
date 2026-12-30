@@ -33,6 +33,11 @@ export class FakeHome implements CanvasPort {
     return said;
   }
 
+  /** A canvas's home is followed for the cards of its thread changing, and says nothing of them here. */
+  follow(): () => void {
+    return () => {};
+  }
+
   asked(op: string): Json[] {
     return this.calls.filter(([name]) => name === op).map(([, args]) => args);
   }

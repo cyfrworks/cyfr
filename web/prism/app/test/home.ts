@@ -57,7 +57,8 @@ export class FakeKernel {
   }
 
   follow(stream: string, subject: Json, on: Follower<any>): () => void {
-    const key = subject.thread ?? subject.run ?? stream;
+    // A thread is followed for what is said in it, and for its cards changing: the second by the stream's name before the thread.
+    const key = stream === "cards.changes" ? `${stream} ${subject.thread}` : (subject.thread ?? subject.run ?? stream);
     this.reading.set(key, on);
     return () => void (this.reading.get(key) === on && this.reading.delete(key));
   }

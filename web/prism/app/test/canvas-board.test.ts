@@ -694,20 +694,31 @@ test("what a card holds is cut where it reaches past the card, and the strip bes
   assert.equal((low.classed("cv-content")[0] as Page).style.clipPath, "inset(0px 80px 50px 0px)");
 });
 
-test("a card that shows one of the thread's is that card, read of the home and answered where it is drawn", async () => {
-  const asks = { card: "tcd_1", key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
-  const nodes = [view("ask", { card: { title: "Hosting", shows: "tcd_1" } }, at(40, 40, 320, 300)), view("lost", { card: { shows: "tcd_9" } }, at(400, 40, 320, 200))];
+test("a card that shows one of the thread's is read where it stands, says who put it, and is answered once it is opened whole", async () => {
+  const asks = { card: "tcd_1", by: "per_ana", key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const nodes = [view("ask", { card: { title: "Hosting", shows: "tcd_1" } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { card: { shows: "tcd_9" } }, at(400, 40, 320, 200))];
   const refused = Object.assign(new Error("There is no such card."), { name: "Refused" });
-  const { node, home, made } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === "tcd_1" ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } } });
+  const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === "tcd_1" ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } } });
   await settle();
   const shown = node("ask").classed("thread-card")[0] as Page;
   assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: "tcd_1" }, ["Hosting", "Where should it run?"]]);
-  (shown.tagged("input")[1] as Page).checked = true;
-  shown.button("Answer").click();
+  // Ben drew the node, and Ana's Aqua put the card it shows: each is said.
+  assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);
+  // What a node leaves room for may be less than the card says: nothing is answered there.
+  assert.deepEqual([shown.tagged("input").length, shown.tagged("button").map((made) => made.textContent)], [0, ["Open this card"]]);
+  shown.button("Open this card").click();
+  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A card of this thread") as Page;
+  assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tc-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
+  (whole.tagged("input")[1] as Page).checked = true;
+  whole.button("Answer").click();
   await settle();
   assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
+  // What the home took is final in both drawings.
+  assert.deepEqual([shown.classed("pill").length, whole.tagged("input").length], [0, 0]);
+  whole.button("Close").click();
+  assert.deepEqual([whole.hidden, whole.children.length], [true, 0]);
   // One that could not be read is a failure with the way to try again, and never a card that looks whole.
-  assert.equal(node("lost").classed("thread-card")[0]?.textContent, "This card could not be read.Try again");
+  assert.equal(node("lost").classed("tc-head")[0]?.textContent, "This card could not be read.Try again");
   // A canvas that is closed draws its cards no more: nothing of them is read again.
   const read = home.asked("card.list").length;
   made.end?.();

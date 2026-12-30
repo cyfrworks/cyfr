@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The cards of one thread, as the thread and its canvas both draw them.
-// Whoever draws a card reads it of the home, one card to a call, and what a
+// Whoever draws a card reads it of the home, one card to a call, and reads
+// it again whenever the home says that the thread's cards changed. What a
 // person answers or dismisses is an ordinary call too. A card carries no
 // authority: nothing here settles anything of the kernel's.
 
@@ -25,7 +26,7 @@ const AT_ONCE = 4;
 
 export class Cards {
   readonly thread: string;
-  readonly #kernel: Pick<Kernel, "call">;
+  readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #held = new Map<string, Held>();
   readonly #drawn = new Map<string, Set<(held: Held) => void>>();
   /** The cards to read, in the order they were asked for. */
@@ -34,11 +35,34 @@ export class Cards {
   readonly #reading = new Map<string, boolean>();
   #live: boolean;
   #ended = false;
+  /** What ends the hearing of the thread's cards changing. */
+  #stop: (() => void) | undefined;
 
-  constructor(kernel: Pick<Kernel, "call">, thread: string, live = true) {
+  constructor(kernel: Pick<Kernel, "call" | "follow">, thread: string, live = true) {
     this.#kernel = kernel;
     this.thread = thread;
     this.#live = live;
+    this.#follow();
+  }
+
+  /**
+   * Hears of the home that a card of the thread changed, whoever changed
+   * it. The home says that much and no more, so every card that is drawn is
+   * read again: what the stream first says of the cards is read by nobody.
+   */
+  #follow(): void {
+    if (!this.#live || this.#stop || this.#ended) return;
+    this.#stop = this.#kernel.follow("cards.changes", { thread: this.thread }, {
+      item: (item) => {
+        if ("resync" in item || ("item" in item && item.item.data.kind === "reset")) this.#again();
+      },
+      reread: () => this.#again(),
+      end: () => void (this.#stop = undefined),
+    });
+  }
+
+  #again(): void {
+    for (const card of this.#drawn.keys()) this.read(card);
   }
 
   /** Tells `hears` how a card stands, now and whenever that is another, and reads the card where nobody has. Returns what ends the telling. */
@@ -68,44 +92,51 @@ export class Cards {
     this.#next();
   }
 
-  /** Reads anew every card drawn here that stands open, or was not read: the thread's Aqua may have changed any of them. */
-  openAgain(): void {
-    for (const card of this.#drawn.keys()) {
-      const held = this.#held.get(card);
-      if (held?.state === "failed" || (held?.state === "read" && (held.card.stands === "open" || held.unread !== undefined))) this.read(card);
-    }
-  }
-
-  /** The home is reached or lost, or was started again: what is drawn is read anew of the home that is there. */
+  /** The home is reached or lost, or was started again: what is drawn is read anew of the home that is there, and followed there. */
   reach(live: boolean, restarted: boolean): void {
     if (!restarted && live === this.#live) return;
     this.#live = live;
-    if (live) for (const card of this.#drawn.keys()) this.read(card);
+    if (restarted) {
+      this.#stop?.();
+      this.#stop = undefined;
+    }
+    this.#follow();
+    if (live) this.#again();
   }
 
   /** Answers what a card asks. Resolves to why that was not done, or to nothing where it was. */
-  answer({ card, question }: Card, picked: number[], words: string): Promise<string | undefined> {
+  answer(of: Card, picked: number[], words: string): Promise<string | undefined> {
+    const { card, question } = of;
     if (question === undefined) return Promise.resolve("This card asks nothing.");
-    return this.#act(card, { answer: { card, question, ...(picked.length > 0 ? { picked } : {}), ...(words === "" ? {} : { words }) } });
+    return this.#act(of, { answer: { card, question, ...(picked.length > 0 ? { picked } : {}), ...(words === "" ? {} : { words }) } }, {});
   }
 
-  /** Dismisses a card, and what is inside it. Resolves to why that was not done, or to nothing where it was. */
-  dismiss({ card }: Card): Promise<string | undefined> {
-    return this.#act(card, { dismiss: { card } });
+  /** Dismisses a card as it was shown, and what is inside it. Resolves to why that was not done, or to nothing where it was. */
+  dismiss(of: Card): Promise<string | undefined> {
+    return this.#act(of, { dismiss: { card: of.card, seen: of.revision } }, { stands: "dropped" });
   }
 
   /** Nobody looks at the thread any more. */
   end(): void {
     this.#ended = true;
+    this.#stop?.();
+    this.#stop = undefined;
     this.#drawn.clear();
     this.#waiting.length = 0;
   }
 
-  async #act(card: string, act: Act): Promise<string | undefined> {
+  /**
+   * Does `act` on a card. What the home took is final here at once: the
+   * card asks nothing more and stands as `settled` says, wherever it is
+   * drawn, whatever becomes of the reading that follows.
+   */
+  async #act(of: Card, act: Act, settled: Partial<Card>): Promise<string | undefined> {
+    const { card } = of;
     let trouble: string | undefined;
     try {
       const answer = await this.#kernel.call("card.act", { thread: this.thread, acts: [act] });
       if ("refused" in answer) trouble = "This card changed while you looked at it. Read it as it is now.";
+      else if (this.#drawn.has(card)) this.#set(card, { state: "read", card: { ...of, ...settled, waits: false, revision: answer.acted.cards[0]?.revision ?? of.revision } });
     } catch (error) {
       trouble = why(error, "That could not be done.");
     }
@@ -149,10 +180,20 @@ export class Cards {
   }
 }
 
-/** What a thread says of a card where it was placed, before the card is read. */
-export interface Placed {
-  title: string;
-  card_kind: string;
+/** How a card is drawn. */
+export interface Shown {
+  /** What a link and a copy ask the kernel for. */
+  asks: Asks;
+  /** What the Aqua of a person is called. */
+  aqua(person: string): string;
+  /** What the thread says of the card where it was put, before the card is read. */
+  placed?: { title: string; card_kind: string; by: string };
+  /**
+   * Opens the card whole. Where a card is drawn in a place that may cut it
+   * off, it is read there and no more: its person answers or dismisses it
+   * once it is opened, with all of it before them.
+   */
+  open?(): void;
 }
 
 /** Puts `parts` in place of what `into` holds. */
@@ -162,12 +203,12 @@ const shows = (into: HTMLElement, ...parts: Child[]): void => into.replaceChildr
 let drawings = 0;
 
 /**
- * One card of a thread, drawn: what it says, how it stands, what was
- * answered, and what its person may answer or dismiss. It is drawn anew
- * whenever it is read as another, and what a person has picked or written
- * stays while the question is the one they are answering.
+ * One card of a thread, drawn: who put it there, what it says, how it
+ * stands, what was answered, and what its person may answer or dismiss. It
+ * is drawn anew whenever it is read as another, and what a person has picked
+ * or written stays while the question is the one they are answering.
  */
-export function cardView(cards: Cards, id: string, asks: Asks, placed?: Placed): View {
+export function cardView(cards: Cards, id: string, { asks, aqua, placed, open }: Shown): View {
   const shared = isShared(cards.thread);
   const head = el("div", { class: "tc-head" });
   const form = el("div", { class: "tc-form", hidden: "" });
@@ -179,6 +220,8 @@ export function cardView(cards: Cards, id: string, asks: Asks, placed?: Placed):
   let was = "";
   /** The question the form is of. */
   let asked: string | undefined;
+  /** The card the way to dismiss it is of: a press names the card as it is shown. */
+  let dismissing: Card | undefined;
 
   /** Does something with the card, and says beside it what came of that. */
   async function does(run: () => Promise<string | undefined>, done: string, busy: HTMLButtonElement): Promise<void> {
@@ -219,32 +262,40 @@ export function cardView(cards: Cards, id: string, asks: Asks, placed?: Placed):
     was = now;
     const card = held.state === "read" ? held.card : undefined;
     const waits = card?.waits === true && card.question !== undefined;
-    if (!waits || card.question !== asked) {
-      asked = waits ? card.question : undefined;
-      form.hidden = !waits;
-      if (waits) question(card);
+    // Where it may be cut off, it is opened before anything is done with it.
+    const asking = open === undefined && waits ? card : undefined;
+    if (asking?.question !== asked) {
+      asked = asking?.question;
+      form.hidden = asking === undefined;
+      if (asking) question(asking);
       else form.replaceChildren();
     }
-    acts.hidden = card?.stands !== "open";
-    if (card?.stands === "open" && acts.children.length === 0) {
-      const dismiss: HTMLButtonElement = sure("Dismiss", () => does(() => cards.dismiss(card), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss));
-      dismiss.setAttribute("title", "Drops this card, and what is inside it");
-      acts.append(dismiss);
+    dismissing = card?.stands === "open" ? card : undefined;
+    acts.hidden = dismissing === undefined;
+    if (acts.children.length === 0) {
+      if (open) acts.append(button("Open this card", open, { title: "Shows all of it, with what can be done with it" }));
+      else {
+        const dismiss: HTMLButtonElement = sure("Dismiss", () => does(async () => (dismissing ? cards.dismiss(dismissing) : undefined), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss));
+        dismiss.setAttribute("title", "Drops this card, and what is inside it");
+        acts.append(dismiss);
+      }
     }
+    if (open) acts.hidden = card === undefined;
     if (card === undefined) {
+      const by = placed && el("span", { class: "by" }, placed.by);
       const title = placed && el("h3", {}, placed.title);
       const kind = placed && el("p", { class: "tc-kind quiet" }, placed.card_kind);
-      if (held.state === "failed") return shows(head, kind, title, el("p", { class: "trouble", role: "alert" }, held.why), button("Try again", () => cards.read(id)));
-      return shows(head, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This card is in this thread no more." : "Reading this card…"));
+      if (held.state === "failed") return shows(head, by, kind, title, el("p", { class: "trouble", role: "alert" }, held.why), button("Try again", () => cards.read(id)));
+      return shows(head, by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This card is in this thread no more." : "Reading this card…"));
     }
     const { answer } = card;
     const stands = card.stands === "done" ? pill("Done", "good") : card.stands === "dropped" ? pill(card.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "warn") : undefined;
     shows(
       head,
+      el("span", { class: "by" }, aqua(card.by)),
       el("p", { class: "tc-kind quiet" }, `${card.card_kind} · ${card.key}`, stands),
       el("h3", {}, card.title),
       card.text !== "" && el("div", { class: "tc-text" }, ...drawn(card.text, asks)),
-      card.cut === true && el("p", { class: "quiet" }, "This card is longer than is shown here."),
       answer && el("p", { class: "tc-answer" }, el("strong", {}, "Answered"), ` ${[...answer.picked, ...(answer.words === "" ? [] : [answer.words])].join(" · ")}`, el("span", { class: "quiet" }, ` · ${when(answer.at)}`)),
       ...(held.state === "read" && held.unread !== undefined ? [el("p", { class: "trouble", role: "alert" }, `${held.unread} It may be another by now.`), button("Read again", () => cards.read(id))] : []),
     );
