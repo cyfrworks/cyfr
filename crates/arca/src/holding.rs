@@ -501,6 +501,8 @@ impl Referring {
 
 #[cfg(all(test, feature = "testkit"))]
 mod tests {
+    use prima::limits::CapacityCeiling;
+
     use super::*;
     use crate::testkit::{self, MARK, bench, clock};
 
@@ -517,12 +519,19 @@ mod tests {
             let held = "SELECT held_bytes FROM storage_reserve";
             engine.db.row(held, [], |row| unsigned(row, 0)).unwrap()
         };
-        let charge = |bytes| engine.charge(payer, bytes, None);
-        let first = charge(60).unwrap().unwrap();
+        let allowance =
+            |ceiling: CapacityCeiling| StorageAllowance::new(engine.opening, payer, ceiling.into());
+        let unlimited = allowance(CapacityCeiling::Unlimited);
+        let charge = |bytes| engine.charge(payer, bytes, &unlimited);
+        let first = charge(60).unwrap();
         assert_eq!(held(), Some(60));
         // One that is refused holds nothing, for either reason.
         assert_eq!(charge(41).err(), Some(StoreError::Depleted));
-        assert!(engine.charge(payer, 1, Some(60)).unwrap().is_none());
+        let limited = allowance(CapacityCeiling::At(60));
+        assert_eq!(
+            engine.charge(payer, 1, &limited).err(),
+            Some(StoreError::StorageQuota)
+        );
         assert_eq!(held(), Some(60));
         let second = charge(40).unwrap();
         assert_eq!(held(), Some(100));
