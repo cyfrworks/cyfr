@@ -1946,6 +1946,15 @@
       showWayBack(doc, request);
       only(doc, "done-late");
     };
+    const acceptAgain = $(doc, "accept-again");
+    const again = $(doc, "policy-again-submit");
+    const readyAgain = () => again.disabled = !acceptAgain.checked;
+    const askAgain = () => {
+      acceptAgain.checked = false;
+      readyAgain();
+    };
+    acceptAgain.addEventListener("change", readyAgain);
+    askAgain();
     const proceed = async () => {
       only(doc, "working");
       say(doc, "working-error", "");
@@ -1961,7 +1970,7 @@
         }
         if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
           showTerms(doc, env2, creation.config.policy, TERMS_AGAIN);
-          $(doc, "accept-again").checked = false;
+          askAgain();
           only(doc, "policy-again");
           return;
         }
@@ -2016,14 +2025,10 @@
         await proceed();
       })
     );
-    const acceptAgain = $(doc, "accept-again");
-    const again = $(doc, "policy-again-submit");
-    const readyAgain = () => again.disabled = !acceptAgain.checked;
-    acceptAgain.addEventListener("change", readyAgain);
-    readyAgain();
     again.addEventListener(
       "click",
       () => attempt(doc, again, "policy-again-error", async () => {
+        if (!acceptAgain.checked) return;
         creation.acceptPolicy();
         await proceed();
       })

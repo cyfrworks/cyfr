@@ -277,6 +277,18 @@ export async function run(doc, env) {
     only(doc, "done-late")
   }
 
+  // The box for terms that changed is empty each time they are shown, and the
+  // button waits for it.
+  const acceptAgain = $(doc, "accept-again")
+  const again = $(doc, "policy-again-submit")
+  const readyAgain = () => (again.disabled = !acceptAgain.checked)
+  const askAgain = () => {
+    acceptAgain.checked = false
+    readyAgain()
+  }
+  acceptAgain.addEventListener("change", readyAgain)
+  askAgain()
+
   const proceed = async () => {
     only(doc, "working")
     say(doc, "working-error", "")
@@ -292,7 +304,7 @@ export async function run(doc, env) {
       }
       if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
         showTerms(doc, env, creation.config.policy, TERMS_AGAIN)
-        $(doc, "accept-again").checked = false
+        askAgain()
         only(doc, "policy-again")
         return
       }
@@ -348,13 +360,9 @@ export async function run(doc, env) {
     })
   )
 
-  const acceptAgain = $(doc, "accept-again")
-  const again = $(doc, "policy-again-submit")
-  const readyAgain = () => (again.disabled = !acceptAgain.checked)
-  acceptAgain.addEventListener("change", readyAgain)
-  readyAgain()
   again.addEventListener("click", () =>
     attempt(doc, again, "policy-again-error", async () => {
+      if (!acceptAgain.checked) return
       creation.acceptPolicy()
       await proceed()
     })
