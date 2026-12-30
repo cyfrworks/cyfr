@@ -55,7 +55,7 @@ use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
     Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
-    Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -1373,6 +1373,46 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// Has `person` be someone the home follows from here on: theirs is a
+/// session that goes on, opened as no door opens one.
+pub async fn comes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let opened = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let (now, of) = (tx.now().0, Digest::of(person.to_string().as_bytes()));
+        let mut drawn = [0; 10];
+        drawn.copy_from_slice(&of.as_bytes()[..10]);
+        core.rows_mut(tx).add_session(&crate::rows::SessionRow {
+            id: SessionId::mint(now, drawn),
+            token: of,
+            person,
+            address: "http://localhost".to_owned(),
+            signer: of,
+            ingress: Ingress::Loopback,
+            device: None,
+            opened_at: now,
+            expires_at: now + 365 * 24 * 60 * 60 * 1_000,
+            ended: false,
+        })?;
+        Ok::<_, Refusal>(())
+    });
+    opened.await.expect("the session is written");
+}
+
+/// Ends every session of `person`: the home follows them no more.
+pub async fn goes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let ended = sanctum.core.store.write(Lane::Control, move |tx| {
+        crate::people::end_sessions(&core, tx, person)
+    });
+    ended.await.expect("the sessions are ended");
+}
+
+/// Looks once for the names that are due, as the home does by itself.
+pub async fn reads_names(sanctum: &Sanctum) {
+    let looked = crate::names::look(&sanctum.core).await;
+    looked.expect("the names are looked for");
+}
+
 /// Follows those logs as an open home does, until it is dropped.
 pub async fn follows(sanctum: &Sanctum) {
     let (_open, token) = Token::new();
@@ -1579,6 +1619,10 @@ impl Definitions for Nothing {
 
 impl DirectoryTransport for Nothing {
     fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
+        Box::pin(async { Err(ABSENT) })
+    }
+
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }

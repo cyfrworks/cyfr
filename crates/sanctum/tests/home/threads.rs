@@ -353,7 +353,6 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
     };
     assert_eq!(lists(&carol, None).await, (vec![], false));
 
-    let account = sanctum::testing::account(&home.sanctum, b).await;
     let group = home.makes(&bob, "Garden").await;
     answer(home.adds(&bob, group, c).await);
     let pair = home.pairs_up(&bob, c).await;
@@ -367,9 +366,10 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
             "thread": group, "kind": "group", "title": "Garden",
             "archived": true, "aqua_listens": true,
         }),
-        // Two people's has no title, and is known by the other one.
+        // Two people's has no title, and is known by the other one, whom it
+        // tells by their id and nothing else.
         json!({
-            "thread": pair, "kind": "pair", "with": { "person": b, "account": account },
+            "thread": pair, "kind": "pair", "with": b,
             "archived": false, "aqua_listens": false,
         }),
     ];
@@ -400,6 +400,30 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
     assert!(every.is_sorted_by(|one, next| one < next));
     // A place that is no thread's is a place all the same.
     assert_eq!(lists(&carol, Some("~".to_owned())).await, (vec![], false));
+}
+
+#[tokio::test]
+async fn where_a_title_stands_a_pair_nobody_titled_says_what_it_is_and_never_whom_it_is_with() {
+    let home = home();
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let [(_, b), _] = two(&home).await;
+    let pair = home.pairs_up(&me, b).await;
+    let group = home.makes(&me, "Garden").await;
+    let title = async |thread: SharedThreadId| {
+        let threads = home.sanctum.shared_threads();
+        let read = home
+            .sanctum
+            .store()
+            .read(move |tx| threads.title(tx, thread, a));
+        read.await.unwrap()
+    };
+    assert_eq!(title(group).await, "Garden");
+    // Neither a name nor an account of the other one stands there.
+    assert_eq!(title(pair).await, "Two people");
+    let args = json!({ "thread": pair, "title": "Ours" });
+    answer(home.thread(&me, "update", raw(args)).await);
+    assert_eq!(title(pair).await, "Ours");
 }
 
 /// Every seat of a person's at once is what asking for each would answer.
@@ -971,12 +995,8 @@ async fn everyone_who_sits_there_is_named_to_whoever_sits_there_a_page_at_a_time
         }
         home.thread(&me, "people", raw(args))
     };
-    let sanctum = &home.sanctum;
-    let mut known = Vec::new();
-    for person in &everyone {
-        let account = sanctum::testing::account(sanctum, *person).await;
-        known.push(json!({ "person": person, "account": account }));
-    }
+    // Each is told by their id, and nobody's account.
+    let known: Vec<Value> = everyone.iter().map(|person| json!(person)).collect();
     let of = |people: &[Value], more: bool| json!({ "people": { "people": people, "more": more } });
     assert_eq!(answer(page(None).await), of(&known[..100], true));
     let second = answer(page(Some(everyone[99])).await);

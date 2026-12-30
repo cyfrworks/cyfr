@@ -41,6 +41,39 @@ operations:
     words:
       title: Shared threads
 
+  # Whoever the home lets in, the caller among them, in the order of their
+  # ids. `more` says whether another page follows. It is the one place a
+  # person's name is read.
+  shared_thread.everyone:
+    summary: Everyone of this CYFR, each by their name.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last person of the page before.
+        after: { $ref: "#/$defs/PersonId" }
+    answers:
+      everyone:
+        type: object
+        additionalProperties: false
+        required: [people, more]
+        properties:
+          people:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Named" }
+          more: { type: boolean }
+    words:
+      title: Everyone here
+
   shared_thread.create:
     summary: Start a shared thread, with you in it.
     effect: write
@@ -129,7 +162,7 @@ operations:
           people:
             type: array
             maxItems: 100
-            items: { $ref: "#/$defs/Person" }
+            items: { $ref: "#/$defs/PersonId" }
           more: { type: boolean }
     words:
       title: People here
@@ -251,14 +284,17 @@ $defs:
     x-rust: prima::PersonId
     examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
   Title: { type: string, minLength: 1, maxLength: 120 }
-  Person:
+  # Someone of the home, as everyone there may know them.
+  Named:
     type: object
     additionalProperties: false
-    required: [person, account]
+    required: [person]
     properties:
       person: { $ref: "#/$defs/PersonId" }
-      # Their account at its directory, which is what they are known by.
-      account: { type: string, minLength: 1, maxLength: 255 }
+      # The name their account holds at its registry, as the home last read
+      # it there. None for an account that holds none, and for one the home
+      # has not read yet.
+      name: { type: string, minLength: 1, maxLength: 39 }
   # A thread the caller sits in, and how they do.
   Sitting:
     type: object
@@ -270,6 +306,6 @@ $defs:
       # One of two people has none until either gives it one.
       title: { $ref: "#/$defs/Title" }
       # Of a pair: who the other one is.
-      with: { $ref: "#/$defs/Person" }
+      with: { $ref: "#/$defs/PersonId" }
       archived: { type: boolean }
       aqua_listens: { type: boolean }

@@ -37,8 +37,12 @@ export interface Kept {
   listed?: Listed;
   /** This page opened the thread just made by its own create call. */
   fresh?: true;
-  /** What a shared one is called, where this page knows. */
+  /** What whoever sits in a shared one titled it, where this page knows and anyone did. */
   title?: string;
+  /** Of a thread of two people: who the other one is. */
+  with?: string;
+  /** Of a shared one, where this page knows: whether it is two people's or a group's. */
+  kind?: "group" | "pair";
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
   /** It was renamed, put away or left. */
@@ -345,14 +349,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function drawSaid(message: Said): HTMLElement {
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
-    const who = mine ? "You" : people.by(author);
-    const by = isShared(known) && !mine ? el("span", { class: "by" }, who) : undefined;
+    const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
     const here = sentHere.get(id) ?? [];
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
-    const attributes = { class: cls, "data-by": by ? undefined : who, title: [who, when(at)].filter(Boolean).join(", ") };
-    return el("li", attributes, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
+    const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
+    people.says(line, () => {
+      const who = mine ? "You" : people.by(author);
+      if (by) by.textContent = who;
+      else line.setAttribute("data-by", who);
+      line.setAttribute("title", [who, when(at)].filter(Boolean).join(", "));
+    });
+    return line;
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
@@ -391,9 +400,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
   function drawCard(card: PlacedCard): View {
-    const view = cardView(cards as Cards, card.id, { aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: people.by(card.author) } });
+    const view = cardView(cards as Cards, card.id, { aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: () => people.by(card.author) } });
     const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
-    return { element: el("li", attributes, view.element), end: () => view.end?.() };
+    const element = el("li", attributes, view.element);
+    people.says(element, view.named);
+    return { element, end: () => view.end?.() };
   }
 
   async function say(): Promise<void> {
@@ -458,16 +469,31 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   const shared = isShared(named);
-  const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
-  const heading = el("h1", { title }, title ?? "Today");
+  const isToday = named === undefined || kept.listed?.kind === "daily";
+  // What someone titled it, which is never what the other of a pair is called.
+  let titled = isToday ? undefined : (kept.listed?.title ?? kept.title);
+  const heading = el("h1", {});
+  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
+  const isPair = kept.with !== undefined || kept.kind === "pair";
+  const kind = !isPair && kept.kind !== "group" ? undefined : el("p", { class: isPair ? "quiet with pair" : "quiet with" });
+  function head(): void {
+    const other = kept.with === undefined ? undefined : people.name(kept.with);
+    const called = isToday ? "Today" : (titled ?? other ?? "Shared thread");
+    heading.textContent = called;
+    if (!isToday) heading.setAttribute("title", called);
+    if (!kind) return;
+    kind.textContent = isPair ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
+    kind.setAttribute("title", kind.textContent);
+  }
+  people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
-  const tools = title === undefined || named === undefined ? undefined : manage(ground, kept, named, title, presence, live);
+  const tools = isToday || named === undefined ? undefined : manage(ground, kept, named, titled ?? "", presence, live);
   const crew = kept.listed?.kind === "crew" ? kept.listed.member : undefined;
   const element = el(
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      heading, crew && el("p", { class: "quiet" }, crew), presence,
+      kind ? el("div", { class: "thread-called" }, heading, kind) : heading, crew && el("p", { class: "quiet" }, crew), presence,
       tools?.element, panel,
     ),
     tabs,
@@ -495,12 +521,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   updateSend();
   if (known) draws(known);
   addEventListener("resize", looked);
+  // What the canvas says of who drew, used or spoke is said anew with their names.
+  people.says(element, () => canvas?.named());
   return {
     element,
     adopt: (of) => thread.adopt(of),
     rename(title) {
-      heading.textContent = title;
-      heading.setAttribute("title", title);
+      titled = title;
+      head();
     },
     reach(reached, restarted) {
       if (restarted) empty = false;
@@ -544,41 +572,45 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       trouble.textContent = why(error, "That could not be done.");
     }
   };
-  const name = el("input", { "aria-label": "Title", maxlength: "120", value: title });
+  // One that nobody titled has none to change: what it is called by meanwhile is no title.
+  const name = el("input", { "aria-label": "Title", maxlength: "120", value: title, placeholder: "No title" });
   const update = (change: { title?: string; archived?: boolean; aqua_listens?: boolean }) => (shared ? kernel.call("shared_thread.update", { thread, ...change }) : kernel.call("thread.update", { thread, ...change }));
   const rename = button("Rename", () => name.value.trim() !== "" && does(() => update({ title: name.value.trim() }), () => kept.changed({ title: name.value.trim() })));
   const archived = kept.listed?.archived === true;
   const putAway = button(archived ? "Bring back" : "Put away", () => does(() => update({ archived: !archived }), () => kept.changed({ gone: true })));
   const seats = el("div", { class: "rows" });
+  let seated: string[] = [];
+  /** Says who sits here, by what each is called now. */
+  const whoSits = () => presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
+  people.says(presence, whoSits);
   let reading = 0;
   const seatStatus = el("p", { class: "quiet", role: "status" });
   async function read(): Promise<void> {
     if (!live) return;
     const mine = ++reading;
-    const seated: string[] = [];
+    const here: string[] = [];
     seatStatus.textContent = "Reading seats…";
     try {
       for (let more = true; more; ) {
-        const after = seated.at(-1);
+        const after = here.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
         if (mine !== reading) return;
-        for (const one of page.people) {
-          people.learn(one);
-          seated.push(one.person);
-        }
+        here.push(...page.people);
         more = page.more && page.people.length > 0;
       }
-      const names = seated.map((person) => people.name(person));
-      presence.replaceChildren(symbol("shared"), el("span", {}, `${names.length} here`));
+      seated = here;
+      presence.replaceChildren(symbol(kept.with !== undefined || kept.kind === "pair" ? "person" : "shared"), el("span", {}, `${seated.length} here`));
       presence.hidden = false;
-      presence.setAttribute("title", names.join(", "));
       seats.replaceChildren(
         ...seated.map((person) => {
           const isMe = person === people.me?.person;
           const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : void read()));
-          return row(people.name(person), "", sure(isMe ? "Leave" : "Remove", leaves));
+          const who = el("span", {});
+          people.says(who, () => void (who.textContent = people.name(person)));
+          return row(who, "", sure(isMe ? "Leave" : "Remove", leaves));
         }),
       );
+      whoSits();
       seatStatus.textContent = "";
     } catch (error) {
       if (mine === reading) seatStatus.textContent = why(error, "Seats could not be read.");

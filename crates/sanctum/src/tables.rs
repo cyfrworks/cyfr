@@ -25,13 +25,14 @@ use serde::de::DeserializeOwned;
 
 use crate::authority::StandingKind;
 use crate::events::authority_reduced;
+use crate::names::Name;
 use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
     CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
-    DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, Paused, PendingCode, PendingGrant, PersonRow,
-    SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
-    StandingState, ThreadKind, ThreadState,
+    DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, NamedRow, Paused, PendingCode, PendingGrant,
+    PersonRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow,
+    StandingRow, StandingState, ThreadKind, ThreadState,
 };
 use crate::witness::takes::{Takes, shuts};
 
@@ -65,6 +66,7 @@ arca::domain! {
         sanctum_settings: Security,
         sanctum_setup: Security,
         sanctum_link_peers: Security,
+        sanctum_names: Security,
         sanctum_cursors: Home,
         sanctum_parked: Home,
     }
@@ -276,6 +278,23 @@ arca::statements! { SanctumTables;
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1 AND NOT (p.paused = 2 AND p.read_at = 0)";
+
+    // Whoever may be seated, which is whoever the home lets in whose athanor
+    // is live (`live::whose`), each with what it last read of their name.
+    NAMED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
+    NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
+    // Those of them whose name is due: the home follows them at `now`, as
+    // `PEOPLE_HERE` has them, and the registry never answered of them, or
+    // answered at `before` or earlier. Nobody else is told to the registry.
+    // Whoever was asked of longest ago comes first, and before them whoever
+    // never was. One of them is asked the same of at the moment of asking.
+    NAMES_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) AND (p.paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st WHERE st.athanor_id = a.athanor_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh WHERE sh.athanor_id = a.athanor_id AND sh.state = 'live') OR p.person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR p.administrator = 1 AND EXISTS (SELECT 1 FROM sanctum_vault_entries c WHERE c.athanor_id = a.athanor_id AND c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY coalesce(n.asked_at, -1), p.person_id LIMIT :most";
+    NAME_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id AND (n.read_at IS NULL OR n.read_at <= :before) AND (p.paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st WHERE st.athanor_id = a.athanor_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh WHERE sh.athanor_id = a.athanor_id AND sh.state = 'live') OR p.person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR p.administrator = 1 AND EXISTS (SELECT 1 FROM sanctum_vault_entries c WHERE c.athanor_id = a.athanor_id AND c.kind = 'oauth_client' AND c.state = 'live'))";
+    // What was read of someone without a name counts as never answered.
+    AWAIT_NAME = update sanctum_names set "read_at = NULL" where "person_id = :person_id AND name IS NULL";
+    ADD_NAME = insert sanctum_names (person_id, name, read_at, asked_at);
+    SET_NAME = update sanctum_names set "name = :name, read_at = :asked_at, asked_at = :asked_at" where "person_id = :person_id";
+    SET_NAME_ASKED = update sanctum_names set "asked_at = :asked_at" where "person_id = :person_id";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -1218,6 +1237,20 @@ impl Record for SetupRow {
     }
 }
 
+impl Record for NamedRow {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_names",
+        };
+        Ok(Self {
+            person: read.parsed("person_id", PersonId::parse)?,
+            account: read.text("account")?.to_owned(),
+            name: read.maybe_parsed("name", |text| Name::parse(text).ok_or(()))?,
+        })
+    }
+}
+
 impl Record for LinkPeerRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -1721,6 +1754,43 @@ impl Rows<'_, '_> {
         self.one(SETUP, Binds(Vec::new()))
     }
 
+    /// `person`, if they may be seated, with what the home last read of
+    /// their name.
+    pub(crate) fn named(&self, person: PersonId) -> Kept<Option<NamedRow>> {
+        self.one(NAMED, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// A page of those who may be seated, in the order of their ids, after
+    /// `after`: one more than a page holds says another follows.
+    pub(crate) fn named_after(&self, after: Option<PersonId>) -> Kept<Vec<NamedRow>> {
+        let after = after.map_or_else(String::new, |after| after.to_string());
+        self.many(NAMED_AFTER, Binds(vec![("after", text(after))]))
+    }
+
+    /// At most `most` of those whose name is due: the home follows them at
+    /// `now`, and the registry never answered of them or answered at
+    /// `before` or earlier. Whoever was asked of longest ago comes first.
+    pub(crate) fn names_due(&self, before: u64, now: u64, most: u64) -> Kept<Vec<NamedRow>> {
+        let binds = [("before", before), ("now", now), ("most", most)];
+        let binds = binds.map(|(name, value)| (name, number(value)));
+        self.many(NAMES_DUE, Binds(binds.into()))
+    }
+
+    /// `person`, if their name is due as `names_due` has it.
+    pub(crate) fn name_due(
+        &self,
+        person: PersonId,
+        before: u64,
+        now: u64,
+    ) -> Kept<Option<NamedRow>> {
+        let binds = vec![
+            ("person_id", text(person)),
+            ("before", number(before)),
+            ("now", number(now)),
+        ];
+        self.one(NAME_DUE, Binds(binds))
+    }
+
     /// The installation that came through the link by `key`.
     pub(crate) fn link_peer(&self, key: &PeerKey) -> Kept<Option<LinkPeerRow>> {
         self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
@@ -2160,6 +2230,45 @@ impl RowsMut<'_, '_> {
             ("recipient", text(recipient)),
         ]);
         self.run(DROP_DISCLOSURES, binds)
+    }
+
+    /// Has `person`'s name be due again where the home has none for them.
+    pub(crate) fn await_name(&self, person: PersonId) -> Kept<()> {
+        self.run(AWAIT_NAME, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// Keeps that the registry was asked of `person`'s name at `asked_at`,
+    /// and with it what it answered, where it did: `read` is the name, or
+    /// none for an account that holds none. Where it did not, what the home
+    /// had stays.
+    pub(crate) fn put_name(
+        &self,
+        person: PersonId,
+        read: Option<Option<&Name>>,
+        asked_at: u64,
+    ) -> Kept<()> {
+        let of = [("person_id", text(person)), ("asked_at", number(asked_at))];
+        let changed = match read {
+            Some(name) => {
+                let binds = Vec::from(of)
+                    .into_iter()
+                    .chain([("name", maybe(name, text))]);
+                self.tx.run(SET_NAME, Binds(binds.collect()))?.0
+            }
+            None => self.tx.run(SET_NAME_ASKED, Binds(Vec::from(of)))?.0,
+        };
+        if changed > 0 {
+            return Ok(());
+        }
+        self.run(
+            ADD_NAME,
+            Binds(vec![
+                ("person_id", text(person)),
+                ("name", maybe(read.flatten(), text)),
+                ("read_at", maybe(read.map(|_| asked_at), number)),
+                ("asked_at", number(asked_at)),
+            ]),
+        )
     }
 
     /// Keeps `row` as the home's setup token, in the place of any other.

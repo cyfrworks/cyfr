@@ -46,6 +46,7 @@ use crate::events;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
+use crate::names;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
@@ -1218,6 +1219,7 @@ impl Arrival {
         if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
             link::came_through(core, tx, &peer, id, None)?;
         }
+        names::arrives(core, tx, id)?;
         Ok((id, begins))
     }
 

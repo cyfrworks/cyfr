@@ -16,6 +16,8 @@ use prima::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::names::Name;
+
 use crate::authority::StandingKind;
 use crate::ops::system::Verdict;
 
@@ -253,6 +255,16 @@ pub(crate) struct SetupRow {
     /// When it was spent. None while it waits for whoever opens it.
     pub(crate) spent_at: Option<u64>,
     pub(crate) at: u64,
+}
+
+/// Someone who may be seated, with what the home last read of their name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedRow {
+    pub(crate) person: PersonId,
+    /// The account's identifier at its directory.
+    pub(crate) account: String,
+    /// None for an account that held none then, and for one never read.
+    pub(crate) name: Option<Name>,
 }
 
 /// One installation that came in through the link, by its tunnel key.

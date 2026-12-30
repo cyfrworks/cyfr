@@ -38,6 +38,7 @@ mod handlers;
 mod instead;
 mod link;
 mod live;
+mod names;
 #[expect(
     clippy::large_enum_variant,
     reason = "an answer is made once and written out, and never kept in number"
@@ -109,7 +110,7 @@ pub use people::{
 };
 pub use ports::{
     ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
-    ExecutionFences, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -159,6 +160,8 @@ struct Core {
     freshness: Freshness,
     /// The readings of accounts that are under way.
     readings: Arc<readings::Readings>,
+    /// Whose name is asked for, and when the registry was last asked.
+    asking: names::Asking,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -283,6 +286,7 @@ impl Sanctum {
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
+            asking: names::Asking::default(),
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),
@@ -484,8 +488,9 @@ impl Sanctum {
 
     /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
-    /// of the accounts that are here. A card, a code and a session each end at
-    /// their time when they are next looked at.
+    /// of the accounts that are here and what its registry calls each. A
+    /// card, a code and a session each end at their time when they are next
+    /// looked at.
     pub fn start(&self) {
         self.consumes(purge::Purge {
             core: self.core.clone(),
@@ -507,6 +512,11 @@ impl Sanctum {
             Box::pin(people::follows(core.clone(), token))
         };
         self.tasks.run("sanctum.directory", Box::new(follows));
+        let core = self.core.clone();
+        let names = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(names::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.names", Box::new(names));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

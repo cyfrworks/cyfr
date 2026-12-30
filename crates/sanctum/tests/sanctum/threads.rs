@@ -190,8 +190,7 @@ async fn each_operation_is_answered_by_a_tests_gate() {
         }};
     }
     let thread = people.thread;
-    let known = |person| json!({ "person": person, "account": format!("{person}.dir.test") });
-    let everyone = [me, other, third].map(known);
+    let everyone = [me, other, third];
     let there = json!({ "people": { "people": everyone, "more": false } });
     let asked = asks!(SharedThreadPeople, people, json!({ "thread": thread }));
     assert_eq!(asked, there);
@@ -201,7 +200,7 @@ async fn each_operation_is_answered_by_a_tests_gate() {
         "archived": false, "aqua_listens": false,
     });
     let pair = json!({
-        "thread": people.pair, "kind": "pair", "with": known(other),
+        "thread": people.pair, "kind": "pair", "with": other,
         "archived": false, "aqua_listens": false,
     });
     let mut both = [(thread, group), (people.pair, pair)];

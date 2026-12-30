@@ -252,6 +252,109 @@
         }
       ]
     },
+    "shared_thread.everyone": {
+      "answers": {
+        "everyone": {
+          "least": {
+            "everyone": {
+              "more": false,
+              "people": []
+            }
+          },
+          "most": {
+            "everyone": {
+              "more": true,
+              "people": {
+                "$repeat": [
+                  [
+                    {
+                      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
+                    }
+                  ],
+                  100
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "after": "usr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "usr_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "usr_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "after its example drawn out past its most"
+        },
+        {
+          "args": {
+            "after": "x"
+          },
+          "expect": "refused",
+          "why": "after of another kind"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
+        }
+      ]
+    },
     "shared_thread.list": {
       "answers": {
         "threads": {
@@ -273,10 +376,7 @@
                       "kind": "pair",
                       "thread": "sth_01a09fee-045b-770b-b745-a62792bb8798",
                       "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "with": {
-                        "account": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                        "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
-                      }
+                      "with": "usr_01a09fee-045b-770b-b745-a62792bb8798"
                     }
                   ],
                   100
@@ -464,10 +564,7 @@
               "people": {
                 "$repeat": [
                   [
-                    {
-                      "account": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                      "person": "usr_01a09fee-045b-770b-b745-a62792bb8798"
-                    }
+                    "usr_01a09fee-045b-770b-b745-a62792bb8798"
                   ],
                   100
                 ]
