@@ -5,6 +5,10 @@
 //! lists may be another, and nothing of what; and what of them they have not seen.
 
 use aqua::ops::thread::{Lists, Unread};
+
+use std::sync::Arc;
+
+use aqua::ops::thread::{Lists, Unread};
 use aqua::ops::{
     CrewHandlers, CrewSet, MessageSendAnswer, ThreadChanges, ThreadCreate, ThreadCreateAnswer,
     ThreadHandlers, ThreadSeen, ThreadUnread, ThreadUnreadAnswer, ThreadUpdate,
@@ -18,13 +22,15 @@ use sanctum::ops::{
     SharedThreadAdd, SharedThreadCreate, SharedThreadCreateAnswer, SharedThreadHandlers,
     SharedThreadRemove, SharedThreadUpdate,
 };
-use sanctum::testing::{alice, bob, let_in, numbered, person, sits};
+use sanctum::testing::{
+    Directory, LiveGate, Parts, alice, bob, let_in, neighbour, numbered, person, sits,
+};
 use sanctum::{Caller, Event, RawSubject, Source};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
 use super::live::{live, say, signs_in};
-use super::turns::{Home, calls, ended, home, me, raw, says, until_it_waits, waiting};
+use super::turns::{Home, calls, ended, home, home_of, me, raw, says, until_it_waits, waiting};
 
 type Changes = Source<Event<Projected<Lists>>>;
 
@@ -411,4 +417,133 @@ async fn every_thread_with_something_unread_is_named_in_pages_and_where_it_stand
     // Whoever has seen as far as it says has nothing unread there.
     sees(&home, &alice, ThreadRef::Shared(shared(1)), last).await;
     assert_eq!(page(json!({})).await, [all[0], all[2]]);
+}
+
+/// The next of numbers that look drawn, and are the same each time.
+fn rolls(last: &mut u64, sides: u64) -> u64 {
+    *last ^= *last << 13;
+    *last ^= *last >> 7;
+    *last ^= *last << 17;
+    *last % sides
+}
+
+/// Whatever others do and in whatever order, she hears of all that is of her
+/// lists, once, and of nothing that happens where she does not sit or that is
+/// another's alone.
+#[tokio::test]
+async fn in_any_order_each_change_of_her_lists_is_told_and_nothing_else() {
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_of(Scripted::default(), parts, |parts| LiveGate.sanctum(parts));
+    let (alice, _) = signs_in(&home, &alice()).await;
+    let_in(&home.sanctum, &bob()).await;
+    let (bob, _) = signs_in(&home, &bob()).await;
+    let (hers, third) = (alice.person().unwrap(), neighbour(&home.sanctum, 77).await);
+    let mut threads = Vec::new();
+    for nth in 0..3 {
+        let title = json!({ "title": "Garden" });
+        let call = home
+            .sanctum
+            .gate()
+            .admit::<SharedThreadCreate>(&bob, raw(&title, &format!("t{nth}")));
+        let made = SharedThreadHandlers::create(&*home.sanctum, call.await.unwrap());
+        let SharedThreadCreateAnswer::Created { thread } = made.await.unwrap();
+        threads.push(thread);
+    }
+    let (mut sits, mut third_sits) = ([false; 3], [false; 3]);
+    let mut changes = listens(&home, &alice).await;
+    let mut count = 1;
+    assert_eq!(heard(&mut changes).await.unwrap(), [(true, 1)]);
+    let mut dice = 0x9e37_79b9_7f4a_7c15;
+    for _ in 0..400 {
+        let (mut is_hers, mut what) = (false, Vec::new());
+        for _ in 0..=rolls(&mut dice, 3) {
+            // A person may do so much in a minute.
+            clock.advance_ms(2_000);
+            let at = rolls(&mut dice, 3) as usize;
+            let (thread, does) = (threads[at], rolls(&mut dice, 6));
+            let seat = |person| json!({ "thread": thread, "person": person });
+            let sat = sits[at];
+            let concerns = match does {
+                0 | 1 if sat => {
+                    let who = if does == 0 { &alice } else { &bob };
+                    done!(
+                        home.sanctum,
+                        who,
+                        SharedThreadHandlers::remove,
+                        SharedThreadRemove,
+                        seat(hers)
+                    );
+                    sits[at] = false;
+                    true
+                }
+                0 | 1 => {
+                    done!(
+                        home.sanctum,
+                        &bob,
+                        SharedThreadHandlers::add,
+                        SharedThreadAdd,
+                        seat(hers)
+                    );
+                    sits[at] = true;
+                    true
+                }
+                2 => {
+                    if third_sits[at] {
+                        done!(
+                            home.sanctum,
+                            &bob,
+                            SharedThreadHandlers::remove,
+                            SharedThreadRemove,
+                            seat(third)
+                        );
+                    } else {
+                        done!(
+                            home.sanctum,
+                            &bob,
+                            SharedThreadHandlers::add,
+                            SharedThreadAdd,
+                            seat(third)
+                        );
+                    }
+                    third_sits[at] = !third_sits[at];
+                    sat
+                }
+                3 => {
+                    renames(&home, &bob, thread, "Orchard").await;
+                    sat
+                }
+                4 if sat => {
+                    let away = json!({ "thread": thread, "archived": true });
+                    done!(
+                        home.sanctum,
+                        &alice,
+                        SharedThreadHandlers::update,
+                        SharedThreadUpdate,
+                        away
+                    );
+                    true
+                }
+                // How he sits there is his alone.
+                _ => {
+                    let away = json!({ "thread": thread, "archived": true });
+                    done!(
+                        home.sanctum,
+                        &bob,
+                        SharedThreadHandlers::update,
+                        SharedThreadUpdate,
+                        away
+                    );
+                    false
+                }
+            };
+            is_hers |= concerns;
+            what.push((does, at, concerns));
+        }
+        assert_eq!(rose(&mut changes, &mut count).await, is_hers, "{what:?}");
+    }
 }
