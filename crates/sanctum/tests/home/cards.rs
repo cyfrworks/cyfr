@@ -1190,7 +1190,7 @@ async fn a_run_is_offered_no_credential_that_is_not_for_requests() {
 async fn a_card_offers_the_credential_that_fits_best() {
     let home = home();
     let me = home.alice().await;
-    for (name, entry) in [("cherry", KEY), ("Banana", OTHER), ("apple", THIRD)] {
+    for (name, entry) in [("cherry, plum", KEY), ("Banana", OTHER), ("apple", THIRD)] {
         home.stores(&me, a_key(name, "api_key", entry, 1)).await;
     }
     let key = CredentialKind::ApiKey;
@@ -1201,14 +1201,14 @@ async fn a_card_offers_the_credential_that_fits_best() {
         (of("Credential"), of("Not used, and would fit"))
     };
     let shown = |best: &str, others: &str| (best.to_owned(), others.to_owned());
-    // By name, whatever its case.
-    assert_eq!(offered(1).await, shown("apple", "Banana, cherry"));
+    // By name, whatever its case. A name with a comma in it is one name.
+    assert_eq!(offered(1).await, shown("apple", "“Banana”, “cherry, plum”"));
     // Its person's default comes before a name.
     makes(&home.sanctum, id(KEY), key, None, true).await;
-    assert_eq!(offered(2).await, shown("cherry", "apple, Banana"));
+    assert_eq!(offered(2).await, shown("cherry, plum", "“apple”, “Banana”"));
     // The provider the manifest names comes before a default.
     makes(&home.sanctum, id(OTHER), key, Some("OpenAI"), false).await;
-    assert_eq!(offered(3).await, shown("Banana", "cherry, apple"));
+    assert_eq!(offered(3).await, shown("Banana", "“cherry, plum”, “apple”"));
 
     // Alone, it is the one there is.
     revokes(&home.sanctum, id(KEY)).await;

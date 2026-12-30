@@ -1021,7 +1021,7 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
     };
     let name = home.whole(&me, ACCOUNT).await["name"].take();
     let stays = format!(
-        "{}. It stays as it is until you have signed in.",
+        "“{}”. It stays as it is until you have signed in.",
         name.as_str().unwrap()
     );
     let stays = ("Takes the place of".to_owned(), stays);

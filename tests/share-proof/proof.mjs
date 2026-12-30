@@ -123,7 +123,7 @@ try {
   await forgets(bea);
   const hers = await bea.runs("allow_once");
   assert.ok(facts(hers.card, "Credential").includes("Bea's own"));
-  assert.deepEqual([facts(hers.card, "Not used, and would fit"), called()], [["Shared key"], ["beas"]]);
+  assert.deepEqual([facts(hers.card, "Not used, and would fit"), called()], [["“Shared key”"], ["beas"]]);
   await bea.session.call("vault.revoke", { entry: own.entry });
   step("own_first: a key of one's own comes before one that is shared with them");
 

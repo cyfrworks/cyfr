@@ -721,15 +721,15 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
             a_fact("People let in", &let_in.join(", "), false),
             a_fact(
                 "Suspended credentials",
-                "Mail, OpenAI, Put away, Telegram bot",
+                "“Mail”, “OpenAI”, “Put away”, “Telegram bot”",
                 false
             ),
             // The one the home let in until then, and one that an earlier
             // restore put out, each through its installation.
-            a_fact("Suspended devices", "Phone 2, Phone 4", true),
+            a_fact("Suspended devices", "“Phone 2”, “Phone 4”", true),
             a_fact(
                 "Suspended chats",
-                "Chat app 1, Chat app 2, Telegram chat-7",
+                "“Chat app 1”, “Chat app 2”, Telegram “chat-7”",
                 true
             ),
             a_fact("Suspended schedules", &filled.schedule.to_string(), false),
@@ -741,7 +741,7 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
     assert_eq!(shown(mine), expected);
     let expected = json!([
         title,
-        [a_fact("Suspended credentials", "Theirs", false)],
+        [a_fact("Suspended credentials", "“Theirs”", false)],
         ["dismiss"]
     ]);
     assert_eq!(shown(theirs), expected);

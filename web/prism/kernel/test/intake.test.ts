@@ -795,7 +795,7 @@ test("what a credential holds is replaced in a form that says all else of it, an
     const filled = form.forms.secret(undefined, ENTRY);
     assert.deepEqual([(form.home.sent.at(-1) as Json).op, (form.home.sent.at(-1) as Json).args], ["vault.list", { entry: ENTRY }]);
     await form.answer({ ok: { entry: { entry: { ...its, kind, ...more } } } });
-    assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Replace OpenAI");
+    assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Replace “OpenAI”");
     assert.equal(form.labels().includes("Kind"), false, "what it is stays what it is");
     assert.equal(form.field("Secret").value, "");
     form.field("Secret").value = SECRET;
@@ -814,7 +814,7 @@ test("what a credential holds is replaced in a form that says all else of it, an
   const form = forms_();
   void form.forms.secret(undefined, ENTRY);
   await form.answer({ ok: { entry: { entry: { ...its, kind: "oauth", provider: "example", placement: "?token={}", scopes: ["mail.read", "mail.send"] } } } });
-  assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Connect OpenAI again");
+  assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Connect “OpenAI” again");
   form.submit();
   const { op, args } = form.home.sent.at(-1) as Json;
   assert.deepEqual([op, args], ["vault.authorize", { entry: ENTRY, revision: 4, name: "OpenAI", provider: "example", destination, placement: "?token={}", returns: "browser", scopes: ["mail.read", "mail.send"] }]);

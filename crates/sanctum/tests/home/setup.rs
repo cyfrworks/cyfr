@@ -761,7 +761,7 @@ async fn a_device_a_restore_put_out_is_listed_and_can_be_removed() {
     let facts = told.facts.iter();
     let device = facts.filter(|fact| fact.label == "Suspended devices");
     let device: Vec<_> = device.map(|fact| json!(fact.value)).collect();
-    assert_eq!(device, [name]);
+    assert_eq!(device, [format!("“{}”", name.as_str().unwrap())]);
 
     // Its person signs for removing it, as for one that is let in, and it is
     // told so where it waits.

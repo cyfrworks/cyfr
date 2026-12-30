@@ -24,6 +24,7 @@ import { ASKS, plain } from "../src/programs.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
+import { fitting, misfit } from "../src/settings/credentials.ts";
 import { BUILT_NOTHING } from "../src/reasons.ts";
 import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
@@ -284,7 +285,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   await settle();
   assert.ok(made.textContent.includes("Sent as authorization: Bearer {}"));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
-  await fill(made, "Change OpenAI", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("End this credential").click();
   assert.deepEqual(kernel.asked("vault.revoke"), []);
@@ -314,7 +315,7 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
   made.button("Change").click();
   await settle();
-  await fill(made, "Change  OpenAI ", { "Code may see it": false });
+  await fill(made, "Change “OpenAI”", { "Code may see it": false });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), disclosable: false }]);
 });
 
@@ -362,7 +363,7 @@ test("a credential that is only renamed is asked for nothing else, whatever its 
   const changes = async (filled: Record<string, string>) => {
     made.button("Change").click();
     await settle();
-    await fill(made, "Change OpenAI", filled);
+    await fill(made, "Change “OpenAI”", filled);
     return kernel.asked("vault.update").at(-1);
   };
   assert.deepEqual(await changes({ Name: "Work" }), { entry: fixtureId("ent", 1), name: "Work" });
@@ -936,7 +937,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "only", ["a.example", "b.example"]);
-  await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "weather, sent to a.example" }, {}]);
+  await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "“weather”, sent to a.example" }, {}]);
   await fill(made, "Add this program", { Called: "shell", Command: "bash", "Megabytes of a folder it keeps, or 0": "50" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
   view.end?.();
@@ -994,7 +995,7 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   const offered = (title: string, label: string) => options(title, label).map((option) => option.textContent);
   /** What a person sends by choosing what reads `words`. */
   const choice = (label: string, words: string) => options("New webhook", label).find((option) => option.textContent === words)?.getAttribute("value") as string;
-  assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "github", "gitlab"]);
+  assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "“github”", "“gitlab”"]);
   for (const title of ["New webhook", "New schedule"]) {
     const [none, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string];
     assert.deepEqual([none, ...rest], ["None", "Garden", "Sums, with ada"]);
@@ -1003,7 +1004,7 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   }
   const [first, second] = offered("New webhook", WHERE).slice(1, 3) as [string, string];
   const sent = [];
-  for (const [secret, words] of [["gitlab", "Garden"], ["github", first], ["github", second]] as const) {
+  for (const [secret, words] of [["“gitlab”", "Garden"], ["“github”", first], ["“github”", second]] as const) {
     await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", secret), [WHERE]: choice(WHERE, words), "Which says": "Look" });
     const { signed_with, starts } = kernel.asked("webhook.create").at(-1) as Json;
     sent.push([signed_with, starts]);
@@ -1355,9 +1356,9 @@ test("a program's key is chosen of those that go to its provider, or to the addr
   const { made, kernel, end } = await programming();
   kernel.answers["vault.list"] = vault(VAULT);
   const adding = await thinks(made, "cyfr-opencode opencode");
-  const [first, second] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "claude, sent to api.anthropic.com" }, { Provider: "openai", "Its address": "https://gateway.example/v1", Credential: "gateway, sent to *.example" }])) as [Page, Page];
-  assert.deepEqual(offeredIn(first, "Credential"), ["Choose one", "claude, sent to api.anthropic.com"]);
-  assert.deepEqual(offeredIn(second, "Credential"), ["Choose one", "gateway, sent to *.example"]);
+  const [first, second] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "“claude”, sent to api.anthropic.com" }, { Provider: "openai", "Its address": "https://gateway.example/v1", Credential: "“gateway”, sent to *.example" }])) as [Page, Page];
+  assert.deepEqual(offeredIn(first, "Credential"), ["Choose one", "“claude”, sent to api.anthropic.com"]);
+  assert.deepEqual(offeredIn(second, "Credential"), ["Choose one", "“gateway”, sent to *.example"]);
   await fill(made, "Add this program", { Called: "claude", "Megabytes of a folder it keeps, or 0": "50" });
   assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
     { provider: "anthropic", entry: fixtureId("ent", 1), url: "https://api.anthropic.com" },
@@ -1376,7 +1377,7 @@ test("a key is offered for the providers that the program's driver asks, and for
   assert.deepEqual(adds(), [true, "Only a program your Aqua thinks with is given a provider's key."]);
   await thinks(made, "");
   assert.deepEqual(adds(), [false, undefined]);
-  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "claude, sent to api.anthropic.com" }])) as [Page];
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "“claude”, sent to api.anthropic.com" }])) as [Page];
   assert.deepEqual(offeredIn(row, "Provider"), ["anthropic", "openai", "xai"]);
   await sets(adding, "Called", "codex");
   // What was chosen is neither changed nor left out unsaid.
@@ -1390,7 +1391,7 @@ test("a key is offered for the providers that the program's driver asks, and for
   }
   await sets(adding, "Command", "cyfr-codex codex");
   await says(row, "Provider", "openai");
-  assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "openai, sent to api.openai.com"], ""]);
+  assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "“openai”, sent to api.openai.com"], ""]);
   assert.match(await sendsOf(made, "Add this program"), /^Which credential is the key for openai has to be chosen, or the key removed/);
   assert.deepEqual(kernel.asked("program.create"), []);
   end();
@@ -1398,11 +1399,11 @@ test("a key is offered for the providers that the program's driver asks, and for
 
 test("a key that is not sent as its provider is asked is said to be, as it is chosen and before anything is sent", async () => {
   for (const [to, url, why] of [
-    [{ methods: ["GET"] }, "", /^openai goes with GET, and this is asked with POST\. Choose another/],
-    [{ port: 8443 }, "", /^openai goes to https at port 8443, and this address is https at port 443\./],
-    [{}, "https://api.openai.com:8443/v1", /^openai goes to https at port 443, and this address is https at port 8443\./],
-    [{ scheme: "http" }, "", /^openai goes to http at port 443/],
-    [{ placement: "x-api-key: {}" }, "", /^openai is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
+    [{ methods: ["GET"] }, "", /^“openai” goes with GET, and this is asked with POST\. Choose another/],
+    [{ port: 8443 }, "", /^“openai” goes to https at port 8443, and this address is https at port 443\./],
+    [{}, "https://api.openai.com:8443/v1", /^“openai” goes to https at port 443, and this address is https at port 8443\./],
+    [{ scheme: "http" }, "", /^“openai” goes to http at port 443/],
+    [{ placement: "x-api-key: {}" }, "", /^“openai” is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
     // Which paths it goes to is asked of each request.
     [{ paths: ["/other"] }, "", undefined],
   ] as [Json, string, RegExp | undefined][]) {
@@ -1410,7 +1411,7 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
     kernel.answers["vault.list"] = vault(VAULT, { openai: to });
     const adding = await thinks(made, "cyfr-codex codex");
     await sets(adding, "Called", "codex");
-    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": url, Credential: "openai, sent to api.openai.com" }])) as [Page];
+    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": url, Credential: "“openai”, sent to api.openai.com" }])) as [Page];
     await turns();
     const said = [wrongIn(row), await sendsOf(made, "Add this program")];
     if (why) {
@@ -1454,8 +1455,8 @@ test("where no credential fits, what is missing is said, and one that is stored 
   kernel.answers["vault.list"] = vault(VAULT);
   happens("focus");
   await turns();
-  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "gateway, sent to *.example"]);
-  assert.deepEqual(offeredIn(variable, "Credential"), ["Choose one", "weather, sent to api.weather.example", "passwords"]);
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "“gateway”, sent to *.example"]);
+  assert.deepEqual(offeredIn(variable, "Credential"), ["Choose one", "“weather”, sent to api.weather.example", "“passwords”"]);
   for (const row of [key, variable]) assert.throws(() => row.button("Add a credential"));
   // It is read once for all of them, and no more once it is there.
   assert.equal(reads(), before + 1);
@@ -1466,7 +1467,7 @@ test("where no credential fits, what is missing is said, and one that is stored 
 });
 
 test("a credential that was replaced under a form that stands is looked into as it is by now", async () => {
-  const [name, GETS, BY_GET] = ["openai, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^openai goes with GET, and this is asked with POST\./];
+  const [name, GETS, BY_GET] = ["“openai”, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^“openai” goes with GET, and this is asked with POST\./];
   for (const isChosenAnew of [true, false]) {
     const { made, kernel, end } = await programming();
     kernel.answers["vault.list"] = vault(VAULT, GETS);
@@ -1503,12 +1504,12 @@ test("what is said under a key is of the credential as it is once the form is se
   kernel.answers["vault.list"] = vault(VAULT);
   const adding = await thinks(made, "cyfr-codex codex");
   await sets(adding, "Called", "codex");
-  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "“openai”, sent to api.openai.com" }])) as [Page];
   await turns();
   assert.equal(wrongIn(row), "");
   kernel.answers["vault.list"] = vault(VAULT, { openai: { methods: ["GET"] } });
   const says = await sendsOf(made, "Add this program");
-  assert.match(says, /^openai goes with GET/);
+  assert.match(says, /^“openai” goes with GET/);
   assert.deepEqual([wrongIn(row), kernel.asked("program.create")], [says, []]);
   end();
 });
@@ -1519,7 +1520,7 @@ test("one that could not be looked into is said to be, and is its home's to judg
   kernel.answers["vault.list"] = (args: Json) => (args.entry ? refusal("busy", "Not now.", "unavailable") : all(args));
   const adding = await thinks(made, "cyfr-codex codex");
   await sets(adding, "Called", "codex");
-  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "“openai”, sent to api.openai.com" }])) as [Page];
   await turns();
   assert.match(row.textContent, /could not be read, so your CYFR says it once this is sent\./);
   await sendsOf(made, "Add this program");
@@ -1572,14 +1573,14 @@ test("a variable is a text or a credential that code may see, and a bundle's say
   const [row] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", Text: "typed first", "What it is": "A credential" }])) as [Page];
   // A credential that nobody chose is asked for, and no text is sent in its place.
   assert.match(await sendsOf(made, "Add this program"), /^Which credential TOKEN is has to be chosen/);
-  await says(row, "Credential", "passwords");
+  await says(row, "Credential", "“passwords”");
   assert.match(await sendsOf(made, "Add this program"), /^TOKEN is one of the secrets of a bundle\. Say which\./);
   // What was typed of one bundle is of that one alone.
   await says(row, "Which of a bundle's", "db");
-  await says(row, "Credential", "logins");
+  await says(row, "Credential", "“logins”");
   assert.equal(partIn(row, "Which of a bundle's").value, "");
   await says(row, "Which of a bundle's", "mail");
-  await says(row, "Credential", "weather, sent to api.weather.example");
+  await says(row, "Credential", "“weather”, sent to api.weather.example");
   assert.throws(() => partIn(row, "Which of a bundle's"));
   assert.deepEqual(kernel.asked("program.create"), []);
   await sendsOf(made, "Add this program");
@@ -1606,15 +1607,15 @@ test("a credential that a program was given stays as its form is opened, also wh
   made.button("Change").click();
   await turns();
   const [variable, key, gone] = form(made, "Change shell").classed("filled-row") as [Page, Page, Page];
-  assert.ok(offeredIn(variable, "Credential").includes("old openai, which cannot be used here"));
-  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "openai, sent to api.openai.com", "old openai, which cannot be used here"]);
+  assert.ok(offeredIn(variable, "Credential").includes("“old openai”, which cannot be used here"));
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "“openai”, sent to api.openai.com", "“old openai”, which cannot be used here"]);
   assert.ok(offeredIn(gone, "Credential").includes("Not in this list any more"));
   assert.deepEqual(kernel.asked("vault.list").filter(({ entry }) => entry), []);
   // Once it is to go elsewhere, another is asked for: a key is never left out unsaid.
   await says(key, "Its address", "https://gateway.example/v1");
   assert.equal(partIn(key, "Credential").value, "");
   assert.match(await sendsOf(made, "Change shell"), /^Which credential is the key for openai has to be chosen, or the key removed/);
-  await says(key, "Credential", "gateway, sent to *.example");
+  await says(key, "Credential", "“gateway”, sent to *.example");
   // So does a command whose driver asks another provider.
   await sets(form(made, "Change shell"), "Command", "cyfr-claude-code claude");
   assert.match(await sendsOf(made, "Change shell"), /^cyfr-claude-code asks anthropic with a key, and not openai\./);
@@ -1682,7 +1683,7 @@ test("a provider's address is read without what was pasted around it, and a text
   kernel.answers["vault.list"] = vault(VAULT);
   const adding = await thinks(made, "cyfr-codex codex");
   await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TZ", Text: " UTC " }]);
-  await rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", "Its address": " https://gateway.example/v1 ", Credential: "gateway, sent to *.example" }, { Provider: "openai", "Its address": " ", Credential: "openai, sent to api.openai.com" }]);
+  await rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", "Its address": " https://gateway.example/v1 ", Credential: "“gateway”, sent to *.example" }, { Provider: "openai", "Its address": " ", Credential: "“openai”, sent to api.openai.com" }]);
   await fill(made, "Add this program", { Called: "codex" });
   await turns();
   const [asked] = kernel.asked("program.create") as Json[];
@@ -2727,6 +2728,22 @@ test("what is shared is said by the names of the credential, the people and the 
   assert.match(own.textContent, /Others here see you as @me\./);
   assert.equal(made.button("Read again").parentElement?.hidden, true);
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
+});
+
+test("a credential that is called like other words of the page is taken for none of them, and stands as it is in a row and a field of its own", async () => {
+  const name = "Weather, sent to a.example. It";
+  const entry = { entry: fixtureId("ent", 1), name, kind: "registry", state: "live", hosts: ["b.example"], placement: "authorization: Bearer {}", revision: 1, disclosable: false };
+  const destination = { hosts: ["b.example"], scheme: "https", port: 443, methods: ["GET"], paths: [] };
+  assert.deepEqual(fitting([entry] as never, () => true).map(([, words]) => words), ["“Weather, sent to a.example. It”, sent to b.example"]);
+  assert.deepEqual(fitting([entry] as never, () => false, entry.entry).map(([, words]) => words), ["“Weather, sent to a.example. It”, which cannot be used here"]);
+  assert.match(misfit({ ...entry, destination } as never, { url: "https://c.example/", methods: ["GET"], as: "authorization: Bearer {}" }) ?? "", /^“Weather, sent to a\.example\. It” does not go to c\.example\./);
+  const { ground: on } = await ground({ "vault.list": ({ entry: one }: Json) => (one ? { entry: { entry: { ...entry, destination } } } : { entries: { entries: [entry], more: false } }) });
+  const made = await shown(settings(on, "credentials"));
+  assert.equal(made.classed("row")[0]?.tagged("strong")[0]?.textContent, name);
+  made.button("Change").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const open = form(made, "Change “Weather, sent to a.example. It”");
+  assert.equal(open.tagged("input")[0]?.value, name);
 });
 
 test("no two shares stand in the same words, and each row ends the one it says", async () => {
@@ -4342,14 +4359,14 @@ test("what a page calls a thing by is a person's word for it, or says what the w
   const credentials = await shown(settings(on, "credentials"));
   credentials.button("Change").click();
   await settle();
-  const paths = form(credentials, "Change OpenAI").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
+  const paths = form(credentials, "Change “OpenAI”").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
   // It says what the rule does: whole parts of a path, and a wildcard that covers what is taken out beside it.
   assert.match(paths?.tagged("small")[0]?.textContent ?? "", /\/v1\/chat, and not \/v10/);
-  assert.match(form(credentials, "Change OpenAI").textContent, /api\.example\.com stays allowed for as long as that is here/);
+  assert.match(form(credentials, "Change “OpenAI”").textContent, /api\.example\.com stays allowed for as long as that is here/);
   // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
   for (const none of ["", " \n "]) {
-    await fill(credentials, "Change OpenAI", { "Paths, of those it may now, one on each line": none });
-    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change OpenAI").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
+    await fill(credentials, "Change “OpenAI”", { "Paths, of those it may now, one on each line": none });
+    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
   }
 
   for (const made of [await shown(entries(on)), await shown(entry(on, "r:local.http"))]) {
@@ -5343,18 +5360,18 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   const HOMES = "https://registry.cyfr.run";
   const { ground: on, kernel } = await ground(chosen([USED, OLD], [PLACED], [HOMES]));
   const made = await shown(settings(on, "registries"));
-  assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
+  assert.ok(made.textContent.includes("Uses “Work registry”") && made.textContent.includes("Its credential can no longer be used"));
   assert.equal(made.textContent.includes("ent_"), false);
   const using = form(made, "Use a registry");
   const NOBODYS = "None: what is public needs none";
-  assert.deepEqual(offeredIn(using, "Credential"), ["Choose one", NOBODYS, "Work registry, sent to registry.example, more.example"]);
+  assert.deepEqual(offeredIn(using, "Credential"), ["Choose one", NOBODYS, "“Work registry”, sent to registry.example, more.example"]);
   // One that cannot be used any more is there by its name, and stays until another is chosen.
   const [, old] = made.tagged("details").filter((one) => one.tagged("summary")[0]?.textContent === "Choose its credential") as [Page, Page];
-  assert.deepEqual([offeredIn(old, "Credential"), partIn(old, "Credential").value], [["Choose one", NOBODYS, "Old, which cannot be used here"], OLD_REGISTRY_CREDENTIAL]);
+  assert.deepEqual([offeredIn(old, "Credential"), partIn(old, "Credential").value], [["Choose one", NOBODYS, "“Old”, which cannot be used here"], OLD_REGISTRY_CREDENTIAL]);
 
   // Another address is added by itself, which its person signs for.
   await sets(using, "Address", "https://more.example");
-  await says(using, "Credential", "Work registry, sent to registry.example, more.example");
+  await says(using, "Credential", "“Work registry”, sent to registry.example, more.example");
   await sendsOf(made, "Use a registry");
   assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", entry: REGISTRY }]);
   // Anything else is what was read with one thing changed, at the revision it was read at.
@@ -5379,14 +5396,14 @@ test("a registry's credential is one that its address reads, and one that was ch
     const made = await shown(settings(on, "registries"));
     const using = form(made, "Use a registry");
     await sets(using, "Address", "https://registry.example");
-    await says(using, "Credential", "Work registry, sent to registry.example, more.example");
+    await says(using, "Credential", "“Work registry”, sent to registry.example, more.example");
     await turns();
     return { made, kernel, using };
   };
   for (const [to, why] of [
-    [{ methods: ["GET", "POST"] }, /^Work registry goes with GET, POST, and this is asked with GET and HEAD\./],
-    [{ paths: ["/different"] }, /^Work registry goes to \/different alone, and this is asked under \/v2\/\./],
-    [{ port: 5000 }, /^Work registry goes to https at port 5000/],
+    [{ methods: ["GET", "POST"] }, /^“Work registry” goes with GET, POST, and this is asked with GET and HEAD\./],
+    [{ paths: ["/different"] }, /^“Work registry” goes to \/different alone, and this is asked under \/v2\/\./],
+    [{ port: 5000 }, /^“Work registry” goes to https at port 5000/],
     [{ paths: ["/v2"] }, undefined],
     [{ paths: ["/v2/alice"] }, undefined],
     [{ paths: ["/"] }, undefined],
@@ -5402,7 +5419,7 @@ test("a registry's credential is one that its address reads, and one that was ch
   assert.match(form(await shown(settings(bare, "registries")), "Use a registry").textContent, /You keep none for a registry\. Add one under/);
   const { made, kernel, using } = await adds();
   await sets(using, "Address", "https://near.example");
-  assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: what is public needs none", "Near, sent to near.example"], ""]);
+  assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: what is public needs none", "“Near”, sent to near.example"], ""]);
   assert.match(await sendsOf(made, "Use a registry"), /^What was chosen does not go to this address\. Choose another credential, or none\./);
   assert.deepEqual(kernel.asked("registry.add"), []);
   await sets(using, "Address", "https://far.example");
