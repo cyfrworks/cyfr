@@ -29,7 +29,7 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for VaultAuthorizeArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.destination)?;
+            ::prima::op::check_within("destination", &self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             ::prima::op::check_text("provider", &self.provider, 1, 80)?;
@@ -273,9 +273,9 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultPutArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.client {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("client", value)?;
             }
-            ::prima::op::Bounded::check(&self.destination)?;
+            ::prima::op::check_within("destination", &self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             if let Some(value) = &self.provider {
@@ -287,7 +287,7 @@ pub mod vault {
                 1,
                 9007199254740991,
             )?;
-            ::prima::op::Bounded::check(&self.sealed)?;
+            ::prima::op::check_within("sealed", &self.sealed)?;
             Ok(())
         }
     }
@@ -442,7 +442,7 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.destination {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("destination", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             if let Some(value) = &self.name {
@@ -572,7 +572,7 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for Entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.destination)?;
+            ::prima::op::check_within("destination", &self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             if let Some(value) = &self.provider {

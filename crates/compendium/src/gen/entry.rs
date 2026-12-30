@@ -991,7 +991,7 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
             for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
+                ::prima::op::check_within("files", item)?;
             }
             ::prima::op::check_integer(
                 "revision",

@@ -140,12 +140,12 @@ pub mod message {
             if let Some(value) = &self.attachments {
                 ::prima::op::check_len("attachments", value.len(), 0, 2)?;
                 for item in value {
-                    ::prima::op::Bounded::check(item)?;
+                    ::prima::op::check_within("attachments", item)?;
                 }
             }
             ::prima::op::check_text("body", &self.body, 1, 32768)?;
             if let Some(value) = &self.pointing {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pointing", value)?;
             }
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;

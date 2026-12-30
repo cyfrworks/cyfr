@@ -22,7 +22,7 @@ pub mod card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("acts", self.acts.len(), 1, 250)?;
             for item in &self.acts {
-                ::prima::op::Bounded::check(item)?;
+                ::prima::op::check_within("acts", item)?;
             }
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
@@ -307,13 +307,13 @@ pub mod card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Answer(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("answer", held)?;
                 }
                 Self::Change(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("change", held)?;
                 }
                 Self::Dismiss(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("dismiss", held)?;
                 }
             }
             Ok(())
@@ -507,7 +507,7 @@ pub mod card {
                 ::prima::op::check_written("after", item, 40, 40)?;
             }
             if let Some(value) = &self.answer {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("answer", value)?;
             }
             ::prima::op::check_written("card", &self.card, 40, 40)?;
             ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
@@ -571,7 +571,7 @@ pub mod card {
                 9007199254740991,
             )?;
             ::prima::op::check_written("card", &self.card, 40, 40)?;
-            ::prima::op::Bounded::check(&self.set)?;
+            ::prima::op::check_within("set", &self.set)?;
             Ok(())
         }
     }

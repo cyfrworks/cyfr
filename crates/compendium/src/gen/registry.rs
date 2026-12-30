@@ -33,7 +33,7 @@ pub mod registry {
             if let Some(value) = &self.namespaces {
                 ::prima::op::check_len("namespaces", value.len(), 0, 64)?;
                 for item in value {
-                    ::prima::op::Bounded::check(item)?;
+                    ::prima::op::check_within("namespaces", item)?;
                 }
             }
             if let Some(value) = &self.registries {
@@ -115,13 +115,13 @@ pub mod registry {
             if let Some(value) = &self.namespaces {
                 ::prima::op::check_len("namespaces", value.len(), 0, 64)?;
                 for item in value {
-                    ::prima::op::Bounded::check(item)?;
+                    ::prima::op::check_within("namespaces", item)?;
                 }
             }
             if let Some(value) = &self.registries {
                 ::prima::op::check_len("registries", value.len(), 0, 16)?;
                 for item in value {
-                    ::prima::op::Bounded::check(item)?;
+                    ::prima::op::check_within("registries", item)?;
                 }
             }
             Ok(())
@@ -188,7 +188,7 @@ pub mod registry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("namespaces", self.namespaces.len(), 0, 64)?;
             for item in &self.namespaces {
-                ::prima::op::Bounded::check(item)?;
+                ::prima::op::check_within("namespaces", item)?;
             }
             ::prima::op::check_len("registries", self.registries.len(), 0, 16)?;
             for item in &self.registries {

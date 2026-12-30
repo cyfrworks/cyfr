@@ -141,23 +141,110 @@ async fn arguments_are_held_to_their_schema_before_anyone_decides() {
     }
 }
 
-/// What is past a bound is said by its member, and never by its value.
+/// What is wrong with a call is said of the argument it is in, as the form it
+/// was filled in on calls that, with what it may be and never what it is.
 #[tokio::test]
-async fn an_argument_past_its_bounds_is_refused_by_its_name() {
+async fn an_argument_that_is_refused_is_named_with_what_it_may_be() {
     let sanctum = AllowGate::default().sanctum(Parts::default());
     let me = testing::person(people().seated[0]);
-    let long = put(&"canary".repeat(100));
-    let why = sanctum.gate().admit::<VaultPut>(&me, raw(long)).await;
-    let why = why.map(drop).unwrap_err().refusal().clone();
-    assert_eq!(
-        (why.class, why.reason.as_str(), why.stage),
+    let with = |member: &str, value: serde_json::Value| {
+        let mut args = put("OpenAI");
+        args[member] = value;
+        args
+    };
+    let mut nameless = put("OpenAI");
+    nameless.as_object_mut().unwrap().remove("name");
+    let mut nowhere = put("OpenAI")["destination"].take();
+    nowhere["hosts"] = json!([]);
+    for (args, reason, message) in [
         (
-            Class::InvalidArgument,
+            put(&"canary".repeat(100)),
             "argument_out_of_bounds",
-            Stage::Shaped
-        )
-    );
-    assert_eq!(why.message, "name is outside what it may be.");
+            "“Name” is too long: at most 80 characters.",
+        ),
+        (put(""), "argument_out_of_bounds", "“Name” is empty."),
+        (
+            with("destination", nowhere),
+            "argument_out_of_bounds",
+            "Something in “Where it may be sent” is empty.",
+        ),
+        (
+            with("revision", json!(0)),
+            "argument_out_of_bounds",
+            "“revision” is too small: at least 1.",
+        ),
+        (nameless, "arguments_malformed", "“Name” is missing."),
+        (
+            with("kind", json!("canary")),
+            "arguments_malformed",
+            "“Kind” is not written as it has to be.",
+        ),
+        (
+            with("canary", json!(1)),
+            "arguments_malformed",
+            "The call's arguments do not read.",
+        ),
+    ] {
+        let why = sanctum.gate().admit::<VaultPut>(&me, raw(args)).await;
+        let why = why.map(drop).unwrap_err().refusal().clone();
+        let is = (why.class, why.reason.as_str(), &*why.message, why.stage);
+        let should = (Class::InvalidArgument, reason, message, Stage::Shaped);
+        assert_eq!(is, should);
+    }
+}
+
+/// Something with a title, which a person's form calls by another word.
+struct Titled;
+
+#[derive(serde::Deserialize)]
+struct Title {
+    #[expect(dead_code, reason = "it is only read")]
+    title: String,
+}
+
+impl prima::op::Bounded for Title {
+    fn check(&self) -> Result<(), prima::op::OutOfBounds> {
+        Ok(())
+    }
+}
+
+impl Operation for Titled {
+    const NAME: OpName = OpName::declared("test.titled");
+    const DECL: &'static OpDecl = &OpDecl {
+        name: Self::NAME,
+        planes: &[Plane::External, Plane::Turn],
+        labels: &[("title", "Called")],
+        ..*Posing::DECL
+    };
+    type Args = Title;
+    type Answer = ();
+
+    fn thread(_args: &Title) -> Option<ThreadRef> {
+        None
+    }
+}
+
+/// Whoever wrote the call themselves is told of an argument by the name they
+/// wrote it under.
+#[tokio::test]
+async fn a_turn_is_told_of_an_argument_by_its_own_name() {
+    let sanctum = AllowGate::default().sanctum(Parts {
+        catalog: prima::Catalog::default().with::<Titled>(),
+        ..Parts::default()
+    });
+    let me = people().seated[0];
+    let turn = TurnId::mint(1, [1; 10]);
+    let turn = Caller::Turn(TurnClaim::new(turn, Generation::FIRST, me, None));
+    for (caller, message) in [
+        (testing::person(me), "“Called” is missing."),
+        (turn, "“title” is missing."),
+    ] {
+        let why = sanctum
+            .gate()
+            .admit::<Titled>(&caller, raw(json!({})))
+            .await;
+        assert_eq!(why.map(drop).unwrap_err().refusal().message, message);
+    }
 }
 
 #[tokio::test]

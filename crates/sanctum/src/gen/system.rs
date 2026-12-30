@@ -665,7 +665,7 @@ pub mod system {
             }
             ::prima::op::check_len("facts", self.facts.len(), 0, 32)?;
             for item in &self.facts {
-                ::prima::op::Bounded::check(item)?;
+                ::prima::op::check_within("facts", item)?;
             }
             if let Some(value) = &self.link {
                 ::prima::op::check_text("link", value, 1, 512)?;

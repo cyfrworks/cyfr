@@ -1537,7 +1537,7 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         (calls("run-start", "{"), "arguments do not read"),
         (
             calls("run-start", r#"{"entry":1}"#),
-            "arguments do not read",
+            "“entry” is not written as it has to be.",
         ),
         (unknown, "no such tool"),
     ];

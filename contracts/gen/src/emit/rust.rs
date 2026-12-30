@@ -371,7 +371,7 @@ impl Writer<'_> {
                 "::prima::op::check_document({field:?}, {by_ref}, {max_bytes})?;"
             )),
             Type::Object(_) | Type::OneOf(_) => {
-                Some(format!("::prima::op::Bounded::check({by_ref})?;"))
+                Some(format!("::prima::op::check_within({field:?}, {by_ref})?;"))
             }
             Type::List { items, min, max } => {
                 let own = format!("::prima::op::check_len({field:?}, {at}.len(), {min}, {max})?;");

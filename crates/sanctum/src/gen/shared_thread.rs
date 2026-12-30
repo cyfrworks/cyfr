@@ -562,7 +562,7 @@ pub mod shared_thread {
                 ::prima::op::check_text("title", value, 1, 120)?;
             }
             if let Some(value) = &self.with {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("with", value)?;
             }
             Ok(())
         }

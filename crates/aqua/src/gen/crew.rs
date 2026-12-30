@@ -127,7 +127,7 @@ pub mod crew {
     impl ::prima::op::Bounded for CrewSetArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.brain {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("brain", value)?;
             }
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             if let Some(value) = &self.seen {
@@ -221,10 +221,10 @@ pub mod crew {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Model(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("model", held)?;
                 }
                 Self::Program(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("program", held)?;
                 }
             }
             Ok(())
@@ -249,7 +249,7 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for Member {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.brain)?;
+            ::prima::op::check_within("brain", &self.brain)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             ::prima::op::check_integer(
                 "revision",
