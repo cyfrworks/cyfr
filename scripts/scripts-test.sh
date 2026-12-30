@@ -18,6 +18,7 @@ tests=(
   'python3 -I measure/measure_test.py'
   'python3 -I measure/budget_track_test.py'
   'python3 -I release/release_test.py'
+  'python3 -I ../tests/release-boot/release_kernel_test.py'
 )
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-scripts-test.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT

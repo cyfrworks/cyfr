@@ -235,6 +235,10 @@ echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+PRISM_KERNEL_RUN = (
+    'python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" '
+    '"$RUNNER_TEMP/release/prism-kernel.js"'
+)
 
 # The images. The home's and Locus's are built from the tree, and the
 # hosting machine's on the home's, given the hosting program as a build
@@ -301,6 +305,7 @@ MERGE_RUN = (
 # Both signatures run through scripts/ci/retry.sh: a keyless signing is
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
+PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
 SCAFFOLD_RUN = """set -euo pipefail
 cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
 locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
@@ -381,7 +386,7 @@ JOBS = {
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
-        GORELEASER_STEP,
+        {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
         {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
         {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
     ], outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
@@ -748,6 +753,7 @@ ATTACHED = [
     "../../scripts/install.sh",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
+    PRISM_KERNEL_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -781,8 +787,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not exactly {SCAFFOLD_GLOB}"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold and browser kernel"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -2740,6 +2746,7 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),

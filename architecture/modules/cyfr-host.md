@@ -34,7 +34,7 @@
 | Property | Value |
 |---|---|
 | Path | `crates/cyfrd`: `main.rs`, `description`, `opening`, `wiring`, `scope`, `listen`, `locus`, `status`, `admin`, `gen/roster.rs` |
-| Binary | `cyfrd`, static, no shared libraries. Embedded: the browser host's content-hashed static assets, `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) ([Prism](prism.md) §2), and the catalog digest that `contracts-gen` writes |
+| Binary | `cyfrd`, static, no shared libraries, with the catalog digest embedded. It reads the browser host's static assets from the Prism directory at startup and verifies their script and application hashes ([Prism](prism.md) §2). |
 | May depend on | Every shipped workspace crate except `teller`, and none of the development-only ones (`contracts-gen`, `workspace-check`, `cyfr-fixture`; [Architecture](../ARCHITECTURE.md) §2.2); `tokio`, `rustix`, `tracing` |
 | Unsafe | `#![forbid(unsafe_code)]` |
 | Release profile | `testkit` features trigger a compile error; `panic = "unwind"` (required by §4.3); debug symbols stored in a separate file |

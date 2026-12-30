@@ -456,7 +456,7 @@ Prism is one TypeScript application and canvas renderer, run by one of two trust
 - **The canvas is data.** What a thread shows is its canvas document ([canvas.md](modules/canvas.md)), drawn by the application. No node runs code, loads an address, compiles a shader, or takes a secret, and CYFR runs no page that an entry ships.
 - **One realm, one home.** An application realm serves exactly one home on every host, as a browser page serves its origin. A native client keeps every enrolled home's connection and system cards live in the host and shows one home at a time; showing another destroys the application's WebView, data store, and web content process before the next is created.
 - **One catalog or nothing.** Every `ready` carries the home's catalog digest and release. A host sends nothing to a home whose digest differs from its own.
-- **A home supplies no code to a native client.** The native package embeds the application bundle and the system document in its signed binary. The browser host's files are static, content-hashed assets embedded in `cyfrd`.
+- **A home supplies no code to a native client.** The native package embeds the application bundle and the system document in its signed binary. For browsers, `cyfrd` reads the static assets and checks the kernel script and application hashes before serving them.
 
 Prism speaks only the home's declared contracts: `/sync`, `POST /api/v2/call/<name>`, `/device/websocket`, the `/auth/*` admissions of §5.3, and `system.cards`.
 
