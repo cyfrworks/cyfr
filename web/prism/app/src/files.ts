@@ -52,7 +52,7 @@ function folder(ground: Ground, at: string): View {
     "This folder is empty.",
   );
   /** What is called `name` here. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
-  const stood = (name: string, anew: () => void, says: (size: number) => string) => {
+  const stood = (name: string, anew: () => Promise<void>, says: (size: number) => string) => {
     const path = `${at}${name}`;
     return there({
       piece: async (from) => (await kernel.call("file.read", { path, ...(from > 0 ? { from } : {}) })).piece,
@@ -65,8 +65,8 @@ function folder(ground: Ground, at: string): View {
         const save = async () => {
           const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }), await isStill()));
           if (isIt !== false) return;
+          await anew();
           page.say(`${name} was changed meanwhile, and what was saved may be another than was described here. This is the one there is now.`);
-          anew();
         };
         return {
           shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
@@ -92,10 +92,10 @@ function folder(ground: Ground, at: string): View {
   /** Asks whether `file` is to take the place of another, which is there: it is replaced once its person was shown it, and then that very one. */
   const asks = async (file: Placed): Promise<void> => {
     let asked: HTMLElement | undefined;
-    const anew = () => {
+    const anew = async () => {
       if (!asked?.isConnected) return;
       asked.remove();
-      void asks(file).catch((error) => fails(file, error));
+      await asks(file).catch((error) => fails(file, error));
     };
     const now = await stood(file.name, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
     file.seen = now?.revision ?? 0;

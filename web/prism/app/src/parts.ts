@@ -114,7 +114,7 @@ export interface There {
 /** How a form looks at what is there. */
 export interface Over {
   /** `anew` has it looked at once more, where what is shown of it turned out to be of another. */
-  there(filled: Filled, anew: () => void): Promise<There>;
+  there(filled: Filled, anew: () => Promise<void>): Promise<There>;
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
 }
