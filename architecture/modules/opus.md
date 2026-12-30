@@ -191,7 +191,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | Import | Host calls (`host_api.json`) | Opus decides | Card when uncovered |
 |---|---|---|---|
 | `http.send` | `egress_pin`, `take_rate` | Manifest egress, rate limit, and private-address policy; resolves and pins address | `Line`: address |
-| `http.send` with `connection` | `attached_fetch` | Same as above, then `Custody::send` | `Line`: credential at its address |
+| `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
 | `storage.*` | `storage` | Manifest paths and actions; bytes routed through Arca | `Line`: path and act |
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |

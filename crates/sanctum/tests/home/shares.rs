@@ -12,6 +12,7 @@ use sanctum::ops::{
 };
 
 use super::threads::two;
+use super::vault::to_send;
 use super::*;
 
 const DAY_MS: u64 = 86_400_000;
@@ -361,6 +362,43 @@ async fn what_two_share_with_their_pair_ends_as_it_closes() {
     let nothing = home.nothing(b).await;
     assert_eq!(home.enters(b, mine).await, Err(nothing.clone()));
     assert_eq!(home.enters(owner, bobs).await, Err(nothing));
+}
+
+/// Whoever answers a card for good once what it would use is shared with them no
+/// more leaves nothing standing, and what asked is told that there is no
+/// credential. What else they allowed stands, and so does an answer to a share
+/// that goes on.
+#[tokio::test]
+async fn an_answer_for_good_to_a_share_that_ended_leaves_nothing_standing() {
+    let home = home();
+    let me = home.alice().await;
+    let owner = person_of(&me);
+    let [(bob, b), _] = two(&home).await;
+    let key = lendable("OpenAI", KEY, 1);
+    testing::store(&home.sanctum, owner, CredentialKind::ApiKey, key).await;
+    let thread = home.group(&me, &[b]).await;
+    home.lends(owner, KEY, json!({ "thread": thread })).await;
+    let beside = http(RunId::mint(1, [1; 10]), b, 1, "a reagent");
+    let beside = asked_card(home.checks(beside).await);
+    answer(home.says(&bob, beside, "allow_always").await);
+    let stands = home.stands(&bob).await;
+    assert_eq!(stands.len(), 1);
+
+    let card = asked_card(home.checks(to_send(b, 2)).await);
+    answer(home.removes(&bob, thread, owner).await);
+    answer(home.says(&bob, card, "allow_always").await);
+    assert_eq!(home.stands(&bob).await, stands);
+    assert_eq!(
+        refused(home.checks(to_send(b, 2)).await),
+        "no_credential_fits"
+    );
+
+    home.lends(owner, KEY, json!({ "person": b })).await;
+    let card = asked_card(home.checks(to_send(b, 3)).await);
+    answer(home.says(&bob, card, "allow_always").await);
+    assert_eq!(home.stands(&bob).await.len(), 2);
+    let sent = home.checks(to_send(b, 4)).await;
+    assert!(matches!(sent, Checked::Allowed(_)));
 }
 
 /// One that was revoked, one of another audience, one of a credential that

@@ -135,7 +135,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
 );
-const NO_CREDENTIAL: Refusal = Refusal::new(
+pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
@@ -1678,6 +1678,7 @@ fn attaching(
     Ok(Allowed {
         line,
         credential: Some(Box::new(attachable(core, rows, entry)?)),
+        lent: None,
         disclosure: None,
     })
 }
@@ -1694,6 +1695,7 @@ fn allow(
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     if let Some(offer) = &way.offer {
@@ -1704,10 +1706,12 @@ fn allow(
         } else {
             // What another shares is used as often as its owner lets it be,
             // and each use is counted in the commit that allows it.
-            if let (Some(share), Some(person)) = (offer.share, line.by.person()) {
+            let lent = offer.share.zip(line.by.person());
+            if let Some((share, person)) = lent {
                 core.judge.count(rows, share, person, shares::day(now))?;
             }
-            return attaching(core, rows, line.digest, &offer.entry);
+            let attached = attaching(core, rows, line.digest, &offer.entry)?;
+            return Ok(Allowed { lent, ..attached });
         }
     }
     Ok(allowed)
@@ -2168,8 +2172,14 @@ pub(crate) fn settle(
             if answers.is_empty() {
                 return Ok(Err(NOT_HERE));
             }
-            for answer in &answers {
-                rows.put_answer(answer)?;
+            // What is shared with its person no more leaves none. Whoever
+            // asked is told that there is no such credential as it asks again.
+            let share = answers.iter().find_map(|answer| answer.share);
+            let stands = |share| shares::stands(core, &rows, found.person, share);
+            if share.map_or(Ok(true), stands)? {
+                for answer in &answers {
+                    rows.put_answer(answer)?;
+                }
             }
         }
         // What was asked for is not to be had by it any more.
@@ -2635,6 +2645,7 @@ pub(crate) fn program_session(
         Ok(Allowed {
             line: Digest::of(line.as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(recorded)),
         })
     });

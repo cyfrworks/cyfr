@@ -168,6 +168,22 @@ pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> R
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
 
+/// Whether `person` may use `share` in this transaction still: that very one,
+/// whatever else they could use in its place.
+pub(crate) fn stands(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    share: ShareId,
+) -> Result<bool, Refusal> {
+    match core.judge.shared(rows, person, share) {
+        Ok(_) => Ok(true),
+        Err(why) if why.class == Class::NotFound => Ok(false),
+        // Trouble of the home's own says nothing of it.
+        Err(why) => Err(why),
+    }
+}
+
 /// What is decided of shares.
 pub(crate) trait Sharing: Send + Sync {
     /// The owner of `share`, as found now, if `person` is of its audience
@@ -449,9 +465,8 @@ fn end_where(
     athanor: AthanorId,
     ends: impl Fn(&ShareRow) -> bool,
 ) -> Result<(), Refusal> {
-    let made = rows.shares_of(athanor)?.into_iter();
-    made.filter(|share| share.live && ends(share))
-        .try_for_each(|share| end(rows, share))
+    let live = rows.live_shares_of(athanor)?.into_iter();
+    live.filter(ends).try_for_each(|share| end(rows, share))
 }
 
 /// Ends every share `person` made with `thread`, in the commit that takes
@@ -464,9 +479,8 @@ pub(crate) fn unseated(
     let Some(owner) = rows.athanor_of(person)? else {
         return Ok(());
     };
-    end_where(rows, owner.id, |share| {
-        share.audience == Audience::Thread(thread)
-    })
+    let live = rows.live_shares_with(owner.id, thread)?;
+    live.into_iter().try_for_each(|share| end(rows, share))
 }
 
 /// Ends what is shared of a credential that was stored again as `now`, if
