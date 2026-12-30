@@ -351,9 +351,9 @@ impl Home {
 
     /// Has `server` be asked again by its person.
     async fn checks(&self, server: &str) -> Value {
-        let first = self.opus.clone();
+        let (first, who) = (self.opus.clone(), person(self.me));
         let answered = self.sanctum.gate().answer::<ToolserverCheck>(
-            &person(self.me),
+            &who,
             raw(None, &json!({ "server": server })),
             |call| Box::pin(async move { ToolserverHandlers::check(&*first, call).await }),
             unrepeatable,
