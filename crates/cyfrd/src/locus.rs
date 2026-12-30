@@ -53,7 +53,7 @@ const COMMON_NAME: [u8; 5] = [0x06, 0x03, 0x55, 0x04, 0x03];
 /// What the public key info of an Ed25519 key says before its 32 bytes (RFC 8410).
 const ED25519: [u8; 10] = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
 
-/// Why a role is not reached that answers in no words of this version's.
+/// Why nobody is reached where what answers speaks no TLS.
 const OTHER_VERSION: &str = "what it answers does not read, as of a Locus of another version. \
                              Update the Locus first, and then this home";
 
@@ -278,7 +278,7 @@ impl Dial {
             }
         })?;
         if stream.get_ref().1.alpn_protocol() != Some(protocol) {
-            return Err(unreached(&OTHER_VERSION));
+            return Err(unreached(&"it speaks another protocol"));
         }
         Ok(stream)
     }
