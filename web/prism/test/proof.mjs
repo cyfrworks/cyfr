@@ -282,7 +282,7 @@ async function slice() {
     assert.deepEqual(await page.call(KERNEL, beside), { out: [], scrolls: false, half: true }, `${width} wide`);
   }
   await page.resize(1280, 900);
-  await answer("Change this program?", "Deny");
+  await page.call(KERNEL, click, "dialog.system button", "Deny");
   assert.equal(await within(named, "the card's answer at the home"), "deny");
   await page.waitFor(KERNEL, "the card with long names answered", () => !document.querySelector("dialog.system").open);
   step("what a card says is in view beside however long a name, in the narrowest window too");
