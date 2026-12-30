@@ -17,17 +17,18 @@ set -uo pipefail
 
 at=$1
 # How many run at once from this machine. GitHub gives the account 180 jobs at
-# once, arm64's not among them, and in a busy quarter of an hour (2026-12-30)
-# ran as few as 80 with over 500 waiting: this is under a third of those, so
-# that the pull requests keep more than half on a worse day too.
+# once, of every kind together, and in a busy quarter of an hour (2026-12-30)
+# ran as few as 80 on standard machines with over 500 waiting: this is under a
+# third of those, so that the pull requests keep more than half on a worse day
+# too.
 MACHINE_RUNS=24
-# And with -a. Of that kind GitHub ran 88 at once with others waiting
-# (2026-12-30), and the pull requests' lanes and verdicts need them: this is
-# under half. What bounds it besides is GitHub's API, which takes 5,000 calls an
-# hour of the account. A run costs two of them, its start and its log, and holds
-# its place for about 150 seconds: forty places that are never empty take 1,920,
-# and with the look and the other machines' runs that is under half of what
-# everybody shares.
+# And with -a. They are among the 180: when 88 of that kind ran (2026-12-30) the
+# others had what was left, and the pull requests' lanes and verdicts need arm64
+# too, so this is under half of those. What bounds it besides is GitHub's API,
+# which takes 5,000 calls an hour of the account. A run costs two of them, its
+# start and its log, and holds its place for about 150 seconds: forty places
+# that are never empty take 1,920, and with the look and the other machines'
+# runs that is under half of what everybody shares.
 ARM_RUNS=40
 # And from one worktree: a mend, the same without it, and one thing more. With
 # all it may have, a worktree leaves room for seven others.
