@@ -658,6 +658,8 @@ async fn a_replacement_shows_what_stands_there_now() {
         ("Until now: paths", "Every path"),
         ("Until now: sent as", "authorization: Bearer {}"),
         ("Until now: code may see it", "no"),
+        // What it was first among goes elsewhere in a request than it will.
+        ("Used first", "It is now, and is no more once this is done."),
     ]);
     assert_eq!(says_of_before(&home, &me, key.clone()).await, wider);
 
