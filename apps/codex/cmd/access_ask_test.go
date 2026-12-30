@@ -47,6 +47,7 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newFirstRunScenario(t)
+			s.engine.addressChanges = []string{"Every browser signs in again."}
 			out, err := firstUp(t, true, c.answers...)
 			if err != nil {
 				t.Fatalf("cyfr up: %v\n%s", err, out)

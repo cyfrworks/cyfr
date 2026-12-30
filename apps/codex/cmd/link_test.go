@@ -150,6 +150,7 @@ func headSelection(t *testing.T, s *updateScenario) string {
 // has one.
 func TestUpPrintsTheLink(t *testing.T) {
 	const none = "the link service has not given the server its link"
+	overSSH(t)
 	l := serverLink(t)
 	first := "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink
 	for _, c := range []struct {
@@ -177,7 +178,6 @@ func TestUpPrintsTheLink(t *testing.T) {
 			saved := machine.remote
 			t.Cleanup(func() { machine.remote = saved })
 			machine.remote = func() bool { return c.remote }
-			overSSH(t)
 			answer, said := linkMarker+"\n", notReady(none)
 			if c.ready {
 				answer, said = "booting\n"+linkText(l), linkPasted(linkLine, l.String())
