@@ -912,8 +912,9 @@ async fn what_was_allowed_with_an_account_ends_as_it_is_authorized_again() {
 
 /// Leave that was given for an account and not used yet is for that one,
 /// however often the home renews it. Once its person authorized it again, as
-/// somebody else it may be, or narrowed it, nothing is sent with it by leave
-/// of before, whether or not its token is about to run out.
+/// somebody else it may be or for another place in a request, or narrowed it,
+/// nothing is sent with it by leave of before, whether or not its token is
+/// about to run out.
 #[tokio::test]
 async fn leave_of_before_attaches_no_account_that_is_another_since() {
     let home = home();
@@ -960,6 +961,18 @@ async fn leave_of_before_attaches_no_account_that_is_another_since() {
     let narrower = json!({ "entry": ACCOUNT, "destination": to });
     answer(home.update(&me, narrower).await);
     refuses(before).await;
+
+    // Nor once it was connected to go elsewhere in a request, and what reads
+    // it where it went before is offered it no more.
+    let before = home.attaches(&me, 7).await;
+    let mut elsewhere = an_account(ACCOUNT, 6);
+    elsewhere["placement"] = json!("x-mail: {}");
+    let state = home.sent(&me, elsewhere).await;
+    home.tells(tokens("tokens 6", None, None));
+    home.back(&me, &state).await.unwrap();
+    refuses(before).await;
+    let asked = home.checks(to_send(person_of(&me), 8)).await;
+    assert_eq!(refused(asked), "no_credential_fits");
 }
 
 /// An account may be written after it was looked at and before the provider is
