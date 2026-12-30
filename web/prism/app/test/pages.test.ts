@@ -571,6 +571,38 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
+test("what a registry has is listed, looked for and got, and an empty one says what to do", async () => {
+  const one = { entry: "r:alice.weather:1.0.0", description: "Weather", deprecated: "use 2.0.0" };
+  let has: Json[] = [];
+  const { ground: on, kernel } = await ground({
+    "registry.search": ({ text, from }: Json) => ({ published: { registry: "https://registry.cyfr.run", entries: text === "rain" ? [] : has, ...(has.length > 0 && !from ? { next: 50 } : {}) } }),
+    "entry.pull": { pulled: { entry: one.entry, registry: "https://registry.cyfr.run", digest: "", signed: false } },
+  });
+  const there = async () => {
+    const made = await shown(entries(on));
+    return [made, made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Entries you can get") as Page] as const;
+  };
+  const [, none] = await there();
+  assert.ok(none.textContent.includes("Nothing is published at registry.cyfr.run yet. Copy an entry you have and change it, or ask your Aqua to build one."));
+
+  has = [one];
+  const [made, part] = await there();
+  assert.ok(["From registry.cyfr.run.", one.entry, "Weather", "Deprecated", "use 2.0.0"].every((words) => part.textContent.includes(words)), part.textContent);
+  part.button("More").click();
+  await settle();
+  assert.deepEqual(kernel.asked("registry.search").at(-1), { from: 50 });
+  part.button("Get").click();
+  await settle();
+  assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: "https://registry.cyfr.run" }]);
+  assert.equal(made.classed("feedback")[0]?.textContent, `You have ${one.entry} now. Choose it under Details to use it.`);
+
+  (part.tagged("input")[0] as Page).value = "rain";
+  part.button("Search").click();
+  await settle();
+  assert.deepEqual(kernel.asked("registry.search").at(-1), { text: "rain" });
+  assert.ok(part.textContent.includes("Nothing there matches."));
+});
+
 test("no entry offers to be published", async () => {
   const { ground: on } = await ground();
   for (const named of ["t:local.weather-lookup", "r:alice.weather"]) {

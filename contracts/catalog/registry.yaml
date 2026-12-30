@@ -65,7 +65,64 @@ operations:
       title: Registries for everyone
       labels: { registries: Registries, namespaces: Namespaces }
 
+  # Asks the registry what it has for anybody to get, with the credential its
+  # person chose for it where there is one. Not every registry says. What it
+  # does say is an outsider's word, and none of it is stored.
+  registry.search:
+    summary: What a registry has for you to get.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # Another registry than the first that you use.
+        registry: { $ref: "#/$defs/Address" }
+        # Words of its name or of what it says of itself. Without any, the
+        # latest come first.
+        text: { type: string, minLength: 1, maxLength: 200 }
+        kind: { $ref: "#/$defs/Kind" }
+        # The `next` of the page before.
+        from: { type: integer, minimum: 0, maximum: 1000000 }
+    answers:
+      published:
+        type: object
+        additionalProperties: false
+        required: [registry, entries]
+        properties:
+          registry: { $ref: "#/$defs/Address" }
+          entries:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Published" }
+          next: { type: integer, minimum: 1, maximum: 1000050 }
+    words:
+      title: Entries you can get
+      labels: { registry: Registry, text: Search, kind: Kind }
+
 $defs:
+  Kind: { type: string, enum: [reagent, tincture, scroll] }
+  Published:
+    type: object
+    additionalProperties: false
+    required: [entry, description]
+    properties:
+      # At its version.
+      entry:
+        type: string
+        minLength: 5
+        maxLength: 200
+        x-rust: prima::EntryRef
+        examples: ["r:alice.weather:1.0.0"]
+      description: { type: string, maxLength: 512 }
+      # Why its publisher wants nobody to begin with it, where they do.
+      deprecated: { type: string, maxLength: 512 }
   # `https://registry.example`, with a port where it has one of its own.
   Address: { type: string, minLength: 8, maxLength: 280 }
   Registry:

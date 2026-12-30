@@ -22,8 +22,8 @@ use crate::ops::{
     EntryDeactivateAnswer, EntryFork, EntryForkAnswer, EntryHandlers, EntryInspect,
     EntryInspectAnswer, EntryPublish, EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove,
     EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryDefaults, RegistryDefaultsAnswer,
-    RegistryHandlers, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
-    SourceWriteAnswer, build, entry,
+    RegistryHandlers, RegistrySearch, RegistrySearchAnswer, RegistrySet, RegistrySetAnswer,
+    SourceHandlers, SourceWrite, SourceWriteAnswer, build, entry,
 };
 use crate::registry::Published;
 use crate::rows::{self, CORRUPT, NOT_FOUND};
@@ -532,6 +532,20 @@ impl RegistryHandlers for Compendium {
         Box::pin(async move {
             let defaults = self.registries().set_defaults(call).await?;
             Ok(RegistryDefaultsAnswer::Defaults(defaults))
+        })
+    }
+
+    fn search(
+        &self,
+        call: Admitted<RegistrySearch>,
+    ) -> BoxFuture<'_, Result<RegistrySearchAnswer, Refusal>> {
+        Box::pin(async move {
+            let found = self.registries().search(call).await?;
+            Ok(RegistrySearchAnswer::Published {
+                entries: found.entries,
+                next: found.next,
+                registry: found.registry,
+            })
         })
     }
 }

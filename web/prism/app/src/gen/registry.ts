@@ -10,6 +10,15 @@ export interface RegistryDefaultsArgs {
 }
 export type RegistryDefaultsAnswer = { defaults: Defaults };
 
+/** What a registry has for you to get. */
+export interface RegistrySearchArgs {
+  from?: number;
+  kind?: Kind;
+  registry?: Address;
+  text?: string;
+}
+export type RegistrySearchAnswer = { published: { entries: Array<Published>; next?: number; registry: Address } };
+
 /** Which registries you use, and which namespaces come from each. */
 export interface RegistrySetArgs {
   namespaces?: Namespaces;
@@ -24,6 +33,8 @@ export interface Defaults {
   registries: Array<Address>;
 }
 
+export type Kind = "reagent" | "tincture" | "scroll";
+
 export interface Namespace {
   namespace: string;
   registry: Address;
@@ -31,6 +42,12 @@ export interface Namespace {
 }
 
 export type Namespaces = Array<Namespace>;
+
+export interface Published {
+  deprecated?: string;
+  description: string;
+  entry: string;
+}
 
 export type Registries = Array<Registry>;
 
@@ -41,6 +58,7 @@ export interface Registry {
 
 export interface Operations {
   "registry.defaults": { args: RegistryDefaultsArgs; answer: RegistryDefaultsAnswer };
+  "registry.search": { args: RegistrySearchArgs; answer: RegistrySearchAnswer };
   "registry.set": { args: RegistrySetArgs; answer: RegistrySetAnswer };
 }
 
@@ -56,6 +74,17 @@ export const operations = {
         "registries": "Registries"
       },
       "title": "Registries for everyone"
+    }
+  },
+  "registry.search": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "kind": "Kind",
+        "registry": "Registry",
+        "text": "Search"
+      },
+      "title": "Entries you can get"
     }
   },
   "registry.set": {

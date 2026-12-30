@@ -11,6 +11,7 @@
 
 mod client;
 mod oci;
+mod search;
 mod signature;
 
 use std::sync::Arc;
@@ -22,11 +23,12 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use client::{Names, SystemNames, publish, pull};
 pub use client::{Published, Pulled, Unpublished};
+pub(crate) use search::Found;
 use signature::Signer;
 
 use crate::Core;
 use crate::ops::registry::{Defaults, Namespace, Registry};
-use crate::ops::{RegistryDefaults, RegistrySet};
+use crate::ops::{RegistryDefaults, RegistrySearch, RegistrySet};
 use crate::rows::{CORRUPT, Columns, number};
 use crate::tables::{
     ADD_DEFAULTS, ADD_REGISTRIES, CompendiumTables, DEFAULTS, DROP_DEFAULTS, DROP_REGISTRIES,
@@ -57,7 +59,7 @@ const NAMED_TWICE: Refusal = Refusal::new(
 const NO_REGISTRY: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_missing"),
-    "No registry is chosen for this namespace.",
+    "No registry is chosen for this. Choose one in Settings.",
 );
 
 /// Where a registry answers: its scheme, its host and its port, in one
@@ -205,16 +207,17 @@ pub(crate) struct Place {
     pub(crate) signer: Option<Signer>,
 }
 
-/// Where `namespace` comes from: the registry `asked` for, the person's own
+/// Where `namespace`, or whatever is of none, comes from: the registry `asked` for, the person's own
 /// choice, the home's, or whichever of the two is named first. What the home
 /// says has to be signed has to be, whatever the person chose.
 pub(crate) fn place(
     own: &Settings,
     home: &Settings,
-    namespace: &str,
+    namespace: Option<&str>,
     asked: Option<&str>,
 ) -> Result<Place, Refusal> {
-    let (mine, theirs) = (own.of(namespace), home.of(namespace));
+    let of = |settings| namespace.and_then(|named| Settings::of(settings, named));
+    let (mine, theirs) = (of(own), of(home));
     let chosen = asked
         .or(mine.map(|of| of.registry.as_str()))
         .or(theirs.map(|of| of.registry.as_str()))
@@ -303,6 +306,12 @@ impl Registries {
             Ok::<_, Refusal>((next, home.defaults()))
         });
         set.await
+    }
+
+    /// What a registry says it has: the one that is asked for, or the first
+    /// the caller uses.
+    pub(crate) async fn search(&self, op: Admitted<RegistrySearch>) -> Result<Found, Refusal> {
+        search::search(&self.core, op).await
     }
 
     /// Changes what holds for everyone who chose nothing. The Gate lets the
@@ -404,7 +413,7 @@ mod tests {
             ],
         };
         let at = |own: &Settings, of: &str, asked| {
-            place(own, &home, of, asked).map(|it| it.address.to_string())
+            place(own, &home, Some(of), asked).map(|it| it.address.to_string())
         };
         assert_eq!(at(&own, "acme.com", None).unwrap(), "https://work.example");
         assert_eq!(at(&own, "alice", None).unwrap(), "https://work.example");
@@ -414,12 +423,18 @@ mod tests {
         assert_eq!(at(&own, "bob", None).unwrap(), "https://cyfr.run");
         // What its person keeps for a registry goes there, however it was
         // chosen, and to no other.
-        let with = |of: &str, asked| place(&own, &home, of, asked).unwrap().credential;
+        let with = |of: &str, asked| place(&own, &home, Some(of), asked).unwrap().credential;
         assert_eq!(with("alice", None), own.registries[1].credential);
         assert_eq!(with("bob", None), None);
         assert_eq!(with("carol", Some("https://bare.example")), None);
+        // What is of no namespace is looked for at the first there is.
+        let any = |own: &Settings| place(own, &home, None, None).unwrap().address.to_string();
+        assert_eq!(any(&own), "https://mine.example");
+        assert_eq!(any(&Settings::default()), "https://cyfr.run");
         let nothing = Settings::default();
-        assert!(place(&nothing, &nothing, "carol", None).is_err_and(|why| why == NO_REGISTRY));
+        assert!(
+            place(&nothing, &nothing, Some("carol"), None).is_err_and(|why| why == NO_REGISTRY)
+        );
     }
 
     #[test]
@@ -433,10 +448,15 @@ mod tests {
             registries: Vec::new(),
             namespaces: vec![namespace("acme.com", "https://cyfr.run", Some(&key))],
         };
-        let found = place(&own, &home, "acme.com", None).unwrap();
+        let found = place(&own, &home, Some("acme.com"), None).unwrap();
         assert_eq!(found.address.to_string(), "https://mine.example");
         assert!(found.signer.is_some());
-        assert!(place(&own, &home, "other", None).unwrap().signer.is_none());
+        assert!(
+            place(&own, &home, Some("other"), None)
+                .unwrap()
+                .signer
+                .is_none()
+        );
     }
 
     #[test]

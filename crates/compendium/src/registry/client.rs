@@ -116,7 +116,7 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
 /// a layer.
 const SOON_MS: u64 = 30_000;
 const LONG_MS: u64 = 5 * 60_000;
-const MAX_LIST_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_LIST_BYTES: usize = 1024 * 1024;
 /// The signatures of one image that are looked at.
 const MAX_SIGNATURES: usize = 8;
 
@@ -138,10 +138,10 @@ impl Names for SystemNames {
     }
 }
 
-struct Answer {
-    status: u16,
+pub(super) struct Answer {
+    pub(super) status: u16,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub(super) body: Vec<u8>,
 }
 
 impl Answer {
@@ -154,7 +154,7 @@ impl Answer {
     }
 
     /// The answer, if it is one of `good`.
-    fn expect(self, good: &[u16]) -> Result<Self, Refusal> {
+    pub(super) fn expect(self, good: &[u16]) -> Result<Self, Refusal> {
         match self.status {
             status if good.contains(&status) => Ok(self),
             401 | 403 => Err(REFUSED),
@@ -168,7 +168,7 @@ impl Answer {
 }
 
 /// One request, before it has a credential or is found to need none.
-struct Request<'a> {
+pub(super) struct Request<'a> {
     method: Method,
     /// Below the registry's address.
     path: String,
@@ -181,7 +181,7 @@ struct Request<'a> {
 }
 
 impl<'a> Request<'a> {
-    fn get(path: String, accept: &'a str, most: usize) -> Self {
+    pub(super) fn get(path: String, accept: &'a str, most: usize) -> Self {
         Self {
             method: Method::Get,
             path,
@@ -200,22 +200,26 @@ impl<'a> Request<'a> {
     }
 }
 
-/// One entry's repository at one registry, asked for one call.
-struct Client<O: Operation> {
+/// One registry, asked for one call.
+pub(super) struct Client<O: Operation> {
     core: Arc<Core>,
     call: Arc<Admitted<O>>,
     address: Address,
     pinned: SocketAddr,
     credential: Option<EntryId>,
-    repository: String,
+}
+
+/// One entry's repository there.
+struct Repository<O: Operation> {
+    client: Client<O>,
+    name: String,
 }
 
 impl<O: Operation<Args: Sync>> Client<O> {
-    async fn new(
+    pub(super) async fn new(
         core: &Arc<Core>,
         call: &Arc<Admitted<O>>,
         place: &Place,
-        entry: &EntryRef,
     ) -> Result<Self, Refusal> {
         let (host, port) = (place.address.host(), place.address.port());
         let found = match host.parse::<IpAddr>() {
@@ -228,16 +232,10 @@ impl<O: Operation<Args: Sync>> Client<O> {
             address: place.address.clone(),
             pinned: SocketAddr::new(found.ok_or(NO_ADDRESS)?, port),
             credential: place.credential,
-            repository: oci::repository(entry),
         })
     }
 
-    /// Below this entry's repository.
-    fn at(&self, rest: &str) -> String {
-        format!("/v2/{}/{rest}", self.repository)
-    }
-
-    async fn send(&self, request: Request<'_>) -> Result<Answer, Refusal> {
+    pub(super) async fn send(&self, request: Request<'_>) -> Result<Answer, Refusal> {
         let (kind, body) = request.body.unzip();
         let named = |name: &str, value: Option<&str>| {
             value.map(|value| (name.to_owned(), value.to_owned()))
@@ -321,11 +319,30 @@ impl<O: Operation<Args: Sync>> Client<O> {
             _ => Ok(answer),
         }
     }
+}
+
+impl<O: Operation<Args: Sync>> Repository<O> {
+    async fn new(
+        core: &Arc<Core>,
+        call: &Arc<Admitted<O>>,
+        place: &Place,
+        entry: &EntryRef,
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            client: Client::new(core, call, place).await?,
+            name: oci::repository(entry),
+        })
+    }
+
+    /// Below this repository.
+    fn at(&self, rest: &str) -> String {
+        format!("/v2/{}/{rest}", self.name)
+    }
 
     /// What the tag `version` names now, or none where it names nothing.
     async fn resolve(&self, version: &str) -> Result<Option<Digest>, Refusal> {
         let path = self.at(&format!("manifests/{}", tag(version)));
-        let answer = self.send(Request::head(path, IMAGE)).await?;
+        let answer = self.client.send(Request::head(path, IMAGE)).await?;
         if answer.status == 404 {
             return Ok(None);
         }
@@ -339,7 +356,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
     async fn manifest(&self, digest: Digest) -> Result<Vec<u8>, Refusal> {
         let path = self.at(&format!("manifests/{digest}"));
         let request = Request::get(path, IMAGE, MAX_IMAGE_BYTES);
-        let bytes = self.send(request).await?.expect(&[200])?.body;
+        let bytes = self.client.send(request).await?.expect(&[200])?.body;
         (Digest::of(&bytes) == digest)
             .then_some(bytes)
             .ok_or(NOT_WHAT_IT_SAYS)
@@ -355,7 +372,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
             within_ms: LONG_MS,
             ..Request::get(path, "application/octet-stream", most)
         };
-        let bytes = self.send(request).await?.expect(&[200])?.body;
+        let bytes = self.client.send(request).await?.expect(&[200])?.body;
         (Part::to(&bytes) == part)
             .then_some(bytes)
             .ok_or(NOT_WHAT_IT_SAYS)
@@ -365,7 +382,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
     /// version where none is one.
     async fn latest(&self) -> Result<String, Refusal> {
         let request = Request::get(self.at("tags/list"), "application/json", MAX_LIST_BYTES);
-        let list = self.send(request).await?.expect(&[200])?.body;
+        let list = self.client.send(request).await?.expect(&[200])?.body;
         let is_version = |tag: &String| EntryRef::parse(&format!("r:a.b:{tag}")).is_ok();
         let versions = oci::tags(&list)
             .into_iter()
@@ -384,11 +401,16 @@ impl<O: Operation<Args: Sync>> Client<O> {
     /// The signatures the registry keeps of `image`.
     async fn signatures(&self, image: Digest) -> Result<Vec<Vec<u8>>, Refusal> {
         let path = self.at(&format!("referrers/{image}"));
-        let listed = self.send(Request::get(path, INDEX, MAX_LIST_BYTES)).await?;
+        let listed = self
+            .client
+            .send(Request::get(path, INDEX, MAX_LIST_BYTES))
+            .await?;
         let listed = if listed.status == 404 {
             // A registry without that list keeps it under a tag.
             let path = self.at(&format!("manifests/sha256-{}", image.hex()));
-            self.send(Request::get(path, INDEX, MAX_LIST_BYTES)).await?
+            self.client
+                .send(Request::get(path, INDEX, MAX_LIST_BYTES))
+                .await?
         } else {
             listed
         };
@@ -411,7 +433,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
         const KIND: &str = "application/octet-stream";
         let digest = Digest::of(&bytes);
         let there = Request::head(self.at(&format!("blobs/{digest}")), KIND);
-        match self.send(there).await? {
+        match self.client.send(there).await? {
             answer if answer.status == 404 => {}
             answer => return answer.expect(&[200]).map(drop),
         }
@@ -423,9 +445,9 @@ impl<O: Operation<Args: Sync>> Client<O> {
             most: 0,
             within_ms: SOON_MS,
         };
-        let begun = self.send(begins).await?.expect(&[202])?;
+        let begun = self.client.send(begins).await?.expect(&[202])?;
         let place = begun.header("location").ok_or(ANSWER_UNKNOWN)?;
-        let here = self.address.to_string();
+        let here = self.client.address.to_string();
         // The credential goes nowhere but to this registry.
         let path = match place.strip_prefix(&here) {
             Some(path) if path.starts_with('/') => path,
@@ -441,7 +463,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
             most: 0,
             within_ms: LONG_MS,
         };
-        self.send(ends).await?.expect(&[201]).map(drop)
+        self.client.send(ends).await?.expect(&[201]).map(drop)
     }
 
     /// Puts a manifest under `named`: a tag, or what it hashes to.
@@ -454,7 +476,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
             most: 0,
             within_ms: SOON_MS,
         };
-        self.send(puts).await?.expect(&[201]).map(drop)
+        self.client.send(puts).await?.expect(&[201]).map(drop)
     }
 }
 
@@ -473,11 +495,21 @@ async fn place<O: Operation<Args: Sync>>(
     if entry.namespace() == LOCAL {
         return Err(NEVER_LOCAL);
     }
-    let (call, namespace) = (call.clone(), entry.namespace().to_owned());
+    placed(core, call, Some(entry.namespace().to_owned()), asked).await
+}
+
+/// Where a call goes that is about `namespace`, or about none.
+pub(super) async fn placed<O: Operation<Args: Sync>>(
+    core: &Core,
+    call: &Arc<Admitted<O>>,
+    namespace: Option<String>,
+    asked: Option<String>,
+) -> Result<Place, Refusal> {
+    let call = call.clone();
     let placed = core.store().read(move |tx| {
         let (own, _) = super::own(&tx.athanor(&call.enter(tx)?))?;
         let home = super::defaults(&tx.home())?;
-        super::place(&own, &home, &namespace, asked.as_deref())
+        super::place(&own, &home, namespace.as_deref(), asked.as_deref())
     });
     placed.await
 }
@@ -520,21 +552,21 @@ pub(crate) async fn pull(
     if let Some(card) = goes_out(core, &op, asks).await? {
         return Ok(Acted::Asked(card));
     }
-    let client = Client::new(core, &op, &place, &asked).await?;
+    let there = Repository::new(core, &op, &place, &asked).await?;
     let version = match asked.version() {
         Some(version) => version.to_owned(),
-        None => client.latest().await?,
+        None => there.latest().await?,
     };
     let entry = format!("{}:{version}", asked.unversioned());
     let entry = EntryRef::parse(&entry).map_err(|_| ANSWER_UNKNOWN)?;
-    let digest = client.resolve(&version).await?.ok_or(NOT_THERE)?;
-    let image = Image::read(entry.kind, &client.manifest(digest).await?)?;
+    let digest = there.resolve(&version).await?.ok_or(NOT_THERE)?;
+    let image = Image::read(entry.kind, &there.manifest(digest).await?)?;
     let signature = match &place.signer {
         None => None,
         Some(signer) => {
             let mut refused = UNSIGNED;
             let mut good = None;
-            for bundle in client.signatures(digest).await? {
+            for bundle in there.signatures(digest).await? {
                 match signer.verify(&bundle, digest) {
                     Ok(()) => good = String::from_utf8(bundle).ok(),
                     Err(why) => refused = why,
@@ -543,27 +575,27 @@ pub(crate) async fn pull(
             Some(good.ok_or(refused)?)
         }
     };
-    let config = client.part(image.config, MAX_MANIFEST_BYTES).await?;
+    let config = there.part(image.config, MAX_MANIFEST_BYTES).await?;
     let manifest = Manifest::read(&entry, &config)?;
     let version = match image.reagent {
         None if entry.kind == EntryKind::Scroll => {
-            let packed = client.part(image.content, SCROLL_BOUNDS.archive()).await?;
+            let packed = there.part(image.content, SCROLL_BOUNDS.archive()).await?;
             let files = bundle::unpack(&packed, SCROLL_BOUNDS.archive())?;
             let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
             Version::of(manifest, content)?
         }
         None => {
             let most = TINCTURE_BOUNDS.archive();
-            let packed = client.part(image.content, TINCTURE_BOUNDS.bytes).await?;
+            let packed = there.part(image.content, TINCTURE_BOUNDS.bytes).await?;
             let files = bundle::unpack(&packed, most)?;
             let content = Content::Tincture(tincture_files(&files)?);
             Version::of(manifest, content)?
         }
         Some((functions, wit)) => {
-            let functions = client.part(functions, MAX_FUNCTIONS_BYTES).await?;
-            let wit = client.part(wit, WIT_BOUNDS.bytes).await?;
+            let functions = there.part(functions, MAX_FUNCTIONS_BYTES).await?;
+            let wit = there.part(wit, WIT_BOUNDS.bytes).await?;
             let wit = bundle::read(&bundle::unpack(&wit, WIT_BOUNDS.archive())?, WIT_BOUNDS)?;
-            let component = client.part(image.content, MAX_REAGENT_BYTES).await?;
+            let component = there.part(image.content, MAX_REAGENT_BYTES).await?;
             let version = Version::of(manifest, Content::Reagent { component, wit })?;
             // What its publisher says it does is what its bytes do.
             let made = version.functions.as_ref().ok_or(CORRUPT)?;
@@ -572,14 +604,14 @@ pub(crate) async fn pull(
         }
     };
     let provenance = Provenance::Pulled {
-        registry: client.address.to_string(),
-        repository: client.repository.clone(),
+        registry: there.client.address.to_string(),
+        repository: there.name.clone(),
         digest,
         signature,
     };
     let pulled = Pulled {
         entry,
-        registry: client.address.to_string(),
+        registry: there.client.address.to_string(),
         digest,
         signed: place.signer.is_some(),
     };
@@ -735,23 +767,23 @@ pub(crate) async fn publish(
     if let Some(card) = goes_out(core, &op, asks).await? {
         return Ok(Acted::Asked(card));
     }
-    let client = Client::new(core, &op, &place, &entry).await?;
-    match client.resolve(&version).await? {
+    let there = Repository::new(core, &op, &place, &entry).await?;
+    match there.resolve(&version).await? {
         Some(there) if there != digest => return Err(TAKEN),
         Some(_) => {}
         None => {
             for part in parts {
-                client.push(part).await?;
+                there.push(part).await?;
             }
-            client.put(&tag(&version), image.clone()).await?;
+            there.put(&tag(&version), image.clone()).await?;
         }
     }
     if let Some(bundle) = signature {
         let manifest = oci::signature(Part::to(&bundle), Part::to(&image))?;
-        client.push(EMPTY_BYTES.to_vec()).await?;
-        client.push(bundle).await?;
+        there.push(EMPTY_BYTES.to_vec()).await?;
+        there.push(bundle).await?;
         let named = Digest::of(&manifest).to_string();
-        client.put(&named, manifest).await?;
+        there.put(&named, manifest).await?;
     }
     Ok(Acted::Done(Published::Done {
         entry,

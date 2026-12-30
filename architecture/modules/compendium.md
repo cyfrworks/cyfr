@@ -67,7 +67,7 @@ pub struct Sources;  // editable trees a build order reads
 pub struct Seed;     // seed loading and release follow
 ```
 
-Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml`. All four set `cli: true`.
+Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml` (set, defaults, search). All four set `cli: true`.
 
 ### 3.2 Ports
 
@@ -209,6 +209,7 @@ Every version records its origin: `seed`, `built` (build order, source revision,
 ### 4.7 The registry
 
 - **Pull.** Compendium resolves the tag to a digest, fetches by digest, verifies the signature bundle against the identity required by the namespace policy, and validates the artifact per §4.4. Nothing is stored before every check passes.
+- **What there is to get.** `registry.search` asks a registry for the list CYFR's own keeps beside its repositories (`GET /v1/entries`, the `entries` section of `registry_wire.json`): 50 versions at a time, by words and by kind, the latest first. It asks the registry it is given, or else the first the person uses, and with the credential chosen for it if there is one. A registry without that list is refused by name (`registry_has_no_list`), and an entry is still got from it by its reference. What a list says is an outsider's text: it is bounded, nothing of it is stored, and an entry whose reference does not read is left out. A person searches, and a turn does not.
 - **A kind has its own content layer.** `registry_wire.json` pins one media type for each: a scroll is one `application/vnd.cyfr.scroll.v1.tar+gzip` layer, and an image that carries a functions or WIT layer beside it is refused.
 - **Push.** Only a version built or forked by this athanor may be pushed, signed as required by policy. Publishing makes the version public, and the operation states this explicitly before proceeding. CYFR's own registry takes no signature beside a release, so a push there is refused before anything is sent (`registry_takes_none`), and Prism offers no publishing. Publishing there is *(Not built yet)*.
 - **Which registry.** The one a call names, else the person's own choice for the namespace, else the home's, else the first registry of the person's, else the first of the home's. A home whose administrator chose none uses CYFR's own, `https://registry.cyfr.run`; one whose administrator chose an empty list uses none.
