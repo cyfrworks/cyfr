@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -552,6 +553,149 @@ func TestTheWordIsForWhatWasAsked(t *testing.T) {
 	a.goes(t, a.h.dir, a.parked)
 	if err := takes(t, a.dir, a.copyOf, &Moved{Project: "home", From: "/elsewhere", at: folderNow(a.dir)}); !errors.As(err, new(*Moved)) {
 		t.Errorf("by the word for another CYFR it answered %v", err)
+	}
+}
+
+// waited is a context that says when it is first waited on.
+type waited struct {
+	context.Context
+	once sync.Once
+	on   chan struct{}
+}
+
+func (w *waited) Done() <-chan struct{} {
+	w.once.Do(func() { close(w.on) })
+	return w.Context.Done()
+}
+
+// What was asked about is looked at once more under the lock of the project's name,
+// and last before the mark is made: a change that comes while that lock is waited
+// for, or while Docker is asked, has nothing marked or written down.
+func TestAChangeWhileATakeWaitsIsRefused(t *testing.T) {
+	another := func(t *testing.T, a *away) {
+		if err := EditEnvFile(filepath.Join(a.dir, ".env"), map[string]string{ProjectVar: "cyfr-another"}, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, change := range map[string]func(t *testing.T, a *away){
+		"the folder says another project": another,
+		"the folder says none any more": func(t *testing.T, a *away) {
+			if err := EditEnvFile(filepath.Join(a.dir, ".env"), nil, []string{ProjectVar}); err != nil {
+				t.Error(err)
+			}
+		},
+		"the old one is back": func(t *testing.T, a *away) { a.comes(t, a.h.dir, a.parked) },
+		"it is marked as another's": func(_ *testing.T, a *away) {
+			a.first.st.Marks["home"] = "/gone/elsewhere"
+		},
+		"it runs": func(_ *testing.T, a *away) {
+			a.first.st.Containers["cyfrd"] = &fakeContainer{Name: "cyfrd", Service: CyfrService, State: "running", Folder: a.h.dir}
+		},
+	} {
+		// The questions of Docker's that the take asks, and the lock before them.
+		for at := -1; at < 2; at++ {
+			if at == 1 && name == "it is marked as another's" {
+				// Docker has said by then whose it is, and nobody else has the name.
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, at %d", name, at), func(t *testing.T) {
+				a := newAway(t, false, false)
+				a.goes(t, a.h.dir, a.parked)
+				e, err := Open(a.dir, a.copyOf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var m *Moved
+				if err := e.CheckOwner(bg); !errors.As(err, &m) {
+					t.Fatalf("the copy answered %v", err)
+				}
+				e.SayMoved(m)
+				unlock, err := e.Lock("up")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				record := read(t, filepath.Join(a.dir, stateDir, claimFile))
+				if at < 0 {
+					release, err := lockProjectName(bg, "home")
+					if err != nil {
+						t.Fatal(err)
+					}
+					c := &waited{Context: bg, on: make(chan struct{})}
+					done := make(chan error, 1)
+					go func() { done <- e.Take(c) }()
+					select {
+					case <-c.on:
+					case err := <-done:
+						release()
+						t.Fatalf("the take waited for no lock, and answered %v", err)
+					}
+					change(t, a)
+					release()
+					err = <-done
+					if err == nil {
+						t.Error("changed while the lock was waited for, the project was taken")
+					}
+				} else {
+					asked := 0
+					a.copyOf.hook = func(context.Context, *fakeCall) *fakeAnswer {
+						if asked == at {
+							change(t, a)
+						}
+						asked++
+						return nil
+					}
+					if err := e.Take(bg); err == nil {
+						t.Errorf("changed at the question %d, the project was taken", at)
+					}
+				}
+				if of := a.first.st.Marks["home"]; of == a.dir {
+					t.Errorf("the stack is marked as of %s", of)
+				}
+				if now := read(t, filepath.Join(a.dir, stateDir, claimFile)); now != record {
+					t.Errorf("the folder writes down %s", now)
+				}
+			})
+		}
+	}
+}
+
+// Where a project has a mark, a container that a folder left which had it before does
+// not have it told that the project is its own.
+func TestAContainerThatEndedNamesNoOwnerBesideAMark(t *testing.T) {
+	a := newAway(t, true, false)
+	for _, c := range a.first.st.Containers {
+		c.State = "exited"
+	}
+	a.goes(t, a.h.dir, a.parked)
+	movedTo(t, a.dir, a.copyOf)
+	a.comes(t, a.h.dir, a.parked)
+	// The one it was of before lost its .env and its record, and has its data.
+	for _, name := range []string{filepath.Join(stateDir, claimFile), ".env"} {
+		if err := os.Remove(filepath.Join(a.h.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(a.h.dir, "data", "home"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e, err := Open(a.h.dir, a.first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CheckOwner(bg); err != nil || e.Project() == "home" {
+		t.Errorf("its project is %q (%v), and is to be one of its own", e.Project(), err)
+	}
+	if a.first.st.Marks["home"] != a.dir {
+		t.Errorf("the marks are %v", a.first.st.Marks)
+	}
+	// Without the mark, that container is what says it.
+	clear(a.first.st.Marks)
+	if e, err = Open(a.h.dir, a.first); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CheckOwner(bg); err == nil || !strings.Contains(err.Error(), "Docker holds home as of the CYFR in "+a.h.dir) {
+		t.Errorf("without a mark it answered %v", err)
 	}
 }
 

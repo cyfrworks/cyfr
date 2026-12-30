@@ -89,11 +89,16 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 		return err
 	}
 	defer release()
+	// Read again once nobody else is at the name, and right before anything is given:
+	// the wait for either is long enough to save another .env in.
+	if err := e.saysStill(n); err != nil {
+		return err
+	}
 	owner, err := e.ownerOf(ctx, n)
 	if err != nil {
 		return err
 	}
-	if err := e.still(); err != nil {
+	if err := e.saysStill(n); err != nil {
 		return err
 	}
 	place := placeOf(e.dir)
@@ -116,6 +121,9 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 // writeDown has the folder, which is at place, say itself which project it has: by
 // its record, and with write by .env where that states none.
 func (e *Engine) writeDown(n naming, place string, write bool) error {
+	if err := e.saysStill(n); err != nil {
+		return err
+	}
 	if n.folder == "" || !e.isOwn(n.folder) {
 		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: place}); err != nil {
 			return err
@@ -166,10 +174,30 @@ func (e *Engine) naming(ctx context.Context) (naming, error) {
 	return n, err
 }
 
+// saysStill refuses where the folder is no longer the one that is locked (still), or
+// says another project by now than n has, which was read of it before.
+func (e *Engine) saysStill(n naming) error {
+	if err := e.still(); err != nil {
+		return err
+	}
+	now, err := namingOf(e.dir)
+	if err != nil {
+		return err
+	}
+	if now.name == "" {
+		now.name, now.fresh = e.minted, true
+	}
+	if now.name != n.name || now.fresh != n.fresh || now.stated != n.stated || now.folder != n.folder {
+		return fmt.Errorf("what %s says of its project was changed while this command ran, which began with %s. Nothing was started. Run it again", e.dir, n.name)
+	}
+	return nil
+}
+
 // refuseUnsaid refuses the folder that says no project of its own while Docker
 // holds one as of this path: by a mark, or by containers under another name than the
 // folder's own. It is this folder's, which lost its record and the line in .env, or
-// that of one that was here before and was moved. A folder that holds nothing of a
+// that of one that was here before and was moved. Of a project that has a mark, the
+// last one alone says it (ownerOf). A folder that holds nothing of a
 // CYFR is no such one: it is given a project of its own.
 func (e *Engine) refuseUnsaid(ctx context.Context, n naming) error {
 	if !n.env && !holdsHome(e.dir) {
@@ -191,7 +219,7 @@ func (e *Engine) refuseUnsaid(ctx context.Context, n naming) error {
 		seen = append(seen, m.project)
 	}
 	for _, c := range started {
-		if e.isOwn(c[0]) && c[1] != "" && c[1] != n.name && !slices.Contains(here, c[1]) {
+		if e.isOwn(c[0]) && c[1] != "" && c[1] != n.name && !slices.Contains(here, c[1]) && !slices.Contains(seen, c[1]) {
 			here = append(here, c[1])
 		}
 	}
