@@ -41,7 +41,7 @@ not.
 | `audience` | another key is shared with those who sit in a thread, and is offered to Ana, who does, and not to Bea. Moved to Bea alone, which its owner signs for, it is out of Ana's reach, though she always allowed it |
 | `seat` | shared with the thread again, Ana's answer still holds. She leaves the thread, and uses it no more |
 | `revoked` | the share is ended while a card that names it waits. Allowed then, nothing is sent |
-| `denied` | Bea is denied at the door while her run waits for the key. Her socket ends within 5 seconds, she is let in no more, and her run sends nothing |
+| `denied` | Bea is denied at the door while her run waits for the key. She is signed out at once and let in no more, and her run sends nothing |
 
 At the end no key is in any card or run's output that Ana or Bea was answered,
 though the one it was sent to said it. None is in a log of the home or of its
