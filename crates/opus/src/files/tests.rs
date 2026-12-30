@@ -791,14 +791,15 @@ async fn what_an_append_keeps_is_from_all_that_was_there_as_it_was_written() {
         path: path(at),
         from: None,
     };
-    let found = home.answers::<FileRead>(&home.turn(me), &args, handler!(read));
+    let turn = home.turn(me);
+    let found = home.answers::<FileRead>(&turn, &args, handler!(read));
     let found = found.await.unwrap();
     assert!(found.get().contains("ten bytes. More."), "{}", found.get());
     assert!(found.read.contains(&read));
 
     // What is written over it has none of those bytes.
     home.puts(me, at, b"Another.").await;
-    let found = home.has_read::<FileRead>(&home.turn(me), &args, handler!(read));
+    let found = home.has_read::<FileRead>(&turn, &args, handler!(read));
     assert!(!found.await.contains(&read));
 }
 
