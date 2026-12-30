@@ -113,11 +113,12 @@ package guard
 // connection passes, and a new one is refused the control plane and the
 // island's subnets, then the metadata, and every private address but the
 // namespace's loopback and the private hosts. Its resolvers alone pass before
-// the metadata and what follows it, and never one of the control plane's or the
-// island's addresses: port 53 of each server that Docker asks from here or, in
-// their place, the one that CYFR_GUARD_RESOLVER names, at the port named there. What it sends into a space
-// is refused, the ICMP that answers a space's refused packet, the reset of a
-// connection its route no longer passes and the answers of its route's
+// the metadata and what follows it, and never one of the control plane's
+// addresses: port 53 of each server that Docker asks from here, unless it is at
+// one of the island's, or, in their place, the one that CYFR_GUARD_RESOLVER
+// names, at the port named there, on whatever subnet. What it sends into a
+// space is refused, the ICMP that answers a space's refused packet, the reset
+// of a connection its route no longer passes and the answers of its route's
 // listener, both on a connection carrying that route's mark, and a connection
 // forwarded to a role apart. The guard's connections to the hosts of a route
 // are its own processes', and held to the same.
