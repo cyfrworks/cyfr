@@ -191,7 +191,7 @@ try {
   assert.equal((await admin.call("door.deny", { account })).denied.person, beaId);
   assert.deepEqual(await endsInTime(bea.sync.over), { revoked: "ended", code: 1000, why: undefined });
   await assert.rejects(bea.session.call("share.list", {}), /not_signed_in/);
-  await assert.rejects(cell.signsIn("bea"), /not_admitted/);
+  await assert.rejects(cell.signsIn("bea"), /removed/);
   assert.deepEqual([called(), await uses(last)], [[], []]);
   step("denied: whoever is let in no more is signed out at once, and a run of theirs that waited for the key sends nothing");
 
