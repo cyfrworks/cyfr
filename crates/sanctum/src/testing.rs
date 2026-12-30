@@ -26,7 +26,7 @@ use prima::net::FRAMING_HEADERS;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
-    MAX_DATA_BYTES, Sealed, WireRefusal,
+    MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
@@ -40,7 +40,7 @@ use crate::cards::{
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
-    Reader, Renewal, Reply, Rest, SOCKET_OVER, Said,
+    Reader, Renewal, Reply, Rest, SOCKET_OVER, Said, refusal,
 };
 use crate::events::StandingChange;
 use crate::gate::{
