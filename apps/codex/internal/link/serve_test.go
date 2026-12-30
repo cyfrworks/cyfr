@@ -358,6 +358,74 @@ func TestPeersLeaveRoomAtTheEndpoint(t *testing.T) {
 	}
 }
 
+// An endpoint that comes back and takes fewer connections has its number at
+// once: a peer that had more loses what is over, what carries no request
+// first, another peer is served, and the control channel opens again.
+func TestASmallerNumberHoldsAtOnce(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil)
+	had, other := r.client(t, key.NodePrivate{}), r.client(t, key.NodePrivate{})
+	r.ep.list(had.PublicKey(), other.PublicKey())
+	r.admitted(t, had)
+	r.admitted(t, other)
+	open := func(c *tailcat.Client, path string) net.Conn {
+		conn := r.dial(t, c)
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\n\r\n", path, r.host())
+		return conn
+	}
+	isOpen := func(conn net.Conn) bool {
+		conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		_, err := conn.Read(make([]byte, 1))
+		return isTimeout(err)
+	}
+	var idle, busy []net.Conn
+	for range 3 {
+		conn := open(had, "/kept")
+		readBody(t, conn)
+		idle = append(idle, conn)
+	}
+	for range 6 {
+		busy = append(busy, open(had, "/held"))
+	}
+	r.ep.await(t, "the requests at the endpoint", func() bool { return len(r.ep.requests) == 9 })
+
+	r.ep.takes(8)
+	r.ep.closeControl()
+	r.ep.await(t, "the control channel to open again", func() bool { return len(r.ep.opens) == 2 })
+	held := func() int {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return len(r.svc.conns[had.PublicKey()])
+	}
+	waitUntil(t, "the peer to have its share", func() bool { return held() == 4 })
+	for _, conn := range idle {
+		if isOpen(conn) {
+			t.Error("a connection with no request stayed while one with a request was closed")
+		}
+	}
+	left := 0
+	for _, conn := range busy {
+		if isOpen(conn) {
+			left++
+		}
+	}
+	if left != 4 {
+		t.Errorf("%d of the peer's requests go on, want 4", left)
+	}
+	if r.served(had) {
+		t.Error("the peer was served on more connections than it may have now")
+	}
+	for range 3 {
+		open(other, "/held")
+	}
+	r.ep.await(t, "the other peer's requests", func() bool { return len(r.ep.requests) == 12 })
+	r.ep.closeControl()
+	r.ep.await(t, "the control channel to open once more", func() bool { return len(r.ep.opens) == 3 })
+	if n := r.ep.turnedAway.Load(); n != 0 {
+		t.Errorf("the endpoint turned %d connections away", n)
+	}
+}
+
 // A control channel that does not say how many connections there are is none.
 func TestAnEndpointSaysHowManyConnectionsItTakes(t *testing.T) {
 	t.Parallel()
@@ -590,6 +658,15 @@ func TestServiceChannelDown(t *testing.T) {
 	if !r.served(a) {
 		t.Fatal("the admitted peer was not served within the grace")
 	}
+	// Nobody has said how many connections there are now: peers have one, and
+	// the channel finds a place beside it.
+	held := r.dial(t, a)
+	fmt.Fprintf(held, "GET /held HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
+	r.ep.await(t, "the held request", func() bool { return len(r.ep.requests) == 2 })
+	if r.served(a) {
+		t.Error("a second connection was made to an endpoint that has not said how many it takes")
+	}
+	held.Close()
 	clk.Advance(time.Millisecond)
 	if slices.Contains(r.svc.peers(), a.PublicKey()) {
 		t.Error("the peer is held after the grace")

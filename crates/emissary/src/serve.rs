@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, HeaderName, HeaderValue, REFERRER_POLICY, SEC_WEBSOCKET_ACCEPT, SET_COOKIE,
-    STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS,
+    CONTENT_TYPE, HeaderName, HeaderValue, REFERRER_POLICY, RETRY_AFTER, SEC_WEBSOCKET_ACCEPT,
+    SET_COOKIE, STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use opus::Received;
@@ -278,7 +278,17 @@ pub(crate) async fn request<C: AsyncConn>(
     let keeps_to_tls = reached.as_ref().is_some_and(Reached::keeps_to_tls);
     let (request, left) = io::arriving(request);
     let answered = route::<C>((home, chat), (ingress, peer), (found, reached), request).await;
-    let mut answered = answered.unwrap_or_else(|why| refused(&why));
+    let mut answered = answered.unwrap_or_else(|why| {
+        let mut answer = refused(&why);
+        // A place may be free at any moment. What is counted by the minute is
+        // taken again in the next.
+        if why.class() == Class::RateLimited && *why.refusal() != kernel::BUSY {
+            let after = sanctum::retry_after_s(home.sanctum.store().now());
+            let after = HeaderValue::from(after);
+            answer.headers_mut().insert(RETRY_AFTER, after);
+        }
+        answer
+    });
     if keeps_to_tls {
         answered = with(answered, STRICT_TRANSPORT_SECURITY, KEEPS_TO_TLS);
     }
