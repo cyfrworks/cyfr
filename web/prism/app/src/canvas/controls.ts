@@ -131,8 +131,11 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
     if (acted) parts.push(el("span", { class: "cv-acted" }, last ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
-  if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
-  return el("div", { class: `cv-strip${acted || kind === "form" ? " cv-told" : ""}` }, ...parts);
+  // The way to all of a card of the thread stands in the strip, which nothing clips, however long the card is.
+  const shows = propsOf(view, "card")?.shows;
+  if (shows !== undefined) parts.push(button("Open card", () => drawing.showCard(shows), { class: "cv-all", "aria-label": `Open the card ${called(view)} shows, to read all of it and answer it` }));
+    if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
+  return el("div", { class: `cv-strip${acted || kind === "form" || shows !== undefined ? " cv-told" : ""}` }, ...parts);
 }
 
 /** The control a person has in front of them, as an act names it. */
@@ -149,7 +152,7 @@ export const aquaOf = (drawing: Pick<Drawing, "name">, person: string): string =
 /** A card of the canvas, and the card of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
 function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; end?: () => void } {
   const { shows } = card;
-  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { asks: drawing.asks, aqua: (person) => aquaOf(drawing, person), open: () => drawing.showCard(shows) });
+  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { asks: drawing.asks, aqua: (person) => aquaOf(drawing, person), brief: true });
   return {
     content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
     ...(shown?.end ? { end: shown.end } : {}),

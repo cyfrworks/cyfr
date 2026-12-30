@@ -704,9 +704,10 @@ test("a card that shows one of the thread's is read where it stands, says who pu
   assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: "tcd_1" }, ["Hosting", "Where should it run?"]]);
   // Ben drew the node, and Ana's Aqua put the card it shows: each is said.
   assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);
-  // What a node leaves room for may be less than the card says: nothing is answered there.
-  assert.deepEqual([shown.tagged("input").length, shown.tagged("button").map((made) => made.textContent)], [0, ["Open this card"]]);
-  shown.button("Open this card").click();
+  // What a node leaves room for may be less than the card says: nothing is pressed there, and the way to all of it stands in the strip, which nothing cuts.
+  const strip = node("ask").classed("cv-strip")[0] as Page;
+  assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open card")), strip.classList.contains("cv-told")], [0, 0, false, true]);
+  strip.button("Open card").click();
   const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A card of this thread") as Page;
   assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tc-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
   (whole.tagged("input")[1] as Page).checked = true;

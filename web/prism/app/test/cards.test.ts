@@ -34,8 +34,8 @@ function home(cards: Card[], acts: unknown = (args: Json) => ({ acted: { cards: 
   });
   return { kernel, held };
 }
-const drawn = async (cards: Cards, id: string, placed?: { title: string; card_kind: string; by: string }, open?: () => void): Promise<Page> => {
-  const view = cardView(cards, id, { ...SHOWN, ...(placed ? { placed } : {}), ...(open ? { open } : {}) });
+const drawn = async (cards: Cards, id: string, placed?: { title: string; card_kind: string; by: string }, brief?: true): Promise<Page> => {
+  const view = cardView(cards, id, { ...SHOWN, ...(placed ? { placed } : {}), ...(brief ? { brief } : {}) });
   await settle();
   return view.element as unknown as Page;
 };
@@ -183,11 +183,7 @@ test("cards are read four at a time, all that is drawn is read again when the ho
   }
   assert.equal(kernel.asked("card.list").length, 6);
 
-  // What the stream first says of the cards is read by nobody: each is read alone, by whoever draws it.
   kernel.calls.length = 0;
-  kernel.says(`cards.changes ${OWN}`, { item: { refresh: true, data: { id: "tcd_0", kind: "card", revision: 1 } } }, 1);
-  kernel.says(`cards.changes ${OWN}`, { snapshot: { at: 1, revision: 1 } }, 2);
-  assert.equal(kernel.calls.length, 0);
   ends[0]?.();
   changed(kernel, OWN);
   // One that stood closed is read as well: its Aqua may have opened it again.
@@ -261,18 +257,15 @@ test("what the home took is final on the page at once, in every drawing, whateve
   }
 });
 
-test("a card drawn where it may be cut off is read there and answered only once it is opened whole, and a dismissal names the card as it was shown", async () => {
+test("a card drawn where it may be cut off is read there and offers nothing to press, and a dismissal sends the card its first press was of", async () => {
   const { kernel, held } = home([where({ by: "usr_other" })], { refused: { reason: "stale", at: 0, revision: 2 } });
   const cards = new Cards(kernel.as, SHARED);
-  let opens = 0;
-  const brief = await drawn(cards, "tcd_1", undefined, () => opens++);
-  // On a canvas it says who put it, what it asks and that it waits, and offers nothing to press but the way to all of it.
+  const brief = await drawn(cards, "tcd_1", undefined, true);
+  // On a canvas it says who put it, what it asks and that it waits: what opens it whole stands beside it, outside what may be cut.
   assert.equal(brief.classed("tc-head")[0]?.textContent, "bob’s Aquaquestion · C1Waits for an answerWhere should it run?I recommend Fly.");
-  assert.deepEqual([brief.tagged("input").length, brief.tagged("textarea").length, brief.tagged("button").map((made) => made.textContent)], [0, 0, ["Open this card"]]);
-  brief.button("Open this card").click();
-  assert.equal(opens, 1);
+  assert.deepEqual([brief.tagged("input").length, brief.tagged("textarea").length, brief.tagged("button").length], [0, 0, 0]);
 
-  // Its Aqua changes it between the two presses of Dismiss: the home is told which card was shown, and drops nothing else.
+  // The home has another card by the second press, and this page has not heard so: the press sends what it was of, and the home refuses it.
   const whole = await drawn(cards, "tcd_1");
   whole.button("Dismiss").click();
   held.set("tcd_1", where({ by: "usr_other", revision: 2, title: "Where should all of it run?" }));
@@ -280,10 +273,62 @@ test("a card drawn where it may be cut off is read there and answered only once 
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([kernel.asked("card.act"), said(whole)], [[{ thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 1 } }] }], ["", "This card changed while you looked at it. Read it as it is now."]]);
   assert.equal(whole.tagged("h3")[0]?.textContent, "Where should all of it run?");
-  // The next two presses are of the card as it is shown now.
-  kernel.answers["card.act"] = { acted: { cards: [{ card: "tcd_1", revision: 3 }] } };
+
+  // A card that became another between the presses takes the first press back: the button asks anew, and nothing is sent by one press.
+  whole.button("Dismiss").click();
+  held.set("tcd_1", where({ by: "usr_other", revision: 3, title: "Where?" }));
+  changed(kernel, SHARED);
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([whole.tagged("h3")[0]?.textContent, whole.tagged("button").map((made) => made.textContent).includes("Dismiss: press again")], ["Where?", false]);
+  whole.button("Dismiss").click();
+  // So does something placed inside it, which changes nothing the card itself says: the home says only that the cards changed.
+  changed(kernel, SHARED);
+  assert.equal(whole.tagged("button").map((made) => made.textContent).includes("Dismiss: press again"), false);
+  assert.equal(kernel.asked("card.act").length, 1);
+  kernel.answers["card.act"] = { acted: { cards: [{ card: "tcd_1", revision: 4 }] } };
   whole.button("Dismiss").click();
   whole.button("Dismiss: press again").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual(kernel.asked("card.act").at(-1), { thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 2 } }] });
+  assert.deepEqual(kernel.asked("card.act").at(-1), { thread: SHARED, acts: [{ dismiss: { card: "tcd_1", seen: 3 } }] });
+});
+
+test("a card read before the stream began is held against what the stream first says, and read again unless it is the same there", async () => {
+  const { kernel, held } = home([where(), card("tcd_2"), card("tcd_3", { mark: "done", stands: "done" })]);
+  const cards = new Cards(kernel.as, OWN);
+  const made = await drawn(cards, "tcd_1");
+  await drawn(cards, "tcd_2");
+  await drawn(cards, "tcd_3");
+  kernel.calls.length = 0;
+  // Someone answered between this page's reading and the stream's beginning: the stream says the card as answered, and never that it changed.
+  held.set("tcd_1", where({ revision: 2, waits: false, answer: { picked: ["Fly"], words: "", at: 1_800_000_000_000 } }));
+  const says = (data: Json, seq: number) => kernel.says(`cards.changes ${OWN}`, { item: { refresh: true, data } }, seq);
+  says({ id: "tcd_1", kind: "card", revision: 2, stands: "open", waits: false }, 1);
+  says({ id: "tcd_2", kind: "card", revision: 1, stands: "open", waits: false }, 2);
+  assert.equal(kernel.calls.length, 0);
+  kernel.says(`cards.changes ${OWN}`, { snapshot: { at: 1, revision: 2 } }, 3);
+  await settle();
+  // The one that is the same there is not read again. The one the stream does not draw cannot be told to be the same, and is.
+  assert.deepEqual(kernel.asked("card.list").map(({ card: id }) => id), ["tcd_1", "tcd_3"]);
+  assert.match(made.classed("tc-answer")[0]?.textContent ?? "", /^Answered Fly · /);
+});
+
+test("an acknowledgement that comes after a newer reading brings no older question back, and a reading that then fails leaves the newest that is known", async () => {
+  let acknowledge = (_: unknown) => {};
+  const { kernel, held } = home([where()], new Promise((resolve) => (acknowledge = resolve)));
+  const cards = new Cards(kernel.as, SHARED);
+  const made = await drawn(cards, "tcd_1");
+  (made.tagged("input")[0] as Page).checked = true;
+  made.button("Answer").click();
+  await settle();
+  // The answer was taken at revision 2, and its Aqua asked another question at revision 3 before the page heard of either.
+  held.set("tcd_1", where({ revision: 3, title: "And where should it sleep?", question: "ffffffffffffffff" }));
+  changed(kernel, SHARED);
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.equal(made.tagged("h3")[0]?.textContent, "And where should it sleep?");
+  kernel.answers["card.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+  acknowledge({ acted: { cards: [{ card: "tcd_1", revision: 2 }] } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  // The newer question stands, still asked, and says that it could not be read again.
+  assert.deepEqual([made.tagged("h3")[0]?.textContent, choices(made).length, made.classed("pill")[0]?.textContent], ["And where should it sleep?", 2, "Waits for an answer"]);
+  assert.match(made.classed("tc-head")[0]?.textContent ?? "", /It may be another by now\.Read again$/);
 });
