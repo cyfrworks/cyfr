@@ -225,6 +225,30 @@ fn json_of(json: serde_json::Value) -> Value {
     value(&json.to_string())
 }
 
+/// Where the home cannot come to decide whether a credential is shown, nothing
+/// was begun and nothing used up: that is a refusal, and the same number is
+/// asked again. Once it is used up the same outage has failed.
+#[tokio::test]
+async fn an_outage_is_refused_until_a_yes_is_used_up() {
+    // The teller cannot be reached at all, and at first there is no place left
+    // to ask it from.
+    let (home, mut worker) = home(vec![LineAnswer::Allow], FakeCustody::default()).await;
+    holds_signer(&home).await;
+    let (_, started, mut runner) = attached(&home, &mut worker, SIGNER, "api#go").await;
+    let crowded = std::sync::Arc::new(opus::testkit::with_places(&home.opus, 0, 0));
+    let mut waits = Runner::of(&crowded, &started, "run_one");
+    tokio::time::pause();
+    let busy = waits.call(Callback::SecretGet, &get(1, "value")).await;
+    tokio::time::resume();
+    assert_eq!(busy.refused().0, "unavailable");
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let answered = runner.call(Callback::SecretGet, &get(1, "value")).await;
+        told.push(answered.refused().0);
+    }
+    assert_eq!(told, ["failed", "spent"]);
+}
+
 #[tokio::test]
 async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
     let call = r#"{"action":"call","args":{"arguments":{},"server":"notes","tool":"add"},"name":"toolserver"}"#;
@@ -243,7 +267,11 @@ async fn a_run_that_was_shown_a_credential_starts_nothing_and_calls_nothing() {
         let started = asks_for("ck_1", "r:local.http:2.0.4");
         runner.call(Callback::AdmitChild, &started).await.ok();
         let answered = runner.call(Callback::SecretGet, &get(1, "value")).await;
-        assert_eq!(matches!(answered, Reply::Ok(_)), shown);
+        match answered {
+            Reply::Ok(_) => assert!(shown),
+            // What its person allowed is used up by then.
+            answered => assert_eq!((answered.refused().0.as_str(), shown), ("failed", false)),
+        }
 
         let another = asks_for("ck_2", "r:local.http:2.0.4");
         let child = runner.call(Callback::AdmitChild, &another).await;

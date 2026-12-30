@@ -591,7 +591,7 @@ fn a_get_whose_key_nobody_vouched_for_is_asked_of_nobody() {
     service.assign(&job, Box::new(standard));
     assert_eq!(
         results(&service, &job),
-        [failed(
+        [refused(
             words::CREDENTIALS_KIND,
             words::CREDENTIALS_UNAVAILABLE
         )]
@@ -661,6 +661,8 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
         github,
         github,
         github,
+        github,
+        github,
         {"token": ""},
         {"token": "p".repeat(257)},
     ]);
@@ -678,6 +680,8 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
                 ),
                 Reply::Dropped,
                 Reply::Error("unavailable", json!({})),
+                Reply::Error("ended", json!({})),
+                Reply::Error("failed", json!({"message": "Its provider did not answer."})),
             ],
         ),
     );
@@ -689,7 +693,10 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
                                        "message": "Consent first.",
                                        "remediation": r#"{"consent":"github"}"#}}}),
             uncertain("oauth_token"),
-            failed(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            // Nothing was begun, and what was begun came to nothing.
+            refused(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            refused(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            failed(words::CREDENTIALS_KIND, "Its provider did not answer."),
             refused(words::INVALID_KIND, words::PROVIDER_NAME),
             refused(words::INVALID_KIND, words::PROVIDER_NAME),
         ]
@@ -697,7 +704,7 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
     // Each call takes a number of its own, those refused unasked too.
     assert_eq!(
         args_of(&service, "oauth_token"),
-        (1..=4)
+        (1..=6)
             .map(|ask_no| json!({"ask_no": ask_no, "provider": "github"}))
             .collect::<Vec<_>>()
     );

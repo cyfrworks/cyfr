@@ -21,9 +21,11 @@ use prima::locus::host_api::Callback;
 use prima::teller::Recipient;
 use sanctum::cards::{Allowed, LineKind};
 
-use super::egress::{NAMED, fact, unrenewed};
+use super::egress::{NAMED, fact};
+use super::shown::Stopped;
 use super::{
-    Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unplaced, unread,
+    Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unconnected,
+    unplaced, unread,
 };
 use crate::locus::calls::{Showing, read_oauth_token, read_secret_get};
 use crate::locus::host::Answer;
@@ -125,6 +127,11 @@ impl Opus {
         self.shows(of, Wanted { callback, asked }).await
     }
 
+    /// Shows what is `wanted` to its runner. What the home could not do is told
+    /// by when it was: a refusal until what its person allowed is used up, since
+    /// nothing was begun, and a failure from then on. An account's token may be
+    /// under renewal at its provider by then, and they are asked anew before the
+    /// same is shown.
     async fn shows(&self, of: Of, wanted: Wanted) -> Answer {
         let place = match self.place_of(of.run, Use::Ask).await {
             Ok(place) => place,
@@ -135,6 +142,8 @@ impl Opus {
         let allows = move |tx: &WriteTx<'_>, by: &Looked| wanted.allowed(tx, &at, by);
         let allowed = match self.guarded(&of, allows).await {
             Ok(allowed) => allowed,
+            // Whether it was used up is not known.
+            Err(Stopped::Failed(why)) if why.class == Class::Uncertain => return Answer::Unsure,
             Err(stopped) => return stopped.answer(ask_no),
         };
         // Committed: from here on the attempt is one that holds it, whether
@@ -148,7 +157,10 @@ impl Opus {
             Ok(allowed) => allowed,
             Err(why) => {
                 self.came(&of, post, Known::Answered).await;
-                return unrenewed(&why);
+                return match why.class {
+                    Class::SetupRequired => unconnected(&why.message),
+                    _ => Answer::failed(&why.message),
+                };
             }
         };
         let shown = place.discloses(vec![allowed], to).await;
@@ -169,7 +181,7 @@ impl Opus {
                     ]);
                     Answer::guest("setup_required", &why.message).with("remediation", remedy)
                 }
-                _ => Answer::refused("unavailable"),
+                _ => Answer::failed("The credential could not be handed over just now."),
             },
         }
     }
