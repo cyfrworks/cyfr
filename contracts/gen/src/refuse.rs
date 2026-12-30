@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::authority::{Authority, OnceOnly, Settlement};
-use crate::model::{Case, Family, Field, Object, Operation, Stream, Type, halves, pascal};
+use crate::model::{Case, ComesTo, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::{shape, written};
 
 /// Each owner's families: every one is one crate's, and no crate holds a
@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 33] = [
+const OF_OPERATIONS: [Rule<Operation>; 37] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -176,6 +176,31 @@ const OF_OPERATIONS: [Rule<Operation>; 33] = [
     ("recorded: false is for a read alone", |_, op| {
         !op.recorded && !is_read(op)
     }),
+    // A person is told of each call what came of it, and only its owner knows
+    // which answer says that nothing did.
+    (
+        "what is recorded says what came of it: comes_to needs each of its answers and no other",
+        |_, op| {
+            let said: BTreeSet<_> = op.comes_to.iter().map(|(name, _)| name).collect();
+            op.recorded && said != op.answers.iter().map(|(name, _)| name).collect()
+        },
+    ),
+    (
+        "the answer asked comes to asked, and no other does: its person is asked, and nothing done",
+        |_, op| {
+            let is_asked = |comes_to: &ComesTo| *comes_to == ComesTo::Word("asked".to_owned());
+            let mut said = op.comes_to.iter();
+            said.any(|(answer, comes_to)| (answer == "asked") != is_asked(comes_to))
+        },
+    ),
+    (
+        "comes_to is of what is recorded: nothing is kept of any other answer",
+        |_, op| !op.recorded && !op.comes_to.is_empty(),
+    ),
+    (
+        "done_unless names a boolean that its answer always has",
+        |family, op| !fails_by_a_boolean(family, op),
+    ),
     ("a read reduces no authority", |_, op| {
         op.reduces_authority != "false" && is_read(op)
     }),
@@ -472,6 +497,22 @@ fn answers_asked(family: &Family, op: &Operation) -> bool {
         let card = card.map(|card| family.resolved(&card.kind));
         name == "asked"
             && matches!(card, Some(Type::Text { rust: Some(rust), .. }) if rust == CARD_TYPE)
+    })
+}
+
+/// Whether every answer that says itself that it failed does by a boolean it
+/// always has.
+fn fails_by_a_boolean(family: &Family, op: &Operation) -> bool {
+    op.comes_to.iter().all(|(answer, comes_to)| {
+        let ComesTo::DoneUnless(failed) = comes_to else {
+            return true;
+        };
+        let kind = op.answers.iter().find(|(name, _)| name == answer);
+        let Some(Type::Object(object)) = kind.map(|(_, kind)| kind) else {
+            return false;
+        };
+        let failed = object.field(failed).filter(|failed| failed.required);
+        failed.is_some_and(|failed| matches!(family.resolved(&failed.kind), Type::Boolean))
     })
 }
 

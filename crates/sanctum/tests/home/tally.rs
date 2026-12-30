@@ -14,8 +14,8 @@ use prima::Reason;
 use prima::confirm::Reference;
 use prima::task::Exit;
 use sanctum::ops::{
-    ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers, PairingHandlers,
-    PairingSettle, SystemCard,
+    AthanorErase, ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers,
+    PairingHandlers, PairingSettle, SystemCard,
 };
 use sanctum::testing::{Decision, decisions, tallied};
 
@@ -315,6 +315,33 @@ async fn what_is_refused_past_so_many_rows_is_named_and_counted() {
         [("test.probe", false, MALFORMED, 0)]
     );
     assert_eq!(tallied(&home.sanctum).await, 0);
+}
+
+/// Past so many rows one stands for all that ended alike. It says why only
+/// where all of them were told the same.
+#[tokio::test]
+async fn a_row_that_stands_for_many_says_why_where_all_were_told_the_same() {
+    let home = home();
+    let me = home.alice().await;
+    let alike = [json!(7), json!(7)];
+    let apart = [json!(7), json!({ "said": 7 })];
+    for (calls, says_why) in [(alike, true), (apart, false)] {
+        for _ in 0..ROWS {
+            assert!(home.probe(&me, raw(json!(7))).await.is_err());
+        }
+        for args in calls {
+            assert!(home.probe(&me, raw(args)).await.is_err());
+        }
+        assert_eq!(tallied(&home.sanctum).await, 1);
+        let told = home.told(&me, Some("test.probe")).await;
+        let told = (
+            &told[0]["more"],
+            &told[0]["class"],
+            told[0]["why"].is_string(),
+        );
+        let expected = (&json!(1), &json!("invalid_argument"), says_why);
+        assert_eq!(told, expected);
+    }
 }
 
 /// A member who wears out their rows with nonsense and then tries what is an
@@ -840,10 +867,15 @@ async fn a_removal_whose_caller_goes_while_it_waits_is_said_once() {
     let taken = home.since(before).await;
     assert_eq!(said(&taken), [call]);
     assert!(taken[0].ended);
+    // It took something, and that is what it came to though nobody was
+    // answered. What the other came to nobody says.
+    assert_eq!(taken[0].came_to, Some(CameTo::Done));
+    assert_eq!(AthanorErase::IF_CHANGED, Some(CameTo::Begun));
     assert_eq!(tallied(&home.sanctum).await, 1);
     let rest = home.since(before + 1).await;
     assert_eq!(said(&rest), [call]);
     assert!(!rest[0].ended);
+    assert_eq!(rest[0].came_to, None);
 }
 
 /// Whoever is refused and goes while that waits to be written down is counted

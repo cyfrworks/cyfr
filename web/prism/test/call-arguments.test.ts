@@ -45,7 +45,7 @@ test("message words and attachments are held to the same rule as the composer", 
   const photo = { name: "photo.png", media_type: "image/png", base64: "AQI=" };
   for (const body of ["", " \t\n", "\u0085", "\uFEFF", "\u200B", "\u{E0100}"]) {
     assert.equal(messageSendHasWords(body), false);
-    assert.match(callProblem("message.send", { body }) ?? "", /^message\.send:/);
+    assert.match(callProblem("message.send", { body }) ?? "", /^message\.send: body must contain visible text/);
     assert.match(callProblem("message.send", { body, attachments: [] }) ?? "", /^message\.send:/);
     assert.equal(callProblem("message.send", { body, attachments: [photo] }), undefined);
   }

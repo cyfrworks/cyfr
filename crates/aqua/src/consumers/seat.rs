@@ -44,24 +44,22 @@ impl Consumer for Seats {
         let going: Vec<LiveRow> = tx.home::<AquaTables>().many(LIVE_BESIDE, asked)?;
         for live in going {
             // Each is entered as the turn itself, by the fence it has: a
-            // record of a shared thread opens nobody's own rows.
+            // record of a shared thread opens nobody's own rows. It is only
+            // ended, whether or not it might go on.
             let claim = Execution::Turn {
                 turn: live.turn,
                 fence: live.fence,
             };
-            let entered = engine
-                .sanctum
-                .enter_execution(tx, live.person, claim, live.standing);
-            let grant = match entered {
+            let grant = match engine.sanctum.looks_after(tx, live.person, claim) {
                 Ok(grant) => grant,
                 // It ended, or its person is let in no more.
                 Err(why) if matches!(why.class, Class::Stale | Class::Unauthenticated) => continue,
                 Err(why) => return Err(why),
             };
             let rows = tx.athanor(&grant);
-            let turns = engine.turns(tx, &rows);
-            let next = turns.end_where(StopReason::SeatLost, |turn| turn.id == live.turn)?;
-            engine.starts_after(tx, next);
+            engine
+                .turns(tx, &rows)
+                .give_up(live.turn, StopReason::SeatLost)?;
         }
         Ok(Reaction::Done)
     }

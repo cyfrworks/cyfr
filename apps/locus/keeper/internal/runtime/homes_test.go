@@ -13,6 +13,8 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -516,6 +518,156 @@ func TestAHomeWhoseFileIsTakenAwayHasNothingHere(t *testing.T) {
 	}
 }
 
+// A home whose file says another secret is another, whatever generation it is in:
+// one restored from before is taken though the last opening here was a later one,
+// and is over or still here. By the same secret an earlier one is refused.
+func TestAHomeByAnotherSecretBeginsAnewInAnyGeneration(t *testing.T) {
+	for _, over := range []bool{true, false} {
+		t.Run(fmt.Sprintf("its last opening over %v", over), func(t *testing.T) {
+			var clock testClock
+			r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }(), clock.shapes)
+			if over {
+				r.stream.Close()
+				clock.goes(endsAfter)
+				r.waitUntil("its opening over", func() bool { return r.opening(r.host).Ended() })
+			}
+			earlier := r.host.Again()
+			earlier.Generation = 3
+			if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
+				t.Fatalf("an earlier opening of the same home was refused %q", why)
+			}
+			restored := r.restored(r.host, 3)
+			_, s := r.dials(restored)
+			if status, _ := askOver(t, s, "status", []byte(`{"v":5,"op":"status","args":{}}`)); status != 200 {
+				t.Fatalf("the restored home was answered %d", status)
+			}
+			if why := r.refusedAs(r.host); why != locusstream.BadMAC {
+				t.Fatalf("the home by the secret it had was refused %q", why)
+			}
+		})
+	}
+}
+
+// restored is a home that has host's id, a secret of its own and an earlier
+// opening, and is the one known here from now on.
+func (r *serviceRig) restored(host *runtimetest.Host, generation uint64) *runtimetest.Host {
+	r.t.Helper()
+	it := runtimetest.Start(r.t)
+	it.Home, it.Generation = host.Home, generation
+	it.Known(r.folder)
+	return it
+}
+
+// A home that comes back with another secret while what ran under the one before
+// is still ending is not welcomed in time, and no earlier opening of its own comes
+// in for that.
+func TestAHomeByAnotherSecretIsHeldToItsLastOpeningThoughItCameTooSoon(t *testing.T) {
+	r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }())
+	h := r.running(r.attempt(reagent(t, "echo.wasm")))
+	r.keeper.set(func(k *poolKeeper) { k.unheld[h.ID()] = true })
+	restored := r.restored(r.host, 5)
+	if _, _, err := restored.Dial(r.address, r.loci, restored.Key(testService)); err == nil || errors.As(err, new(stream.Refused)) {
+		t.Fatalf("beside what ran under the secret before, its hello came to %v", err)
+	}
+	earlier := runtimetest.Start(t)
+	earlier.Home, earlier.Secret, earlier.Generation = restored.Home, restored.Secret, 3
+	if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
+		t.Fatalf("an earlier opening of the restored home was refused %q", why)
+	}
+	r.keeper.retire(h.ID())
+	r.dials(restored)
+}
+
+// A home whose secret is replaced while its hello waits for what was there before
+// is not welcomed by the secret it had.
+func TestAHomeWhoseSecretIsReplacedAsItWaitsIsNotWelcomed(t *testing.T) {
+	r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }())
+	h := r.running(r.attempt(reagent(t, "echo.wasm")))
+	r.keeper.set(func(k *poolKeeper) { k.unheld[h.ID()] = true })
+	superseded := r.restored(r.host, 5)
+	came := make(chan error, 1)
+	go func() {
+		_, _, err := superseded.Dial(r.address, r.loci, superseded.Key(testService))
+		came <- err
+	}()
+	<-r.stream.Over() // its hello was taken, and waits
+	last := r.restored(r.host, 2)
+	r.keeper.retire(h.ID())
+	var refused stream.Refused
+	if err := <-came; !errors.As(err, &refused) || refused.Why != locusstream.BadMAC {
+		t.Fatalf("the hello by the secret it had came to %v", err)
+	}
+	r.dials(last)
+}
+
+// A home whose file is there and not as it should be has nothing here, and is still
+// who it was once the file is mended: no earlier opening of its comes in, whether it
+// was here meanwhile or waited to be. Only one whose file was gone begins anew.
+func TestAHomeWhoseFileWasSpoiledIsHeldToItsLastOpening(t *testing.T) {
+	seven := func(t *testing.T) *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }
+	spoils := func(t *testing.T, r *serviceRig) {
+		t.Helper()
+		if err := os.Chmod(filepath.Join(string(r.folder), "homes", r.host.Home+".json"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	earlier := func(r *serviceRig, of *runtimetest.Host) *runtimetest.Host {
+		it := of.Again()
+		it.Generation = of.Generation - 1
+		return it
+	}
+	t.Run("here", func(t *testing.T) {
+		r := startServiceFor(t, seven(t), askedOften)
+		h := r.running(r.attempt(reagent(t, "echo.wasm")))
+		spoils(t, r)
+		<-r.stream.Over()
+		r.waitUntil("its runner gone", func() bool { return r.stateOf(h) == "" })
+		if why := r.refusedAs(r.host); why != locusstream.UnknownHome {
+			t.Fatalf("a home whose file is spoiled was refused %q", why)
+		}
+		r.host.Known(r.folder)
+		if why := r.refusedAs(earlier(r, r.host)); why != locusstream.StaleGeneration {
+			t.Fatalf("an earlier opening of the same home was refused %q", why)
+		}
+		_, s := r.dials(r.host)
+		r.host.Forgotten(r.folder)
+		<-s.Over()
+		r.host.Known(r.folder)
+		r.dials(earlier(r, r.host))
+	})
+	t.Run("waiting", func(t *testing.T) {
+		r := startServiceFor(t, seven(t))
+		h := r.running(r.attempt(reagent(t, "echo.wasm")))
+		r.keeper.set(func(k *poolKeeper) { k.unheld[h.ID()] = true })
+		restored := r.restored(r.host, 5)
+		came := make(chan error, 1)
+		go func() {
+			_, _, err := restored.Dial(r.address, r.loci, restored.Key(testService))
+			came <- err
+		}()
+		<-r.stream.Over() // its hello was taken, and waits
+		spoils(t, r)
+		r.keeper.retire(h.ID())
+		var refused stream.Refused
+		if err := <-came; !errors.As(err, &refused) || refused.Why != locusstream.UnknownHome {
+			t.Fatalf("the hello came to %v", err)
+		}
+		restored.Known(r.folder)
+		if why := r.refusedAs(earlier(r, restored)); why != locusstream.StaleGeneration {
+			t.Fatalf("an earlier opening of the restored home was refused %q", why)
+		}
+		r.dials(restored)
+	})
+}
+
+// A home that had nothing here is welcomed though the keeper takes most of a hello's
+// time to say what it is known by: it is asked once.
+func TestAFirstHelloHasTimeForASlowKeeper(t *testing.T) {
+	r := startServiceAlone(t, runtimetest.Start(t))
+	r.keeper.set(func(k *poolKeeper) { k.late = map[string]time.Duration{protocol.TypeHomeKey: 3 * time.Second} })
+	r.dials(r.host)
+}
+
 // silent are the kinds of question the keeper does not answer from now on, by
 // how long their asker is left to wait for that.
 func (r *serviceRig) silent(kinds map[string]time.Duration) {
@@ -561,7 +713,7 @@ func (r *serviceRig) askedAfter(home *runtimetest.Host) {
 // being heard, and one it says again is known for as long once more.
 func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	var clock testClock
-	r := startService(t, clock.asking(20*time.Millisecond))
+	r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }(), clock.asking(20*time.Millisecond))
 	h := r.running(r.attempt(reagent(t, "echo.wasm")))
 	// goes is so much later, the home heard all along.
 	goes := func(d time.Duration) {
@@ -602,6 +754,12 @@ func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	r.waitUntil("its runner gone", func() bool { return r.stateOf(h) == "" })
 	equal(t, "the releases", r.keeper.released(), []string{h.ID() + " 0"})
 	r.silent(nil)
+	// It is the home it was, whose last opening nobody forgot.
+	earlier := r.host.Again()
+	earlier.Generation = r.host.Generation - 1
+	if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
+		t.Fatalf("an earlier opening of the same home was refused %q", why)
+	}
 	if welcome, _ := r.dials(r.host); len(welcome.Attempts) != 0 {
 		t.Fatalf("the home is back with %v", welcome.Attempts)
 	}

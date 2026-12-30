@@ -118,6 +118,10 @@ pub fn app(family: &Family) -> String {
             );
         }
         out += &format!("export type {name}Answer = {};\n", answers.join(" | "));
+        if !op.refuses.is_empty() {
+            let reasons: Vec<String> = op.refuses.iter().map(|it| format!("{it:?}")).collect();
+            out += &format!("export type {name}Refusal = {};\n", reasons.join(" | "));
+        }
         call_types += &format!(
             "  {:?}: {{ args: {name}Args; answer: {name}Answer }};\n",
             op.name

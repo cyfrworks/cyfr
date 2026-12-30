@@ -10,6 +10,7 @@ import { messageSendHasWords } from "./gen/message.ts";
 import type { Attachment, MessageAttachmentAnswer, Pointing } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
+import { told } from "./refusals.ts";
 import { stopped } from "./stopped.ts";
 
 /** Something said. */
@@ -41,7 +42,7 @@ export interface State {
 }
 
 /** What was not done, in a sentence for a person. */
-export const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
+export const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? (told(error.refusal.reason) ?? error.message) : otherwise);
 
 /** The most bytes a file is of that a message carries. */
 export const FILE_BYTES = 344_064;

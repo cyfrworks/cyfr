@@ -54,6 +54,7 @@ operations:
         required: [revision]
         properties:
           revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    comes_to: { updated: done }
     words:
       title: Change settings
       labels: { caps: The most anyone may have }

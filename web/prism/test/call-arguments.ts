@@ -14,12 +14,15 @@ ajv.addKeyword({
 });
 const validators = new Map<string, ValidateFunction>();
 
-function field({ instancePath, keyword, params, message }: ErrorObject): string {
+function field({ instancePath, schemaPath, keyword, params, message }: ErrorObject): string {
   const path = instancePath.split("/").slice(1).map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
   if (keyword === "required") return `${[...path, params.missingProperty].join(".")} is required`;
   if (keyword === "additionalProperties") return `${[...path, params.additionalProperty].join(".")} is unknown`;
   if (keyword === "maxDocumentBytes") return `${path.join(".")} exceeds the document byte limit`;
-  if (keyword === "pattern") return `${path.join(".")} has the wrong identifier kind or spelling`;
+  if (keyword === "pattern") {
+    const why = schemaPath.startsWith("#/anyOf/") ? "must contain visible text" : "has the wrong identifier kind or spelling";
+    return `${path.join(".")} ${why}`;
+  }
   return `${path.join(".") || "arguments"} ${message}`;
 }
 

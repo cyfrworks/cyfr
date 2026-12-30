@@ -12,6 +12,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +93,7 @@ func (r *binaryRelease) signChecksums(t *testing.T, identity, issuer string) {
 	t.Helper()
 	var lines []string
 	for name, data := range r.assets {
-		if strings.HasPrefix(name, "cyfr_") {
+		if strings.HasPrefix(name, "cyfr") {
 			lines = append(lines, fmt.Sprintf("%x  %s", sha256.Sum256(data), name))
 		}
 	}
@@ -214,5 +216,78 @@ func TestFetchBinaryRefusesWhatDoesNotVerify(t *testing.T) {
 	r.serve(t)
 	if got, err := FetchBinary(context.Background(), "0.9.0", "linux", "amd64"); err == nil || got != nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("FetchBinary without a bundle = %d bytes, %v; want a 404 refusal", len(got), err)
+	}
+}
+
+// WriteAsset writes what the checksums signed for the very tag name, and
+// nothing where they are another release's, whole and rightly signed as those
+// are.
+func TestWriteAssetWritesWhatIsSignedForTheTag(t *testing.T) {
+	const asset = "cyfr-schema.tar.gz"
+	cases := []struct {
+		name string
+		edit func(r *binaryRelease)
+		want bool
+	}{
+		{"the release's own", func(*binaryRelease) {}, true},
+		{"another release's, with its checksums and their signature", func(r *binaryRelease) {
+			r.signChecksums(t, Identity("0.8.0"), Issuer)
+		}, false},
+		{"one changed after signing", func(r *binaryRelease) { r.assets[asset] = []byte("changed") }, false},
+		{"one that checksums.txt does not name", func(r *binaryRelease) {
+			data := r.assets[asset]
+			delete(r.assets, asset)
+			r.signChecksums(t, Identity("0.9.0"), Issuer)
+			r.assets[asset] = data
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newBinaryRelease(t, "0.9.0")
+			r.assets[asset] = []byte("the schema")
+			r.signChecksums(t, Identity("0.9.0"), Issuer)
+			c.edit(r)
+			r.serve(t)
+			file := filepath.Join(t.TempDir(), "schema")
+			err := WriteAsset(context.Background(), "0.9.0", asset, file)
+			got, unread := os.ReadFile(file)
+			if c.want && (err != nil || string(got) != "the schema") {
+				t.Errorf("WriteAsset = %v, and wrote %q", err, got)
+			}
+			if !c.want && (!errors.Is(err, ErrUnverified) || !os.IsNotExist(unread)) {
+				t.Errorf("WriteAsset = %v, want ErrUnverified, and wrote %q", err, got)
+			}
+		})
+	}
+}
+
+// The checksums themselves are written as they were signed for the tag, and
+// not where they are another tag's or were changed.
+func TestWriteAssetWritesTheChecksumsSignedForTheTag(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(r *binaryRelease)
+		want bool
+	}{
+		{"the release's own", func(*binaryRelease) {}, true},
+		{"signed for another tag", func(r *binaryRelease) { r.signChecksums(t, Identity("0.8.0"), Issuer) }, false},
+		{"changed after signing", func(r *binaryRelease) {
+			r.assets["checksums.txt"] = append(r.assets["checksums.txt"], '\n')
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newBinaryRelease(t, "0.9.0")
+			c.edit(r)
+			r.serve(t)
+			file := filepath.Join(t.TempDir(), "checksums.txt")
+			err := WriteAsset(context.Background(), "0.9.0", "checksums.txt", file)
+			got, unread := os.ReadFile(file)
+			if c.want && (err != nil || string(got) != string(r.assets["checksums.txt"])) {
+				t.Errorf("WriteAsset = %v, and wrote %q", err, got)
+			}
+			if !c.want && (!errors.Is(err, ErrUnverified) || !os.IsNotExist(unread)) {
+				t.Errorf("WriteAsset = %v, want ErrUnverified, and wrote %q", err, got)
+			}
+		})
 	}
 }

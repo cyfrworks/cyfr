@@ -70,11 +70,15 @@ impl Asking {
     }
 }
 
-/// Whose sockets are counted together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Whose sockets are counted together, and whose calls. A person is not
+/// counted as one: whoever has got one of their sessions keeps them from
+/// nothing they do by another.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Holder {
     Session(SessionId),
     Chat(StandingId),
+    /// By what the home calls it.
+    Device(String),
 }
 
 impl Holder {

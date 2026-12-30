@@ -47,7 +47,10 @@ pub fn fragment(family: &Family) -> String {
                 })
                 .collect();
             let calls = cases(family, &op.args, &op.cases);
-            let calls = json!({ "calls": calls, "answers": answers });
+            let mut calls = json!({ "calls": calls, "answers": answers });
+            if !op.refuses.is_empty() {
+                calls["refuses"] = json!(op.refuses);
+            }
             (op.name.clone(), calls)
         })
         .collect();
