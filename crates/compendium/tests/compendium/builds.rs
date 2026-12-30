@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use arca::testkit::Clock;
-use arca::{AthanorRead, Quota};
+use arca::{AthanorRead, Quota, StorageCeiling};
 use compendium::ops::build::{Build, BuildState};
 use compendium::ops::source::Content;
 use compendium::ops::{
@@ -692,12 +692,12 @@ async fn a_build_ends_on_a_disk_that_filled_up_meanwhile() {
 struct FillsAt(AtomicUsize, Clock, Arc<Sanctum>);
 
 impl Quota for FillsAt {
-    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         if self.0.fetch_sub(1, Ordering::SeqCst) == 1 {
             self.1.leave_free(0);
             arca::testkit::look_at_disk(self.2.store());
         }
-        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
     }
 }
 
