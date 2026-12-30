@@ -355,13 +355,13 @@ mkdir -m 700 /backup
 cyfr-hostd node parts | awk 'NR > 1 { print $NF }' | xargs cp -a --parents -t /backup
 ```
 
-To restore, on the same machine or on a new one that has the same `--root`:
+To restore, on the same machine or on a new one that has the same `--root`. A new one has nothing to stop or to delete, so leave the first two lines out there:
 
 ```bash
-cyfr-hostd node stop                                  # if one serves here
-rm -rf /var/lib/cyfr-hostd/homes /var/lib/cyfr-hostd/hostd.db*
+cyfr-hostd node stop
+cyfr-hostd node parts | awk 'NR > 1 { print $NF }' | xargs rm -rf    # what is here now
 (cd /backup && tar -c --numeric-owner *) | tar -x -p --numeric-owner -C /
-cyfr-hostd serve ...                                  # as before
+cyfr-hostd serve ...    # as before
 cyfr-hostd node unbar
 ```
 
