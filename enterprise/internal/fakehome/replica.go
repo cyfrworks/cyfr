@@ -15,6 +15,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
@@ -24,8 +26,11 @@ import (
 // claimed is a home's claim as the fake one has it: of a log and a copy with
 // nothing in them.
 type claimed struct {
-	socket, version string
-	claim           replica.Claim
+	socket string
+
+	mu      sync.Mutex
+	version string
+	claim   replica.Claim
 }
 
 // relayed asks the relay one thing.
@@ -56,6 +61,8 @@ func (c *claimed) relayed(head map[string]any, body []byte) (is string, version 
 
 // writes has the claim be as change has it, in the place of what was read.
 func (c *claimed) writes(change func(*replica.Claim)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	next := c.claim
 	change(&next)
 	next.Write = rand.Text()
@@ -135,6 +142,43 @@ func (h *home) claims() (*claimed, string, error) {
 		return nil, "claim_unknown", err
 	}
 	return c, "", nil
+}
+
+// renewsFile says how often a home writes its claim anew while it is open, where a test has less
+// time than renewsEach: it is in the hosting root, which has the home's folder three below it.
+const (
+	renewsFile = "renews"
+	renewsEach = 5 * time.Second
+)
+
+// Renews has the homes of the hosting root write their claims so often.
+func Renews(root string, each time.Duration) error {
+	return os.WriteFile(filepath.Join(root, renewsFile), []byte(each.String()), 0o644)
+}
+
+// renews writes the claim anew now and then for as long as the home is open, as cyfrd does: by
+// that whoever watches it knows that somebody is at work. It says so once the claim is another's.
+func (c *claimed) renews(folder string, stop <-chan struct{}) <-chan error {
+	each, lost := renewsEach, make(chan error, 1)
+	if text, err := os.ReadFile(filepath.Join(folder, "..", "..", "..", renewsFile)); err == nil {
+		each, _ = time.ParseDuration(string(text))
+	}
+	go func() {
+		ticks := time.NewTicker(each)
+		defer ticks.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticks.C:
+				if err := c.writes(func(*replica.Claim) {}); err != nil && strings.Contains(err.Error(), string(replica.Unmet)) {
+					lost <- err
+					return
+				}
+			}
+		}
+	}()
+	return lost
 }
 
 // copiedEach is how long after a copy the home is due for the next.

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
@@ -115,7 +116,7 @@ func TestLine1AStandbyGoesOn(t *testing.T) {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Errorf("it is not taken over: %v", err)
 	}
@@ -192,7 +193,7 @@ func TestLine4AHomeThatWasTakenOverSinceIsNotSignedOver(t *testing.T) {
 	back := a.backup()
 	keeps(t, a, b, home)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestLine10TheNodeThatStandsByGoesOn(t *testing.T) {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Errorf("it is not taken over: %v", err)
 	}
@@ -288,7 +289,7 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 			keeps(t, a, b, home)
 			back := b.backup()
 			a.stops()
-			b.stands(bucket, home, SilentFor)
+			b.stands(bucket, home, replica.SilentFor)
 			if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 				t.Fatal(err)
 			}
@@ -332,16 +333,16 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 	}
 }
 
-// The standby was cleared since, and all that was said of it is gone, or the home went elsewhere:
-// what is here for it goes, and nobody is waited for.
-func TestLine12ANodeThatStandsByNoMoreHasNothingOfTheHome(t *testing.T) {
+// This node stands by for the home no more, by its claim. What it has of it may be the last that
+// opens the home all the same, so it stays until this node's operator takes it away.
+func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
 	t.Parallel()
 	for _, what := range []string{"cleared", "gone elsewhere"} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := pair(t)
 			keeps(t, a, b, home)
-			back := b.backup()
+			back, had := b.backup(), b.keyring(home)
 			if err := a.Standbys.Clear(t.Context(), home); err != nil {
 				t.Fatal(err)
 			}
@@ -350,12 +351,48 @@ func TestLine12ANodeThatStandsByNoMoreHasNothingOfTheHome(t *testing.T) {
 				changes(t, bucket, home, func(c *replica.Claim) { c.Owner, c.Generation = strings.Repeat("0", 32), c.Generation+3 })
 			}
 			back()
-			b.over(home, store.StandbyCleared, "hostd.db was put back")
+			b.says(home, "stands by for the home no more", "standby clear "+home)
+			b.again()
+			b.says(home, "standby clear "+home)
+			if is := b.keyring(home); is == "" || is != had || b.state(home) != store.Standby {
+				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
+			}
+			if err := b.Standbys.Clear(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
 			b.gone(home)
 			if what == "cleared" {
 				a.is()
 			}
 			eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+		})
+	}
+}
+
+// The node that has the home is lost, and the one that stands by for it was put back, or was not.
+// Somebody who has the bucket's key alone writes a claim that names a node nobody knows: what the
+// one that stands by has of the home is the last there is, and stays.
+func TestAClaimAloneDeletesNoStandbysCopy(t *testing.T) {
+	t.Parallel()
+	for name, restored := range map[string]bool{"it was not put back": false, "it was put back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			keeps(t, a, b, home)
+			back, had := b.backup(), b.keyring(home)
+			a.stops()
+			changes(t, bucket, home, func(c *replica.Claim) {
+				c.Owner, c.Standby = strings.Repeat("0c", 16), ""
+				c.Generation++
+			})
+			if restored {
+				back()
+				b.says(home, "standby clear "+home)
+			}
+			time.Sleep(20 * b.Looks)
+			if is := b.keyring(home); had == "" || is != had || b.state(home) != store.Standby {
+				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
+			}
 		})
 	}
 }

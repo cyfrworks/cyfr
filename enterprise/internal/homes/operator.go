@@ -411,7 +411,8 @@ var ErrNoneHeld = errors.New("no home is held for a restore, and none was declar
 //
 // The home's claim is asked for first, whatever is written down of the home here: it may have
 // been put in the object storage since, and be open on another node. Where that does not answer
-// the home stays as it is.
+// the home stays as it is. One that is named and closed is asked about too, and is none to be
+// declared, but it may be another node's by its claim.
 func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error) {
 	all, err := n.chosen(ids, store.Removed)
 	if err != nil {
@@ -435,10 +436,17 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 		if home.isHeld() {
 			from = append(from, store.Moving)
 		}
+		closed := home.listed().State == store.Closed
+		if closed {
+			from = append(from, store.Closed)
+		}
 		err := home.put(ctx, from, func(ctx context.Context) error {
 			whose, unasked, err := home.asked(ctx)
 			if err != nil {
 				return err
+			}
+			if closed && whose.What != restored.Elsewhere {
+				return errors.New("the home is closed")
 			}
 			is.Unasked = is.Unasked || unasked
 			if whose.What == restored.Elsewhere {

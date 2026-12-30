@@ -15,6 +15,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -53,7 +54,7 @@ func knownBy(t *testing.T, restored bool) (a, b *side, home string, locus *locus
 	if restored {
 		back := b.backup()
 		a.stops()
-		b.stands(bucket, home, SilentFor)
+		b.stands(bucket, home, replica.SilentFor)
 		if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +63,7 @@ func knownBy(t *testing.T, restored bool) (a, b *side, home string, locus *locus
 		b.says(home, "names this node", "standby takeover "+home)
 	} else {
 		a.stops()
-		b.stands(bucket, home, SilentFor)
+		b.stands(bucket, home, replica.SilentFor)
 	}
 	return a, b, home, locus, func() string {
 		text, err := os.ReadFile(filepath.Join(b.root, "locus", "homes", home+".json"))

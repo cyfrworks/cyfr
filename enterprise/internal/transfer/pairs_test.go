@@ -17,71 +17,86 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
-// pair is a home that goes from the one node to the other, of which either, or both, are put
-// back at some moment to an earlier one.
-type pair struct {
+// trip is a home that goes from the first of some nodes to the next, and on, of which some are put
+// back at some moment to an earlier one, and some are gone for good.
+type trip struct {
 	*testing.T
 	bucket *replicatest.Bucket
-	a, b   *side
 	home   string
+	// names and sides are the nodes, in the order in which they had the home.
+	names []string
+	sides []*side
+	// back has a node be as it was at the moment that it is put back to.
+	back map[string]func()
 	// keyring is what the secret of the home is known by, without which nothing opens it.
 	keyring string
 	did     []string
 }
 
-func (p *pair) notes(what string, more ...any) { p.did = append(p.did, fmt.Sprintf(what, more...)) }
+// What a node comes to be, beside the moments of a transfer that it may be put back to.
+const (
+	notBack  = "as it is"
+	toBefore = "before"
+	isGone   = "gone for good"
+)
+
+func (p *trip) notes(what string, more ...any) { p.did = append(p.did, fmt.Sprintf(what, more...)) }
+
+func (p *trip) side(name string) *side { return p.sides[slices.Index(p.names, name)] }
 
 // on are the nodes that the home answers on, by all that opens it.
-func (p *pair) on() (all []string) {
-	for _, one := range []struct {
-		name string
-		*side
-	}{{"a", p.a}, {"b", p.b}} {
+func (p *trip) on() (all []string) {
+	for i, one := range p.sides {
 		if one.runs {
 			if is, err := one.asks(host, "/teller"); err == nil && is.Teller != nil && is.Teller.Keyring == p.keyring {
-				all = append(all, one.name)
+				all = append(all, p.names[i])
 			}
 		}
 	}
 	return all
 }
 
-// opens is whether the home answers on a node, and fails the test where it does on both.
-func (p *pair) opens(when string) bool {
+// opens is whether the home answers on a node, and fails the test where it does on two.
+func (p *trip) opens(when string) bool {
 	p.Helper()
-	on := p.on()
-	p.notes("%s: it is open on %v; a has it %q, b has it %q; the claim names a: %t", when, on, p.stateOn(p.a), p.stateOn(p.b), claimOf(p.T, p.bucket, p.home).Owner == p.a.key.ID())
+	on, states := p.on(), ""
+	owner := claimOf(p.T, p.bucket, p.home).Owner
+	for i, one := range p.sides {
+		is := store.State("off")
+		if one.runs {
+			is = one.state(p.home)
+		}
+		states += fmt.Sprintf(" %s has it %q,", p.names[i], is)
+		if one.key.ID() == owner {
+			states += " by its claim,"
+		}
+	}
+	p.notes("%s: it is open on %v;%s", when, on, states)
 	if len(on) > 1 {
-		p.Errorf("%s: the home is open on both", when)
+		p.Errorf("%s: the home is open on %v", when, on)
 	}
 	return len(on) > 0
 }
 
-func (p *pair) stateOn(s *side) store.State {
-	if !s.runs {
-		return "off"
-	}
-	return s.state(p.home)
-}
-
-// kept is whether anything is left that opens the home: what its teller keeps, on either.
-func (p *pair) kept() bool {
-	return slices.ContainsFunc([]*side{p.a, p.b}, func(s *side) bool {
-		return fakehome.Keyring(filepath.Join(s.root, "homes", p.home, "teller")) == p.keyring
+// kept is whether anything is left that opens the home on a node that is there: what its teller
+// keeps.
+func (p *trip) kept() bool {
+	return slices.ContainsFunc(p.sides, func(s *side) bool {
+		return s.runs && fakehome.Keyring(filepath.Join(s.root, "homes", p.home, "teller")) == p.keyring
 	})
 }
 
 // settles waits until the nodes have nothing more to do by themselves.
-func (p *pair) settles() {
+func (p *trip) settles() {
 	p.Helper()
 	is := func() (all string) {
-		for _, s := range []*side{p.a, p.b} {
+		for _, s := range p.sides {
 			if s.runs {
 				rows, err := s.rows.Transfers()
 				all += fmt.Sprint(rows, err, s.state(p.home))
 			}
 		}
-		return fmt.Sprint(all, lettersIn(p.bucket), claimOf(p.T, p.bucket, p.home).Write)
+		return fmt.Sprint(all, lettersIn(p.bucket), claimOf(p.T, p.bucket, p.home).Owner)
 	}
 	last, since := is(), time.Now()
 	for until := time.Now().Add(15 * time.Second); time.Since(since) < 400*time.Millisecond && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
@@ -91,24 +106,34 @@ func (p *pair) settles() {
 	}
 }
 
-// commands are what the two operators can type, each on their own node, by what `transfer list`
-// and `home list` show there.
-func (p *pair) commands() {
+// types is all that the operators can type, each on their own node, by what `transfer list` and
+// `home list` show there.
+func (p *trip) types() {
 	p.Helper()
-	for name, s := range map[string]*side{"a": p.a, "b": p.b} {
+	for i, s := range p.sides {
+		if !s.runs {
+			continue
+		}
 		all, err := s.Transfers.List()
 		if err != nil {
 			p.Fatal(err)
 		}
 		for _, one := range all {
-			if !one.State.Finished() {
-				told, err := s.Abandon(p.Context(), one.ID)
-				p.notes("%s, transfer abandon, which was %s and said %q: %q, %v", name, one.State, one.Why, told, err)
+			if one.State.Finished() {
+				continue
 			}
+			if one.Why == "" {
+				p.Errorf("%s says nothing of a transfer that is %s", p.names[i], one.State)
+			}
+			told, err := s.Abandon(p.Context(), one.ID)
+			p.notes("%s, transfer abandon, which was %s and said %q: %q, %v", p.names[i], one.State, one.Why, told, err)
 		}
 		if s.state(p.home) == store.Barred {
 			is, err := s.Unbar(p.Context(), p.home)
-			p.notes("%s, node unbar: %+v, %v", name, is, err)
+			if len(is.Elsewhere) > 0 {
+				err = errors.Join(err, s.Ask(p.home))
+			}
+			p.notes("%s, node unbar: %+v, %v", p.names[i], is, err)
 			if err != nil && !errors.Is(err, homes.ErrNoneHeld) {
 				p.Error(err)
 			}
@@ -116,15 +141,87 @@ func (p *pair) commands() {
 	}
 }
 
-// Either node, or both, is put back to a moment before the transfer or in the middle of it, after
-// it had come as far as it says, and whichever is back first. At no moment is the home open on
-// both. And while anything is left that opens it, on either node, it opens by itself, or by what
-// one of the two operators can type.
+// keeps has each node that is to be put back to that moment be backed up.
+func (p *trip) keeps(at string, to map[string]string) {
+	p.Helper()
+	for i, name := range p.names {
+		if to[name] == at {
+			p.back[name] = p.sides[i].backup()
+		}
+	}
+}
+
+// ends has all nodes be off, and then be what they are to be: whoever is not put back is there all
+// along, and the others in that order. Then their operators type what there is, for as long as the
+// home is open nowhere. It has to be open where something is left that opens it. At the end the
+// nodes that were gone for good are back all the same, and open nothing.
+func (p *trip) ends(to map[string]string, order []string) (open bool) {
+	p.Helper()
+	for _, one := range p.sides {
+		one.stops()
+	}
+	for i, name := range p.names {
+		if to[name] == notBack {
+			p.sides[i].starts()
+		}
+	}
+	for _, name := range order {
+		if back := p.back[name]; back != nil {
+			back()
+			p.settles()
+			p.opens(name + " is back")
+		}
+	}
+	p.settles()
+	for try := 0; !p.opens("by itself, or by what was typed") && try < 4; try++ {
+		p.types()
+		p.settles()
+	}
+	if open = len(p.on()) > 0; !open && p.kept() {
+		p.Errorf("it opens nowhere, and what opens it is there")
+	}
+	for i, name := range p.names {
+		if to[name] == isGone {
+			p.sides[i].starts()
+			p.settles()
+			p.opens(name + " is back all the same")
+			if on := p.on(); open && slices.Contains(on, name) {
+				p.Errorf("it is open on %v", on)
+			}
+		}
+	}
+	if p.Failed() {
+		for _, one := range p.did {
+			p.Log(one)
+		}
+		for i, one := range p.sides {
+			p.Logf("%s wrote down\n%s", p.names[i], one.log)
+		}
+	}
+	return open
+}
+
+// orders are those in which the nodes may be back that are put back: either way around.
+func orders(to map[string]string, names ...string) [][]string {
+	back := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return to[name] == notBack || to[name] == isGone })
+	if len(back) < 2 {
+		return [][]string{back}
+	}
+	other := slices.Clone(back)
+	slices.Reverse(other)
+	return [][]string{back, other}
+}
+
+// Either of two nodes, or both, is put back to a moment before the transfer or in the middle of it,
+// after it had come as far as it says, and whichever is back first; or one of them is gone for good.
+// At no moment is the home open on both. And while anything is left that opens it, on a node that is
+// there, it opens by itself, or by what one of the two operators can type.
 func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 	t.Parallel()
-	const asIs, before = "as it is", "before"
-	come := []string{"draining", "handed over", "claimed there", "claimed, and known", "done"}
-	backs := []string{asIs, before, "draining", "claimed there"}
+	// By said the other node has the home open and has said so, while the first was off.
+	const said = "said there, and not heard"
+	come := []string{"draining", "handed over", "claimed there", "claimed, and known", said, "done"}
+	backs := []string{notBack, toBefore, "draining", "claimed there", isGone}
 	for reached, now := range come {
 		// A node is put back to no later moment than there was.
 		may := slices.DeleteFunc(slices.Clone(backs), func(back string) bool {
@@ -133,89 +230,99 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 		})
 		for _, toA := range may {
 			for _, toB := range may {
-				orders := []string{"a", "b"}
-				if toA == asIs || toB == asIs {
-					orders = orders[:1]
-				}
-				if toA == asIs && toB == asIs {
+				to := map[string]string{"a": toA, "b": toB}
+				if toA == toB && (toA == notBack || toA == isGone) {
 					continue
 				}
-				for _, first := range orders {
-					t.Run(fmt.Sprintf("%s, a %s, b %s, %s first", now, toA, toB, first), func(t *testing.T) {
+				for _, order := range orders(to, "a", "b") {
+					t.Run(fmt.Sprintf("%s, a %s, b %s, %v first", now, toA, toB, order[:min(1, len(order))]), func(t *testing.T) {
 						t.Parallel()
 						bucket, a, b, home := two(t)
-						p := &pair{T: t, bucket: bucket, a: a, b: b, home: home, keyring: a.is(host).Teller.Keyring}
-						back := map[*side]func(){}
-						keeps := func(at string) {
-							for s, to := range map[*side]string{a: toA, b: toB} {
-								if to == at {
-									back[s] = s.backup()
-								}
-							}
-						}
-						keeps(before)
+						p := &trip{T: t, bucket: bucket, home: home, names: []string{"a", "b"}, sides: []*side{a, b}, back: map[string]func(){}, keyring: a.is(host).Teller.Keyring}
+						p.keeps(toBefore, to)
 						id := ""
 						for _, at := range come[:reached+1] {
+							if at == said && now != said || at == "claimed, and known" && now == said {
+								continue
+							}
 							free := func() {}
-							if at != "done" {
+							if at == said {
+								a.stops()
+							} else if at != "done" {
 								free = holds(bucket, points[at].refuses)
 							}
 							if id == "" {
 								id = begins(t, a, b, home, false)
 							}
-							from, to := store.TransferDone, store.TransferDone
-							if at != "done" {
-								from, to = points[at].from, points[at].to
+							from, there := store.TransferDone, store.TransferDone
+							if point, is := points[at]; is {
+								from, there = point.from, point.to
 							}
-							a.comes(id, from)
-							b.comes(id, to)
+							if at != said {
+								a.comes(id, from)
+							}
+							b.comes(id, there)
 							if at == "draining" {
 								eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
 							}
-							keeps(at)
+							p.keeps(at, to)
 							if at == now {
 								a.stops()
 								b.stops()
+							} else if at == "claimed there" && now == said {
+								a.stops()
 							}
 							free()
 						}
-						// Whoever is not put back is there all along.
-						for _, s := range []*side{a, b} {
-							if back[s] == nil {
-								s.starts()
-							}
-						}
-						order := []*side{a, b}
-						if first == "b" {
-							order = []*side{b, a}
-						}
-						for _, s := range order {
-							if back[s] != nil {
-								back[s]()
-								p.settles()
-								p.opens("once it is back")
-							}
-						}
-						p.settles()
-						for try := 0; !p.opens("by itself, or by what was typed") && try < 3; try++ {
-							p.commands()
-							p.settles()
-						}
-						// Only a home that had come to the other node, and was deleted here for that,
-						// is lost with what that one has of it.
-						lost := now == "done" && toA == asIs && (toB == before || toB == "draining")
-						if on := len(p.on()) > 0; !on && p.kept() {
-							t.Errorf("it opens on neither, and what opens it is there")
-						} else if on == lost {
-							t.Errorf("it is open: %t, and there was something to open it: %t", on, !lost)
-						}
-						if t.Failed() {
-							for _, one := range p.did {
-								t.Log(one)
-							}
-							t.Logf("a wrote down\n%s\nb wrote down\n%s", a.log, b.log)
+						open := p.ends(to, order)
+						// Only a home that had come to the other node, and was deleted here for that, is
+						// lost with what that one has of it.
+						if lost := now == "done" && toA == notBack && (toB == toBefore || toB == "draining" || toB == isGone); toA != isGone && open == lost {
+							t.Errorf("it is open: %t, and there was something to open it: %t", open, !lost)
 						}
 					})
+				}
+			}
+		}
+	}
+}
+
+// The home has gone on from the second node to a third, which the first knows or does not. Each of
+// the three may be put back, and the third may be gone for good. What holds between two holds here:
+// the first asks nobody but the third, whatever the second can say.
+func TestWhicheverOfThreeIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
+	t.Parallel()
+	for _, strangers := range []bool{false, true} {
+		for _, toA := range []string{notBack, toBefore, "draining"} {
+			for _, toB := range []string{notBack, toBefore} {
+				for _, toC := range []string{notBack, toBefore, isGone} {
+					to := map[string]string{"a": toA, "b": toB, "c": toC}
+					for _, order := range orders(to, "a", "b", "c") {
+						t.Run(fmt.Sprintf("strangers %t, a %s, b %s, c %s, %v first", strangers, toA, toB, toC, order[:min(1, len(order))]), func(t *testing.T) {
+							t.Parallel()
+							bucket, a, b, home := two(t)
+							others := []*side{a, b}
+							if strangers {
+								others = others[1:]
+							}
+							c := third(t, bucket, others...)
+							was := a.is(host)
+							p := &trip{T: t, bucket: bucket, home: home, names: []string{"a", "b", "c"}, sides: []*side{a, b, c}, back: map[string]func(){}, keyring: was.Teller.Keyring}
+							p.keeps(toBefore, to)
+							free := holds(bucket, points["draining"].refuses)
+							id := begins(t, a, b, home, false)
+							a.comes(id, store.TransferDraining)
+							eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+							p.keeps("draining", to)
+							free()
+							arrives(t, bucket, a, b, home, id, was)
+							sends(t, bucket, b, c, home)
+							open := p.ends(to, order)
+							if lost := toC != notBack && toA == notBack; open == lost {
+								t.Errorf("it is open: %t, and there was something to open it: %t", open, !lost)
+							}
+						})
+					}
 				}
 			}
 		}

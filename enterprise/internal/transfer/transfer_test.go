@@ -213,8 +213,32 @@ func TestATransferIsAbandonedUntilTheHomeWasHandedOver(t *testing.T) {
 				if restarted {
 					a.again()
 				}
-				err := a.givesUp(t.Context(), id)
-				if handed(point.from) {
+				told, err := a.Abandon(t.Context(), id)
+				if !point.there {
+					// It is this node's by its claim still, also where it was handed over.
+					if err != nil || told != Stays {
+						t.Fatalf("it is told %q, %v", told, err)
+					}
+				} else if point.from != store.TransferRouted && err == nil {
+					// The other has it open, and has not said so. It stays that one's, and what is
+					// here is its operator's to take away.
+					if told != NotOurs || a.state(home) != store.Barred {
+						t.Errorf("it is told %q, and the home is %s", told, a.state(home))
+					}
+					free()
+					if err := a.Remove(t.Context(), home); err != nil {
+						t.Error(err)
+					}
+					a.gone(home)
+					if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
+						t.Errorf("it is %+v there", is)
+					}
+					if err := a.rows.Untrust(b.key.ID()); err != nil {
+						t.Error(err)
+					}
+					claims.one(t, a.key.ID(), b.key.ID())
+					return
+				} else if handed(point.from) {
 					if !errors.Is(err, replica.ErrHanded) {
 						t.Errorf("one that is %s: %v", point.from, err)
 					}
@@ -572,7 +596,8 @@ func TestANodeThatComesBackAsItWasOpensNothing(t *testing.T) {
 		t.Errorf("it opens: %v", err)
 	}
 	a.refuses("back again")
-	if after := claimOf(t, bucket, home); after.Write != before.Write {
+	// The one that has it open writes its claim anew all along.
+	if after := claimOf(t, bucket, home); after.Owner != before.Owner || after.Generation != before.Generation || after.OfferedTo != "" {
 		t.Errorf("its claim is %+v, and was %+v", after, before)
 	}
 	if is := b.is(host); is.Home != home {

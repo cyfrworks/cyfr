@@ -866,6 +866,17 @@ func TestAHomeIsDeclaredOnlyIfItIsThisNodesByItsClaim(t *testing.T) {
 			t.Errorf("%+v, %v", is, err)
 		}
 
+		// One that is closed is asked about only by its name, and is none to declare.
+		if is, err := b.node.Unbar(t.Context(), "one"); err == nil || !strings.Contains(err.Error(), "the home is closed") || len(is.Declared)+len(is.Elsewhere) != 0 {
+			t.Errorf("%+v, %v", is, err)
+		}
+		b.machine.whose = func(store.Home) (restored.Is, error) {
+			return restored.Is{What: restored.Elsewhere, Claimed: true, Why: "it is there"}, nil
+		}
+		if is, err := b.node.Unbar(t.Context(), "one"); err != nil || !slices.Equal(is.Elsewhere, []Another{{"one", "it is there"}}) || b.node.all["one"].now() != store.Closed {
+			t.Errorf("%+v, %v", is, err)
+		}
+
 		b = with(t, rows[:1], lives)
 		b.machine.asks = func(_ context.Context, home store.Home) (string, error) { return "rst_" + home.ID, nil }
 		if is, err := b.node.Unbar(t.Context()); err != nil || len(is.Declared) != 1 || !is.Unasked {

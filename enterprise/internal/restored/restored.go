@@ -65,6 +65,9 @@ type Is struct {
 	Node string
 	// Opening is the last that the home had here, of Theirs and Offered.
 	Opening int64
+	// Owner is the node that the claim names, if it does: of Theirs that may be another by now
+	// than Node.
+	Owner string
 	// Claimed is whether there is a claim of the home, by which it is kept in object storage.
 	Claimed bool
 	// Why is what the claim says, and what this node signed, in words.
@@ -73,7 +76,7 @@ type Is struct {
 
 // Removes is what an operator is told of a home that is another node's by its claim, and of which
 // something is here: that may be the last there is.
-const Removes = "Look on the node that its claim names (`cyfr-hostd home list`): where the home is there, `cyfr-hostd home remove` takes away what is here of it. Where that node was put back to before it had the home, it says so itself, and `cyfr-hostd transfer list` has a transfer of the home here, whose `cyfr-hostd transfer abandon` has it open here again"
+const Removes = "Look on the node that its claim names (`cyfr-hostd home list`): where the home is there, `cyfr-hostd home remove` takes away what is here of it. Where it is not, or that machine is gone for good, `cyfr-hostd node unbar` with this home has that node be asked for it, and `cyfr-hostd transfer list` says then how the home opens here again"
 
 // Of is what the home is for the node self. other is the other node of the row, and last the
 // last opening of the home that is known here. claim is nil where there is none, and signed is
@@ -81,7 +84,7 @@ const Removes = "Look on the node that its claim names (`cyfr-hostd home list`):
 func Of(self string, was Was, other string, last int64, claim *replica.Claim, signed identity.Handover) Is {
 	is := Is{Why: says(self, claim, signed), Claimed: claim != nil}
 	if claim != nil {
-		is.Node = claim.Owner
+		is.Node, is.Owner = claim.Owner, claim.Owner
 	}
 	if was == Alone {
 		is.Why = claimed(self, claim) // Which is all that decides it.
