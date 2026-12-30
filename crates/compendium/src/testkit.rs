@@ -12,15 +12,18 @@ use arca::{AthanorRead, Lane};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal};
+use prima::{AthanorId, EntryRef, Refusal, Revision, ScopeSet};
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, Sanctum};
 
+use crate::activation::Active;
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
-use crate::rows::Held;
+use crate::ops::registry::Registry;
+use crate::registry;
+use crate::rows::{self, Activated, Changes, Held};
 use crate::scroll::{self, SCROLL_BOUNDS};
-use crate::seed::FETCHED;
+use crate::seed::{self, FETCHED};
 use crate::version::{Content, Provenance, Version, page_files};
 use crate::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
@@ -131,6 +134,7 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             functions: None,
             scroll,
             provenance: Provenance::Seed {},
+            drew_on: ScopeSet::new(),
         },
         bytes: Arc::new(bytes),
     }
@@ -185,15 +189,17 @@ impl Shelf {
 
     /// A Compendium whose every athanor holds these.
     pub fn compendium(self, sanctum: Arc<Sanctum>) -> Compendium {
-        let blobs = sanctum.store().blobs(Arc::new(NoQuota));
-        Compendium::of(Core {
+        let builds = Arc::new(FakeBuilds::default());
+        let core = Core::new(
             sanctum,
-            builds: Arc::new(FakeBuilds::default()),
-            blobs,
-            shipped: Vec::new(),
-            names: Arc::new(crate::registry::SystemNames),
-            building: std::sync::Mutex::default(),
+            builds,
+            Arc::new(sanctum::testing::Outside::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
+        Compendium::of(Core {
             listed: Some(self),
+            ..core
         })
     }
 
@@ -220,20 +226,34 @@ impl EntryFacts for Facts {
     }
 }
 
-/// Stores `shipped` in `athanor` and has each run there, as an athanor is
-/// filled when it is made.
+/// Stores `shipped` in `athanor`, and has each run there that nothing of its entry
+/// did before.
 pub async fn fill(
     compendium: &Arc<Compendium>,
     athanor: AthanorId,
     shipped: &[Shipped],
 ) -> Result<Vec<VersionId>, Refusal> {
     let filling = compendium.seed().stage(athanor, shipped).await?;
-    let of = compendium.clone();
     let filled = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
-        of.seed().fill(tx, &grant, filling)
+        seed::stores(tx, &tx.athanor(&grant), filling)
     });
     filled.await
+}
+
+/// Has `athanor` use registries, each with the credential it is given, as its
+/// person having signed for each would.
+pub async fn chooses(compendium: &Arc<Compendium>, athanor: AthanorId, registries: Vec<Registry>) {
+    let used = compendium.core.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+        let (before, at) = registry::own(&rows)?;
+        let next = registry::Settings {
+            registries,
+            ..before
+        };
+        registry::keeps(&rows, &next, at).map(drop)
+    });
+    used.await.expect("the settings are written");
 }
 
 /// A scroll of `files` at the version `entry` names, as a release ships one.
@@ -262,12 +282,63 @@ pub async fn uses(
         let grant = arca::testkit::athanor(tx, athanor);
         let rows = tx.athanor(&grant);
         for used in scroll::active(&rows)? {
-            entries::removes(tx, &rows, &used.entry.unversioned())?;
+            entries::removes(&rows, &used.entry.unversioned())?;
         }
         Ok::<_, Refusal>(())
     });
     removed.await?;
     fill(compendium, athanor, shipped).await.map(drop)
+}
+
+/// Removes the entry of `made`, as its person does, and has `made` run by its
+/// name, as one does that was built again from what `drew_on` names.
+pub async fn made_anew(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    made: Shipped,
+    drew_on: ScopeSet,
+) -> Result<(), Refusal> {
+    let seeded = Provenance::Seed {};
+    let put = compendium.core.stage_version(athanor, &made.0, seeded);
+    let put = put.await?;
+    let made = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let (rows, version) = (tx.athanor(&grant), &made.0.manifest);
+        entries::removes(&rows, &version.entry.unversioned())?;
+        rows::store(&rows, &made.0, put, &drew_on)?;
+        let number = version.entry.version().unwrap_or_default();
+        let next = Activated {
+            active: Active::shipped(number, Revision(0)),
+            changes: None,
+        };
+        rows::activate(&rows, version, None, &next)
+    });
+    made.await
+}
+
+/// Has `changes` stand of the defaults of `entry`, which runs, as a turn that
+/// had read `sources` writes them.
+pub async fn changed(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    entry: &EntryRef,
+    changes: &str,
+    sources: ScopeSet,
+) -> Result<(), Refusal> {
+    let (entry, text) = (entry.unversioned(), changes.to_owned());
+    let allowance = compendium.core.blobs.allowance(athanor).await?;
+    let changed = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let rows = tx.athanor(&grant);
+        let before = rows::activated(&rows, &entry)?
+            .ok_or(rows::NOT_FOUND)?
+            .changes;
+        let active = rows::find(&rows, &entry)?.ok_or(rows::NOT_FOUND)?.manifest;
+        let versions = rows::manifests(&rows, &entry)?;
+        let changes = Changes::of(text, sources, &active, &versions)?;
+        rows::change(&rows, &entry, before.as_ref(), Some(&changes), &allowance)
+    });
+    changed.await
 }
 
 /// Builds that end at once: each source tree has the output or the refusal a
@@ -320,13 +391,16 @@ impl BuildRunner for FakeBuilds {
         Box::pin(async { output })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+    fn toolchains(
+        &self,
+        _athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
         let toolchain = |name: &str| Toolchain {
             name: name.to_owned(),
             digest: Digest::of(name.as_bytes()),
         };
         let both = ["javascript", "rust"].map(toolchain).to_vec();
-        Box::pin(async { Ok(both) })
+        Box::pin(async { Ok(Some(both)) })
     }
 }
 

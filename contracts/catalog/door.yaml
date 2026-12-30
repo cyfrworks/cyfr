@@ -58,6 +58,7 @@ operations:
             maxItems: 100
             items: { $ref: "#/$defs/Invitation" }
           more: { type: boolean }
+    comes_to: { people: done, rules: done, invitations: done }
     words:
       title: People
 
@@ -89,14 +90,17 @@ operations:
           account: { $ref: "#/$defs/Account" }
           # The person it was, if it had come in.
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { denied: done }
     words:
       title: Remove from this CYFR
-      sentence: They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.
+      sentence: They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.
       labels: { account: Account }
 
   # A rule of the door for an account: it comes in when it next signs in. One
   # the home had removed is let in again, and its athanor opens as it was:
-  # nothing that ended when it left comes back.
+  # nothing that ended when it left comes back. A yes is to what was shown: to
+  # letting back in whoever was removed then, or to an account nobody had
+  # come in by.
   door.allow:
     summary: Let an account into this CYFR.
     effect: write
@@ -111,9 +115,12 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [account]
+      required: [account, seen]
       properties:
         account: { $ref: "#/$defs/Account" }
+        # The revision they were shown at (`Member.revision`), or 0 for an
+        # account nobody had come in by.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       allowed:
         type: object
@@ -123,10 +130,19 @@ operations:
           account: { $ref: "#/$defs/Account" }
           # The person it is, if it had come in before.
           person: { $ref: "#/$defs/PersonId" }
+      # They are at another than was seen, and nothing was changed: 0 says
+      # that nobody has come in by that account.
+      changed:
+        type: object
+        additionalProperties: false
+        required: [revision]
+        properties:
+          revision: { $ref: "#/$defs/Revision" }
+    comes_to: { allowed: done, changed: nothing }
     words:
       title: Let into this CYFR
       sentence: They can sign in here and have an athanor of their own.
-      labels: { account: Account }
+      labels: { account: Account, seen: As seen }
 
   door.promote:
     summary: Make someone an administrator of this CYFR.
@@ -154,6 +170,7 @@ operations:
         properties:
           account: { $ref: "#/$defs/Account" }
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { promoted: done }
     words:
       title: Make an administrator
       sentence: They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.
@@ -185,6 +202,7 @@ operations:
         properties:
           account: { $ref: "#/$defs/Account" }
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { demoted: done }
     words:
       title: Remove as administrator
       labels: { account: Account }
@@ -201,13 +219,30 @@ $defs:
   Member:
     type: object
     additionalProperties: false
-    required: [person, account, administrator, state, bytes]
+    required: [person, account, revision, admitted, administrator, state, bytes, erasable]
     properties:
       person: { $ref: "#/$defs/PersonId" }
+      # Another each time they are let in or removed, what they kept begins to
+      # be erased or is gone, or anything else of how they stand here changes.
+      revision: { $ref: "#/$defs/Revision" }
+      # The name their account holds, as `shared_thread.everyone` says it of
+      # whoever is let in, and as the home last read it of whoever is not: an
+      # administrator lets back in or erases someone, and no id.
+      name: { type: string, minLength: 1, maxLength: 39 }
       account: { $ref: "#/$defs/Account" }
+      # Whether this CYFR lets them in, whatever became of what they kept: who
+      # is let in again has nothing here until they sign in.
+      admitted: { type: boolean }
       administrator: { type: boolean }
-      # Of their athanor.
-      state: { type: string, enum: [live, archived, purging] }
+      # Of their athanor. Erased says that it is gone, and that this CYFR has
+      # nothing of what they kept. The disk of their programs goes as soon as
+      # Locus answers, which may be later.
+      state: { type: string, enum: [live, archived, purging, erased] }
+      # Whether what they kept can be erased by now (`athanor.erase`). Of
+      # someone who was removed and left something that cannot be yet, from
+      # when on it can.
+      erasable: { type: boolean }
+      erasable_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Rule:
     type: object
@@ -215,7 +250,11 @@ $defs:
     required: [account, rule]
     properties:
       account: { $ref: "#/$defs/Account" }
+      # The person it is, if it had come in: how they stand is on them
+      # (`Member.admitted`), and the rule says no more.
+      person: { $ref: "#/$defs/PersonId" }
       rule: { type: string, enum: [allow, deny] }
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Invitation:
     type: object
     additionalProperties: false

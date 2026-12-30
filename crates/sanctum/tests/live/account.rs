@@ -116,6 +116,7 @@ impl Signed {
             kind: LineKind::Credential {
                 need: "Example".to_owned(),
                 destination: destination.clone(),
+                placement: Placement::declared("authorization: Bearer {}"),
                 to: To {
                     method: Method::Post,
                     host: UPSTREAM.to_owned(),
@@ -202,6 +203,7 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     bound.home = home.sanctum.store().home();
     bound.athanor = serde_json::from_value(answered["intake"]["athanor"].clone()).unwrap();
     bound.entry = EntryId::parse(CLIENT).unwrap();
+    bound.placement = None;
     bound.oauth = Some(OauthBinding {
         token_endpoint: exchange.clone(),
         client_id: "client-1".to_owned(),
@@ -224,7 +226,8 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     // Begun, and back with a code.
     let account = json!({
         "entry": ACCOUNT, "revision": 1, "name": "Mail", "provider": "Example",
-        "destination": bound.destination, "scopes": ["mail.read"],
+        "destination": bound.destination, "placement": "authorization: Bearer {}",
+        "scopes": ["mail.read"], "returns": "browser",
     });
     let begun = home.signs_for::<VaultAuthorize>(&account, |home, call| {
         Box::pin(async move { home.authorize(call).await })

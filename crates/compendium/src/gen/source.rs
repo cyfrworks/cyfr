@@ -35,7 +35,7 @@ pub mod source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             if let Some(value) = &self.content {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("content", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("path", &self.path, 1, 1024)?;
@@ -84,6 +84,7 @@ pub mod source {
                 ("path", "File"),
                 ("remove", "Remove"),
             ],
+            as_written: &["content.text", "content.base64"],
             summary: "Write or remove a file an entry of yours is built from.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"content\":{\"description\":\"Content\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"text\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"text\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"base64\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"base64\"],\"type\":\"object\"}]},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"remove\":{\"description\":\"Remove\",\"type\":\"boolean\"}},\"required\":[\"at\",\"entry\",\"path\"],\"type\":\"object\"}",
@@ -93,6 +94,16 @@ pub mod source {
         };
         type Args = SourceWriteArgs;
         type Answer = SourceWriteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    SourceWriteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    SourceWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    SourceWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

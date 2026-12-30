@@ -58,7 +58,7 @@ import (
 
 const (
 	// Version is the protocol every body and answer carries.
-	Version = 12
+	Version = 14
 	// Service is the service's name within the MAC domain.
 	Service = "backends"
 	// Label is the label every key derives over and every signature's
@@ -94,12 +94,14 @@ const (
 	MaxPrograms          = 16
 	MaxSessions          = 16
 	MaxArgv              = 64
+	MaxRefusedHosts      = 16
 	MaxKeyBytes          = 128
 	MaxCommandBytes      = 4_096
 	MaxNonces            = 8_192
 	NonceWindowMs        = WindowMs
 	StderrTailBytes      = 65_536
 	StderrTailSlackBytes = 4_096
+	StderrEndBytes       = 8_192
 	CrashWindowMs        = 600_000
 	MaxCrashes           = 5
 	MaxLeaseMs           = 60_000
@@ -146,6 +148,7 @@ var statuses = map[string]int{
 	"too_many_owners":   400,
 	"too_large":         413,
 	"unavailable":       503,
+	"uncertain":         500,
 	"guard_unavailable": 503,
 	"nonce_cache_full":  503,
 	"internal":          500,

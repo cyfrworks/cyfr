@@ -20,15 +20,15 @@ use tokio::sync::{oneshot, watch};
 
 use crate::blob::{Blobs, Depot, Quota};
 use crate::domain::DomainSpec;
-use crate::engine::{Engine, Heads, Machine};
+use crate::engine::{Engine, Heads, Machine, Watch};
 use crate::error::StoreError;
 use crate::event::Head;
 use crate::holding;
 use crate::lease::Claim;
 use crate::open::{self, Terms};
 use crate::plan::Plans;
-use crate::queue::{Queue, Refused};
-use crate::replica::{Pace, Replica, Shared, Upkeep};
+use crate::queue::{Queue, Refused, Slot};
+use crate::replica::{CopyStatus, Pace, Replica, Shared, Upkeep};
 use crate::reserve::{Change, Marks, Reserve};
 use crate::tx::{ReadTx, WriteTx};
 use crate::wait::{Alarms, within};
@@ -89,6 +89,8 @@ pub enum OpenError {
     /// The object storage the home is kept in does not answer, or not whether
     /// the home is this node's.
     Unreached,
+    /// The next claim exceeds the wire limit, or a required copy failed.
+    ClaimTooLarge,
     /// The home is kept in object storage as well, and opens by its claim
     /// there alone, which whoever opens it did not say how to reach.
     Unclaimed,
@@ -137,15 +139,15 @@ pub enum OpenError {
 /// Which of the writer's queues a transaction waits in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
-    /// The lease, shutdown, a declared restore, and whatever only takes
-    /// authority away: always first, and done though the disk is nearly full
-    /// (`ReserveState::Depleted`).
+    /// Shutdown, a declared restore, and whatever only takes authority away:
+    /// before the others, and done though the disk is nearly full
+    /// (`ReserveState::Depleted`). The lease's renewal waits for none of it.
     Control,
     /// Everything else. It is refused while the reserve is depleted.
     Normal,
-    /// Decision records. What is refused is written down too, so a depleted
-    /// reserve does not stop them. Only so many wait, and one more is
-    /// refused with what it is of.
+    /// Decision records, but for those of what only takes authority away.
+    /// They are refused while the reserve is depleted, and only so many wait:
+    /// whoever has one that is not taken says what becomes of it.
     Audit,
 }
 
@@ -208,13 +210,18 @@ pub(crate) struct Whole {
 }
 
 impl Workers {
-    pub(crate) fn ask(&self, lane: Lane, reads: bool, job: Job) -> Result<(), StoreError> {
+    pub(crate) fn ask(
+        &self,
+        slot: impl Into<Slot>,
+        reads: bool,
+        job: Job,
+    ) -> Result<(), StoreError> {
         match self {
             Self::Threads {
                 writer, reading, ..
             } => {
                 let queue = if reads { reading } else { writer };
-                queue.push(lane, job).map_err(|why| match why {
+                queue.push(slot, job).map_err(|why| match why {
                     Refused::Full => StoreError::Unavailable,
                     Refused::Closed => StoreError::NotOwner,
                 })
@@ -231,13 +238,13 @@ impl Workers {
     /// The same for a thread that waits for the answer.
     pub(crate) fn ask_now<T: Send + 'static>(
         &self,
-        lane: Lane,
+        slot: impl Into<Slot>,
         reads: bool,
         work: impl FnOnce(&Engine) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
         let (to, answer) = mpsc::channel();
         let job = move |engine: &Engine| drop(to.send(work(engine)));
-        self.ask(lane, reads, Box::new(job))?;
+        self.ask(slot, reads, Box::new(job))?;
         answer.recv().unwrap_or(Err(StoreError::NotOwner))
     }
 
@@ -483,7 +490,7 @@ impl Store {
     /// nobody answers was asked of a home that is closed.
     pub(crate) async fn ask<T, E>(
         &self,
-        lane: Lane,
+        slot: impl Into<Slot>,
         reads: bool,
         work: impl FnOnce(&Engine) -> Result<T, E> + Send + 'static,
     ) -> Result<T, E>
@@ -496,7 +503,7 @@ impl Store {
             // Whoever asked may have stopped waiting.
             let _ = to.send(work(engine));
         };
-        self.0.workers.ask(lane, reads, Box::new(job))?;
+        self.0.workers.ask(slot, reads, Box::new(job))?;
         answer.await.unwrap_or(Err(StoreError::NotOwner.into()))
     }
 
@@ -571,6 +578,8 @@ impl Store {
                 handling,
                 ..
             } => vec![
+                ("lease", writer.waits(Slot::Lease)),
+                ("ships", writer.waits(Slot::Ships)),
                 ("control", writer.waits(Lane::Control)),
                 ("normal", writer.waits(Lane::Normal)),
                 ("audit", writer.waits(Lane::Audit)),
@@ -593,8 +602,15 @@ impl Store {
 
     /// Rises each time what `head` counts does. A reader that missed some
     /// reads again from its own place.
+    /// One that is of a scope alone is watched by `watch`.
     pub fn signal(&self, head: Head) -> watch::Receiver<u64> {
-        self.0.heads.of(head).subscribe()
+        self.0.heads.everywhere(head)
+    }
+
+    /// Watches heads within scopes (`Head::within`), none before it is told
+    /// which.
+    pub fn watch(&self) -> Watch {
+        Watch::new(&self.0.heads)
     }
 
     pub fn home(&self) -> HomeId {
@@ -634,6 +650,11 @@ impl Store {
     /// if it is.
     pub fn upkeep(&self) -> Option<Upkeep> {
         self.0.replica.as_ref().map(|replica| replica.upkeep())
+    }
+
+    /// The claim and last copy of a home kept in object storage.
+    pub fn copy_status(&self) -> Option<CopyStatus> {
+        self.0.replica.as_ref().map(|replica| replica.copy_status())
     }
 
     /// Whether the disk has room, from memory. It is looked at every few
@@ -682,7 +703,7 @@ impl LeaseKeeper {
             // write it is time already spent.
             let asked = self.in_time()?;
             let renew = move |engine: &Engine| engine.renew(asked);
-            let mut renewing = pin!(self.store.ask(Lane::Control, false, renew));
+            let mut renewing = pin!(self.store.ask(Slot::Lease, false, renew));
             let renewed = loop {
                 // An alarm does not count while the machine sleeps, so the
                 // clock is read again and again.

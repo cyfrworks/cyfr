@@ -29,9 +29,8 @@ async fn a_shelf_holds_every_version_of_the_seed_folder_as_its_own_manifest_has_
         let (rows, entries) = (tx.athanor(&grant), of.entries());
         let mut artifacts = Vec::new();
         for entry in &named {
-            let version = entries.version(&rows, &entry.unversioned())?;
-            assert_eq!(version.entry(), entry);
             let view = entries.inspect(&rows, entry)?;
+            assert_eq!(view.entry, *entry);
             assert_eq!(view, entries.inspect(&rows, &entry.unversioned())?);
             if entry.kind == EntryKind::Reagent {
                 let runnable = entries.runnable(&rows, entry)?;
@@ -123,6 +122,7 @@ async fn a_fake_build_answers_what_it_was_given() {
         fake = fake.builds(Digest::of(word.as_bytes()), Err(refusal));
     }
     let builds: Arc<dyn BuildRunner> = Arc::new(fake);
+    let whose = athanor_of(people().seated[0]);
     let made = builds.run(order(good)).await.unwrap();
     assert_eq!(made.outputs[0].digest, Digest::of(b"b"));
     for word in words.keys() {
@@ -134,5 +134,5 @@ async fn a_fake_build_answers_what_it_was_given() {
     }
     let unknown = builds.run(order(Digest::of(b"new"))).await;
     assert_eq!(unknown, Err(BuildRefusal::Unavailable));
-    assert_eq!(builds.toolchains().await.unwrap().len(), 2);
+    assert_eq!(builds.toolchains(whose).await.unwrap().unwrap().len(), 2);
 }

@@ -53,6 +53,7 @@ pub mod invitation {
             recorded: true,
             resource: None,
             labels: &[("label", "For")],
+            as_written: &[],
             summary: "Invite someone to this CYFR.",
             args_schema: None,
             title: "Invite someone",
@@ -60,6 +61,10 @@ pub mod invitation {
         };
         type Args = InvitationCreateArgs;
         type Answer = InvitationCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -116,6 +121,7 @@ pub mod invitation {
                 kind: "invitation",
             }),
             labels: &[("invitation", "Invitation")],
+            as_written: &[],
             summary: "Take back an invitation nobody has used.",
             args_schema: None,
             title: "Take back this invitation",
@@ -123,6 +129,10 @@ pub mod invitation {
         };
         type Args = InvitationRevokeArgs;
         type Answer = InvitationRevokeAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

@@ -40,6 +40,7 @@ use super::sessions::{over, settle};
 use super::{BROKEN, NO_PROGRAM, UNANSWERED, not_done};
 use crate::Opus;
 use crate::core::session::Over;
+use crate::locus::LocusClient;
 use crate::locus::backends::answer::{Greeting, ReadBy};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::{Environment, OwnerEpoch, Sync};
@@ -232,12 +233,13 @@ impl Opus {
         Ok(goes_on)
     }
 
-    /// The program of `live` as the service that said `greeting` runs it, at
+    /// The program of `live` as the service at `locus`, which said `greeting`, runs it, at
     /// the version the session is of. None where that start of it is over. One
     /// the service refuses ends the session.
     pub(super) async fn synced(
         &self,
         live: &Live,
+        locus: &LocusClient,
         greeting: &Greeting,
     ) -> Result<Option<Arc<Owner>>, Refusal> {
         let of = SessionOwner {
@@ -253,9 +255,9 @@ impl Opus {
             .synced
             .get_or_try_init(|| self.syncs(live, &owner, by));
         match synced.await {
-            Ok(()) => Ok(Some(owner.clone())),
+            Ok(_) => Ok(Some(owner.clone())),
             Err(Unsynced::Stale) => {
-                self.restarted(&greeting.boot);
+                self.restarted(locus, &greeting.boot);
                 Ok(None)
             }
             Err(Unsynced::Unsaid(why)) => Err(why),
@@ -266,8 +268,14 @@ impl Opus {
         }
     }
 
-    /// Has the service run `owner`, whose environment is read by `read_by`.
-    async fn syncs(&self, live: &Live, owner: &Owner, read_by: &ReadBy) -> Result<(), Unsynced> {
+    /// Has the service run `owner`, whose environment is read by `read_by`, and
+    /// answers which client it said that to.
+    async fn syncs(
+        &self,
+        live: &Live,
+        owner: &Owner,
+        read_by: &ReadBy,
+    ) -> Result<Arc<LocusClient>, Unsynced> {
         let of = &owner.of;
         let place = self.place(live.person, Use::Ask, SESSION_WAITS).await?;
         let mut leave = self.is_given(live, of, false).await?;
@@ -314,7 +322,7 @@ impl Opus {
             programs: vec![program.definition.wire(program.way)],
             environment,
         };
-        let locus = self.loci.programs_now(of.athanor)?;
+        let locus = self.programs_of(of.athanor).await?;
         let backends = locus.backends()?;
         let by = self.controller(&of.boot);
         let mut synced = backends.sync(&by, sync.clone()).await;
@@ -328,7 +336,7 @@ impl Opus {
             };
         }
         match synced {
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(Arc::clone(&locus)),
             Err(Undone::Lost) => Err(Unsynced::Unsaid(UNANSWERED)),
             Err(Undone::Refused(refused)) => Err(match refused.code {
                 Code::StaleBoot => Unsynced::Stale,

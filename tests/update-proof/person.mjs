@@ -16,7 +16,7 @@
 //       Sets the home at PORT up by the token of its setup link.
 //   makes PERSON PORT MARK
 //       What is to outlast the update, each holding MARK: a note, a file of
-//       bytes that are drawn here, a message in a thread of their own, which
+//       bytes that are drawn here, a model on a canvas, a message in a thread of their own, which
 //       their Aqua remembers, one of their crew, a credential, a reagent's run,
 //       which writes a file of its own once they allowed it to for good, and a
 //       reagent of theirs, built.
@@ -194,10 +194,19 @@ const commands = {
       return JSON.stringify(entries).includes(FILES) || undefined;
     });
     await session.call("note.add", { body: mark });
-    await session.call("crew.set", { name: NAME, text: mark });
+    await session.call("crew.set", { name: NAME, seen: 0, text: mark });
     const bytes = randomBytes(BYTES);
     await session.call("file.write", { path: KEPT, content: { base64: bytes.toString("base64") } });
     const { created } = await session.call("thread.create", { title: mark });
+    const plate = readFileSync(new URL("../fixtures/canvas_assets/plate.glb", import.meta.url));
+    const path = `data/${NAME}/plate.glb`;
+    const { written } = await session.call("file.write", { path, content: { base64: plate.toString("base64") } });
+    const { applied } = await session.call("canvas.apply", { thread: created.thread, base: 0, ops: [
+      { bring: { asset: "plate", file: path, seen: written.revision } },
+      { add: { node: "yard", is: { scene: {} } } },
+      { add: { node: "plate", at: { inside: "yard" }, is: { model: { asset: "plate" } } } },
+    ] });
+    assert.equal(applied.revision, 1);
     await session.call("message.send", { thread: created.thread, body: mark });
     const credential = await session.stores({
       name: mark,
@@ -214,6 +223,7 @@ const commands = {
     assert.deepEqual(all.notes.map(({ body }) => body), [mark]);
     assert.deepEqual([all.member.text, all.member.revision], [mark, 1]);
     assert.deepEqual(all.file, { size: BYTES, sha256: createHash("sha256").update(bytes).digest("hex") });
+    assert.equal(all.canvas.assets[0].blob, `sha256:${createHash("sha256").update(plate).digest("hex")}`);
     assert.deepEqual([all.thread.title, all.thread.messages[0].author, all.thread.messages[0].body], [mark, { person: all.person }, mark]);
     assert.deepEqual([all.memory.kind, all.memory.text], ["person", mark]);
     assert.deepEqual([all.credential.name, all.credential.state], [mark, "live"]);
@@ -234,6 +244,7 @@ const commands = {
     const { entry } = await session.call("vault.list", { entry: made.credential });
     const { run } = await session.call("run.get", { run: made.run });
     const { entry: built } = await session.call("entry.inspect", { entry: BUILT });
+    const { canvas } = await session.call("canvas.read", { thread: made.thread });
     return {
       person: athanor.person,
       athanor: athanor.athanor,
@@ -241,6 +252,7 @@ const commands = {
       notes: notes.notes,
       member: crew.members.find(({ name }) => name === NAME),
       file: { size: file.length, sha256: createHash("sha256").update(file).digest("hex") },
+      canvas,
       thread: { ...thread, ...spoken },
       memory: await remembered(session, spoken.messages[0]),
       credential: entry.entry,

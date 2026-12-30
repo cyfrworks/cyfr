@@ -18,7 +18,9 @@ import type { Duplex } from "node:stream";
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
-import { ME, reads } from "./stub-roster.ts";
+import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
+import { messageSendHasWords } from "../../app/src/gen/message.ts";
+import { ME, OTHER_PERSON, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
 type Json = Record<string, any>;
@@ -30,6 +32,8 @@ export interface Options {
   signedIn?: boolean;
   port?: number;
   accountPort?: number;
+  /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
+  accounts?: string;
 }
 
 /** A secret the stub's teller opened, and the binding it opened under. */
@@ -41,6 +45,8 @@ export interface Opened {
 export interface StubHome {
   origin: string;
   accounts: string;
+  /** What `/account/sign` serves there. */
+  signPage: string;
   /** Every secret stored, opened as a teller opens it. */
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
@@ -53,8 +59,12 @@ export interface StubHome {
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
   say(data: Json, thread?: string): void;
+  /** Has somebody else begin a shared thread with this person in it, or change one: its title, or who sits there. */
+  shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** The word of an invitation's link, which lets one person in. */
+  invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
   ticket(): string;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
@@ -165,6 +175,8 @@ interface Reading {
   /** Lane 0 has none. */
   credit?: number;
   waiting: Json[];
+  /** The last number it was told, of a stream that says no more. */
+  change?: number;
 }
 
 export async function stubHome(options: Options): Promise<StubHome> {
@@ -177,6 +189,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
+  const invalidCalls: string[] = [];
+  const invalid = (op: string, args: unknown) => {
+    const why = callProblem(op, args);
+    if (why) {
+      if (!invalidCalls.includes(why)) {
+        invalidCalls.push(why);
+        console.error(why);
+      }
+      return refusal("invalid_argument", "malformed_arguments", why, "shaped");
+    }
+  };
   const probes: { url: string; cookie: boolean; status?: number }[] = [];
   /** Notes a request a ring was planted to make, and how it was answered once it is. */
   const probed = (request: IncomingMessage, at: string, response?: ServerResponse) => {
@@ -194,13 +217,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const own = options.signedIn ? id("ses") : undefined;
   const challenges = new Set<string>();
   const tickets = new Set<string>();
+  const invitations = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
   const journals = new Map<string, { seq: number; data: Json }[]>();
+  /** The cards an Aqua put in a thread, each as `card.list` says it. */
+  const threadCards = new Map<string, { thread: string; card: Json }>();
+  let cardsSeq = 0;
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   /** The credentials it holds, as it lists them. */
   const entries = new Map<string, Json>();
+  /** What a home says of whether a credential can be shared. */
+  const shareable = ({ kind, state, disclosable, destination }: Json): { shareable?: "now" | "narrowed" } => {
+    if (kind !== "api_key" || state !== "live" || disclosable) return {};
+    const paths = (destination?.paths ?? []) as string[];
+    return { shareable: paths.length === 0 || paths.includes("/") ? "narrowed" : "now" };
+  };
   const used = new Set<string>();
   const thread = id("thr");
   const day = Math.floor(Date.now() / 86_400_000);
@@ -216,6 +249,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
   let cardSeq = 0;
+  let listsSeq = 0;
   let turn: { id: string; card?: string } | undefined;
 
   const load = async () => {
@@ -247,12 +281,45 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const journalOf = (of: string) => journals.get(of) ?? (journals.set(of, []), journals.get(of)!);
 
+  /** What a card's `holds` names: every card inside it, however deep, each at its revision. */
+  const within = (outer: string): Json[] => [...threadCards.values()].filter(({ card }) => card.inside === outer).flatMap(({ card }) => [card, ...within(card.card)]);
+  const holds = (outer: string) => createHash("sha256").update(JSON.stringify(within(outer).map(({ card, revision }) => [card, revision]))).digest("hex").slice(0, 16);
+
+  /** Puts a card in a thread, and answers what the thread says of it: the rest is read with `card.list`. */
+  function put(of: string, { card_kind, title, ...more }: Json): Json {
+    const [card, at] = [id("tcd"), Date.now()];
+    const asks = more.asks ?? "none";
+    const question = asks === "none" ? {} : { question: createHash("sha256").update(JSON.stringify([title, more.text ?? "", asks, more.choices ?? []])).digest("hex").slice(0, 16) };
+    threadCards.set(card, { thread: of, card: { card, by: ME, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    cardsChanged(of);
+    return { id: card, at, author: { aqua: ME }, card_kind, title };
+  }
+
+  /** Says to whoever follows a thread's cards that they changed: what they are is read with `card.list`. */
+  function cardsChanged(of: string): void {
+    publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
+  }
+
+  /** How far the person has seen each thread, and those with something after that which is not theirs, with the place of the last of it. What an Aqua is at work on is none yet. */
+  const seen = new Map<string, number>();
+  const unread = () => [...journals].sort(([one], [other]) => (one < other ? -1 : 1)).flatMap(([of, journal]) => {
+    const last = journal.findLast(({ seq, data }) => seq > (seen.get(of) ?? 0) && !(turn && of === thread) && ((data.message && data.message.author.person !== ME) || data.turn?.state === "failed"));
+    const archived = [...threads, ...sharedThreads].find((held) => (held.id ?? held.thread) === of)?.archived ?? false;
+    return last ? [{ thread: of, seq: last.seq, archived }] : [];
+  });
+
+  /** Tells whoever follows the lists that they may be others, by the next number. */
+  function listsChanged(): void {
+    for (const reading of readings) if (reading.stream === "thread.changes") deliver(reading, ++listsSeq, { item: { refresh: false, data: { change: (reading.change = (reading.change ?? 1) + 1) } } });
+  }
+
   function say(data: Json, of = thread): number {
     const journal = journalOf(of);
     const seq = journal.length + 1;
-    const placed = data.card ? { card: { id: id("tcd"), at: Date.now(), author: { aqua: ME }, ...data.card } } : data;
+    const placed = data.card ? { card: put(of, data.card) } : data;
     journal.push({ seq, data: placed });
     publish("thread.events", seq, placed, of);
+    listsChanged();
     return seq;
   }
 
@@ -319,19 +386,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   async function call(frame: Json): Promise<Json> {
     const { op, args } = frame;
+    const bad = invalid(op, args);
+    if (bad) return { refusal: bad };
     switch (op) {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
       case "vault.put": {
-        const waits = fresh(frame, "Store this credential", "It is sent only to the addresses below, and nobody can read it back.", [
+        const waits = fresh(frame, "Store this credential", "Below is where CYFR sends it, and who can read it.", [
           fact("Name", args.name),
-          fact("Kind", args.kind),
-          fact("Where it may be sent", args.destination.hosts.join(", ")),
+          fact("Kind", args.kind === "api_key" ? "API key" : args.kind === "chat" ? "Chat bot token" : args.kind),
+          ...(args.destination ? [fact("CYFR sends it only to", args.destination.hosts.join(", ")), fact("With these kinds of request", args.destination.methods.join(", ")), fact("At these paths, and all below them", args.destination.paths.length === 0 || args.destination.paths.includes("/") ? "Every path" : args.destination.paths.join(", "))] : []),
+          ...(args.placement ? [fact("Sent as, with {} for the secret", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination, disclosable, sealed } = args;
-        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable };
+        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, placement, disclosable, client, sealed } = args;
+        const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, ...(placement ? { placement } : {}), disclosable, ...oauth };
         try {
           const plain = await open(
             teller,
@@ -344,11 +415,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
+        const { provider } = args;
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), ...(placement ? { placement } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
+      case "vault.providers":
+        return { ok: { providers: { providers: [], more: false } } };
       case "vault.list":
-        return { ok: { entries: { entries: [...entries.values()], more: false } } };
+        if (args.entry) {
+          const held = entries.get(args.entry);
+          const { hosts: _, ...entry } = held ?? {};
+          return held ? { ok: { entry: { entry } } } : { refusal: refusal("not_found", "credential_not_found", "There is no such credential in your vault.", "handler") };
+        }
+        return { ok: { entries: { entries: [...entries.values()].map(({ destination, client: _, ...listed }) => ({ ...listed, ...shareable({ destination, ...listed }) })), more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
@@ -364,6 +443,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000, ...(args.signed_with ? { verify_token: "verify-0123456789-abcdef" } : {}) } } };
       }
       case "share.create": {
+        const lent = entries.get(args.subject);
+        if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
         const waits = fresh(frame, "Share this", "They can use it and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
@@ -390,9 +471,34 @@ export async function stubHome(options: Options): Promise<StubHome> {
         settled.delete(args.card);
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
       }
+      case "card.list": {
+        const held = [...threadCards.values()].filter((held) => held.thread === (args.thread ?? thread)).map(({ card }) => card);
+        const inside = args.inside && within(args.inside);
+        const asked = held.filter((card) => (args.card ? card.card === args.card : inside ? inside.includes(card) && card.stands !== "dropped" : (card.stands !== "open") === (args.closed ?? false)));
+        if ((args.card && asked.length === 0) || (args.inside && !held.some(({ card }) => card === args.inside))) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
+        return { ok: { cards: { cards: asked.slice(0, 15).map((card) => ({ ...card, holds: holds(card.card) })) } } };
+      }
+      case "card.act": {
+        const acted: Json[] = [];
+        for (const [at, act] of (args.acts as Json[]).entries()) {
+          const held = threadCards.get((act.answer ?? act.dismiss ?? act.change).card);
+          if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
+          const { card } = held;
+          if (card.stands !== "open") return { refusal: refusal("conflict", "thread_card_closed", "This card is closed.", "handler") };
+          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision || (act.dismiss && act.dismiss.holds !== holds(card.card))) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
+          if (act.answer && card.answer) return { refusal: refusal("conflict", "thread_card_answered", "This was answered already.", "handler") };
+          if (act.answer) Object.assign(card, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => card.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
+          if (act.dismiss) for (const dropped of [card, ...within(card.card)]) Object.assign(dropped, { waits: false, stands: "dropped" });
+          if (act.change) Object.assign(card, act.change.set);
+          acted.push({ card: card.card, revision: ++card.revision });
+        }
+        cardsChanged(args.thread);
+        return { ok: { acted: { cards: acted } } };
+      }
       case "message.send": {
         const message = id("msg");
-        const of = args.thread ?? thread;
+        // What is asked of one's Aqua alone, beside a shared thread, is said in today's.
+        const of = args.aside ? thread : (args.thread ?? thread);
         if (args.attachments) attached.set(message, args.attachments);
         const attachments = args.attachments?.map(({ name, media_type, base64 }: Json) => ({ name, media_type, size: Buffer.from(base64, "base64").length }));
         const seq = say({ message: { at: Date.now(), author: { person: ME }, body: args.body, id: message, ...(attachments ? { attachments } : {}) } }, of);
@@ -410,26 +516,42 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
+      case "thread.unread":
+        return { ok: { unread: { threads: unread().filter((news) => args.after === undefined || news.thread > args.after), more: false } } };
+      case "thread.seen":
+        if (!knows(args.thread)) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        seen.set(args.thread, Math.max(seen.get(args.thread) ?? 0, Math.min(args.seq, journalOf(args.thread).length)));
+        listsChanged();
+        return { ok: { seen: {} } };
       case "thread.create": {
         const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
         threads.splice(1, 0, made);
+        listsChanged();
         return { ok: { created: { thread: made.id } } };
       }
       case "thread.update": {
         const held = threads.find(({ id }) => id === args.thread);
         if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
         const { thread: _, ...change } = args;
-        return { ok: { updated: { thread: Object.assign(held, change) } } };
+        Object.assign(held, change);
+        listsChanged();
+        return { ok: { updated: { thread: held } } };
       }
       case "shared_thread.create": {
-        const made = { thread: id("sth"), kind: "group", title: args.title, archived: false, aqua_listens: true };
+        const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: false };
         sharedThreads.push(made);
+        listsChanged();
         return { ok: { created: { thread: made.thread } } };
       }
       case "shared_thread.list":
         return { ok: { threads: { threads: sharedThreads, more: false } } };
-      case "shared_thread.update":
+      case "shared_thread.update": {
+        const held = sharedThreads.find(({ thread }) => thread === args.thread);
+        if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        Object.assign(held, args);
+        listsChanged();
         return { ok: { updated: { thread: args.thread } } };
+      }
       case "thread.stop": {
         if (!turn) return { ok: { idle: {} } };
         const stopped = turn;
@@ -454,6 +576,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "canvas.read":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
         return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
+      case "canvas.tell":
+        if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
+        return { ok: { told: {} } };
       default: {
         const ok = reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
@@ -469,15 +594,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
       fact("With", "OpenAI key"),
-      fact("Asked by", "r:local.openai:2.0.3"),
+      fact("Asked by", "r:local.openai:2.1.0"),
     ]);
     mine.card = asked.card;
     say({ turn: { id: mine.id, state: "waiting" } }, of);
     const verdict = await asked.verdict;
     if (turn !== mine) return;
     turn = undefined;
-    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } }, of);
-    say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg") } }, of);
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent" } }, of);
+    const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
+    say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
     say({ turn: { id: mine.id, state: "answered" } }, of);
   }
 
@@ -505,7 +631,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (frame.stream === "system.cards") {
             readings.add(reading);
             for (const card of cards.values()) if (card.state === "open") deliver(reading, ++cardSeq, card);
-          } else if (["thread.events", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
+          } else if (["thread.events", "cards.changes", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
             const of: string = frame.args.thread;
             reading.of = of;
             reading.credit = frame.credit ?? 0;
@@ -513,9 +639,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
             if (frame.stream === "thread.events") {
               // Without a cursor, from the first that is kept.
               for (const { seq, data } of journalOf(of)) if (frame.cursor === undefined || seq > Number(frame.cursor)) deliver(reading, seq, data);
+            } else if (frame.stream === "cards.changes") {
+              // The cards as they stand, and from then on that they changed and nothing else.
+              for (const { thread: at, card } of threadCards.values()) if (at === of) deliver(reading, ++cardsSeq, { item: { refresh: true, data: { ...card, id: card.card, kind: "card" } } });
+              deliver(reading, ++cardsSeq, { snapshot: { at: Date.now(), revision: cardsSeq } });
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
+          } else if (frame.stream === "thread.changes") {
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
+            deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -603,9 +738,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
     if (request.method === "GET" && /^\/_k\/[0-9a-f]+\.js$/.test(pathname)) {
       return file(response, `${options.dist}${pathname}`, { "cache-control": "public, max-age=31536000, immutable" });
     }
-    if (request.method === "POST" && pathname === "/auth/sign-in") {
+    if (request.method === "POST" && ["/auth/sign-in", "/auth/invite"].includes(pathname)) {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      const { signed } = await body(request);
+      const { signed, code } = await body(request);
       if (signed === undefined) {
         const challenge = toBase64Url(randomBytes(32));
         challenges.add(challenge);
@@ -615,22 +750,28 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       const answer = JSON.parse(new TextDecoder().decode(fromBase64Url(String(signed)) ?? utf8("{}")));
       if (!challenges.delete(answer.challenge)) return void response.writeHead(401, shared).end();
+      if (pathname === "/auth/invite" && !invitations.delete(code)) return void response.writeHead(401, shared).end();
       const token = toBase64Url(randomBytes(32));
       sessions.set(token, id("ses"));
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
       return void response.end("{}");
     }
-    if (request.method === "POST" && pathname === "/api/v2/call/session.end") {
-      if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
-      return ended();
-    }
-    if (request.method === "POST" && pathname === "/api/v2/call/canvas.asset") {
+    const op = /^\/api\/v2\/call\/([^/]+)$/.exec(pathname)?.[1];
+    if (request.method === "POST" && op) {
       const send = (status: number, value: Json) =>
         void response.writeHead(status, { ...shared, "content-type": TYPES.json }).end(JSON.stringify(value));
       if (request.headers.origin !== origin) return send(403, refusal("forbidden", "another_origin", "This request is from another origin.", "surface"));
-      if (!sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
+      if (op !== "session.end" && !sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
       const asked = await body(request);
+      const bad = invalid(op, asked);
+      if (bad) return send(400, bad);
+      if (op === "session.end") {
+        // It ends the session it is told, and no other.
+        if (asked.session !== sessionOf(request)) return void response.writeHead(409, shared).end();
+        response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
+        return ended();
+      }
+      if (op !== "canvas.asset") return send(404, refusal("not_found", "not_offered_here", `There is no ${op} here.`, "known"));
       const asset = asked.thread === thread && canvas?.assets?.find((asset: Json) => asset.blob === asked.blob);
       const bytes = asset && assets.get(asked.blob);
       if (!bytes) return send(404, refusal("not_found", "not_found", "There is nothing here.", "handler"));
@@ -681,11 +822,12 @@ document.getElementById("sign").onclick = () => {
     response.writeHead(found ? 200 : 404, { "content-type": TYPES.html! }).end(found ? signPage : "");
   });
   origin = `http://127.0.0.1:${await listen(home, options.port ?? 0)}`;
-  accounts = `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
+  accounts = options.accounts ?? `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
 
   return {
     origin,
     accounts,
+    signPage,
     opened,
     heard,
     probes,
@@ -698,7 +840,18 @@ document.getElementById("sign").onclick = () => {
       return blob;
     },
     say: (data, of) => void say(data, of),
+    shares(thread) {
+      const held = sharedThreads.find((other) => other.thread === thread.thread);
+      if (held) Object.assign(held, thread);
+      else sharedThreads.push({ kind: "group", seated: 2, others: [OTHER_PERSON], archived: false, aqua_listens: false, ...thread });
+      listsChanged();
+    },
     raise: (card) => raise(card).verdict,
+    invite() {
+      const code = toBase64Url(randomBytes(32));
+      invitations.add(code);
+      return code;
+    },
     ticket() {
       const ticket = toBase64Url(randomBytes(32));
       tickets.add(ticket);
@@ -715,6 +868,7 @@ document.getElementById("sign").onclick = () => {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
       }
+      if (invalidCalls.length) throw new CallArgumentsError(invalidCalls.join("\n"));
     },
   };
 }

@@ -30,10 +30,10 @@ use arca::{Head, Lane, ScopedRead};
 use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
+use prima::placement::Placement;
 use prima::task::{BoxFuture, Tasks};
 use prima::teller::{
-    Answer, IntakeKey, Job, MAX_IN_FLIGHT_BYTES, Placement, RequestHead, SendLimits, TellerRefusal,
-    Template, VERSION,
+    Answer, IntakeKey, Job, MAX_IN_FLIGHT_BYTES, RequestHead, SendLimits, TellerRefusal, VERSION,
 };
 use prima::{
     Actor, CardId, Class, EntryId, GateRejection, Generation, HomeId, Mark, OpDecl, OpName,
@@ -141,23 +141,140 @@ async fn arguments_are_held_to_their_schema_before_anyone_decides() {
     }
 }
 
-/// What is past a bound is said by its member, and never by its value.
+/// What is wrong with a call is said of the argument it is in, as the form it
+/// was filled in on calls that, with what it may be and never what it is.
 #[tokio::test]
-async fn an_argument_past_its_bounds_is_refused_by_its_name() {
+async fn an_argument_that_is_refused_is_named_with_what_it_may_be() {
     let sanctum = AllowGate::default().sanctum(Parts::default());
     let me = testing::person(people().seated[0]);
-    let long = put(&"canary".repeat(100));
-    let why = sanctum.gate().admit::<VaultPut>(&me, raw(long)).await;
-    let why = why.map(drop).unwrap_err().refusal().clone();
-    assert_eq!(
-        (why.class, why.reason.as_str(), why.stage),
+    let with = |member: &str, value: serde_json::Value| {
+        let mut args = put("OpenAI");
+        args[member] = value;
+        args
+    };
+    let mut nameless = put("OpenAI");
+    nameless.as_object_mut().unwrap().remove("name");
+    let mut nowhere = put("OpenAI")["destination"].take();
+    nowhere["hosts"] = json!([]);
+    for (args, reason, message) in [
         (
-            Class::InvalidArgument,
+            put(&"canary".repeat(100)),
             "argument_out_of_bounds",
-            Stage::Shaped
-        )
-    );
-    assert_eq!(why.message, "name is outside what it may be.");
+            "“Name” is too long: at most 80 characters.",
+        ),
+        (put(""), "argument_out_of_bounds", "“Name” is empty."),
+        (
+            with("destination", nowhere),
+            "argument_out_of_bounds",
+            "Something in “Where it may be sent” is empty.",
+        ),
+        (
+            with("revision", json!(0)),
+            "argument_out_of_bounds",
+            "“revision” is too small: at least 1.",
+        ),
+        (nameless, "arguments_malformed", "“Name” is missing."),
+        (
+            with("kind", json!("canary")),
+            "arguments_malformed",
+            "“Kind” is not written as it has to be.",
+        ),
+        (
+            with("canary", json!(1)),
+            "arguments_malformed",
+            "The call's arguments do not read.",
+        ),
+    ] {
+        let why = sanctum.gate().admit::<VaultPut>(&me, raw(args)).await;
+        let why = why.map(drop).unwrap_err().refusal().clone();
+        let is = (why.class, why.reason.as_str(), &*why.message, why.stage);
+        let should = (Class::InvalidArgument, reason, message, Stage::Shaped);
+        assert_eq!(is, should);
+    }
+}
+
+/// Something with a title, which a person's form calls by another word, and
+/// with a few tags.
+struct Titled;
+
+#[derive(serde::Deserialize)]
+struct Title {
+    #[expect(dead_code, reason = "it is only read")]
+    title: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+impl prima::op::Bounded for Title {
+    fn check(&self) -> Result<(), prima::op::OutOfBounds> {
+        prima::op::check_len("tags", self.tags.len(), 0, 2)?;
+        prima::op::check_each("tags", &self.tags, |item| {
+            prima::op::check_text("tags", item, 1, 3)
+        })
+    }
+}
+
+impl Operation for Titled {
+    const NAME: OpName = OpName::declared("test.titled");
+    const DECL: &'static OpDecl = &OpDecl {
+        name: Self::NAME,
+        planes: &[Plane::External, Plane::Turn],
+        labels: &[("title", "Called"), ("tags", "Tags")],
+        as_written: &[],
+        ..*Posing::DECL
+    };
+    type Args = Title;
+    type Answer = ();
+
+    fn thread(_args: &Title) -> Option<ThreadRef> {
+        None
+    }
+}
+
+/// What is wrong with one item of a list is said of something in it, and what
+/// is wrong with the list of the list.
+#[tokio::test]
+async fn an_item_that_is_refused_is_told_apart_from_its_list() {
+    let sanctum = AllowGate::default().sanctum(Parts {
+        catalog: prima::Catalog::default().with::<Titled>(),
+        ..Parts::default()
+    });
+    let me = testing::person(people().seated[0]);
+    for (tags, message) in [
+        (json!(["one", ""]), "Something in “Tags” is empty."),
+        (
+            json!(["four", "one"]),
+            "Something in “Tags” is too long: at most 3 characters.",
+        ),
+        (json!(["a", "b", "c"]), "“Tags” has too many: at most 2."),
+    ] {
+        let args = raw(json!({ "title": "A", "tags": tags }));
+        let why = sanctum.gate().admit::<Titled>(&me, args).await;
+        assert_eq!(why.map(drop).unwrap_err().refusal().message, message);
+    }
+}
+
+/// Whoever wrote the call themselves is told of an argument by the name they
+/// wrote it under.
+#[tokio::test]
+async fn a_turn_is_told_of_an_argument_by_its_own_name() {
+    let sanctum = AllowGate::default().sanctum(Parts {
+        catalog: prima::Catalog::default().with::<Titled>(),
+        ..Parts::default()
+    });
+    let me = people().seated[0];
+    let turn = TurnId::mint(1, [1; 10]);
+    let turn = Caller::Turn(TurnClaim::new(turn, Generation::FIRST, me, None));
+    for (caller, message) in [
+        (testing::person(me), "“Called” is missing."),
+        (turn, "“title” is missing."),
+    ] {
+        let why = sanctum
+            .gate()
+            .admit::<Titled>(&caller, raw(json!({})))
+            .await;
+        assert_eq!(why.map(drop).unwrap_err().refusal().message, message);
+    }
 }
 
 #[tokio::test]
@@ -242,6 +359,7 @@ async fn a_call_holds_the_session_it_came_in() {
 fn put(name: &str) -> serde_json::Value {
     json!({
         "entry": BOT, "revision": 1, "name": name, "kind": "api_key", "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "destination": {
             "hosts": ["api.example.com"], "scheme": "https", "port": 443, "methods": ["POST"],
             "paths": []
@@ -485,12 +603,17 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     let details = [
         ("destination_hosts", list("api.example.com")),
         ("destination_methods", list("POST")),
-        ("destination_paths", Detail::List(Vec::new())),
+        ("destination_paths", list("Every path")),
         ("destination_port", text("443")),
         ("destination_scheme", text("https")),
         ("disclosable", text("no")),
-        ("kind", text("api_key")),
+        ("kind", text("API key")),
         ("name", text("My key")),
+        ("placement", text("authorization: Bearer {}")),
+        (
+            "read_by",
+            text("Nobody. CYFR sends it to the addresses here and nowhere else."),
+        ),
     ];
     let details = details.map(|(name, detail)| (name.to_owned(), detail));
     // Beside them, what its secret is bound to, as a home's own card shows
@@ -512,11 +635,18 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         let label = shown.labels.iter().find(|(named, _)| named == name);
         label.map(|(_, label)| label.as_str())
     };
-    assert_eq!(label("binding"), Some("Bound as"));
-    assert_eq!(label("name"), Some("Name"));
     assert_eq!(
-        label("destination_hosts"),
-        Some("Where it may be sent: hosts")
+        label("binding"),
+        Some("Fingerprint of the limits sealed with this secret")
+    );
+    assert_eq!(label("name"), Some("Name"));
+    assert_eq!(label("destination_hosts"), Some("CYFR sends it only to"));
+    // Nothing is called by a name of the wire's, after what holds it.
+    let mut called = shown.labels.iter().map(|(_, label)| label);
+    assert!(
+        called.all(|label| !label.contains(": ")),
+        "{:?}",
+        shown.labels
     );
     // The secret is no part of it, and neither is what nobody has a word for.
     let shown = prima::json::write(&shown.to_json());
@@ -676,7 +806,6 @@ fn to_example() -> Destination {
 }
 
 fn request() -> Attach {
-    let template = Template::parse("Bearer {}").unwrap();
     Attach {
         line: Digest::of(b"the leave says which"),
         head: RequestHead {
@@ -685,11 +814,6 @@ fn request() -> Attach {
             headers: Vec::new(),
         },
         address: "1.1.1.1:443".parse().unwrap(),
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template,
-        },
-        field: None,
         limits: SendLimits {
             request_bytes: body().len() as u64,
             response_bytes: 64,
@@ -737,6 +861,7 @@ async fn an_allowed_line_sends_its_credential_once() {
     let kind = LineKind::Credential {
         need: "api_key".to_owned(),
         destination: to_example(),
+        placement: Placement::declared("authorization: Bearer {}"),
         to: To {
             method: Method::Post,
             host: "api.example.com".to_owned(),
@@ -828,6 +953,7 @@ fn every_kind() -> Vec<LineKind> {
         LineKind::Credential {
             need: "api_key".to_owned(),
             destination: to_example(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -842,6 +968,7 @@ fn every_kind() -> Vec<LineKind> {
         LineKind::Secret {
             need: "api_key".to_owned(),
             field: "api_key".to_owned(),
+            addresses: Vec::new(),
             to,
         },
         LineKind::Ask {
@@ -863,6 +990,7 @@ fn every_kind() -> Vec<LineKind> {
             on: "r:local.reporter".to_owned(),
             entry: None,
             registry: None,
+            elsewhere: false,
         },
         LineKind::Aloud {
             widening: Widening {
@@ -1056,9 +1184,10 @@ async fn a_share_says_who_it_is_with_on_its_card() {
             thread.as_str(),
         ),
     ];
+    const KEY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
     let share = "shr_01a09fee-045b-770b-b745-a62792bb8798";
     for (audience, name, label, value) in audiences {
-        let created = json!({ "subject": "r:local.weather-lookup", "audience": audience });
+        let created = json!({ "subject": KEY, "audience": audience });
         let card = asked(
             sanctum
                 .gate()
@@ -1072,7 +1201,7 @@ async fn a_share_says_who_it_is_with_on_its_card() {
                 .admit::<ShareAudience>(&caller, raw(changed))
                 .await,
         );
-        for (card, resource) in [(card, "r:local.weather-lookup"), (other, share)] {
+        for (card, resource) in [(card, KEY), (other, share)] {
             let shown = signatures.preview(card).unwrap();
             assert_eq!(shown.resource.as_deref(), Some(resource));
             let said = shown.details.get(name);
@@ -1111,9 +1240,14 @@ async fn a_registry_credential_is_allowed_its_person_and_no_standing_of_theirs()
             .await;
         let call = call.unwrap_or_else(|why| panic!("{why}"));
         let cards = sanctum.cards();
-        let pulled = sanctum
-            .store()
-            .read(move |tx| cards.registry(tx, &call, entry));
+        let pulled = sanctum.store().read(move |tx| {
+            cards.registry(
+                tx,
+                &call,
+                entry,
+                &Placement::declared("authorization: Bearer {}"),
+            )
+        });
         let pulled = pulled.await.map(drop).map_err(|why| why.reason);
         let refused = Err(prima::Reason::new("registry_not_its_person"));
         let kind = standing.map(|(_, kind)| kind);
@@ -1121,7 +1255,7 @@ async fn a_registry_credential_is_allowed_its_person_and_no_standing_of_theirs()
     }
 }
 
-/// A test's Gate holds the standings and the shares a test tells it of, and
+/// A test's Gate holds the standings a test tells it of, and
 /// its teller says of a body what a test has it say: nothing another
 /// crate's test asks of them is left unanswered.
 #[tokio::test]
@@ -1143,10 +1277,8 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
         custody: teller.custody(),
         ..Parts::default()
     }));
-    let people = people();
-    let (owner, other, outsider) = (people.seated[0], people.seated[1], people.administrator);
+    let [owner, other, _] = people().seated;
     let standing = StandingId::mint(1, [3; 10]);
-    let share = prima::ShareId::mint(1, [4; 10]);
     let kind = StandingKind::Webhook;
 
     let held = || {
@@ -1161,42 +1293,19 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
             held.await.map_err(|why| why.class)
         }
     };
-    let entered = |person| {
-        let sanctum = sanctum.clone();
-        async move {
-            let shares = sanctum.shares();
-            let entered = sanctum.store().read(move |tx| {
-                let used = shares.enter(tx, person, share)?;
-                let theirs = ScopedRead::scope(&arca::Tx::read_athanor(tx, used.grant()));
-                Ok::<_, Refusal>((used.owner(), used.user(), used.share(), theirs))
-            });
-            entered.await.map_err(|why| why.class)
-        }
-    };
     let athanor = ScopeId::Athanor(testing::athanor_of(owner));
 
-    // Nothing acts, and nothing is shared, until a test says so.
+    // Nothing acts until a test says so.
     assert_eq!(held().await, Err(Class::Unauthenticated));
-    assert_eq!(entered(other).await, Err(Class::NotFound));
     rights.stand(standing, owner, kind);
     assert_eq!(held().await, Ok((owner, kind, athanor)));
-    rights.share(share, owner, [other]);
-    assert_eq!(entered(other).await, Ok((owner, other, share, athanor)));
-    // Whoever it is not shared with finds nothing, an administrator too.
-    assert_eq!(entered(outsider).await, Err(Class::NotFound));
-    assert_eq!(entered(people.seated[2]).await, Err(Class::NotFound));
 
-    // Each ends when a test ends it, and both with their owner's place in
-    // the home.
-    rights.end_share(share);
-    assert_eq!(entered(other).await, Err(Class::NotFound));
-    rights.share(share, owner, [other]);
+    // It ends when a test ends it, and with its owner's place in the home.
     rights.end_standing(standing);
     assert_eq!(held().await, Err(Class::Unauthenticated));
     rights.stand(standing, owner, kind);
     rights.deny(owner);
     assert_eq!(held().await, Err(Class::Unauthenticated));
-    assert_eq!(entered(other).await, Err(Class::NotFound));
 
     // A body is signed unless a test said otherwise, and what verified it
     // names the standing and the very bytes.
@@ -1226,7 +1335,12 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     let cards = sanctum.cards();
     let pulled = sanctum.store().write(Lane::Normal, move |tx| {
         cards.leave(tx, CardId::mint(1, [6; 10]))?;
-        cards.registry(tx, &call, entry)
+        cards.registry(
+            tx,
+            &call,
+            entry,
+            &Placement::declared("authorization: Bearer {}"),
+        )
     });
     let pulled: Allowed = pulled.await.unwrap();
     drop(pulled);

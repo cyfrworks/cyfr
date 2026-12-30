@@ -124,7 +124,7 @@ impl Home {
         let raw = RawCall::new(to_raw_value(&args).unwrap().into());
         let gate = self.sanctum.gate();
         let answered = gate.answer::<O>(caller, raw, first, unrepeatable::<O>);
-        let Answered { answer, read } = answered.await?;
+        let Answered { answer, read, .. } = answered.await?;
         Ok((serde_json::from_str(answer.get()).unwrap(), read))
     }
 
@@ -265,9 +265,12 @@ pub(crate) fn run(end: RunEnd, read: ScopeSet) -> RunView {
         id: RunId::mint(1, [8; 10]),
         entry: EntryRef::parse("r:local.weather:1.0.0").unwrap(),
         function: "today".to_owned(),
+        changes: None,
+        answered: None,
         state: RunState::Ended(end),
         origin: Origin::Schedule,
         standing: None,
+        thread: None,
         parent: None,
         read_scopes: read,
         started_at: 1,

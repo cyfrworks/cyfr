@@ -209,7 +209,8 @@ pub struct BrainRefused {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrainNo {
-    /// Nothing was done.
+    /// It failed. An update may have left another version all the same, which
+    /// `program` says then.
     NotDone {
         /// Whether the program said that it needs a sign-in, and how it was
         /// found where it could not be asked.
@@ -315,6 +316,8 @@ pub struct BrainCounts {
 pub struct BrainOver {
     /// Why, in a sentence for its person.
     pub reason: String,
+    /// The driver could not carry a question the program asked.
+    pub asked: bool,
     pub left: BrainLeft,
 }
 
@@ -335,8 +338,7 @@ pub struct BrainLeft {
     pub questions: Vec<String>,
 }
 
-/// What a program asks its person while it works. Nobody but the person
-/// answers it, and no answer lets it do anything through CYFR.
+/// What a program asks while it works. The Gate still decides every CYFR call.
 #[derive(Clone, PartialEq)]
 pub struct BrainQuestion {
     pub question: String,
@@ -411,7 +413,7 @@ pub enum BrainTakes {
     },
 }
 
-/// What a person answers a question of a program's.
+/// An answer to a program's question.
 #[derive(Clone, PartialEq)]
 pub enum BrainReply {
     /// The option of this id.
@@ -419,6 +421,16 @@ pub enum BrainReply {
     /// A form's values by its fields' names. One can be the person's secret.
     Submitted(Members),
     Declined,
+}
+
+/// What happened to a reply to a program's question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrainReplied {
+    Taken,
+    /// The program no longer waited on the question.
+    Withdrawn,
+    /// The program still waited on the question and refused this reply.
+    Refused,
 }
 
 /// What a program can be started with.
@@ -642,7 +654,7 @@ impl From<&event::Refused> for BrainRefused {
         };
         Self {
             how,
-            says: says(&refused.reason),
+            says: says(refused.reason.as_str()),
         }
     }
 }
@@ -718,7 +730,7 @@ impl From<Native> for BrainSaid {
             },
             Native::Error(failure) => Self::Failed {
                 kind: failure.kind.into(),
-                says: says(&failure.message),
+                says: says(failure.message.as_str()),
             },
         }
     }

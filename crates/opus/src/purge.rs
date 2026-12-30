@@ -9,8 +9,8 @@ use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
 
 use crate::tables::{
     CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DISK_OF, DROP_DUE_OF, DROP_FOLDERS_OF,
-    DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP,
-    OpusTables,
+    DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_TREES_OF, DROP_USE_OF,
+    GIVEN_UP, OpusTables,
 };
 use crate::{Opus, loci};
 
@@ -30,6 +30,7 @@ impl Consumer for Purge {
         subscribes: &[ATHANOR_PURGING, SHARED_THREAD_PURGING],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "The runs and the files of something that is being erased are still stored.",
     };
     /// It deletes what is being erased, which gives back what the disk has too
     /// little of.
@@ -49,8 +50,9 @@ impl Consumer for Purge {
 
 /// Deletes up to `most` rows of the scope `gone` names. The record comes
 /// again until none is left. What the home's own lists have of it goes with
-/// the first of them, but for what was counted for it, of which there is more
-/// with each day: up to `most` rows of that go at a time, before its own do.
+/// the first of them, but for what was counted for it and the trees of its
+/// runs, of which there is more with each day: up to `most` rows of those go
+/// at a time, before its own do.
 /// Where an athanor's disk is goes with the last.
 pub(crate) fn batch<'x>(
     tx: &WriteTx<'x>,
@@ -75,8 +77,10 @@ pub(crate) fn batch<'x>(
         ("scope", Value::Text(&scope)),
         ("most", Value::Integer(most.into())),
     ];
-    if home.run(DROP_USE_OF, counted)?.0 == u64::from(most) {
-        return Ok(Reaction::More);
+    for many in [DROP_USE_OF, DROP_TREES_OF] {
+        if home.run(many, counted)?.0 == u64::from(most) {
+            return Ok(Reaction::More);
+        }
     }
     if let Purged::More = tx.purge(gone).rows::<OpusTables>(most)? {
         return Ok(Reaction::More);

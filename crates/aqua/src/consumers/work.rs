@@ -29,6 +29,7 @@ impl Consumer for Work {
         subscribes: &[RUN_ENDS, BUILD_ENDED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "A turn was not told that a run or a build it waited for ended.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -43,12 +44,16 @@ impl Consumer for Work {
             turns.run_ended(run)?.into_iter().collect()
         } else {
             let BuildEnded {
-                entry, by, built, ..
+                entry,
+                by,
+                built,
+                drew_on,
+                ..
             } = record.read()?;
             let Actor::Turn { id, person } = by else {
                 return Ok(Reaction::Done);
             };
-            let Ok(ordered) = turns.turn(id) else {
+            let Some(ordered) = turns.find(id)? else {
                 return Ok(Reaction::Done);
             };
             // It is said as what began that turn was: to somebody who is
@@ -64,13 +69,18 @@ impl Consumer for Work {
             };
             let thread = ThreadRef::Own(ordered.thread);
             let key = format!("home:build:{}", record.source_id());
-            // Whoever answers it has read what the turn that ordered it did.
+            // Whoever answers it has read what the turn that ordered it did, and
+            // what the build was made from: that turn may have ended before it
+            // was told.
+            let mut read = ordered.state.read_scopes.clone();
+            read.absorb(&drew_on);
             let by = By::Home {
                 person,
-                standing: ordered.standing,
+                via: ordered.via,
                 surface,
                 key: &key,
-                read: &ordered.state.read_scopes,
+                read: &read,
+                asked: Some(ordered.record),
             };
             let came = if built {
                 "is built"
@@ -78,7 +88,7 @@ impl Consumer for Work {
                 "could not be built"
             };
             messages::note(&rows, thread, &by, &format!("{entry} {came}."))?;
-            turns.begin(ordered.thread)?.into_iter().collect()
+            turns.begins_next(ordered.thread)?.into_iter().collect()
         };
         engine.starts_after(tx, next);
         Ok(Reaction::Done)

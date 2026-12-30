@@ -197,11 +197,12 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 		t.Errorf("a snapshot of a node that serves is of %v", parts)
 	}
 	n.plant(n.Homes[2], "denies it is damaged")
-	declared, _, err := n.Unbar(t.Context(), n.Homes[0].ID, n.Homes[1].ID)
+	is, err := n.Unbar(t.Context(), n.Homes[0].ID, n.Homes[1].ID)
+	declared := is.Declared
 	if err != nil || len(declared) != 2 || declared[0].Restore != "rst_1" {
 		t.Errorf("%v, %v", declared, err)
 	}
-	if _, _, err := n.Unbar(t.Context()); err == nil || !strings.Contains(err.Error(), "it is damaged") {
+	if _, err := n.Unbar(t.Context()); err == nil || !strings.Contains(err.Error(), "it is damaged") {
 		t.Errorf("the last was declared: %v", err)
 	}
 	// Nor by its saying that another was, or two.
@@ -214,8 +215,8 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 		"CYFR_RESTORE_ID=" + third.ID + ":rst_1\nCYFR_RESTORE_ID=" + n.Homes[0].ID + ":rst_1\nCYFR_RESTORE_DECLARED=2",
 	} {
 		n.plant(third, "says "+says)
-		if declared, _, err := n.Unbar(t.Context(), third.ID); err == nil {
-			t.Errorf("by %.200q it was declared: %v", says, declared)
+		if is, err := n.Unbar(t.Context(), third.ID); err == nil {
+			t.Errorf("by %.200q it was declared: %v", says, is.Declared)
 		}
 	}
 	n.refused(third)

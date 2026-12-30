@@ -130,8 +130,10 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 				t.Helper()
 				comes(t, first, id, one.from)
 				comes(t, second, id, one.to)
-				_, here := a.ask("home.example")
-				if _, there := b.ask("home.example"); here != one.answers || here == http.StatusOK && there == http.StatusOK {
+				// What is here goes once the other has said that it has it, to what it is asked.
+				here := 0
+				eventually(t, when+": it answers as it is to", func() bool { _, here = a.ask("home.example"); return here == one.answers })
+				if _, there := b.ask("home.example"); here == http.StatusOK && there == http.StatusOK {
 					t.Errorf("%s: it answers %d and %d", when, here, there)
 				}
 			}
@@ -140,7 +142,7 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 			b.kill()
 			a, b = must(t, first, args...), must(t, second, others...)
 			both("after")
-			if one.from == "handed_off" || one.from == "claimed" || one.from == "routed" {
+			if one.from == "routed" {
 				if _, said, exit := types(t, first, "transfer", "abandon", id); exit != operator.NotDone || !strings.Contains(said, "was handed to the other node") {
 					t.Errorf("it is abandoned: %d, %s", exit, said)
 				}
@@ -280,7 +282,7 @@ func TestAHomeThatWasOnItsWayIsHeldWhereItWasPutBack(t *testing.T) {
 	}
 	a.ends(a.terminate)
 	a = must(t, first, args...)
-	does(t, first, "transfer", "abandon", id)
+	comes(t, first, id, "abandoned") // It is this node's by its claim, whatever the backup had.
 	if is, status := a.ask("home.example"); status != http.StatusOK || is.Authority <= was.Authority {
 		t.Errorf("it answers %d as %+v, and was %+v", status, is, was)
 	}

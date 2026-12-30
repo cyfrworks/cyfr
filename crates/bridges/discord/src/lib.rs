@@ -19,8 +19,9 @@ use prima::chat::{
 };
 use prima::dest::{HostPattern, Method};
 use prima::json::{self, Value, object};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, Template};
+use prima::teller::Template;
 
 use wire::{Heard, Place};
 
@@ -58,10 +59,9 @@ impl Discord {
         Self { api, gateway }
     }
 
-    fn request(&self, path: &str, body: &Value) -> Result<BridgeRequest, BridgeError> {
-        let template = Template::parse("Bot {}").map_err(|_| BridgeError::Malformed)?;
+    fn request(&self, path: &str, body: &Value) -> BridgeRequest {
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        Ok(BridgeRequest {
+        BridgeRequest {
             method: Method::Post,
             url: self.api.at(&format!("{REST}/{path}")),
             headers: vec![
@@ -70,11 +70,7 @@ impl Discord {
             ],
             body: json::write(body).into_bytes(),
             credential: Credential::Bot,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template,
-            },
-        })
+        }
     }
 
     /// Opens a socket for the session at `place`, or for a new one.
@@ -165,7 +161,7 @@ impl Discord {
                         // Discord is told in time changes nothing. The
                         // socket is read on meanwhile, or no beat is sent.
                         let seen = object([("type", 6_u64.into())]);
-                        cx.tells(self.request(answers.path(), &seen)?);
+                        cx.tells(self.request(answers.path(), &seen));
                     }
                 }
                 Heard::Other => {}
@@ -187,8 +183,10 @@ impl ChatBridge for Discord {
     /// all. A socket that may not be come back to loses what was written
     /// while there was none.
     fn needs(&self) -> Vec<Need> {
-        // It posts to a chat's channel, and to whatever a press is answered
-        // at, neither of which is known before there is one.
+        // Its token opens the gateway's socket, in the first message, and goes
+        // in a header of all else. It posts to a chat's channel, and to
+        // whatever a press is answered at, neither of which is known before
+        // there is one.
         let says = self.api.takes(Method::Post, Some(REST));
         let mut opens = self.gateway.takes(Method::Get, Some(""));
         opens.hosts.extend(HostPattern::parse(RESUMES_BELOW));
@@ -196,6 +194,7 @@ impl ChatBridge for Discord {
             .map(|to| Need {
                 with: Credential::Bot,
                 to,
+                placement: Placement::declared("socket /d/token + authorization: Bot {}"),
             })
             .into()
     }
@@ -240,32 +239,30 @@ impl ChatBridge for Discord {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons. Once one of them has gone, whatever stops the
-    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let path = format!("channels/{}/messages", out.chat);
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
-            let text = wire::escaped(&out.text());
+            let mut messages = Vec::new();
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
-                let message = self.request(&path, &wire::message(text, buttons))?;
+                let message = self.request(&path, &wire::message(text, buttons));
                 let sent = cx.send(message).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
-                    Err(why) => return Err(why),
-                };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(messages, None)
         })
     }
 }

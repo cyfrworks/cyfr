@@ -5,6 +5,7 @@
 //! Opus with nothing to run, and a thread with somebody else's Aqua in it.
 //! And whatever is outside, over connections in memory.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -39,7 +40,7 @@ use sanctum::ops::{
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
     PairingSettle, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
     SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
-    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut,
+    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
@@ -175,6 +176,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         recorded: true,
         resource: None,
         labels: &[],
+        as_written: &[],
         summary: "",
         args_schema: None,
         title: "Act",
@@ -195,7 +197,11 @@ impl Operation for Send {
 
 impl Operation for Stop {
     const NAME: OpName = OpName::declared("thread.stop");
-    const DECL: &'static OpDecl = &declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        decl.reduces_authority = Reduces::Yes;
+        decl
+    };
     type Args = OfThread;
     type Answer = Value;
 
@@ -260,6 +266,12 @@ pub struct Thread {
     revoked: (Canceller, Token),
     /// How many calls said something, a repeat apart.
     pub sent: Mutex<Vec<String>>,
+    /// The thread of the day, which what is sent goes to, and what each call
+    /// that sent something was answered.
+    pub today: Mutex<&'static str>,
+    answered: Mutex<BTreeMap<String, Value>>,
+    /// Each thread that something was to stop in.
+    pub stopped: Mutex<Vec<String>>,
 }
 
 /// Said to whoever asks for what is sent again no more.
@@ -284,6 +296,11 @@ impl Thread {
 
     pub fn turn(&self, state: &str) -> u64 {
         self.say(json!({ "turn": { "id": TURN, "state": state } }))
+    }
+
+    /// The turn came to no answer, for the reason `why`.
+    pub fn fails(&self, why: &str) -> u64 {
+        self.say(json!({ "turn": { "id": TURN, "state": "failed", "why": why } }))
     }
 
     /// Sends the first `gone` of what was said no more.
@@ -449,6 +466,7 @@ impl Handlers for Roster {
                 }
                 "vault.intake" => answers!(VaultIntake, of.sanctum, VaultHandlers::intake),
                 "vault.put" => answers!(VaultPut, of.sanctum, VaultHandlers::put),
+                "vault.revoke" => answers!(VaultRevoke, of.sanctum, VaultHandlers::revoke),
                 "channel.pair" => answers!(ChannelPair, of.sanctum, ChannelHandlers::pair),
                 "channel.create" => answers!(ChannelCreate, of.sanctum, ChannelHandlers::create),
                 "channel.update" => answers!(ChannelUpdate, of.sanctum, ChannelHandlers::update),
@@ -476,6 +494,7 @@ impl Handlers for Roster {
                     let first = move |call: Admitted<Send>| -> Answered<Value> {
                         Box::pin(async move {
                             let body = call.args().body.clone();
+                            let key = call.key().map(|key| key.key().to_owned());
                             let entered =
                                 store.write(Lane::Normal, move |tx| call.enter(tx).map(drop));
                             entered.await?;
@@ -484,24 +503,30 @@ impl Handlers for Roster {
                                 "at": 1, "author": { "person": "usr_1" }, "body": body,
                                 "id": MESSAGE,
                             } }));
-                            Ok(json!({ "sent": {
-                                "message": MESSAGE, "seq": seq, "thread": THREAD,
-                            } }))
+                            let today = *thread.today.lock().unwrap();
+                            let sent = json!({ "sent": {
+                                "message": MESSAGE, "seq": seq, "thread": today,
+                            } });
+                            if let Some(key) = key {
+                                let mut answered = thread.answered.lock().unwrap();
+                                answered.insert(key, sent.clone());
+                            }
+                            Ok(sent)
                         })
                     };
-                    let again = |_: Repeat<Send>| -> Answered<Value> {
-                        Box::pin(async {
-                            Ok(json!({ "sent": {
-                                "message": MESSAGE, "seq": 1, "thread": THREAD,
-                            } }))
-                        })
+                    let thread = of.thread.clone();
+                    let again = move |call: Repeat<Send>| -> Answered<Value> {
+                        let answered = thread.answered.lock().unwrap()[call.key().key()].clone();
+                        Box::pin(async move { Ok(answered) })
                     };
                     gate.answer::<Send>(&caller, raw, first, again).await
                 }
                 "thread.stop" => {
                     let thread = of.thread.clone();
-                    let first = move |_: Admitted<Stop>| -> Answered<Value> {
+                    let first = move |call: Admitted<Stop>| -> Answered<Value> {
                         Box::pin(async move {
+                            let of = call.args().thread.to_string();
+                            thread.stopped.lock().unwrap().push(of);
                             let last = thread.said.borrow().last().cloned();
                             let works = last.is_some_and(|it| it["turn"]["state"] == "working");
                             Ok(if works {
@@ -559,7 +584,7 @@ impl Handlers for Roster {
                         grant,
                         after: after as usize,
                     };
-                    let items = Source::new(reading).into_json();
+                    let items = Source::new(reading).after(Seq(after)).into_json();
                     Ok(Subscription::new(Events::DECL, items, ends))
                 }
                 _ => Err(opens_none(gate, asked).await),
@@ -594,7 +619,7 @@ impl sanctum::ExecutionFences for AtWork {
 /// Finds every host at one address, and one that is an address already where
 /// a request may go, and keeps what was asked.
 #[derive(Clone, Default)]
-pub struct Pinned(Arc<Mutex<Vec<String>>>);
+pub struct Pinned(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<Token>>>);
 
 const NOT_REACHED: Refusal = Refusal::new(
     prima::Class::Forbidden,
@@ -605,6 +630,13 @@ const NOT_REACHED: Refusal = Refusal::new(
 impl Pinned {
     pub fn asked(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Keeps whoever asks next waiting until what this answers is cancelled.
+    pub fn holds_the_next(&self) -> Canceller {
+        let (goes_on, held) = Token::new();
+        *self.1.lock().unwrap() = Some(held);
+        goes_on
     }
 }
 
@@ -620,7 +652,13 @@ impl Addresses for Pinned {
             Err(_) => Some([192, 0, 2, 7].into()),
         };
         let found = found.map(|address| (address, port).into());
-        Box::pin(async move { found.ok_or(NOT_REACHED) })
+        let held = self.1.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(held) = held {
+                held.cancelled().await;
+            }
+            found.ok_or(NOT_REACHED)
+        })
     }
 }
 
@@ -675,6 +713,7 @@ impl Dials for Dialed {
 /// What a home is told that nobody reaches, and that has only its chats.
 pub fn unreached() -> Site {
     Site {
+        of_a_peer: 512,
         hosts: Vec::new(),
         link_secret: None,
         directory: String::new(),
@@ -710,6 +749,15 @@ impl House {
     /// One whose teller answers as `custody` does, and that carries chats by
     /// `bridges`.
     pub fn with(custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        Self::taking(512, custody, bridges)
+    }
+
+    /// One whose listeners take `of_a_peer` connections of one peer.
+    pub fn taking(
+        of_a_peer: usize,
+        custody: FakeCustody,
+        bridges: Vec<Box<dyn ChatBridge>>,
+    ) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
         let (effects, at_work) = (Spawned::default(), AtWork::default());
         let known = [&alice(), &bob_and_device(), &carol()];
@@ -741,6 +789,9 @@ impl House {
             gone: AtomicU64::new(0),
             revoked: Token::new(),
             sent: Mutex::default(),
+            today: Mutex::new(THREAD),
+            answered: Mutex::default(),
+            stopped: Mutex::default(),
         });
         let parted = Arc::new(Parted {
             sanctum: sanctum.clone(),
@@ -751,6 +802,7 @@ impl House {
         roster.0.set(Arc::downgrade(&parted)).unwrap();
         let (prism, pinned, dialed) = (prism(), Pinned::default(), Dialed::default());
         let site = Site {
+            of_a_peer,
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
                 (Ingress::HomeSocket, vec!["home.example".to_owned()]),
@@ -840,6 +892,11 @@ impl House {
     /// `peer`.
     pub async fn linked(&self, peer: PeerKey, request: Ask) -> Reply {
         self.asks(Ingress::Tunnel, request.through(peer)).await
+    }
+
+    /// What ends the session `cookie` is of.
+    pub async fn ends(&self, cookie: &str) -> Value {
+        json!({ "session": self.caller(cookie).await.session().unwrap().id() })
     }
 
     /// Whoever `cookie` is of, as the Gate finds them.
@@ -1293,8 +1350,19 @@ impl Kernel {
         self.writes(0x81, text.as_bytes()).await;
     }
 
-    /// One frame, masked as a client's is.
+    /// Says `frame` so many times over, and reads nothing meanwhile.
+    pub async fn says_over_and_over(&mut self, frame: &Value, times: usize) {
+        let frames = Self::frame(0x81, frame.to_string().as_bytes()).repeat(times);
+        let _ = self.stream.write_all(&frames).await;
+    }
+
     pub async fn writes(&mut self, first: u8, payload: &[u8]) {
+        // A home that closed the socket takes no more of it.
+        let _ = self.stream.write_all(&Self::frame(first, payload)).await;
+    }
+
+    /// One frame, masked as a client's is.
+    fn frame(first: u8, payload: &[u8]) -> Vec<u8> {
         let mask = [1, 2, 3, 4];
         let mut frame = vec![first];
         match payload.len() {
@@ -1311,8 +1379,7 @@ impl Kernel {
         frame.extend(mask);
         let masked = payload.iter().zip(mask.iter().cycle());
         frame.extend(masked.map(|(byte, mask)| byte ^ mask));
-        // A home that closed the socket takes no more of it.
-        let _ = self.stream.write_all(&frame).await;
+        frame
     }
 
     /// What comes next, whatever it is.
@@ -1352,6 +1419,14 @@ impl Kernel {
                 closed @ Heard::Closed(_) => panic!("{closed:?}"),
             }
         }
+    }
+
+    /// How many bytes there are to its end, which comes within `within`.
+    pub async fn ends_within(&mut self, within: Duration) -> usize {
+        let mut rest = Vec::new();
+        let read = timeout(within, self.stream.read_to_end(&mut rest));
+        read.await.expect("it is over").unwrap();
+        rest.len()
     }
 
     /// That nothing is said for a little while.

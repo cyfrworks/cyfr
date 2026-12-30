@@ -19,20 +19,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::{self, Clock};
-use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota};
+use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota, StorageCeiling};
 use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{
     FileAccept, FileDecline, FileDelete, FileHandlers, FileList, FileLook, FileMove, FileOffer,
     FileOffers, FileRead, FileWithdraw, FileWrite,
 };
-use opus::testkit::Outside;
 use opus::{EgressPolicy, LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
 use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
 use sanctum::testing::{
-    Directory, Inline, Parts, alice, athanor_of, by_device, neighbour, numbered, sits, unhurried,
+    Directory, Inline, Outside, Parts, alice, athanor_of, by_device, neighbour, numbered, sits,
+    unhurried,
 };
 use sanctum::{
     Caller, Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum, TurnClaim,
@@ -66,10 +66,10 @@ impl Rooms {
 }
 
 impl Quota for Rooms {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let most = self.0.lock().unwrap().get(&payer).copied();
         let ceiling = most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At);
-        Box::pin(async move { Ok(ceiling) })
+        Box::pin(async move { Ok(ceiling.into()) })
     }
 }
 
@@ -136,6 +136,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(rooms.clone()),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let [sender, recipient, other, outsider] =
             [1, 2, 3, 4].map(|n| PersonId::mint(1, numbered(n)));
@@ -243,7 +244,7 @@ impl Home {
 
     async fn writes(&self, who: PersonId, path: &str, text: &str) {
         // However often a test does.
-        unhurried(&self.sanctum).await;
+        unhurried(&self.sanctum);
         let args = json!({ "path": path, "content": { "text": text } });
         let wrote = self.ask(who, "write", args).await;
         assert!(wrote.get("written").is_some(), "{wrote}");
@@ -353,15 +354,16 @@ impl Home {
 }
 
 /// Gives `who`, who has had a file, so many under `data/many/` in the home of
-/// `folder`, each at a revision of its own, as nothing writes them: nobody
-/// asks for their bytes.
-fn has_many(folder: &Path, who: PersonId, files: u64) {
+/// `folder`, each at a revision of its own and written from one of so many
+/// `threads`, as nothing writes them: nobody asks for their bytes.
+fn has_many(folder: &Path, who: PersonId, files: u64, threads: u64) {
     let (athanor, digest) = (athanor_of(who), prima::digest::Digest::of(b""));
     let many = format!(
         "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {files}) \
          INSERT INTO opus_files (athanor_id, path, folder, digest, holder, size, revision, placed, \
-         written_at, read_scopes) SELECT '{athanor}', format('data/many/%06d', i), 'data/many/', \
-         '{digest}', 'none:' || i, 0, i + t.revision, i + t.revision, 0, '[]' \
+         written_at, source_scopes, name_scopes, folder_scopes) SELECT '{athanor}', format('data/many/%06d', i), 'data/many/', \
+         '{digest}', 'none:' || i, 0, i + t.revision, i + t.revision, 0, \
+         json_array(format('sth_00000000-0001-7101-8101-%012x', i % {threads})), '[]', '[]' || char(10) \
          FROM n, opus_file_trees t WHERE t.athanor_id = '{athanor}'; \
          UPDATE opus_file_trees SET revision = revision + {files} WHERE athanor_id = '{athanor}'"
     );

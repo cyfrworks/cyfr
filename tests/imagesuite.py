@@ -33,6 +33,7 @@ import re
 import secrets
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -101,7 +102,8 @@ def materialize_compose(project_dir):
 
 # The pool's fixed numbers, from their vector file: each place's kind and its
 # class, a build's memory bound, a runner's and a session's least bound, how
-# many fresh runners the warm floor keeps, each class's allowance, a person's
+# many fresh runners the warm floor keeps, each class's allowance, what the
+# pool is charged for each place's relay beside what the place holds, a person's
 # VM's own, which the start that boots it holds beside its session's, and how
 # long a start waits for room before it is refused. The keeper sets every
 # spawn's bound by its kind, and no client names one.
@@ -112,6 +114,7 @@ BUILD_CAP_BYTES = _POOL["cap_bytes"]["build"]
 LEAST_CAP_BYTES = _POOL["least_cap_bytes"]
 FLOOR_RUNNERS = _POOL["floor_runners"]
 FLOOR_BYTES = _POOL["floor_bytes"]
+RELAY_BYTES = _POOL["relay_bytes"]
 ALLOWANCE_BYTES = _POOL["allowance_bytes"]
 MACHINE_BYTES = _POOL["machine_bytes"]
 ROOM_WAIT_MS = _POOL["room_wait_ms"]
@@ -166,6 +169,14 @@ def pool_header(service, home, key, ts, body):
     return f"v1 kind=pool home={home} ts={ts} body={body_hash} mac={mac}"
 
 
+# Takes whatever certificate a role shows: it is signed by its Locus's own key,
+# which no authority has. Whose it is, the image's health probe says.
+ANYBODY = ssl.create_default_context()
+ANYBODY.minimum_version = ssl.TLSVersion.TLSv1_3
+ANYBODY.check_hostname = False
+ANYBODY.verify_mode = ssl.CERT_NONE
+
+
 def pool_ask(base, service, home, after=0, signer=None):
     """Asks `service` at `base` as the Home `home` for its role's report after the rev `after`, signed with the home's
     pool key at `signer`, the service itself by default: (HTTP status, the decoded answer)."""
@@ -174,7 +185,7 @@ def pool_ask(base, service, home, after=0, signer=None):
     request = urllib.request.Request(base + POOL_WIRE["route"], data=body, method="POST",
                                      headers={"content-type": "application/json", POOL_WIRE["auth_header"]: header})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30, context=ANYBODY) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode(errors="replace")

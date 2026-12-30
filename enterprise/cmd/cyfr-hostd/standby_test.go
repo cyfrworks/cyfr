@@ -252,8 +252,8 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 	}
 }
 
-// The home's own node has nobody stand by any more, and sends the home to the very node that
-// did, which is not done with that yet: a certificate cannot be deleted there. The home comes
+// A node stands by for a home no more, and the home's own node sends it to that very one, which
+// is not done with that yet: a certificate cannot be deleted there. The home comes
 // once it is, and nothing that is done for the standby takes it away.
 func TestAHomeComesToTheNodeThatStoodByOnceThatIsOver(t *testing.T) {
 	t.Parallel()
@@ -273,7 +273,7 @@ func TestAHomeComesToTheNodeThatStoodByOnceThatIsOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuses(t, second, "goes by itself", "standby", "clear", "home.example")
-	does(t, first, "standby", "clear", home)
+	eventually(t, "the home's own node hears of it", func() bool { return standsBy(t, first).State == "cleared" })
 	id := transfers(t, first, home, to)
 	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
 		if is := stateOf(t, second, home); is != "" {

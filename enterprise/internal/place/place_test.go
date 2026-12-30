@@ -1227,7 +1227,7 @@ func TestAnOldWordKeepsAHomeFromNoNodeThatHasIt(t *testing.T) {
 				is, known := k.credential(home, k), k.knows(home)
 				says := "`cyfr-hostd standby clear " + home + "`"
 				if !stands {
-					says = "`cyfr-hostd transfer abandon " + strings.Repeat("0", 32) + "`, typed there"
+					says = "`cyfr-hostd transfer abandon " + strings.Repeat("0", 32) + "`, typed here or there"
 				}
 				if err := k.Rebind(t.Context(), home, before.self); err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), a.self) || strings.Contains(err.Error(), "node rebind") {
 					t.Errorf("it is another's by its operator's word: %v", err)

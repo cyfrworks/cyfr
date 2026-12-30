@@ -27,6 +27,7 @@
 //	silent   it is never ready
 //	silent-claimed  nor is it, once it is claimed in object storage
 //	end-claimed  it faults then, before it is ready
+//	end-opened   it faults once its own files are there too, before it is ready
 //	unread   nor does it read its description
 //	hoard    nor does what it leaves in `heir`, which holds the pipe of it
 //	unwell   it is ready, and answers that it is not
@@ -237,6 +238,9 @@ func (h *home) run() (why string, err error) {
 	if err := h.opens(); err != nil {
 		return "corrupt", err
 	}
+	if h.fault == "end-opened" {
+		return "panicked", errors.New("as it was told")
+	}
 	if _, err := asks(h.told.Teller, h.generation, tellerWithin); err != nil {
 		return "teller_absent", err
 	}
@@ -281,12 +285,20 @@ func (h *home) run() (why string, err error) {
 		h.stir(func() { h.due = &due })
 	}
 	h.stir(func() {})
+	var lost <-chan error
+	if h.claim != nil {
+		open := make(chan struct{})
+		defer close(open)
+		lost = h.claim.renews(h.told.Folder, open)
+	}
 
 	why = "drained"
 	select {
 	case <-stop:
 	case <-gone:
 		why = "supervisor_gone"
+	case err := <-lost:
+		return "claim_lost", err
 	case err := <-served:
 		return "corrupt", err
 	}
@@ -299,12 +311,11 @@ func (h *home) run() (why string, err error) {
 		}
 	}
 	h.mu.Lock()
-	h.idle = true // It says nothing more of its work.
-	due := h.due
-	h.mu.Unlock()
 	if h.contract.SaysExit(why) {
-		h.say(control.Line{Kind: control.Exited, NextWake: due, Generation: h.generation})
+		h.say(control.Line{Kind: control.Exited, NextWake: h.due, Generation: h.generation})
 	}
+	h.silent = true
+	h.mu.Unlock()
 	return why, nil
 }
 

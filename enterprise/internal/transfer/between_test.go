@@ -138,7 +138,7 @@ func TestAHomeWhoseClaimWasPutBackIsNotHandedOver(t *testing.T) {
 	if claim := claimOf(t, bucket, home); claim.OfferedTo != "" || a.transfer(id).State != store.TransferShipped {
 		t.Errorf("it is %+v, by %+v", a.transfer(id), claim)
 	}
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	b.comes(id, store.TransferAbandoned)
@@ -180,7 +180,7 @@ func TestATransferOfTwoOtherNodesIsNobodysHere(t *testing.T) {
 		if is := s.transfer(row.ID); is != row {
 			t.Errorf("it is %+v, and was %+v", is, row)
 		}
-		err := s.Abandon(t.Context(), row.ID)
+		err := s.givesUp(t.Context(), row.ID)
 		if !row.State.Finished() && !errors.Is(err, errOthers) || err == nil {
 			t.Errorf("one that is %s is abandoned: %v", row.State, err)
 		}
@@ -204,6 +204,7 @@ func TestATransferOfTwoOtherNodesIsNobodysHere(t *testing.T) {
 func TestAPlaceThatIsAskedForTooLateIsNotGiven(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := two(t)
+	a.stops() // What it is made to say is of no transfer of its own.
 	id := drawn()
 	speaks(t, bucket, a, b.key.ID(), id, abandon, said{Home: home, Host: host})
 	eventually(t, "it is heard", func() bool { return len(lettersIn(bucket)) == 0 }, b)
@@ -454,7 +455,7 @@ func TestWhyATransferWasNotGivenUpAfterAllIsForgotten(t *testing.T) {
 				arrives(t, bucket, a, b, home, id, was)
 			} else {
 				a.comes(id, store.TransferDraining)
-				if err := a.Abandon(t.Context(), id); err != nil {
+				if err := a.givesUp(t.Context(), id); err != nil {
 					t.Error(err)
 				}
 				free()
@@ -482,7 +483,7 @@ func TestAHomeThatStaysIsNotTakenForSent(t *testing.T) {
 	restores(t, bucket, middle)
 	free()
 	eventually(t, "it waits", func() bool { return strings.Contains(a.why(id), replica.ErrUnsettled.Error()) }, a)
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	if claim := claimOf(t, bucket, home); !claim.Open || claim.Generation != middle.Generation {
@@ -547,7 +548,7 @@ func TestWhatTheStorageSaidTheFirstTimeIsNotHeededTheSecond(t *testing.T) {
 				}
 				eventually(t, "it is found out", func() bool { return strings.Contains(waits.why(id), replica.ErrPutBack.Error()) }, a, b)
 				if one.from == store.TransferShipped {
-					if err := a.Abandon(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
+					if err := a.givesUp(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
 						t.Errorf("it is abandoned: %v", err)
 					}
 				}
@@ -595,7 +596,7 @@ func TestATransferThatDrainsIsNotTakenForHandedOver(t *testing.T) {
 				now := claimOf(t, bucket, home)
 				restores(t, bucket, old)
 				for range 2 {
-					if err := a.Abandon(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
+					if err := a.givesUp(t.Context(), id); !errors.Is(err, replica.ErrPutBack) || errors.Is(err, replica.ErrHanded) {
 						t.Errorf("it is abandoned: %v", err)
 					}
 				}

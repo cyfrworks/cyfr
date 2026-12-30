@@ -10,6 +10,7 @@ use std::fmt;
 use std::path::Path;
 
 use hyper::body::Bytes;
+use prima::digest::Digest;
 use serde::Deserialize;
 
 /// The most one file of the screen spans.
@@ -87,6 +88,18 @@ fn is_file_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && name.bytes().all(named)
 }
 
+/// The short SHA-256 names written by Prism's builder.
+fn is_build_hash(hash: &str) -> bool {
+    hash.len() == 16
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+fn matches_build_hash(hash: &str, digest: Digest) -> bool {
+    hash == &digest.hex()[..16]
+}
+
 /// `text` where an attribute's value goes.
 fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -136,16 +149,19 @@ impl ShellBundle {
             })
             .ok_or_else(|| wrong("the kernel document names its account directory not once"))?;
 
-        let hash = kernel.script.strip_prefix("_k/");
-        let hash = hash.and_then(|name| name.strip_suffix(".js"));
-        if !hash.is_some_and(|hash| is_file_name(hash) && !hash.contains('.')) {
-            return Err(wrong(
-                "the kernel's script is not at a path of its own hash",
-            ));
+        let hash = kernel
+            .script
+            .strip_prefix("_k/")
+            .and_then(|name| name.strip_suffix(".js"))
+            .filter(|hash| is_build_hash(hash))
+            .ok_or_else(|| wrong("the kernel's script is not at a path of its own hash"))?;
+        let script_bytes = file(&kernel.script)?;
+        if !matches_build_hash(hash, Digest::of(&script_bytes)) {
+            return Err(wrong("the kernel's script does not match its hash"));
         }
-        let script = (format!("/{}", kernel.script), file(&kernel.script)?.into());
+        let script = (format!("/{}", kernel.script), script_bytes.into());
 
-        if !is_file_name(&app.hash) || app.root != format!("_app/{}/", app.hash) {
+        if !is_build_hash(&app.hash) || app.root != format!("_app/{}/", app.hash) {
             return Err(wrong("the application is not below its own hash"));
         }
         let mut files = BTreeMap::new();
@@ -158,7 +174,16 @@ impl ShellBundle {
                 content_type,
                 bytes,
             };
-            files.insert(name, served);
+            if files.insert(name, served).is_some() {
+                return Err(wrong("the application lists a file twice"));
+            }
+        }
+        // The builder hashes each name and its bytes, in name order.
+        let parts = files
+            .iter()
+            .flat_map(|(name, file)| [name.as_bytes(), file.bytes.as_ref()]);
+        if !matches_build_hash(&app.hash, Digest::of_parts(parts)) {
+            return Err(wrong("the application's files do not match their hash"));
         }
         Ok(Self {
             document: (before.to_owned(), after.to_owned()),
@@ -206,17 +231,27 @@ mod tests {
             "data-account-directory=\"https://accounts.example/?a=1&amp;b=&quot;&#39;&lt;&gt;\""
         ));
         assert!(!document.contains("{{"));
-        assert!(bundle.script("/_k/0123456789abcdef.js").is_some());
+        assert!(bundle.script("/_k/404fabe7b6d099cf.js").is_some());
         assert!(bundle.script("/_k/0000000000000000.js").is_none());
-        assert_eq!(bundle.app_hash(), "a1b2c3d4e5f60718");
-        let page = bundle.app_file("a1b2c3d4e5f60718", "index.html").unwrap();
+        assert_eq!(bundle.app_hash(), "d5f8d387d67793f9");
+        let page = bundle.app_file("d5f8d387d67793f9", "index.html").unwrap();
         assert_eq!(page.content_type, "text/html; charset=utf-8");
         assert!(bundle.app_file("another", "index.html").is_none());
         assert!(
             bundle
-                .app_file("a1b2c3d4e5f60718", "manifest.json")
+                .app_file("d5f8d387d67793f9", "manifest.json")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn changed_bytes_are_refused_under_the_original_browser_hash() {
+        for path in ["_k/404fabe7b6d099cf.js", "_app/d5f8d387d67793f9/app.js"] {
+            let folder = prism();
+            std::fs::write(folder.path().join(path), "changed").unwrap();
+            let why = ShellBundle::read(folder.path()).map(drop).unwrap_err();
+            assert!(why.to_string().contains("hash"), "{path}: {why}");
+        }
     }
 
     #[test]
@@ -228,13 +263,13 @@ mod tests {
             "/nowhere/at/all/manifest.json cannot be read"
         );
         for (from, to) in [
-            ("_k/0123456789abcdef.js", "_k/../manifest.json"),
+            ("_k/404fabe7b6d099cf.js", "_k/../manifest.json"),
             ("\"app.js\"", "\"../manifest.json\""),
             ("\"app.js\"", "\"app.exe\""),
-            ("_app/a1b2c3d4e5f60718/", "_app/"),
+            ("_app/d5f8d387d67793f9/", "_app/"),
             ("{{account_directory}}", "{{nothing}}"),
             ("{{account_directory}}", ""),
-            ("_k/0123456789abcdef.js", "_k/kernel.min.js"),
+            ("_k/404fabe7b6d099cf.js", "_k/kernel.min.js"),
         ] {
             let folder = prism();
             let manifest = folder.path().join("manifest.json");

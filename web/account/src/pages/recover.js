@@ -20,14 +20,19 @@
 // Every entry is signed by the recovery key and kept until it lands: a lost
 // response sends the same bytes again, and `exists` is success. The keys
 // stay in page memory and are dropped when the page closes.
+//
+// A new code the person has saved works only once its change is on the
+// account. Until then the page says so and offers Try again; and while it
+// offers that, for whatever change, it makes no other.
 
 import {refuse} from "../encoding.js"
+import {Unreachable} from "../network.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
-import {$, attempt, copyCode, drawCode, keyRow, only, say, tell} from "../view.js"
+import {$, attempt, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
 
 export class Recovery {
   /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
@@ -39,7 +44,7 @@ export class Recovery {
   }
 
   constructor(env, place, identifier, key) {
-    Object.assign(this, {env, place, identifier, key, state: null, entries: null, fresh: null, pending: null, landed: null, called: null})
+    Object.assign(this, {env, place, identifier, key, state: null, entries: null, pending: null, landed: null, called: null})
   }
 
   /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
@@ -80,23 +85,23 @@ export class Recovery {
     if (this.state.keys.some((key) => key.kid === kid)) await this.submit(await this.sign("remove_key", {kid}))
   }
 
-  /** Draw a new code; it is shown and saved before `addCode` or `replace` names it. */
+  /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. */
   async drawCode() {
-    this.fresh = await drawRecovery(this.env.random)
-    const code = await codeFor(this.identifier, this.fresh.secret)
-    this.fresh.secret.fill(0)
-    return code
+    const {secret, key} = await drawRecovery(this.env.random)
+    const code = await codeFor(this.identifier, secret)
+    secret.fill(0)
+    return {code, key}
   }
 
-  async addCode() {
+  async addCode(key) {
     await this.reread()
-    return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, this.fresh.key.pubText]}))
+    return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, key.pubText]}))
   }
 
-  /** Every key removed and the new code the only one: the account starts again from that code. */
-  async replace() {
+  /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
+  async replace(key) {
     await this.reread()
-    return this.submit(await this.sign("recover", {keys: [], recovery: [this.fresh.key.pubText]}))
+    return this.submit(await this.sign("recover", {keys: [], recovery: [key.pubText]}), key)
   }
 
   sign(kind, own) {
@@ -105,20 +110,17 @@ export class Recovery {
 
   /**
    * Append `entry`, then read the log again; with no entry, retry the one
-   * still pending. An entry stays pending until a read shows it: after a
-   * lost response, or a read that failed (`appendOnce`).
+   * still pending. Once it lands, `key` signs what follows. An entry stays
+   * pending until a read shows it: after a lost response, a read that
+   * failed, or an append the directory did not look at (`appendOnce`).
    */
-  async submit(entry) {
+  async submit(entry, key = this.key) {
     const retry = entry === undefined
-    if (!retry) this.pending = entry
-    const landed = this.pending
-    const {kind} = landed
-    const read = await appendOnce(this.place.directory, this.identifier, landed, retry, () => (this.pending = null))
+    if (!retry) this.pending = {entry, key}
+    const landing = this.pending
+    const read = await appendOnce(this.place.directory, this.identifier, landing.entry, retry, () => (this.pending = null))
     this.pending = null
-    this.landed = landed
-    if (kind === "recover") this.key = this.fresh.key
-    if (kind === "recover" || kind === "add_recovery") this.fresh = null
-    Object.assign(this, read)
+    Object.assign(this, read, {landed: landing.entry, key: landing.key})
   }
 }
 
@@ -142,6 +144,9 @@ export async function run(doc, env) {
   let recovery = null
   // What "I saved it" submits once a new code is shown.
   let afterSaved = null
+  // The change of a code the person saved, until it is on the account or refused.
+  let unfinished = null
+  const retry = $(doc, "retry")
 
   const draw = () => {
     const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
@@ -151,18 +156,41 @@ export async function run(doc, env) {
     only(doc, "account")
   }
 
-  const act = (button, action) =>
-    attempt(doc, button, "account-error", async () => {
-      $(doc, "retry").hidden = true
-      try {
-        await action()
-      } catch (error) {
-        if (error.reason === "stale_head") await recovery.reread().then(draw, () => {})
-        $(doc, "retry").hidden = !recovery.pending
-        throw error
-      }
-      draw()
-    })
+  // Whether a change is still to be tried again, which no other one overtakes:
+  // then the page says what to press.
+  const retryFirst = () => {
+    if (retry.hidden) return false
+    if (!stillWaits(doc, retry, "account-error")) say(doc, "account-error", "Press Try again first.")
+    return true
+  }
+
+  const submits = (button, action) =>
+    attempt(
+      doc,
+      button,
+      "account-error",
+      async () => {
+        retry.hidden = true
+        try {
+          await action()
+        } catch (error) {
+          if (error.reason === "stale_head") await recovery.reread().then(draw, () => {})
+          // A code's change not sent yet is asked again whole.
+          const unsent = unfinished && (error instanceof Unreachable || error.reason === "rate_limited")
+          retry.hidden = !recovery.pending && !unsent
+          if (unfinished) {
+            if (retry.hidden) unfinished = null
+            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.")
+          }
+          throw error
+        }
+        unfinished = null
+        say(doc, "code-note", "")
+        draw()
+      },
+      () => (retry.hidden ? [button] : [retry, button])
+    )
+  const act = (button, action) => (retryFirst() ? undefined : submits(button, action))
 
   const enter = $(doc, "enter-code")
   enter.addEventListener("click", () =>
@@ -200,26 +228,27 @@ export async function run(doc, env) {
   const addPasskey = $(doc, "add-passkey")
   addPasskey.addEventListener("click", () => act(addPasskey, () => recovery.addPasskey()))
 
-  const showCode = async (then) => {
-    const code = await recovery.drawCode()
+  // `change` is given the key of the code shown here, whatever is drawn after.
+  const showCode = async (change) => {
+    const {code, key} = await recovery.drawCode()
     drawCode(doc, $(doc, "code"), code)
     $(doc, "copy").textContent = "Copy"
     $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
-    afterSaved = then
+    afterSaved = () => change(key)
     only(doc, "show-code")
   }
   const addCode = $(doc, "add-code")
-  addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode(() => recovery.addCode())))
+  addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery.addCode(key))))
   const replace = $(doc, "replace")
-  replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode(() => recovery.replace())))
+  replace.addEventListener("click", () => retryFirst() || attempt(doc, replace, "account-error", () => showCode((key) => recovery.replace(key))))
   $(doc, "print").addEventListener("click", () => env.print())
   const saved = $(doc, "saved")
   saved.addEventListener("click", () => {
     $(doc, "code").replaceChildren()
     draw()
-    act(saved, afterSaved)
+    unfinished = afterSaved
+    submits(saved, unfinished)
   })
 
-  const retry = $(doc, "retry")
-  retry.addEventListener("click", () => act(retry, () => recovery.submit()))
+  retry.addEventListener("click", () => submits(retry, () => (recovery.pending ? recovery.submit() : unfinished())))
 }

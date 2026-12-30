@@ -30,7 +30,8 @@ use super::{
     BackendsKey, Code, ControlHeader, InvokeHeader, MAX_RECV_WAIT_MS, NO_BOOT, Operation,
     OwnerVersion, Route,
 };
-use crate::locus::{http, now_ms, random};
+use crate::locus::{Way, http, now_ms, random};
+use crate::ports::LocusRole;
 
 /// Whose word a control message is: one opening of the home, to one start of
 /// the service.
@@ -51,8 +52,7 @@ pub enum Undone {
     /// The service said so, by name: or would have, of a message that is not
     /// one it reads, which is not sent.
     Refused(Refused),
-    /// No answer of the service's came. It may have been done, and may still
-    /// be.
+    /// The service did not establish whether it was done. It may have been.
     Lost,
 }
 
@@ -60,7 +60,16 @@ pub type Asked<T> = Result<T, Undone>;
 
 impl From<Code> for Undone {
     fn from(code: Code) -> Self {
-        Self::Refused(code.into())
+        Refused::from(code).into()
+    }
+}
+
+impl From<Refused> for Undone {
+    fn from(answer: Refused) -> Self {
+        match answer.code {
+            Code::Uncertain => Self::Lost,
+            _ => Self::Refused(answer),
+        }
     }
 }
 
@@ -92,15 +101,17 @@ pub struct Backends {
     /// The last control message's number. The service applies them in this
     /// order, whoever sent them.
     numbered: AtomicU64,
+    pub(crate) way: Way,
 }
 
 impl Backends {
-    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey) -> Self {
+    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey, way: Way) -> Self {
         Self {
             home,
             address,
             key,
             numbered: AtomicU64::new(0),
+            way,
         }
     }
 
@@ -116,15 +127,22 @@ impl Backends {
         headers.extend(header.map(|header| (AUTH_HEADER, header)));
         let within = Duration::from_millis(within_ms);
         let posted = http::post_heard_early(
-            &self.address,
-            route.path(),
+            self.way.reaches(LocusRole::Backends, &self.address),
+            (&self.address, route.path()),
             &headers,
             body.as_bytes(),
             route.most(),
             within,
         );
         let (status, answer) = posted.await.map_err(|_| Undone::Lost)?;
-        heard(status, &answer)
+        let heard = heard(status, &answer);
+        // It says so of a header that came late as well, and never which.
+        if let Err(Undone::Refused(refused)) = &heard
+            && refused.code == Code::Unauthorized
+        {
+            self.way.doubt.arises();
+        }
+        heard
     }
 
     /// Whether the service is there. It says so to anybody.
@@ -442,7 +460,7 @@ fn heard<A: Answer>(status: u16, body: &[u8]) -> Asked<A> {
     }
     let refused = Refused::read(body).ok();
     let refused = refused.filter(|refused| refused.code.status() == status);
-    Err(refused.map_or(Undone::Lost, Undone::Refused))
+    Err(refused.map_or(Undone::Lost, Undone::from))
 }
 
 #[cfg(test)]
@@ -452,9 +470,9 @@ mod tests {
     #[test]
     fn an_answer_is_done_refused_by_name_or_nobodys() {
         let closed = |status, body: &str| heard::<Closed>(status, body.as_bytes());
-        let done = r#"{"status":"closed","version":12}"#;
+        let done = r#"{"status":"closed","version":14}"#;
         assert_eq!(closed(200, done), Ok(Closed));
-        let refused = r#"{"error":"unavailable","version":12}"#;
+        let refused = r#"{"error":"unavailable","version":14}"#;
         assert_eq!(closed(503, refused), Err(Code::Unavailable.into()));
         for (status, body) in [
             // The right word, of somebody else.
@@ -462,7 +480,7 @@ mod tests {
             (200, refused),
             (503, done),
             (503, r#"{"error":"unavailable","version":9}"#),
-            (503, r#"{"error":"out_of_order","version":12}"#),
+            (503, r#"{"error":"out_of_order","version":14}"#),
             (503, "<html>unavailable</html>"),
             (200, r#"{"status":"closed","version":9}"#),
             (200, r#"{"status":"closed"}"#),

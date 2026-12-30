@@ -4,30 +4,32 @@
 //! The entries an athanor holds: what each is, which version runs, and what
 //! its person may do with it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
-use prima::json::{self, Document};
+use prima::json::{self, Document, Members};
 use prima::locus::authority::{Egress, Limits};
-use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision};
+use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
-use sanctum::asking::{About, Leave};
+use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::Fact;
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
-use crate::asking::{Acted, about};
+use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
+use crate::defaults::{Elsewhere, Moved, Others, STILL, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
-use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
-use crate::scroll::{self, Runs, SCROLL_BOUNDS, ScrollFile};
+use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, number};
+use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
-use crate::tables::{DROP_ACTIVATION, DROP_ENTRY, DROP_VERSIONS, FORKS};
+use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
     Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
 };
@@ -66,11 +68,11 @@ const CHANGED_MEANWHILE: Refusal = Refusal::new(
     "The entry changed meanwhile. Try again.",
 );
 
-const NOT_ITS_DEFAULTS: Refusal = Refusal::new(
+/// What a run began with is there no more, though something of its name is.
+const MADE_ANEW: Refusal = Refusal::new(
     Class::Conflict,
-    Reason::new("changes_do_not_fit"),
-    "What you changed of the defaults does not fit this version. Say what they are to be, or nothing \
-     of them.",
+    Reason::new("entry_made_anew"),
+    "This version was removed and made again since it began to run.",
 );
 
 const NONE_FOUND: &str = "None found, and some settings could not be read";
@@ -89,7 +91,7 @@ pub struct EntryView {
 }
 
 /// A reagent's version with everything a run of it is held to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Runnable {
     /// At its version.
     pub entry: EntryRef,
@@ -103,6 +105,28 @@ pub struct Runnable {
     pub asks: Vec<String>,
     /// The reagents it may invoke, each at a version.
     pub invokes: Vec<EntryRef>,
+    /// Its defaults, with what its person changed in their place.
+    pub defaults: Members,
+    /// What was changed of them, as RFC 8785 writes it.
+    pub changes: Option<String>,
+    /// Whatever a run of it starts with was written from: it has read all of
+    /// that before it does anything.
+    pub sources: ScopeSet,
+    /// The addresses among those that go to another host than it ships with.
+    pub moved: Vec<Moved>,
+    /// The addresses its manifest leaves to its person, as they have them.
+    pub addresses: Vec<String>,
+}
+
+/// What a run began with, by which the very same is known again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Began {
+    pub manifest: Digest,
+    /// Of the bytes that run.
+    pub artifact: Digest,
+    pub changes: Option<String>,
+    /// All it has read, what it started with among it.
+    pub sources: ScopeSet,
 }
 
 /// Which version of an entry runs from now on.
@@ -124,24 +148,6 @@ impl Entries {
         Self { core }
     }
 
-    /// The version `rows` hold of `entry`: the one named, or the active one.
-    /// A scope that holds none and an entry that never was are refused
-    /// alike.
-    pub fn version(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<VersionId, Refusal> {
-        let held = self.core.held(rows, entry)?;
-        VersionId::of(&held.manifest.entry).ok_or(NOT_FOUND)
-    }
-
-    /// Whether `rows` hold the entry, even if no version of it is active.
-    pub fn has_entry(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<bool, Refusal> {
-        #[cfg(feature = "testkit")]
-        if let Some(shelf) = &self.core.listed {
-            let name = entry.unversioned();
-            return Ok(shelf.entries().any(|it| it.unversioned() == name));
-        }
-        Ok(rows::origin(rows, entry)?.is_some())
-    }
-
     pub fn inspect(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<EntryView, Refusal> {
         let held = self.core.held(rows, entry)?;
         let functions = held.functions.as_deref();
@@ -155,30 +161,92 @@ impl Entries {
         })
     }
 
-    /// The reagent at the version named, or at the active one.
+    /// The reagent at the version named, or at the active one, as its person
+    /// has it now: what they changed of its defaults is of whichever version
+    /// runs, and one that cannot be so does not.
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
+        let held = self.reagent(rows, entry)?;
+        let changes = self.core.changes(rows, entry)?;
+        if let Some(changes) = &changes {
+            held.manifest.follows(changes)?;
+        }
+        let (changes, sources) = changes.map(|it| (it.text, it.sources)).unzip();
+        let mut sources = sources.unwrap_or_default();
+        sources.absorb(&held.drew_on);
+        Self::given(rows, held, changes, sources)
+    }
+
+    /// What all there is of `entry` in `rows` was made from, for whoever is
+    /// about to be told anything of it.
+    pub fn drew_on(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<ScopeSet, Refusal> {
+        #[cfg(feature = "testkit")]
+        if self.core.listed.is_some() {
+            return Ok(ScopeSet::new());
+        }
+        drew_on(rows, entry)
+    }
+
+    /// The reagent as a run began with it, whatever its person changed since.
+    /// An entry can be removed and made again by its name, and what is there
+    /// then is not what the run began with.
+    pub fn began(
+        &self,
+        rows: &impl ScopedRead,
+        entry: &EntryRef,
+        began: Began,
+    ) -> Result<Runnable, Refusal> {
+        let held = self.reagent(rows, entry)?;
+        if (held.manifest.digest, held.artifact) != (began.manifest, began.artifact) {
+            return Err(MADE_ANEW);
+        }
+        Self::given(rows, held, began.changes, began.sources)
+    }
+
+    fn reagent(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Refusal> {
         if entry.kind != EntryKind::Reagent {
             return Err(NOT_FOUND);
         }
-        let held = self.core.held(rows, entry)?;
+        self.core.held(rows, entry)
+    }
+
+    fn given(
+        rows: &impl ScopedRead,
+        held: Held,
+        changes: Option<String>,
+        sources: ScopeSet,
+    ) -> Result<Runnable, Refusal> {
         let artifact = held.blob(rows);
         let manifest = held.manifest;
+        let given = manifest.given(changes.as_deref())?;
         Ok(Runnable {
             entry: manifest.entry,
             manifest: manifest.digest,
             artifact,
             limits: manifest.limits,
-            egress: manifest.egress,
+            egress: given.egress,
             storage: manifest.storage,
-            needs: manifest.needs,
+            needs: given.needs,
             asks: manifest.asks,
             invokes: manifest.invokes,
+            defaults: given.defaults,
+            changes: given.changes,
+            sources,
+            moved: given.moved,
+            addresses: given.addresses,
         })
     }
 
     /// The bytes of a reagent, as `runnable` named them.
     pub async fn artifact(&self, artifact: &BlobRef) -> Result<Vec<u8>, Refusal> {
         self.core.bytes(artifact).await
+    }
+
+    /// The files of a scroll a person uses, by their paths, if its archive is
+    /// the one its row names.
+    pub async fn files(&self, scroll: &ActiveScroll) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
+        let of = scroll.clone();
+        let opens = move |archive: Vec<u8>| of.unpack(&archive);
+        self.core.opens(&scroll.archive, opens).await
     }
 
     /// Has the version named run from now on. What was admitted before goes
@@ -193,19 +261,36 @@ impl Entries {
         let (op, core) = (Arc::new(op), self.core.clone());
         let version = VersionId::of(&op.args().entry).ok_or(NO_VERSION)?;
         let read = self.read_scroll(&op).await?;
+        let payer = self.core.store().read({
+            let op = op.clone();
+            move |tx| Ok::<_, Refusal>(op.enter(tx)?.athanor())
+        });
+        let allowance = self.core.blobs.allowance(payer.await?).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
+            has_read(&op, &drew_on(&rows, entry)?);
             let held = core.held(&rows, entry)?;
             let before = rows::activated(&rows, entry)?;
             let last = rows::last(&rows, entry, before.as_ref())?;
-            let changes = match &op.args().changes {
-                Some(changes) => changed(&held.manifest, changes)?,
-                None => match last.changes {
-                    Some(changes) => Some(kept(&held.manifest, &changes)?),
-                    None => None,
-                },
+            let said = match &op.args().changes {
+                Some(changes) => changed(&held.manifest, changes, last.changes.as_ref())?
+                    .map(|text| Ok::<_, Refusal>((text, op.read_scopes(tx)?)))
+                    .transpose()?,
+                None => last.changes.clone().map(|it| (it.text, it.sources)),
             };
+            // Nothing is another of any version where nothing was changed.
+            let versions = match said.is_some() || last.changes.is_some() {
+                true => rows::manifests(&rows, entry)?,
+                false => Vec::new(),
+            };
+            let changes =
+                said.map(|(text, sources)| Changes::of(text, sources, &held.manifest, &versions));
+            let changes = changes.transpose()?;
+            let text = |changes: &Option<Changes>| changes.as_ref().map(|it| it.text.clone());
+            // It is refused where it cannot send where they say.
+            let sends = held.manifest.sends(text(&changes).as_deref())?;
+            let unused = held.manifest.given(text(&changes).as_deref())?.unused;
             let active = Active::chosen(version.version(), changes.is_some(), last.revision);
             let chosen = |revision| {
                 Acted::Done(Activation {
@@ -216,7 +301,11 @@ impl Entries {
             };
             // The same choice again is the one that was made.
             let stands = before.as_ref().filter(|it| {
-                it.changes == changes
+                let is_same = match (&it.changes, &changes) {
+                    (Some(it), Some(next)) => it.is_same(next),
+                    (it, next) => it.is_none() && next.is_none(),
+                };
+                is_same
                     && it.active.follows == Follows::Pinned
                     && it.active.version == active.version
             });
@@ -228,16 +317,48 @@ impl Entries {
             }
             let next = Activated { active, changes };
             let said = op.args().changes.is_some();
-            let mut asks = activating(&held, before.as_ref(), &next, said)?;
+            // None ran, and nothing was sent anywhere.
+            let was = match &before {
+                Some(before) => {
+                    let ran = format!("{}:{}", entry.unversioned(), before.active.version);
+                    let ran = EntryRef::parse(&ran).map_err(|_| CORRUPT)?;
+                    let ran = core.held(&rows, &ran)?.manifest;
+                    ran.sends(text(&before.changes).as_deref())?
+                }
+                None => Sends::default(),
+            };
+            let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
+            let others = Others::of(&held.manifest, &versions, stood, now)?;
+            let mut elsewhere = sends.beyond(&was).beside(others);
+            if stood != now
+                && let Some(did) = held.manifest.reaches(stood)?
+            {
+                elsewhere = elsewhere.than_itself(&sends, &did);
+            }
+            let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
+            if !unused.is_empty() {
+                let label = "Changed, and unused by this version";
+                asks.facts.extend(Fact::names(label, &unused));
+            }
             if let Some((digest, runs)) = &read {
                 if *digest != held.artifact {
                     return Err(CHANGED_MEANWHILE);
                 }
                 asks.facts.extend(of_scroll(&held, runs));
             }
-            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
+            let cards = core.sanctum.cards();
+            let asked = match cards.turn(tx, &op, asks.clone()) {
+                // How many facts there is room for the card alone knows.
+                Err(why) if why.reason.as_str() == "line_not_shown" => {
+                    asks.facts.retain(|fact| fact.label != STILL);
+                    cards.turn(tx, &op, asks)?
+                }
+                asked => asked?,
+            };
+            if let Leave::Asked(card) = asked {
                 return Ok(Acted::Asked(card));
             }
+            rows::change(&rows, entry, stood, now, &allowance)?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
             Ok(chosen(next.active.revision))
         });
@@ -259,8 +380,10 @@ impl Entries {
             Ok::<_, Refusal>(core.held(&rows, &op.args().entry)?.blob(&rows))
         });
         let blob = blob.await?;
-        let files = bundle::read(&self.core.bytes(&blob).await?, SCROLL_BOUNDS)?;
-        Ok(Some((blob.digest, scroll::runs(&files))))
+        let runs = self.core.opens(&blob, |archive| {
+            Ok(scroll::runs(&bundle::read(&archive, SCROLL_BOUNDS)?))
+        });
+        Ok(Some((blob.digest, runs.await?)))
     }
 
     /// Has no version of an entry run from now on, and keeps all of them. What
@@ -278,6 +401,7 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ONE_VERSION);
             }
+            has_read(&op, &drew_on(&rows, &entry)?);
             let cards = core.sanctum.cards();
             if let Some(before) = Whole::of(&rows, &entry)?.active {
                 let asks = deactivating(&entry, &before)?;
@@ -301,8 +425,10 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ALL);
             }
+            has_read(&op, &drew_on(&rows, &entry)?);
             let whole = Whole::of(&rows, &entry)?;
-            builds::none_runs(tx, &rows, &entry)?;
+            builds::end_over(&core, tx, &rows)?;
+            builds::none_runs(&rows, &entry)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, whole.about(&entry)?)? {
                 return Ok(Acted::Asked(card));
             }
@@ -310,7 +436,7 @@ impl Entries {
                 // It ran by this name until here, as one that is deactivated did.
                 op.takes_away(tx)?;
             }
-            whole.remove(tx, &rows, &entry)?;
+            whole.remove(&rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
             core.sanctum.cards().forgets(tx, &grant, &entry, None)?;
             Ok(Acted::Done(entry))
@@ -346,44 +472,49 @@ impl Entries {
             let (core, op) = (core.clone(), op.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                let held = core.held(&rows, &from)?;
+                let held = core.held_for(&op, &rows, &from)?;
                 let blob = held.blob(&rows);
-                Ok::<_, Refusal>((held, blob))
+                // Any other copy is of the version alone.
+                let source = match from.kind {
+                    EntryKind::Tincture => built_from(&rows, &held)?,
+                    EntryKind::Reagent | EntryKind::Scroll => None,
+                };
+                Ok::<_, Refusal>((held, blob, source))
             }
         });
-        let (held, blob) = read.await?;
-        let fork = Fork::of(&held, &into, self.core.bytes(&blob).await?)?;
-        let tree = match into.kind {
-            EntryKind::Reagent => None,
-            EntryKind::Tincture => {
-                let mut files = bundle::read(&fork.version.artifact, TINCTURE_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
-                // A tincture larger than a source may be is changed nowhere.
-                TREE_BOUNDS.hold(&files).is_ok().then_some(files)
-            }
-            EntryKind::Scroll => {
-                let mut files = bundle::read(&fork.version.artifact, SCROLL_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
-                scroll::is_changed_here(&files)?;
-                Some(files)
-            }
+        let (held, blob, source) = read.await?;
+        let forks = move |artifact: Vec<u8>, built: Option<Vec<u8>>| -> Result<_, Refusal> {
+            let fork = Fork::of(&held, &into, artifact)?;
+            let tree = fork.tree(built.as_deref())?;
+            Ok((fork, tree.map(|files| bundle::write(&files))))
         };
+        let forked = self.core.opens_both(&blob, source.as_ref(), forks);
+        let (fork, tree) = forked.await?;
+        let fork = Arc::new(fork);
+        // The same fork again takes no room, and is asked of nobody.
+        let stands = self.core.store().read({
+            let (op, fork) = (op.clone(), fork.clone());
+            move |tx| fork.stands(&op, &tx.athanor(&op.enter(tx)?))
+        });
+        if let Some(stands) = stands.await? {
+            return Ok(Acted::Done(stands));
+        }
         let athanor = blob.scope;
         let payer = sources::payer(athanor)?;
-        let artifact = core.fits(payer, fork.version.artifact.clone()).await?;
+        let fits = core.fits_version(payer, &fork.version, fork.provenance());
+        let (artifact, keep) = fits.await?;
         let tree = match tree {
-            Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
+            Some(files) => Some(core.fits(payer, files).await?),
             None => None,
         };
-        let (asks, fork) = (fork.about()?, Arc::new(fork));
+        let built = source.map(|source| source.digest);
+        let asks = fork.about(built, tree.is_some())?;
         let cards = core.sanctum.cards();
         let asked = cards.asks(&op, {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                Ok(fork.stands(&rows)?.is_none().then_some(asks))
+                Ok(fork.stands(&op, &rows)?.is_none().then_some(asks))
             }
         });
         if let Some(card) = asked.await? {
@@ -396,17 +527,21 @@ impl Entries {
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            // The same fork again is the one that was made.
-            if let Some(stands) = fork.stands(&rows)? {
+            // It may have been made meanwhile.
+            if let Some(stands) = fork.stands(&op, &rows)? {
                 return Ok(Acted::Done(stands));
             }
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
             let entry = fork.version.manifest.entry.clone();
-            rows::store(&rows, &fork.version, artifact, &fork.provenance())?;
-            let from = Some(&fork.from);
-            let source = tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, from));
+            // What it says it says of what it was made from, under a name that
+            // was chosen from whatever a turn has read.
+            let mut drew_on = op.read_scopes(tx)?;
+            drew_on.absorb(&fork.drew_on);
+            rows::store(&rows, &fork.version, (artifact, keep), &drew_on)?;
+            let (name, from) = (entry.unversioned(), Some(&fork.from));
+            let source = tree.map(|tree| sources::add(&rows, &name, tree, from, &drew_on));
             Ok(Acted::Done(Forked {
                 source: source.transpose()?,
                 entry,
@@ -457,19 +592,35 @@ pub struct Forked {
     pub source: Option<Revision>,
 }
 
-/// What a person changed, held to the version's defaults. Nothing changed is
-/// none.
-fn changed(manifest: &Manifest, changes: &Document) -> Result<Option<String>, Refusal> {
-    let text = manifest.customized(changes.value())?;
-    Ok((text != "{}").then_some(text))
+/// What all there is of `entry` was made from: every version of it, its source,
+/// its last build and what was changed of its defaults.
+pub(crate) fn drew_on(rows: &impl ScopedRead, entry: &EntryRef) -> Result<ScopeSet, Refusal> {
+    let mut all = ScopeSet::new();
+    for version in rows::versions(rows, entry)? {
+        all.absorb(&version.drew_on);
+    }
+    if let Some(source) = sources::find(rows, entry)? {
+        all.absorb(&source.drew_on);
+    }
+    if let Some(build) = builds::last(rows, entry)? {
+        all.absorb(&build.drew_on);
+    }
+    let active = rows::activated(rows, entry)?;
+    if let Some(changes) = rows::last(rows, entry, active.as_ref())?.changes {
+        all.absorb(&changes.sources);
+    }
+    Ok(all)
 }
 
-/// What a person changed in another version, held to the defaults of this
-/// one: a version that has no such default, or one of another kind, is not
-/// what they changed.
-fn kept(manifest: &Manifest, changes: &str) -> Result<String, Refusal> {
-    let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
-    manifest.customized(&changes).map_err(|_| NOT_ITS_DEFAULTS)
+/// What a person changed, held to the version's defaults. Nothing changed is
+/// none.
+fn changed(
+    manifest: &Manifest,
+    changes: &Document,
+    stands: Option<&Changes>,
+) -> Result<Option<String>, Refusal> {
+    let text = manifest.customized(changes.value(), stands.map(|it| &*it.text))?;
+    Ok((text != "{}").then_some(text))
 }
 
 /// Whether their person made an entry of their own from any version of
@@ -489,26 +640,33 @@ fn activating(
     before: Option<&Activated>,
     next: &Activated,
     changes_said: bool,
+    elsewhere: &Elsewhere,
 ) -> Result<About, Refusal> {
+    let changed = |it: &Activated| it.changes.as_ref().map(|it| it.text.clone());
     let stands = |it: &Activated| {
         let Active {
             version, revision, ..
         } = it.active.clone();
-        (version, revision.0, it.changes.clone())
+        (version, revision.0, changed(it))
     };
     let this = (held.manifest.digest, held.artifact);
-    let said = (this, before.map(stands), &next.changes);
+    let said = (this, before.map(stands), changed(next), elsewhere);
     let mut facts = vec![Fact::written("Version", &next.active.version)];
     if let Some(before) = before {
         facts.push(Fact::written("Runs now", &before.active.version));
     }
     if changes_said {
-        match &next.changes {
-            Some(changes) => facts.extend(Fact::pieces("Changed defaults", changes)),
+        match &changed(next) {
+            Some(changes) => facts.extend(Fact::whole("Changed defaults", changes)),
             None => facts.push(Fact::said("Changed defaults", "None")),
         }
     }
-    about(&held.manifest.entry, None, said, facts)
+    facts.extend(elsewhere.facts());
+    let mut asks = about(&held.manifest.entry, None, said, facts)?;
+    if let Doing::Operation { elsewhere: is, .. } = &mut asks.what {
+        *is = elsewhere.is_any();
+    }
+    Ok(asks)
 }
 
 /// What is shown of a scroll beside its version: of exactly which files the
@@ -605,13 +763,8 @@ impl Whole {
         about(entry, None, said, facts)
     }
 
-    fn remove(
-        self,
-        tx: &WriteTx<'_>,
-        rows: &impl ScopedTx,
-        entry: &EntryRef,
-    ) -> Result<(), Refusal> {
-        builds::forget(tx, rows, entry)?;
+    fn remove(self, rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
+        builds::forget(rows, entry)?;
         let name = entry.to_string();
         let at = [("entry", Value::Text(&name))];
         for listed in &self.versions {
@@ -621,6 +774,7 @@ impl Whole {
         }
         rows.run(DROP_ACTIVATION, at)?;
         rows.run(DROP_VERSIONS, at)?;
+        rows.run(DROP_CHANGES, at)?;
         rows.run(DROP_ENTRY, at)?;
         sources::remove(rows, entry)?;
         if !self.versions.is_empty() {
@@ -637,12 +791,8 @@ impl Whole {
 
 /// Removes all there is of `entry`, for a test that asks nobody.
 #[cfg(feature = "testkit")]
-pub(crate) fn removes(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedTx,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    Whole::of(rows, entry)?.remove(tx, rows, entry)
+pub(crate) fn removes(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
+    Whole::of(rows, entry)?.remove(rows, entry)
 }
 
 /// A fork before it is stored.
@@ -652,6 +802,8 @@ struct Fork {
     from: EntryRef,
     /// Of that one's manifest.
     manifest: Digest,
+    /// What that one was made from.
+    drew_on: ScopeSet,
 }
 
 impl Fork {
@@ -661,7 +813,32 @@ impl Fork {
             version: forked(held, into, artifact)?,
             from: held.manifest.entry.clone(),
             manifest: held.manifest.digest,
+            drew_on: held.drew_on.clone(),
         })
+    }
+
+    /// The source it is changed by, for a tincture or a scroll: what the version
+    /// holds, or the source `built` that a tincture's was built from.
+    fn tree(&self, built: Option<&[u8]>) -> Result<Option<Files>, Refusal> {
+        let (version, said) = (&self.version, &self.version.manifest.canonical);
+        let (mut files, manifest) = match (version.manifest.entry.kind, built) {
+            (EntryKind::Reagent, _) => return Ok(None),
+            (EntryKind::Tincture, Some(built)) => (bundle::read(built, TREE_BOUNDS)?, said.clone()),
+            (EntryKind::Tincture, None) => {
+                let pages = bundle::read(&version.artifact, TINCTURE_BOUNDS)?;
+                (pages, unbuilt(said)?)
+            }
+            (EntryKind::Scroll, _) => (
+                bundle::read(&version.artifact, SCROLL_BOUNDS)?,
+                said.clone(),
+            ),
+        };
+        files.insert(MANIFEST.to_owned(), manifest.into_bytes());
+        if self.version.scroll.is_some() {
+            scroll::is_changed_here(&files)?;
+        }
+        // A tincture larger than a source may be is changed nowhere.
+        Ok(TREE_BOUNDS.hold(&files).is_ok().then_some(files))
     }
 
     fn provenance(&self) -> Provenance {
@@ -672,9 +849,15 @@ impl Fork {
     }
 
     /// The very same, where `rows` have it already. Its name is refused where
-    /// it is another entry's.
-    fn stands(&self, rows: &impl ScopedRead) -> Result<Option<Forked>, Refusal> {
+    /// it is another entry's. Whoever asks has read what is there under that
+    /// name, whichever they are told.
+    fn stands(
+        &self,
+        op: &Admitted<EntryFork>,
+        rows: &impl ScopedRead,
+    ) -> Result<Option<Forked>, Refusal> {
         let entry = &self.version.manifest.entry;
+        has_read(op, &drew_on(rows, entry)?);
         let source = sources::find(rows, entry)?.map(|it| it.revision);
         if let Some(there) = rows::find(rows, entry)? {
             let same = there.provenance == self.provenance() && rows::holds(rows, &self.version)?;
@@ -686,13 +869,53 @@ impl Fork {
     }
 
     /// What a turn's person is asked before it is stored: an answer for good
-    /// is for the entry that is made.
-    fn about(&self) -> Result<About, Refusal> {
+    /// is for the entry that is made. `built` is the source it was built from,
+    /// where that is what is copied, and `has_source` whether anything is.
+    fn about(&self, built: Option<Digest>, has_source: bool) -> Result<About, Refusal> {
         let made = &self.version.manifest;
-        let said = (&self.from, self.manifest, made.digest, self.version.digest);
-        let facts = vec![Fact::written("Made from", &self.from)];
+        let bytes = self.version.digest;
+        let said = (&self.from, self.manifest, made.digest, bytes, built);
+        let mut facts = vec![Fact::written("Made from", &self.from)];
+        if made.entry.kind == EntryKind::Tincture {
+            let copies = match (has_source, built) {
+                (false, Some(_)) => {
+                    "Its pages. The source it was built from is too large under its new name to \
+                     be changed here"
+                }
+                (false, None) => "Its pages. They are too large to be changed here",
+                (true, Some(_)) => "The source it was built from",
+                (true, None) => "Its pages, which nothing builds",
+            };
+            facts.push(Fact::said("Copies", copies));
+        }
         about(&made.entry, None, said, facts)
     }
+}
+
+/// The source `held` was built from, while it is as it was then.
+fn built_from(rows: &impl ScopedRead, held: &Held) -> Result<Option<BlobRef>, Refusal> {
+    let Provenance::Built {
+        source_revision, ..
+    } = &held.provenance
+    else {
+        return Ok(None);
+    };
+    let source = sources::find(rows, &held.manifest.entry)?;
+    let source = source.filter(|it| it.revision.0 == *source_revision);
+    Ok(source.map(|it| it.files))
+}
+
+/// The manifest of a tincture whose pages are its source. A version holds its
+/// pages and not all that a tool made them from, so none can make them again.
+fn unbuilt(manifest: &str) -> Result<String, Refusal> {
+    let read = json::read(manifest.as_bytes()).map_err(|_| CORRUPT)?;
+    let mut members = read.as_object().ok_or(CORRUPT)?.clone();
+    if let Some(page) = members.get("tincture").and_then(json::Value::as_object) {
+        let mut page = page.clone();
+        page.remove("build");
+        members.insert("tincture".to_owned(), json::Value::Object(page));
+    }
+    Ok(json::write(&json::Value::Object(members)))
 }
 
 /// `held` under the name `into`, with the same bytes.
@@ -718,13 +941,14 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
     })
 }
 
-/// What `entry.search` finds, up to a page of it.
+/// What `entry.search` finds, up to a page of it, and the next one there is
+/// after that.
 pub(crate) fn search(
     rows: &impl ScopedRead,
     text: Option<&str>,
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
-) -> Result<(Vec<rows::Found>, bool), Refusal> {
+) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
     const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -742,13 +966,13 @@ pub(crate) fn search(
             at = entry.entry.to_string();
             if matches(&entry) {
                 if found.len() == PAGE {
-                    return Ok((found, true));
+                    return Ok((found, Some(entry)));
                 }
                 found.push(entry);
             }
         }
         if last {
-            return Ok((found, false));
+            return Ok((found, None));
         }
     }
 }

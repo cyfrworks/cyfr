@@ -6,11 +6,14 @@
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
-use prima::{Generation, MessageId, Refusal, Revision, ScopeSet, ThreadId, TurnId};
+use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
+use crate::cards::dated;
 use crate::messages;
-use crate::tables::{Author, FenceRow, OPEN_FENCE, TURN, ThreadKind, TurnRow};
+use crate::tables::{
+    Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
+};
 
 /// The threads people have of their own, for what is drawn on one.
 pub struct Threads;
@@ -29,6 +32,40 @@ impl canvas::OwnThreads for Threads {
                 ThreadKind::Crew => canvas::OwnThreadKind::Crew,
             },
             archived: row.archived,
+        }))
+    }
+}
+
+/// Which turns wait for a run, and what a thread is called, by Aqua's own rows.
+pub struct Readers;
+
+impl opus::ports::RunReaders for Readers {
+    /// A turn that goes on waits for the run that does its step until the
+    /// step is done, whoever carries it by then.
+    fn waits(&self, rows: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal> {
+        let run = run.to_string();
+        let step: Option<StepRow> = rows.one(STEP_OF_RUN, [("run", Value::Text(&run))])?;
+        Ok(step.is_some())
+    }
+
+    /// By its title, a Daily one by its day, and one with somebody of the crew by
+    /// them as well.
+    fn called(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(row) = crate::threads::find(rows, thread)? else {
+            return Ok(None);
+        };
+        let title = match (row.day, row.title.trim()) {
+            (Some(day), _) => format!("Daily, {}", dated(day)),
+            (None, "") => "No title".to_owned(),
+            (None, title) => title.to_owned(),
+        };
+        Ok(Some(match row.member {
+            Some(member) => format!("{title}, with {member}"),
+            None => title,
         }))
     }
 }
@@ -59,6 +96,17 @@ impl Fences {
         fence: Generation,
     ) -> Result<bool, Refusal> {
         Ok(Self::open(rows, turn, fence)?.is_some())
+    }
+
+    /// The place among the home's records of what last asked for `turn`, while
+    /// `fence` is of whoever carries it.
+    pub fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        turn: TurnId,
+        fence: Generation,
+    ) -> Result<Option<Seq>, Refusal> {
+        Ok(Self::open(rows, turn, fence)?.map(|row| row.record))
     }
 
     /// Everything `turn` has drawn on so far, while `fence` is of whoever

@@ -46,16 +46,18 @@ operations:
           # to send to is this chat's, where it does: on WhatsApp. It is
           # said here and never again: the home keeps its hash.
           verify_token: { type: string, minLength: 22, maxLength: 128 }
+    comes_to: { unpaired: begun }
     words:
       title: Pair a chat
       # The card names the chat app where this says "the chat app".
       sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
       labels: { platform: Chat app, bot: Bot, opened_with: Connects with, signed_with: Signed with }
 
-  # For a chat app this CYFR has no bridge to. Whoever carries its messages
-  # calls this home with the token, which reaches your Aqua and nothing else.
+  # For a script or an app of its person's own, and a chat app this CYFR has
+  # no bridge to. Whoever carries its messages calls this home with the token,
+  # which is let to what any chat is and to nothing else.
   channel.create:
-    summary: Let a chat app of your own choosing reach your Aqua.
+    summary: Let a script or an app of your own reach your Aqua.
     effect: write
     planes: [external]
     caller: person
@@ -80,10 +82,11 @@ operations:
         properties:
           channel: { $ref: "#/$defs/StandingId" }
           token: { type: string, minLength: 22, maxLength: 128 }
+    comes_to: { created: done }
     words:
-      title: Connect another chat app
-      sentence: Whoever holds the token can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
-      labels: { label: Chat app }
+      title: Connect a script or app of your own
+      sentence: Whoever holds the token writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. They can stop your Aqua, and refuse whatever waits for your answer.
+      labels: { label: Name }
 
   channel.list:
     summary: The chats that reach your Aqua.
@@ -152,6 +155,7 @@ operations:
           channel: { $ref: "#/$defs/StandingId" }
           allow_once: { type: boolean }
           paused: { type: boolean }
+    comes_to: { updated: done }
     words:
       title: Change this chat
       labels: { channel: Chat, allow_once: May allow something once, paused: Paused }
@@ -180,6 +184,7 @@ operations:
         required: [channel]
         properties:
           channel: { $ref: "#/$defs/StandingId" }
+    comes_to: { revoked: done }
     words:
       title: End this chat
       labels: { channel: Chat }
@@ -220,8 +225,10 @@ $defs:
       chat: { type: string, minLength: 1, maxLength: 64 }
       state: { type: string, enum: [active, suspended, revoked] }
       # Why it is suspended: it waits for its code, its person paused it, or
-      # a restore did.
-      reason: { type: string, enum: [unpaired, paused, restore, person_denied, athanor_archived] }
+      # a restore did. Or why it is silent though it is active: a token it
+      # goes by cannot be used, since it ended, waits since a restore, or is
+      # sent another way than its chat app reads it.
+      reason: { type: string, enum: [unpaired, paused, restore, person_denied, athanor_archived, token_unfit] }
       # Whether something may be allowed once from the chat.
       allow_once: { type: boolean }
       made_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

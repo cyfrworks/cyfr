@@ -205,6 +205,10 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		if !homes.IsID(about) || q.Opening < 0 || q.Opening >= homesock.Greatest {
 			return nothing
 		}
+		// Whatever is said of a credential is of a term and an epoch.
+		if kind != asksRelease && (q.Epoch <= 0 || q.Epoch >= store.MostEpoch || q.Term < 0 || q.Term >= store.MostEpoch) {
+			return reply{Is: failed, Why: "it is of an epoch that there is none of"}
+		}
 	default:
 		return nothing
 	}
@@ -222,7 +226,7 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		return reply{Is: failed, Why: "it is busy"}
 	}
 	defer gives()
-	says := store.Credential{Home: about, Node: r.self, By: from, Epoch: q.Epoch, Live: kind == asksProvision, Opening: q.Opening}
+	says := store.Credential{Home: about, Node: r.self, By: from, Term: q.Term, Epoch: q.Epoch, Live: kind == asksProvision, Opening: q.Opening}
 	switch kind {
 	case asksProvision:
 		return r.provisions(says, public, q)
@@ -270,7 +274,7 @@ func (r *runs) isOthers(home, from string, shown [][]byte) (kept, is bool, err e
 // provisions has the home be known here by the credential. That it is to be is on the
 // disk first, and then the credential is, before it is answered.
 func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) reply {
-	if !locusdir.IsSecret(string(q.Secret)) || !q.isBounded() || q.Epoch <= 0 || q.Epoch >= homesock.Greatest {
+	if !locusdir.IsSecret(string(q.Secret)) || !q.isBounded() {
 		return reply{Is: failed, Why: "it is no credential, or for no room that there may be"}
 	}
 	// A home of this node's own keeps what it has here itself (store.ErrOwn).
@@ -314,7 +318,7 @@ func (r *runs) isAnothers(c store.Credential) reply {
 	return reply{Is: others}
 }
 
-// reserves holds room for more of a home that is known here by the credential of that
+// reserves holds room for more of a home that is known here by the credential of that term and
 // epoch, and by the word of the node that asks. Nothing is written for it.
 func (r *runs) reserves(home, from string, q ask) reply {
 	if !q.isBounded() {
@@ -324,7 +328,7 @@ func (r *runs) reserves(home, from string, q ask) reply {
 	if err != nil {
 		return r.refuses(home, from, err)
 	}
-	if !is || !c.Live || c.By != from || c.Epoch != q.Epoch {
+	if !is || !c.Live || c.By != from || c.Term != q.Term || c.Epoch != q.Epoch {
 		return reply{Is: unknown}
 	}
 	if is, why := r.admits(home, q); is != done {

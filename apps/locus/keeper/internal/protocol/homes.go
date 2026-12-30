@@ -6,12 +6,14 @@ package protocol
 import (
 	"encoding/hex"
 	"errors"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
-// HomesReply is the reply to req, an identity, a vouch or a home_key of the role
+// HomesReply is the reply to req, an identity, a vouch, a certify or a home_key of the role
 // of that name, of a keeper whose Locus is id and whose homes have their files in
 // f, and why a file did not read, for the keeper's log.
 func HomesReply(f locushomes.Folder, id locushomes.Identity, role string, req *Request) (any, error) {
@@ -26,12 +28,20 @@ func HomesReply(f locushomes.Folder, id locushomes.Identity, role string, req *R
 		}
 		return NewVouched(req.ID, id.Name, id.Sign(statement)), nil
 	}
+	if req.Type == TypeCertify {
+		key, _ := macenvelope.DecodeURL(req.PublicKey)
+		certificate, err := id.Certify(role, key, time.Now())
+		if err != nil {
+			return NewError(req.ID, "", CodeUnavailable), err
+		}
+		return NewCertified(req.ID, certificate), nil
+	}
 	secret, err := f.Home(req.HomeID)
 	switch {
 	case errors.Is(err, locushomes.ErrUnknownHome):
 		return NewError(req.ID, "", CodeUnknownHome), nil
 	case errors.Is(err, locushomes.ErrUnread):
-		return NewError(req.ID, "", CodeUnknownHome), err
+		return NewError(req.ID, "", CodeUnreadHome), err
 	case err != nil:
 		return NewError(req.ID, "", CodeUnavailable), err
 	}

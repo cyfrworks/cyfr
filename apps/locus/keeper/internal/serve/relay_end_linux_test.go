@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
@@ -238,6 +239,40 @@ func TestASlowReaderTakesEveryByteAfterItsLeaderExits(t *testing.T) {
 	})
 }
 
+// A relay that ends while its leader runs on gives the pool its room back then: a
+// start that lacks no more than that is admitted beside the leader.
+func TestARelayThatEndsBeforeItsLeaderFreesItsRoom(t *testing.T) {
+	eachSpawn(t, func(t *testing.T, k *keeper, spawn start) {
+		allowance := admission.Allowance(admission.Kinds[k.kind()])
+		k.s.mu.Lock()
+		k.s.ledger = admission.New(2*allowance+admission.RelayBytes, false)
+		k.s.mu.Unlock()
+		spawnID, rc := spawn("first", "exec sleep 60")
+		athanor := ""
+		if k.kind() == protocol.KindProgram {
+			athanor = "ath_second"
+		}
+		k.s.handle(k.c, parsed(t, placeLine("second", k.kind(), athanor, "")))
+		admitted := func() bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			p := k.c.places["second"]
+			return p != nil && p.entry.Admitted()
+		}
+		if told := k.toldSoFar(t); len(told) != 0 || admitted() {
+			t.Fatalf("a start whose relay has no room was admitted, or told %v", told)
+		}
+		rc.conn.Close()
+		vmEventually(t, "the second start's room once the relay had ended", admitted)
+		k.s.mu.Lock()
+		sp := k.s.spawns[spawnID]
+		k.s.mu.Unlock()
+		if sp == nil || sp.leader.reaped() {
+			t.Fatal("the leader did not run on")
+		}
+	})
+}
+
 // A reader that closes its connection cuts the relay, as one that dies does
 // by dying, and its spawn's retirement goes on without it: with the leader
 // still running, a release ends it; with the leader exited, the close
@@ -282,5 +317,53 @@ func TestAReaderThatClosesItsConnectionCutsTheRelay(t *testing.T) {
 			}
 			t.Logf("released %v after the reader closed", time.Since(closed))
 		})
+	})
+}
+
+// An exit says whose end it was: the keeper's where the leader ran as its
+// release came, whatever its grace, and its own where another had killed it by
+// then, though the keeper had not yet heard of that.
+func TestAnExitSaysWhoseEndItWas(t *testing.T) {
+	eachSpawn(t, func(t *testing.T, k *keeper, spawn start) {
+		for i, c := range []struct {
+			name    string
+			grace   int64
+			another bool
+			signal  string
+		}{
+			{"its release killed it", 0, false, "SIGKILL"},
+			{"its release asked it", 5000, false, "SIGTERM"},
+			{"another had killed it", 0, true, "SIGKILL"},
+			{"another had killed it, and its release has a grace", 5000, true, "SIGKILL"},
+		} {
+			spawnID, rc := spawn(strconv.Itoa(i+1), "echo up; exec sleep 60")
+			rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "up\n") })
+			grace := time.Duration(c.grace) * time.Millisecond
+			k.s.mu.Lock()
+			sp := k.s.spawns[spawnID]
+			if c.another {
+				// The reaper waits for the lock, so the retirement comes to a
+				// leader that has ended and of which nobody has heard.
+				err := unix.Kill(sp.leader.pid, unix.SIGKILL)
+				if err == nil {
+					err = unix.Waitid(unix.P_PID, sp.leader.pid, nil, unix.WEXITED|unix.WNOWAIT, nil)
+				}
+				if err != nil {
+					k.s.mu.Unlock()
+					t.Fatalf("%s: %v", c.name, err)
+				}
+				k.s.endLeader(sp, grace)
+			}
+			k.s.mu.Unlock()
+			k.s.retire(sp, grace, true)
+			if exited := within(t, k.nextReply(), 20*time.Second, "exit"); exited["type"] != protocol.TypeExited || exited["spawn_id"] != spawnID ||
+				exited["signal"] != c.signal || exited["retired"] != !c.another {
+				t.Fatalf("%s: %v", c.name, exited)
+			}
+			rc.readUntil(t, func() bool { return false })
+			if released := within(t, k.nextReply(), 20*time.Second, "release"); released["type"] != protocol.TypeReleased || released["spawn_id"] != spawnID {
+				t.Fatalf("%s: after the exit came %v", c.name, released)
+			}
+		}
 	})
 }

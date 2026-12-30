@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The source of an entry a person writes, on the entry's page: its files, the
+// one they are at, and what it is built into.
+
+import { textOf } from "./blobs.ts";
+import { button, el } from "./dom.ts";
+import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
+import { Refused } from "./kernel.ts";
+import { Choices, type Form, type Ground, Missing, type Page, type There, bytes, part, row } from "./parts.ts";
+import { BUILT_NOTHING } from "./reasons.ts";
+import { type Column, has, rows } from "./rows.ts";
+import type { Choice } from "../../shared/src/names.ts";
+import { type Written, raised, starter } from "./starters.ts";
+import { there, whole } from "./there.ts";
+
+export type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
+type Build = NonNullable<Inspected["build"]>;
+type Source = NonNullable<Inspected["source"]>;
+
+/** How often a build that goes on is asked about. */
+const ASKED_EVERY = 3000;
+const goesOn = ({ state }: Build) => state === "queued" || state === "running";
+/** How a build that goes on, or was built, stands for whoever closed the form it was ordered from. */
+const ENDED: Partial<Record<Build["state"], string>> = { queued: "The build is waiting for its turn.", running: "The build is under way.", built: "It is built." };
+const STATES: Record<Build["state"], string> = { queued: "Waiting for the builder", running: "Building", built: "Built", refused: BUILT_NOTHING.other };
+const stands = ({ state, reason }: Build) => (state === "refused" && reason ? BUILT_NOTHING[reason] : STATES[state]);
+
+/** What became of what was typed where a file is another by now. */
+const KEPT = "Nothing was written, and what you wrote is still here.";
+
+/** A file of the source of `entry`, as whatever writes it is told from what writes another. */
+export const fileOf = (entry: string, path: string) => `${entry} ${path}`;
+
+/** An entry as it is, or nothing where there is none of the name. */
+export async function find({ kernel }: Ground, entry: string): Promise<Inspected | undefined> {
+  try {
+    const answer = await kernel.call("entry.inspect", { entry });
+    return "entry" in answer ? answer.entry : undefined;
+  } catch (error) {
+    if (error instanceof Refused && error.refusal.class === "not_found") return undefined;
+    throw error;
+  }
+}
+
+/** Writes `files` into the source of `entry`, which is at the revision `seen`. Resolves to whether all of them were written. */
+export async function write({ kernel }: Ground, page: Page, entry: string, files: Written[], seen: number): Promise<boolean> {
+  for (const [path, text] of files) {
+    const answer = await page.does(() => kernel.call("source.write", { entry, at: seen, path, content: { text } }));
+    if (!answer) return false;
+    if (!("written" in answer)) {
+      page.say("Its source was changed meanwhile. Look at what it holds now.");
+      return false;
+    }
+    seen = answer.written.revision;
+  }
+  return true;
+}
+
+/** One reagent that is built in, as a row names it. */
+function exactly({ entry, version }: Record<string, string>): string {
+  if (!version) throw new Missing(`Which version of ${entry} is built in has to be chosen.`);
+  return `${entry}:${version}`;
+}
+
+/** What a build may have built into it: the reagents there are, an earlier version of the same one too, and the versions of the one that is chosen. */
+function libraries({ kernel }: Ground): Column[] {
+  /** The reagents that have a version, by name. */
+  const reagents = async (): Promise<Choice[]> => {
+    const found: Found[] = [];
+    for (let after: string | undefined, more = true; more; more = after !== undefined) {
+      const { entries } = await kernel.call("entry.search", { kind: "reagent", ...(after ? { after } : {}) });
+      found.push(...entries.entries);
+      after = entries.more ? entries.entries.at(-1)?.entry : undefined;
+    }
+    return found.filter(({ origin }) => origin !== undefined).map(({ entry }): Choice => [entry, entry]);
+  };
+  let there: ReturnType<typeof reagents> | undefined;
+  return [
+    {
+      name: "entry",
+      label: "Reagent",
+      pick() {
+        const choices = new Choices("You have no reagent with a version");
+        void choices.offer(() => {
+          there ??= reagents();
+          // Whoever asks after it could not be read has it read once more.
+          there.catch(() => void (there = undefined));
+          return there;
+        });
+        return { choices, follows() {}, keeps: (chosen) => has(choices, chosen), lacks: () => undefined };
+      },
+    },
+    {
+      name: "version",
+      label: "Version",
+      pick(row) {
+        const choices = new Choices("Choose a reagent first");
+        let of = "";
+        const versions = async (entry: string): Promise<Choice[]> => {
+          const answer = await kernel.call("entry.inspect", { entry });
+          if (!("entry" in answer)) return [];
+          const { active, versions } = answer.entry;
+          return versions.map(({ version }): Choice => [version, version === active ? `${version}, in use` : version]);
+        };
+        const follows = () => {
+          const { entry = "" } = row();
+          if (entry === of) return;
+          of = entry;
+          void choices.offer(async () => (entry === "" ? [] : versions(entry)));
+        };
+        void choices.offer(async () => []);
+        return { choices, follows, keeps: (chosen) => has(choices, chosen), lacks: () => undefined };
+      },
+    },
+  ];
+}
+
+/** What a person has open and may have changed. */
+interface Edit {
+  path: string;
+  form: Form;
+  area: HTMLTextAreaElement;
+  /** As it was opened. */
+  text: string;
+  /** What it was opened at, or what the source is at since they wrote another file of it. */
+  revision: number;
+}
+
+/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page. */
+export function source(ground: Ground, page: Page, named: string, again: () => Promise<void>) {
+  const { kernel } = ground;
+  let over = false;
+  /** The entry itself, whatever it was asked for by. */
+  let own = named;
+  /** The last version of it that is stored. */
+  let latest: string | undefined;
+
+  // What a person is at stays as they left it, however often what is around it is read again.
+  const open = el("div", { class: "editor" });
+  let edited: Edit | undefined;
+  /** Which file was opened last: one that comes later takes the place of none. */
+  let editing = 0;
+  /** What is typed is not saved. An editor that was closed was given up. */
+  const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.text;
+  const close = () => {
+    editing++;
+    edited = undefined;
+    open.replaceChildren();
+  };
+  /** Another file was written by this page at `at`: what is open is still what it was opened as. */
+  const moves = (at: number, answer: object) => {
+    if (edited?.revision === at && "written" in answer) edited.revision = (answer.written as { revision: number }).revision;
+  };
+  /** What is saved is built next: the page is read again by whoever builds it. */
+  let isBuiltNext = false;
+
+  const pieceOf = (path: string) => async (from: number) => {
+    const answer = await kernel.call("entry.inspect", { entry: own, file: path, ...(from > 0 ? { from } : {}) });
+    if (!("file" in answer)) throw new Error("no file was read");
+    return answer.file;
+  };
+
+  async function edit(path: string): Promise<void> {
+    if (edited && isUnsaved()) {
+      page.say(`What you typed in ${edited.path} is not saved. Save it or cancel it first.`);
+      return edited.area.focus();
+    }
+    const mine = ++editing;
+    // Until another file is asked for, or the page is left: then it is read no further, and nothing is said of it.
+    const isWanted = () => !over && mine === editing;
+    const file = await page.does(() => whole(pieceOf(path), isWanted), "It changed while it was read. Open it again.", (sentence) => void (isWanted() && page.say(sentence)));
+    if (!file || !isWanted()) return;
+    const text = file.bytes && textOf(file.bytes, true);
+    if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+    const form = page.form(
+      "source.write",
+      [{ name: "content", kind: "source", exact: true, label: path, value: text, optional: true }],
+      ({ content = "" }, over = at.revision) => ({ entry: own, path, at: over, content: { text: content } }),
+      () => {
+        close();
+        return isBuiltNext ? undefined : again();
+      },
+      `Edit ${path}`,
+      undefined,
+      {
+        of: () => fileOf(own, path),
+        send: "Save",
+        over: {
+          async there() {
+            const now = await stoodAt(path, () => `${path} was changed elsewhere since you opened it. ${KEPT}`);
+            // A source is at no revision where there is none: what is written then begins it anew.
+            const gone = now.revision === 0 ? `The whole source of ${own}` : path;
+            return now.now ? now : { ...now, now: { says: `${gone} was removed elsewhere since you opened it. ${KEPT}`, shown: [], send: "Write it again" } };
+          },
+        },
+      },
+    );
+    const area = form.querySelector("textarea") as HTMLTextAreaElement;
+    // What a field makes of its lines is no change of its person's.
+    const at: Edit = { path, form, area, text: area.value, revision: file.revision };
+    edited = at;
+    form.setAttribute("open", "");
+    open.replaceChildren(form);
+    open.scrollIntoView({ block: "nearest" });
+    area.focus({ preventScroll: true });
+  }
+
+  /** What is at `path` in the source, and else the revision that has nothing there. */
+  async function stoodAt(path: string, says: (size: number) => string): Promise<There> {
+    // The source is read before the path is: whatever comes there after that is of a later revision, and is not written over.
+    const held = await find(ground, own);
+    const now = await there({
+      piece: pieceOf(path),
+      says,
+      send: "Write it all the same",
+      unshown: (why) => ({ shown: [el("p", {}, `${why}, so it is not written over from here. Give yours another name, or remove that one first.`)] }),
+    });
+    return now ?? { revision: held?.source?.revision ?? 0 };
+  }
+  let added = 0;
+  const add = page.form(
+    "source.write",
+    [{ name: "path", like: "src/lib.rs", names: true }, { name: "content", kind: "long" }],
+    ({ path, content }, over = 0) => ({ entry: own, path, at: (added = over), content: { text: content } }),
+    (done) => (moves(added, done), again()),
+    "New file",
+    undefined,
+    {
+      of: ({ path }) => fileOf(own, path ?? ""),
+      over: { there: ({ path }) => stoodAt(path, (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`), looksFirst: true },
+    },
+  );
+
+  const isReagent = named.startsWith("r:");
+  const compile = page.form(
+    "build.compile",
+    isReagent ? [{ name: "libraries", optional: true, about: "Two reagents at most, each at one version.", make: () => rows(libraries(ground), [], { adds: "Add a reagent" }) }] : [],
+    ({ libraries = [] }) => ({ entry: own, ...(libraries.length > 0 ? { libraries: libraries.map(exactly) } : {}) }),
+    again,
+    undefined,
+    undefined,
+    {
+      of: () => own,
+      ended: ({ build }) => ENDED[build.state] ?? stands(build),
+      over: {
+        // What is typed and not saved is in no build, and is not left out of one unsaid.
+        looksFirst: true,
+        async there() {
+          const at = edited;
+          if (!at || !isUnsaved()) return { revision: 0 };
+          const unsaved = el("p", { class: "trouble", role: "alert" });
+          const both = button("Save and build", async () => {
+            unsaved.textContent = "";
+            both.disabled = isBuiltNext = true;
+            await at.form.send();
+            both.disabled = isBuiltNext = false;
+            if (edited === at) {
+              // Its own form says why, and shows what is there where that is the reason.
+              unsaved.textContent = `${at.path} could not be saved. Why is said where you edit it.`;
+              return at.form.scrollIntoView({ block: "nearest" });
+            }
+            // Its files are listed as they are now, whatever comes of the build.
+            await again();
+            // It is gone from this form where that was closed meanwhile.
+            if (!both.isConnected) return;
+            await compile.send(`${at.path} is saved.`);
+            compile.scrollIntoView({ block: "nearest" });
+          }, { class: "send" });
+          return { revision: 0, now: { says: `What you typed in ${at.path} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
+        },
+        refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version is stored already. Give cyfr-manifest.json one that is not, such as ${raised(latest)}, and build again.` : undefined),
+      },
+    },
+  );
+
+  const check = button("Check this source", async () => {
+    const answer = await page.does(() => kernel.call("build.validate", { entry: own }));
+    if (!answer) return;
+    if ("invalid" in answer) return page.say(answer.invalid.message);
+    const unsaved = edited && isUnsaved() ? ` What you typed in ${edited.path} is not saved, and is not in it.` : "";
+    page.feedback(`It can be built as ${answer.valid.entry}. The version is what cyfr-manifest.json says.${unsaved}`);
+  });
+
+  /** Its files, and what can be done with them. */
+  function files(entry: string, source: Source): HTMLElement {
+    const list = el("div", { class: "rows" });
+    let last: string | undefined;
+    const next = button("More", async () => {
+      next.disabled = true;
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry, ...(last ? { after: last } : {}) }));
+      next.disabled = false;
+      if (!answer || !("entry" in answer) || !answer.entry.source) return;
+      // What is listed already is of a source that was another then.
+      if (answer.entry.source.revision !== source.revision) return void again();
+      lists(answer.entry.source);
+    });
+    function lists({ files, more, revision }: Source): void {
+      list.append(...files.map(({ path, bytes: size }) => row(
+        path,
+        bytes(size),
+        button("Edit", () => edit(path)),
+        page.act("source.write", { entry, path, at: revision, remove: true }, (done) => (moves(revision, done), again()), "Remove"),
+      )));
+      last = files.at(-1)?.path;
+      next.hidden = !more;
+    }
+    lists(source);
+    return part("Source", list, next, open, add, el("div", { class: "acts" }, check), compile);
+  }
+
+  /** Where there is no source yet, and one can be begun after the last version that is stored. */
+  function none(entry: string): HTMLElement {
+    const begin = button("Begin with an example", async () => {
+      begin.disabled = true;
+      // It may have been begun elsewhere since this page was read.
+      const now = await page.does(() => find(ground, entry));
+      if (now?.source) {
+        await again();
+        page.feedback("It has a source already: this is it.");
+      } else if (now && (await write(ground, page, entry, starter(entry, latest && raised(latest)), 0))) await again();
+      begin.disabled = false;
+    });
+    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), add);
+  }
+
+  const logged = el("pre", { class: "log", hidden: "" });
+  /** The build whose log is there, or is to be. */
+  let logOf: string | undefined;
+  /** Shows what `build` said, from its start. */
+  async function log(build: string): Promise<void> {
+    logOf = build;
+    const said: string[] = [];
+    for (let from: number | undefined = 0; from !== undefined; ) {
+      const start: number = from;
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry: named, log: build, ...(start > 0 ? { from: start } : {}) }));
+      if (over || logOf !== build || !answer || !("log" in answer)) return;
+      said.push(answer.log.text);
+      from = answer.log.next;
+    }
+    logged.textContent = said.join("") || "It said nothing.";
+    logged.hidden = false;
+  }
+
+  let waits: ReturnType<typeof setTimeout> | undefined;
+  /** Which build is followed: the one before it is not any more. */
+  let followed = 0;
+  /** How the last build stands, asked again until it has ended: what else is on the page stays as it is. */
+  function building(build: Build): HTMLElement {
+    clearTimeout(waits);
+    const mine = ++followed;
+    if (logOf !== build.build) {
+      // Another build's log says nothing of this one.
+      logOf = undefined;
+      logged.hidden = true;
+      logged.replaceChildren();
+    }
+    const state = el("span", { role: "status" }, stands(build));
+    const look = button("Show the new version", again, { hidden: "" });
+    const follow = async () => {
+      const now = (await find(ground, named).catch(() => undefined))?.build;
+      if (over || mine !== followed) return;
+      if (now && now.build !== build.build) return;
+      if (now) state.textContent = stands(now);
+      if (!now || goesOn(now)) return void (waits = setTimeout(follow, ASKED_EVERY));
+      look.hidden = now.state !== "built";
+      if (now.reason === "failed") await log(build.build);
+    };
+    if (goesOn(build)) waits = setTimeout(follow, ASKED_EVERY);
+    return part("Last build", row(build.entry, state, button("Log", () => log(build.build)), look), logged);
+  }
+
+  return {
+    draw({ entry, build, source, origin, versions }: Inspected): HTMLElement[] {
+      own = entry;
+      latest = versions[0]?.version;
+      const parts = build ? [building(build)] : [];
+      if (source) parts.push(files(entry, source));
+      // What came from elsewhere is changed where it is from.
+      else if (origin === "built" || origin === "forked") parts.push(none(entry));
+      return parts;
+    },
+    end() {
+      over = true;
+      clearTimeout(waits);
+    },
+  };
+}

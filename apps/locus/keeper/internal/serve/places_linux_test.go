@@ -184,8 +184,8 @@ func asMeasured(t *testing.T, m map[string]any) protocol.Measured {
 func TestAPlaceIsPlacedAndItsIDAgainIsRefused(t *testing.T) {
 	k, client := placesKeeper(t)
 	write(t, client,
-		`{"v":17,"type":"place","id":"p","kind":"warm"}`,
-		`{"v":17,"type":"place","id":"p","kind":"run","athanor":"ath-1"}`)
+		`{"v":21,"type":"place","id":"p","kind":"warm"}`,
+		`{"v":21,"type":"place","id":"p","kind":"run","athanor":"ath-1"}`)
 	k.expect(t, placedRunner("p"), protocol.NewError("p", "", protocol.CodeBadRequest))
 }
 
@@ -195,14 +195,14 @@ func TestAPlaceIsPlacedAndItsIDAgainIsRefused(t *testing.T) {
 func TestARefusedSpawnFreesItsPlace(t *testing.T) {
 	k, client := placesKeeper(t)
 	write(t, client,
-		`{"v":17,"type":"place","id":"p","kind":"run"}`,
-		`{"v":17,"type":"spawn","id":"s","place":"p","pool":"runner","argv":["true"],"attach":{"path":"/run/a.sock","token":"`+testToken+`"}}`)
+		`{"v":21,"type":"place","id":"p","kind":"run"}`,
+		`{"v":21,"type":"spawn","id":"s","place":"p","pool":"runner","argv":["true"],"attach":{"path":"/run/a.sock","token":"`+testToken+`"}}`)
 	// This keeper enforces no bound: the spawn is refused for that, not for
 	// its place.
 	k.expect(t, placedRunner("p"), protocol.NewError("s", "", protocol.CodeMemoryUnavailable))
-	write(t, client, `{"v":17,"type":"measure","id":"m","place":"p"}`)
+	write(t, client, `{"v":21,"type":"measure","id":"m","place":"p"}`)
 	k.expect(t, protocol.NewError("m", "", protocol.CodeUnmeasured))
-	write(t, client, `{"v":17,"type":"place","id":"p","kind":"run"}`)
+	write(t, client, `{"v":21,"type":"place","id":"p","kind":"run"}`)
 	k.expect(t, placedRunner("p"))
 }
 
@@ -213,14 +213,14 @@ func TestARefusedSpawnFreesItsPlace(t *testing.T) {
 func TestADroppedPlaceIsGoneAndAnUnknownOneIsLeftAlone(t *testing.T) {
 	k, client := placesKeeper(t)
 	write(t, client,
-		`{"v":17,"type":"place","id":"p","kind":"warm"}`,
-		`{"v":17,"type":"drop","place":"p"}`)
+		`{"v":21,"type":"place","id":"p","kind":"warm"}`,
+		`{"v":21,"type":"drop","place":"p"}`)
 	k.expect(t, placedRunner("p"))
 	write(t, client,
-		`{"v":17,"type":"drop","place":"q"}`,
-		`{"v":17,"type":"assign","id":"as","place":"q","kind":"run"}`,
-		`{"v":17,"type":"place","id":"p","kind":"warm"}`,
-		`{"v":17,"type":"place","id":"q","kind":"warm"}`)
+		`{"v":21,"type":"drop","place":"q"}`,
+		`{"v":21,"type":"assign","id":"as","place":"q","kind":"run"}`,
+		`{"v":21,"type":"place","id":"p","kind":"warm"}`,
+		`{"v":21,"type":"place","id":"q","kind":"warm"}`)
 	k.expect(t, protocol.NewError("as", "", protocol.CodeBadRequest), placedRunner("p"), placedRunner("q"))
 }
 
@@ -232,16 +232,16 @@ func TestAPlaceIsWhoseItsLastAssignSays(t *testing.T) {
 	clock := clockAt(t, time.Unix(1_800_000_000, 0))
 	readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: 3 << 20}, nil })
 	write(t, client,
-		`{"v":17,"type":"place","id":"p","kind":"warm"}`,
-		`{"v":17,"type":"assign","id":"as-1","place":"p","kind":"run","athanor":"ath-1","subject":"run-1"}`,
-		`{"v":17,"type":"assign","id":"as-2","place":"p","kind":"warm","athanor":"ath-2"}`)
+		`{"v":21,"type":"place","id":"p","kind":"warm"}`,
+		`{"v":21,"type":"assign","id":"as-1","place":"p","kind":"run","athanor":"ath-1","subject":"run-1"}`,
+		`{"v":21,"type":"assign","id":"as-2","place":"p","kind":"warm","athanor":"ath-2"}`)
 	k.expect(t, placedRunner("p"), protocol.NewAssigned("as-1"), protocol.NewAssigned("as-2"))
 	k.spawnedIn(t, "p", &spawn{id: strings.Repeat("a", 32)})
 	k.s.read()()
 	clock.advance(250 * time.Millisecond)
 	write(t, client,
-		`{"v":17,"type":"drop","place":"p"}`,
-		`{"v":17,"type":"measure","id":"m","place":"p"}`)
+		`{"v":21,"type":"drop","place":"p"}`,
+		`{"v":21,"type":"measure","id":"m","place":"p"}`)
 	k.expect(t, protocol.NewMeasured("m", protocol.Whose{Kind: protocol.KindWarm, Athanor: "ath-2"}, protocol.Reading{Bytes: 3 << 20}, 250))
 }
 
@@ -266,7 +266,7 @@ func TestASlowReadDelaysNoMeasureAndNoOtherRequest(t *testing.T) {
 	readEvery = time.Millisecond
 	t.Cleanup(func() { readEvery = every })
 
-	write(t, client, `{"v":17,"type":"place","id":"p","kind":"run","athanor":"ath-1"}`)
+	write(t, client, `{"v":21,"type":"place","id":"p","kind":"run","athanor":"ath-1"}`)
 	k.expect(t, placedRunner("p"))
 	k.spawnedIn(t, "p", &spawn{id: strings.Repeat("a", 32)})
 	stop, stopped := make(chan struct{}), make(chan struct{})
@@ -282,14 +282,14 @@ func TestASlowReadDelaysNoMeasureAndNoOtherRequest(t *testing.T) {
 	// The first reading was stored before the second read began.
 	whose := protocol.Whose{Kind: protocol.KindRun, Athanor: "ath-1"}
 	clock.advance(1500 * time.Millisecond)
-	write(t, client, `{"v":17,"type":"measure","id":"m1","place":"p"}`)
+	write(t, client, `{"v":21,"type":"measure","id":"m1","place":"p"}`)
 	k.expect(t, protocol.NewMeasured("m1", whose, protocol.Reading{Bytes: 5 << 20}, 1500))
-	write(t, client, `{"v":17,"type":"place","id":"q","kind":"warm"}`)
+	write(t, client, `{"v":21,"type":"place","id":"q","kind":"warm"}`)
 	k.expect(t, placedRunner("q"))
-	write(t, client, `{"v":17,"type":"pool","id":"after","pool":"runner"}`)
+	write(t, client, `{"v":21,"type":"pool","id":"after","pool":"runner"}`)
 	k.expect(t, protocol.NewError("after", "", protocol.CodeUnknownPool))
 	clock.advance(time.Second)
-	write(t, client, `{"v":17,"type":"measure","id":"m2","place":"p"}`)
+	write(t, client, `{"v":21,"type":"measure","id":"m2","place":"p"}`)
 	k.expect(t, protocol.NewMeasured("m2", whose, protocol.Reading{Bytes: 5 << 20}, 2500))
 }
 
@@ -303,7 +303,7 @@ func TestAReadingOfASpawnGoneIsNotStored(t *testing.T) {
 		<-gate
 		return cgroup.Use{Bytes: 5 << 20}, nil
 	})
-	write(t, client, `{"v":17,"type":"place","id":"p","kind":"run"}`)
+	write(t, client, `{"v":21,"type":"place","id":"p","kind":"run"}`)
 	k.expect(t, placedRunner("p"))
 	gone := &spawn{id: strings.Repeat("a", 32)}
 	k.spawnedIn(t, "p", gone)
@@ -323,13 +323,13 @@ func TestAReadingOfASpawnGoneIsNotStored(t *testing.T) {
 	delete(k.s.spawns, gone.id)
 	delete(k.c.places, gone.place)
 	k.s.mu.Unlock()
-	write(t, client, `{"v":17,"type":"place","id":"p","kind":"run"}`)
+	write(t, client, `{"v":21,"type":"place","id":"p","kind":"run"}`)
 	k.expect(t, placedRunner("p"))
 	k.spawnedIn(t, "p", &spawn{id: strings.Repeat("b", 32)})
 	release()
 	read()
 
-	write(t, client, `{"v":17,"type":"measure","id":"m","place":"p"}`)
+	write(t, client, `{"v":21,"type":"measure","id":"m","place":"p"}`)
 	k.expect(t, protocol.NewError("m", "", protocol.CodeUnmeasured))
 }
 
@@ -374,7 +374,7 @@ func TestAPlaceIsMeasuredFromItsSpawnUntilItsRelease(t *testing.T) {
 	if made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, uid); made["type"] != protocol.TypeHomeMade {
 		t.Fatalf("home_make: %v", made)
 	}
-	k.s.handle(k.c, parsed(t, `{"v":17,"type":"place","id":"pl","kind":"program","athanor":"ath-1","subject":"mcp-1"}`))
+	k.s.handle(k.c, parsed(t, `{"v":21,"type":"place","id":"pl","kind":"program","athanor":"ath-1","subject":"mcp-1"}`))
 	k.expect(t, placedOf("pl", protocol.KindProgram))
 	k.s.handleSpawn(k.c, keptRequest(t, k.attach, "pl", "exec "+k.helper+" hold 4 60", path, nil))
 	spawned := k.reply(t)
@@ -394,9 +394,9 @@ func TestAPlaceIsMeasuredFromItsSpawnUntilItsRelease(t *testing.T) {
 	// A session's role assigns nothing, and the drop of a named place is not
 	// answered: the next reply after the assign's refusal is the measure's,
 	// whose the place was.
-	k.s.handle(k.c, parsed(t, `{"v":17,"type":"assign","id":"as","place":"pl","kind":"terminal","athanor":"ath-2"}`))
+	k.s.handle(k.c, parsed(t, `{"v":21,"type":"assign","id":"as","place":"pl","kind":"terminal","athanor":"ath-2"}`))
 	k.expect(t, protocol.NewError("as", "", protocol.CodeBadRequest))
-	k.s.handle(k.c, parsed(t, `{"v":17,"type":"drop","place":"pl"}`))
+	k.s.handle(k.c, parsed(t, `{"v":21,"type":"drop","place":"pl"}`))
 	sameReading := func(when string) {
 		t.Helper()
 		got := asMeasured(t, k.measure(t, "pl"))
@@ -426,6 +426,89 @@ func TestAPlaceIsMeasuredFromItsSpawnUntilItsRelease(t *testing.T) {
 	}
 }
 
+// A place's relay is a process of its own that its spawn's group does not hold: the
+// pool is charged for it from the place's admission, before any reading, until the
+// relay has ended, though the spawn runs on; its role is told the group's own reading
+// alone. A spawn refused before it had a relay gives that room back as it ends.
+func TestThePoolIsChargedForARelayFromItsPlaceUntilItEnds(t *testing.T) {
+	for _, started := range []bool{true, false} {
+		t.Run(fmt.Sprintf("started %t", started), func(t *testing.T) {
+			k, client := placesKeeper(t)
+			const reads = 64 << 20
+			readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: reads}, nil })
+			charge := func() uint64 {
+				k.s.mu.Lock()
+				defer k.s.mu.Unlock()
+				return k.s.ledger.Report(k.c.role.spec.Name, 0, nil, now()).Used
+			}
+			charged := func(when string, want uint64) {
+				t.Helper()
+				if used := charge(); used != want {
+					t.Fatalf("%s the pool is charged %d, want %d", when, used, want)
+				}
+			}
+			write(t, client, `{"v":21,"type":"place","id":"p","kind":"run"}`)
+			k.expect(t, placedRunner("p"))
+			charged("before its spawn", admission.Allowance(admission.Runner)+admission.RelayBytes)
+			sp := &spawn{id: strings.Repeat("a", 32), group: &cgroup.Group{}}
+			k.spawnedIn(t, "p", sp)
+			if started {
+				sp.relay = &child{done: make(chan struct{})}
+				go k.s.watchRelay(sp)
+			}
+			k.s.read()()
+			if m := k.measure(t, "p"); m["bytes"] != float64(reads) {
+				t.Fatalf("its role is told %v", m)
+			}
+			charged("at its reading", reads+admission.RelayBytes)
+			if started {
+				close(sp.relay.done)
+				vmEventually(t, "its relay's room free while it runs", func() bool { return charge() == reads })
+			}
+			k.s.mu.Lock()
+			k.s.ending(sp)
+			k.s.mu.Unlock()
+			k.s.read()()
+			charged("as it ends", reads)
+		})
+	}
+}
+
+// What the pool's work is slowed beyond follows the relays as they come and go, with
+// no reading of any spawn's group.
+func TestThePoolsBoundFollowsItsRelays(t *testing.T) {
+	k, client := placesKeeper(t)
+	const work = 4096 * mib
+	k.s.mu.Lock()
+	k.s.ledger = admission.New(work, false)
+	k.s.mu.Unlock()
+	readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{}, unix.EIO })
+	var bound atomic.Uint64
+	bounding(t, k.s, func(bytes uint64) error { bound.Store(bytes); return nil })
+	is := func(when string, relays uint64) {
+		t.Helper()
+		want := work - relays*admission.RelayBytes - admission.GrowSpareBytes
+		vmEventually(t, when, func() bool { return bound.Load() == want })
+	}
+	var spawns []*spawn
+	for n, id := range []string{"p1", "p2"} {
+		write(t, client, `{"v":21,"type":"place","id":"`+id+`","kind":"run"}`)
+		k.expect(t, protocol.NewPlaced(id, limitsOf(protocol.KindRun, work, admission.Processors[admission.Runner]).MemoryBytes))
+		is("the bound with one relay more", uint64(n+1))
+		sp := &spawn{id: strings.Repeat(id[1:], 32), group: &cgroup.Group{}, relay: &child{done: make(chan struct{})}}
+		k.spawnedIn(t, id, sp)
+		go k.s.watchRelay(sp)
+		spawns = append(spawns, sp)
+	}
+	close(spawns[0].relay.done)
+	is("the bound once a relay has ended", 1)
+	k.s.mu.Lock()
+	k.s.forget(spawns[1])
+	k.s.mu.Unlock()
+	is("the bound once a place is free", 0)
+	close(spawns[1].relay.done)
+}
+
 // One group's read that does not return delays no other's: every pass reads
 // each spawn's group on its own, the held group is not read again while its
 // read is out, and the other's reading advances pass after pass.
@@ -449,8 +532,8 @@ func TestAHeldReadDelaysNoOtherSpawnsReading(t *testing.T) {
 	t.Cleanup(func() { readEvery = every })
 
 	write(t, client,
-		`{"v":17,"type":"place","id":"p","kind":"run"}`,
-		`{"v":17,"type":"place","id":"q","kind":"run"}`)
+		`{"v":21,"type":"place","id":"p","kind":"run"}`,
+		`{"v":21,"type":"place","id":"q","kind":"run"}`)
 	k.expect(t, placedRunner("p"), placedRunner("q"))
 	k.spawnedIn(t, "p", &spawn{id: strings.Repeat("a", 32), group: held})
 	k.spawnedIn(t, "q", &spawn{id: strings.Repeat("b", 32), group: other})
@@ -629,8 +712,19 @@ func TestASpawnWhoseGroupStaysKeepsItsPlaceUntilARetryRemovesIt(t *testing.T) {
 			writer, _ := k.runIn(t, sp.group, "head -c 4194304 /dev/zero > "+file.Name())
 			k.awaitExit(t, writer)
 			allow := removalRefused(t)
+			relays := func() uint64 {
+				k.s.mu.Lock()
+				defer k.s.mu.Unlock()
+				return k.c.places["a"].entry.Relay
+			}
+			if got := relays(); got != admission.RelayBytes {
+				t.Fatalf("the pool is charged %d for the relay of a spawn that runs", got)
+			}
 			k.release(t, spawnID)
 			awaitRetired(t, sp)
+			if got := relays(); got != 0 {
+				t.Fatalf("the pool is charged %d for a relay that has ended", got)
+			}
 
 			if told := k.toldSoFar(t); len(told) != 1 || told[0]["type"] != protocol.TypeExited {
 				t.Fatalf("a spawn whose group stays was told %v; want its exit and no release", told)

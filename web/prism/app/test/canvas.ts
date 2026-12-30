@@ -8,16 +8,24 @@
 import type { AssetBytes } from "../src/kernel.ts";
 import type { Clock } from "../src/canvas/presence.ts";
 import type { Asset, Batch, CanvasPort, Hears, Kind, ModelFacts, NodeView, Streams } from "../src/canvas/types.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
+import { refusal } from "./home.ts";
 
 type Json = Record<string, any>;
 
 export const THREAD = "sth_01a09fee-045b-770b-b745-a62792bb8798";
 export const BLOB = `sha256:${"9f2c1b7e".repeat(8)}`;
 
+/** Every file named anywhere in what a node is: its own, and each material's picture. */
+const files = (is: unknown): string[] => (typeof is !== "object" || is === null ? [] : Object.entries(is).flatMap(([member, held]) => ((member === "asset" || member === "texture") && typeof held === "string" ? [held] : files(held))));
+
 export class FakeHome implements CanvasPort {
   readonly calls: [op: string, args: Json][] = [];
   readonly reading = new Map<string, { on: Hears<any>; cursor: string | undefined; stopped: boolean }>();
   readonly files = new Map<string, AssetBytes>();
+  assetAnswer?: CanvasPort["asset"];
+  /** The facts of each file it told of last. */
+  readonly #facts = new Map<string, Asset>();
   /** What each operation answers, or how it does. */
   answers: Record<string, unknown>;
 
@@ -27,10 +35,18 @@ export class FakeHome implements CanvasPort {
 
   async call(op: string, args: Json): Promise<any> {
     this.calls.push([op, args]);
+    const why = checkedCall(op, args);
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];
     const said = await (typeof answer === "function" ? answer(args) : answer);
     if (said === undefined || said instanceof Error) throw said ?? new Error(`no answer to ${op}`);
+    for (const asset of (said as Json).canvas?.assets ?? []) this.#facts.set(asset.asset, asset);
     return said;
+  }
+
+  /** A canvas's home is followed for the cards of its thread changing, and says nothing of them here. */
+  follow(): () => void {
+    return () => {};
   }
 
   asked(op: string): Json[] {
@@ -43,10 +59,16 @@ export class FakeHome implements CanvasPort {
     return () => void (held.stopped = true);
   }
 
-  /** Has the home say something on a stream that is still read. */
+  /** Has the home say something on a stream that is still read. A change goes out with the facts of every file its nodes name, those told before among them. */
   says<Name extends keyof Streams>(stream: Name, item: Streams[Name]["item"]): void {
     const held = this.reading.get(stream);
-    if (held && !held.stopped) held.on.item(item, String("batch" in item ? item.batch.revision : 0));
+    if (!held || held.stopped) return;
+    if (!("batch" in item)) return held.on.item(item, "0");
+    const { batch } = item;
+    const given = new Set(batch.assets.map(({ asset }) => asset));
+    const known = [...new Set(files(batch.nodes))].flatMap((asset) => (given.has(asset) ? [] : (this.#facts.get(asset) ?? [])));
+    for (const asset of batch.assets) this.#facts.set(asset.asset, asset);
+    held.on.item(known.length > 0 ? { batch: { ...batch, assets: [...batch.assets, ...known] } } : item, String(batch.revision));
   }
 
   ends(stream: "canvas.changes" | "canvas.presence", reason: string): void {
@@ -54,12 +76,15 @@ export class FakeHome implements CanvasPort {
     if (held && !held.stopped) held.on.end(reason);
   }
 
-  async asset(_thread: string, blob: string): Promise<AssetBytes> {
+  readonly asset: CanvasPort["asset"] = async (thread, blob, signal) => {
     this.calls.push(["asset", { blob }]);
+    const why = checkedCall("canvas.asset", { thread, blob });
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
+    if (this.assetAnswer) return this.assetAnswer(thread, blob, signal);
     const file = this.files.get(blob);
     if (!file) throw new Error("not_found");
     return file;
-  }
+  };
 }
 
 /** A node as a home tells it. */
@@ -102,7 +127,7 @@ export function clock() {
   return { made, as, pass };
 }
 
-export const facts = (more: Partial<ModelFacts> = {}): ModelFacts => ({ triangles: 12, vertices: 24, geometry_bytes: 1024, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 1 }, ...more });
+export const facts = (more: Partial<ModelFacts> = {}): ModelFacts => ({ drawn: 24, vertices: 24, geometry_bytes: 1024, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 1 }, ...more });
 export const model = (more: Partial<Asset> = {}, of: Partial<ModelFacts> = {}): Asset => ({ asset: "bracket_r4", blob: BLOB, media: "glb", size: 4096, texture_bytes: 0, model: facts(of), ...more });
 
 const TYPES: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -117,7 +142,7 @@ export class GlbFile {
   bytes(data: Uint8Array): number {
     while (this.#bin.length % 4 !== 0) this.#bin.push(0);
     this.json.bufferViews.push({ buffer: 0, byteOffset: this.#bin.length, byteLength: data.length });
-    this.#bin.push(...data);
+    for (const byte of data) this.#bin.push(byte);
     return this.json.bufferViews.length - 1;
   }
 

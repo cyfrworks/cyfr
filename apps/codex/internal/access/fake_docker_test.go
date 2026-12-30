@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,11 +29,14 @@ import (
 // data, so the same model also answers as a docker binary (fakeBinary)
 // for the tests that run the system implementation.
 type fakeDocker struct {
-	mu    sync.Mutex
-	st    fakeState
-	dir   string
-	env   []string
-	clock *fakeClock
+	mu *sync.Mutex
+	st *fakeState
+	// project is the only one this folder's compose calls may name, st's
+	// where it is "".
+	project string
+	dir     string
+	env     []string
+	clock   *fakeClock
 	// hook runs before a call is answered; a non-nil answer replaces it.
 	hook func(ctx context.Context, c *fakeCall) *fakeAnswer
 }
@@ -43,6 +47,13 @@ type fakeState struct {
 	Containers map[string]*fakeContainer
 	Volumes    map[string]*fakeNode
 	Networks   map[string]bool
+	// Marks are the folders the projects are marked as of (markOf), by the
+	// project's name.
+	Marks map[string]string
+	// Turns are the turns of those after the first, and OldMarks the marks of the
+	// turns before that are still there, by their volumes' names.
+	Turns    map[string]int
+	OldMarks map[string]folderMark
 	// Health is what CYFR's health check reads once it starts.
 	Health string
 	// The machines a login makes: their tailnet's domain, whether HTTPS
@@ -63,9 +74,12 @@ type fakePause struct {
 
 type fakeContainer struct {
 	Name, Service, State, Health string
-	Image                        string
-	Profiles                     []string
-	Env                          map[string]string
+	// Project is the container's, the state's where it is "", and Folder the
+	// one compose started it from.
+	Project, Folder string
+	Image           string
+	Profiles        []string
+	Env             map[string]string
 	// A join container: its labels, its state volume, and the key it is
 	// waiting for on its standard input.
 	Join             bool
@@ -112,10 +126,100 @@ type fakeAnswer struct {
 }
 
 func newFakeDocker(dir string, clock *fakeClock) *fakeDocker {
-	return &fakeDocker{dir: dir, clock: clock, st: fakeState{
-		Project: projectName(dir), Containers: map[string]*fakeContainer{}, Volumes: map[string]*fakeNode{},
+	return &fakeDocker{mu: &sync.Mutex{}, dir: dir, clock: clock, st: &fakeState{
+		Project: folderName(dir), Marks: map[string]string{}, Containers: map[string]*fakeContainer{}, Volumes: map[string]*fakeNode{},
 		Networks: map[string]bool{}, Health: "healthy", Domain: "tail1234.ts.net",
 	}}
+}
+
+// beside is the same Docker as the folder dir reaches it, whose project is
+// named project.
+func (f *fakeDocker) beside(dir, project string) *fakeDocker {
+	return &fakeDocker{mu: f.mu, st: f.st, project: project, dir: dir, clock: f.clock}
+}
+
+// of is the project of the container ct.
+func (f *fakeDocker) of(ct *fakeContainer) string { return cmp.Or(ct.Project, f.st.Project) }
+
+// owners answers the questions whose a project is, and the mark that says it
+// (owner.go), own false for any other call. They are of every command alike, so
+// no test's calls hold them.
+func (f *fakeDocker) owners(args []string) (answer fakeAnswer, own bool) {
+	filters := map[string]string{}
+	for i, a := range args {
+		if a == "--filter" {
+			k, v, _ := strings.Cut(strings.TrimPrefix(args[i+1], "label="), "=")
+			filters[k] = v
+		}
+	}
+	line := func(values ...string) {
+		row, _ := json.Marshal(values)
+		answer.Stdout += string(row) + "\n"
+	}
+	_, marks := filters[labelFolder]
+	joined := strings.Join(args, " ")
+	switch {
+	case args[0] == "volume" && args[1] == "ls" && marks:
+		for _, project := range slices.Sorted(maps.Keys(f.st.Marks)) {
+			if of, one := filters[labelProject]; !one || of == project {
+				line(markOf(project, f.st.Turns[project]), f.st.Marks[project], project)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(f.st.OldMarks)) {
+			old := f.st.OldMarks[name]
+			if of, one := filters[labelProject]; !one || of == old.project {
+				line(name, old.folder, old.project)
+			}
+		}
+	case (args[0] == "volume" || args[0] == "network") && args[1] == "ls" && strings.Contains(joined, "[{{json .Name}}]"):
+		names := slices.Collect(maps.Keys(f.st.Networks))
+		if args[0] == "volume" {
+			names = slices.Collect(maps.Keys(f.st.Volumes))
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			if strings.HasPrefix(name, filters[labelProject]+"_") {
+				line(name)
+			}
+		}
+	case args[0] == "volume" && args[1] == "create" && strings.Contains(joined, labelFolder+"="):
+		var project, folder string
+		for _, a := range args {
+			if v, ok := strings.CutPrefix(a, labelProject+"="); ok {
+				project = v
+			}
+			if v, ok := strings.CutPrefix(a, labelFolder+"="); ok {
+				folder = v
+			}
+		}
+		if was, there := f.st.Marks[project]; !there {
+			f.st.Marks[project] = folder
+		} else if turn := max(f.st.Turns[project], 1); args[len(args)-1] == markOf(project, turn+1) {
+			if f.st.OldMarks == nil {
+				f.st.OldMarks, f.st.Turns = map[string]folderMark{}, map[string]int{}
+			}
+			f.st.OldMarks[markOf(project, turn)] = folderMark{project: project, folder: was}
+			f.st.Marks[project], f.st.Turns[project] = folder, turn+1
+		}
+	case args[0] == "volume" && args[1] == "rm" && strings.Contains(args[2], markOf("", 1)):
+		delete(f.st.OldMarks, args[2])
+	case args[0] == "ps" && strings.Contains(joined, `(.Label "`+labelWorkingDir+`")`):
+		for _, name := range slices.Sorted(maps.Keys(f.st.Containers)) {
+			ct := f.st.Containers[name]
+			switch {
+			case ct.Join:
+			case filters[labelProject] == f.of(ct) && strings.Contains(joined, "{{json .State}}"):
+				line(ct.Folder, ct.State)
+			case filters[labelProject] == f.of(ct):
+				line(ct.Folder)
+			case filters[labelService] != "" && filters[labelService] == ct.Service:
+				line(ct.Folder, f.of(ct))
+			}
+		}
+	default:
+		return fakeAnswer{}, false
+	}
+	return answer, true
 }
 
 func (f *fakeDocker) Run(ctx context.Context, c Call) (Result, error) {
@@ -195,6 +299,11 @@ func fail(code int, format string, args ...any) fakeAnswer {
 
 // handle answers one call; f.mu is held.
 func (f *fakeDocker) handle(c *fakeCall) fakeAnswer {
+	if len(c.Args) > 2 {
+		if a, own := f.owners(c.Args); own {
+			return a
+		}
+	}
 	f.record(c)
 	f.expireJoins()
 	args := c.Args
@@ -447,7 +556,7 @@ func (f *fakeDocker) run(args []string) fakeAnswer {
 		boot = d
 	}
 	ct.BootEnd = f.now().Add(boot)
-	ct.JoinID, ct.Deadline = labels[labelJoinID], labels[labelJoinDeadline]
+	ct.JoinID, ct.Deadline, ct.Project = labels[labelJoinID], labels[labelJoinDeadline], labels[labelJoinProject]
 	if _, ok := f.st.Containers[ct.Name]; ok {
 		return fail(125, "Conflict. The container name %s is already in use", ct.Name)
 	}
@@ -480,10 +589,10 @@ func (f *fakeDocker) ps(args []string) fakeAnswer {
 	for _, n := range names {
 		ct := f.st.Containers[n]
 		switch {
-		case filter == "label="+labelProject+"="+f.st.Project && !ct.Join:
+		case filter == "label="+labelProject+"="+f.of(ct) && !ct.Join:
 			out, _ := json.Marshal(map[string]string{"name": ct.Name, "service": ct.Service, "state": ct.State})
 			lines = append(lines, string(out))
-		case filter == "label="+labelJoinProject+"="+f.st.Project && ct.Join:
+		case filter == "label="+labelJoinProject+"="+f.of(ct) && ct.Join:
 			out, _ := json.Marshal(map[string]string{"name": ct.Name, "join_id": ct.JoinID, "deadline": ct.Deadline, "state": ct.State})
 			lines = append(lines, string(out))
 		}
@@ -534,8 +643,8 @@ func (f *fakeDocker) compose(c *fakeCall) fakeAnswer {
 			return fail(1, "fake compose: unknown flag %s", args[i])
 		}
 	}
-	if project != f.st.Project {
-		return fail(1, "fake compose: project %q, not %q", project, f.st.Project)
+	if own := cmp.Or(f.project, f.st.Project); project != own {
+		return fail(1, "fake compose: project %q, not %q", project, own)
 	}
 	if i >= len(args) {
 		return fail(1, "fake compose: no command")
@@ -574,7 +683,7 @@ func (f *fakeDocker) compose(c *fakeCall) fakeAnswer {
 			if name == "" {
 				name = project + "-" + n + "-1"
 			}
-			ct := &fakeContainer{Name: name, Service: n, State: "running", Image: svc.Image, Profiles: svc.Profiles, Env: svc.Environment}
+			ct := &fakeContainer{Name: name, Project: project, Folder: f.dir, Service: n, State: "running", Image: svc.Image, Profiles: svc.Profiles, Env: svc.Environment}
 			if n == CyfrService {
 				ct.Health = f.st.Health
 			}
@@ -593,14 +702,14 @@ func (f *fakeDocker) compose(c *fakeCall) fakeAnswer {
 			}
 		}
 		for _, ct := range f.st.Containers {
-			if ct.Service == svcName && !ct.Join {
+			if ct.Service == svcName && !ct.Join && f.of(ct) == project {
 				return f.exec(append([]string{ct.Name}, rest[slices.Index(rest, svcName)+1:]...))
 			}
 		}
 		return fail(1, "service %q is not running", svcName)
 	case "stop":
 		for _, ct := range f.st.Containers {
-			if _, selected := cfg.Services[ct.Service]; selected && !ct.Join {
+			if _, selected := cfg.Services[ct.Service]; selected && !ct.Join && f.of(ct) == project {
 				ct.State = "exited"
 			}
 		}
@@ -744,7 +853,7 @@ func (f *fakeDocker) load(files, profiles []string, env []string, stdin string) 
 		}
 		return &cfg, nil
 	}
-	cfg := &fakeConfig{Name: f.st.Project, Services: map[string]*fakeService{}}
+	cfg := &fakeConfig{Name: cmp.Or(f.project, f.st.Project), Services: map[string]*fakeService{}}
 	for i := 0; i < len(files); i++ {
 		data, err := os.ReadFile(filepath.Join(f.dir, files[i]))
 		if files[i] == "-" {

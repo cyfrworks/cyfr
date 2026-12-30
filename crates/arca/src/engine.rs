@@ -5,12 +5,12 @@
 //! by reading that the opening still holds the home.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use prima::{Activation, Generation, HomeId, Mark, PersonId, RestoreId, ScopeId, Seq};
@@ -26,6 +26,7 @@ use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord, RECORDS_KEPT};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
+use crate::parked::LOG_KEPT;
 use crate::plan::{Plan, Plans, Purge};
 use crate::points::Point;
 use crate::replica::{Read, Shared, Tail};
@@ -47,13 +48,120 @@ pub(crate) trait Machine: Send + Sync {
 
 /// The counters whoever reads on watches.
 #[derive(Default)]
-pub(crate) struct Heads(Mutex<HashMap<Head, watch::Sender<u64>>>);
+pub(crate) struct Heads(Mutex<Watched>);
+
+#[derive(Default)]
+struct Watched {
+    everywhere: HashMap<Head, watch::Sender<u64>>,
+    /// Who watches a head within one scope, for as long as anybody does.
+    within: HashMap<Head, BTreeSet<u64>>,
+    /// The counter of each of those, which rises with any head they watch.
+    watchers: HashMap<u64, watch::Sender<u64>>,
+    /// The last of them.
+    last: u64,
+}
 
 impl Heads {
-    pub(crate) fn of(&self, head: Head) -> watch::Sender<u64> {
-        let mut heads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let sender = heads.entry(head).or_insert_with(|| watch::Sender::new(0));
-        sender.clone()
+    fn held(&self) -> MutexGuard<'_, Watched> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn everywhere(&self, head: Head) -> watch::Receiver<u64> {
+        let mut held = self.held();
+        let sender = held.everywhere.entry(head);
+        sender.or_insert_with(|| watch::Sender::new(0)).subscribe()
+    }
+
+    /// Tells whoever watches `head`.
+    fn rises(&self, head: Head) {
+        let mut held = self.held();
+        if !head.is_scoped() {
+            let sender = held.everywhere.entry(head);
+            let sender = sender.or_insert_with(|| watch::Sender::new(0));
+            return sender.send_modify(|count| *count += 1);
+        }
+        let watching = held.within.get(&head).into_iter().flatten();
+        for sender in watching.filter_map(|watcher| held.watchers.get(watcher)) {
+            sender.send_modify(|count| *count += 1);
+        }
+    }
+}
+
+/// Watches any number of heads, each within one scope, by one counter: what
+/// it costs to wait does not grow with them. It lets go of them as it goes.
+pub struct Watch {
+    watcher: u64,
+    of: BTreeSet<Head>,
+    rose: watch::Receiver<u64>,
+    /// None is left once the store is closed, and nothing rises any more.
+    heads: Weak<Heads>,
+}
+
+impl Watch {
+    pub(crate) fn new(heads: &Arc<Heads>) -> Self {
+        let mut held = heads.held();
+        held.last += 1;
+        let (watcher, sender) = (held.last, watch::Sender::new(0));
+        let rose = sender.subscribe();
+        held.watchers.insert(watcher, sender);
+        Self {
+            watcher,
+            of: BTreeSet::new(),
+            rose,
+            heads: Arc::downgrade(heads),
+        }
+    }
+
+    /// Watches `heads` from now on, and no other. What rose of one that is
+    /// watched still is heard.
+    pub fn of(&mut self, heads: impl IntoIterator<Item = Head>) {
+        let now: BTreeSet<Head> = heads.into_iter().collect();
+        if let Some(all) = self.heads.upgrade() {
+            let mut held = all.held();
+            for head in now.difference(&self.of) {
+                held.within.entry(*head).or_default().insert(self.watcher);
+            }
+            for head in self.of.difference(&now) {
+                held.lets_go(*head, self.watcher);
+            }
+        }
+        self.of = now;
+    }
+
+    /// Waits until one of them has risen since this was asked last. False once
+    /// the store is closed.
+    pub async fn rises(&mut self) -> bool {
+        self.rose.changed().await.is_ok()
+    }
+
+    /// Whether one has, and is not heard of yet. Asking hears of it, and of
+    /// none that rises meanwhile without saying so: both are one look.
+    pub fn has_risen(&mut self) -> bool {
+        self.rose.borrow_and_update().has_changed()
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let Some(all) = self.heads.upgrade() else {
+            return;
+        };
+        let mut held = all.held();
+        held.watchers.remove(&self.watcher);
+        for head in &self.of {
+            held.lets_go(*head, self.watcher);
+        }
+    }
+}
+
+impl Watched {
+    fn lets_go(&mut self, head: Head, watcher: u64) {
+        if let Some(watching) = self.within.get_mut(&head) {
+            watching.remove(&watcher);
+            if watching.is_empty() {
+                self.within.remove(&head);
+            }
+        }
     }
 }
 
@@ -100,7 +208,7 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    fn scope(self) -> Option<ScopeId> {
+    pub(crate) fn scope(self) -> Option<ScopeId> {
         match self {
             Self::Athanor(scope) | Self::Shared(scope, _) => Some(scope),
             Self::Home | Self::Security => None,
@@ -153,7 +261,7 @@ pub(crate) struct Engine {
     pub(crate) until: Cell<u64>,
     /// That lease's fence, as the transaction that is open read it.
     pub(crate) fence: Cell<u64>,
-    /// How many rows were ever changed before that transaction.
+    /// Changes before this transaction, plus its temporary quota bookkeeping.
     pub(crate) had_changed: Cell<u64>,
     /// Whether this opening holds the home for nobody any more, on every
     /// connection it has.
@@ -162,6 +270,12 @@ pub(crate) struct Engine {
     /// as it was opened. None of one that has the home aside, and counts none.
     pub(crate) reduced_before: Option<u64>,
     pub(crate) faults: Faults,
+}
+
+/// A part of the open transaction, as it began.
+pub(crate) struct Part {
+    /// How many rows were changed before it.
+    changed: u64,
 }
 
 /// A statement by its domain and its name. Two domains may each have one of a
@@ -329,11 +443,15 @@ impl Engine {
     ) -> Result<(), StoreError> {
         self.takes(lane)?;
         self.begin("BEGIN IMMEDIATE")?;
-        let tx = WriteTx::begin(self);
+        let tx = WriteTx::begin(self, lane);
         let worked = || {
             let keep = work(&tx);
             // The disk may have filled up since it began.
-            let settled = || self.settled(&tx.claimed()).and_then(|()| self.takes(lane));
+            let settled = || {
+                tx.ends()?;
+                self.settled(&tx.claimed())?;
+                self.takes(lane)
+            };
             if keep && let Err(why) = settled() {
                 self.broken.replace(Some(why));
             }
@@ -357,7 +475,7 @@ impl Engine {
                 let _ = catch_unwind(AssertUnwindSafe(tell));
             }
             for head in raised {
-                self.heads.of(head).send_modify(|count| *count += 1);
+                self.heads.rises(head);
             }
         }
         Ok(())
@@ -468,15 +586,21 @@ impl Engine {
         }
     }
 
+    /// Whether the open transaction changed any row.
+    pub(crate) fn has_changed(&self) -> bool {
+        self.db.changed() != self.had_changed.get()
+    }
+
     fn commit(&self, at: Point) -> Result<(), StoreError> {
         self.owns()?;
-        if self.replica.is_some() && self.db.changed() != self.had_changed.get() {
+        if self.replica.is_some() && self.has_changed() {
             // So that of two files of the home each says which has more of it,
             // whatever was committed in between.
             let raises = "UPDATE leases SET fence = fence + 1 WHERE id = 1";
             let raised = self.db.run(raises, []);
             raised.map_err(|why| failed("leases", &why))?;
         }
+        self.clear_byte_totals()?;
         self.keep(at)
     }
 
@@ -513,6 +637,40 @@ impl Engine {
             self.broken.replace(Some(why.clone()));
         }
         why
+    }
+
+    /// Begins a part of the open transaction.
+    pub(crate) fn part(&self) -> Result<Part, StoreError> {
+        self.apart("SAVEPOINT apart")?;
+        Ok(Part {
+            changed: self.db.changed() - self.had_changed.get(),
+        })
+    }
+
+    /// Has what was done since the last part began be the transaction's own.
+    pub(crate) fn keeps(&self) -> Result<(), StoreError> {
+        self.apart("RELEASE apart")
+    }
+
+    /// Undoes all that was done since `part` began.
+    pub(crate) fn undoes(&self, part: &Part) -> Result<(), StoreError> {
+        // What broke it was too many bytes of rows that are undone here.
+        let quota = |why: &mut StoreError| *why == StoreError::StorageQuota;
+        self.broken.borrow_mut().take_if(quota);
+        self.apart("ROLLBACK TO apart")?;
+        self.apart("RELEASE apart")?;
+        self.had_changed.set(self.db.changed() - part.changed);
+        Ok(())
+    }
+
+    /// Where a part cannot be begun or ended nothing of the transaction is good
+    /// any more. It is no statement that a panic is counted at.
+    fn apart(&self, how: &'static str) -> Result<(), StoreError> {
+        self.going()?;
+        let done = self.db.batch(how).map_err(|why| self.broke("apart", &why));
+        done.inspect_err(|why| {
+            self.broken.replace(Some(why.clone()));
+        })
     }
 
     /// One of Arca's own statements, inside a transaction.
@@ -622,6 +780,16 @@ impl Engine {
         })
     }
 
+    /// The place of the last record there was, kept still or not. The table
+    /// itself says so of none that is gone: SQLite keeps it beside.
+    pub(crate) fn last_record(&self) -> Result<Seq, StoreError> {
+        let last = self.own("outbox", |db| {
+            let sql = "SELECT seq FROM sqlite_sequence WHERE name = 'outbox'";
+            db.row(sql, [], |row| unsigned(row, 0))
+        })?;
+        Ok(Seq(last.unwrap_or(0)))
+    }
+
     /// Whether it is time to delete records again, and nobody was told so yet.
     /// A home that is gone with its process keeps them all.
     pub(crate) fn owes_a_prune(&self) -> bool {
@@ -644,9 +812,20 @@ impl Engine {
     }
 
     /// Deletes up to `PRUNED` records that every consumer of their kind has
-    /// passed, that nobody ever parked and that are older than `RECORDS_KEPT`,
+    /// passed, that nobody has parked and that are older than `RECORDS_KEPT`,
     /// and says how many. One of a kind that nobody hears is owed to nobody.
+    /// What was written down of records that were given up on goes with
+    /// them, once it is older than `LOG_KEPT`.
     pub(crate) fn prune_some(&self, now: WallTime) -> Result<usize, StoreError> {
+        let kept = u64::try_from(LOG_KEPT.as_millis()).unwrap_or(u64::MAX);
+        if let Some(before) = now.0.checked_sub(kept) {
+            self.own("outbox_log", |db| {
+                db.run(
+                    &self.plans.prune.log,
+                    params![number(before)?, PRUNED as i64],
+                )
+            })?;
+        }
         let kept = u64::try_from(RECORDS_KEPT.as_millis()).unwrap_or(u64::MAX);
         let Some(before) = now.0.checked_sub(kept) else {
             return Ok(0);
@@ -948,5 +1127,119 @@ fn value(column: ValueRef<'_>) -> Option<Value<'_>> {
         ValueRef::Real(_) => None,
         ValueRef::Text(text) => std::str::from_utf8(text).ok().map(Value::Text),
         ValueRef::Blob(bytes) => Some(Value::Blob(bytes)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+
+    const HEAD: Head = Head::new("note.changed");
+
+    fn scope(nth: u8) -> ScopeId {
+        ScopeId::Shared(prima::SharedThreadId::mint(1, [nth; 10]))
+    }
+
+    /// One counter rises with any head it is of, and with no other. What
+    /// nobody watches any more is not held.
+    #[test]
+    fn a_watch_rises_with_its_heads_alone_and_leaves_none_behind() {
+        let heads = Arc::new(Heads::default());
+        let [mut one, mut other] = [Watch::new(&heads), Watch::new(&heads)];
+        one.of((0..100).map(|nth| HEAD.within(scope(nth))));
+        other.of([HEAD.within(scope(7))]);
+        heads.rises(HEAD.within(scope(3)));
+        assert_eq!([one.has_risen(), other.has_risen()], [true, false]);
+        heads.rises(HEAD.within(scope(7)));
+        assert_eq!([one.has_risen(), other.has_risen()], [true, true]);
+        heads.rises(HEAD);
+        heads.rises(HEAD.within(scope(200)));
+        assert_eq!([one.has_risen(), other.has_risen()], [false, false]);
+        // It watches others from here on, and hears still what rose before.
+        heads.rises(HEAD.within(scope(3)));
+        one.of([HEAD.within(scope(200))]);
+        assert!(one.has_risen());
+        heads.rises(HEAD.within(scope(3)));
+        assert!(!one.has_risen());
+        assert_eq!(heads.held().within.len(), 2);
+        drop((one, other));
+        let held = heads.held();
+        assert_eq!((held.within.len(), held.watchers.len()), (0, 0));
+    }
+
+    /// Whoever comes as others go and as it rises hears of the next change,
+    /// and of nothing where there is none.
+    #[test]
+    fn whoever_begins_to_watch_as_it_rises_hears_of_the_next_change_and_no_more() {
+        let heads = Arc::new(Heads::default());
+        let head = HEAD.within(scope(1));
+        let done = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    heads.rises(head);
+                }
+            });
+            for _ in 0..2_000 {
+                let mut watch = Watch::new(&heads);
+                watch.of([head]);
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        let mut watch = Watch::new(&heads);
+        watch.of([head]);
+        assert!(!watch.has_risen());
+        heads.rises(head);
+        assert!(watch.has_risen() && !watch.has_risen());
+    }
+
+    /// What rises as somebody asks is said then or the next time: they ask
+    /// without a pause for as long as it takes to rise.
+    #[test]
+    fn none_that_rises_while_it_is_asked_is_lost() {
+        const ROUNDS: usize = 5_000;
+        let heads = Arc::new(Heads::default());
+        let head = HEAD.within(scope(1));
+        let mut watch = Watch::new(&heads);
+        watch.of([head]);
+        let (begun, risen) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for round in 1..=ROUNDS {
+                    while begun.load(Ordering::SeqCst) != round {
+                        std::hint::spin_loop();
+                    }
+                    // Not at the same place of their asking each time.
+                    for _ in 0..round % 97 {
+                        std::hint::spin_loop();
+                    }
+                    heads.rises(head);
+                    risen.store(round, Ordering::SeqCst);
+                }
+            });
+            let mut heard = 0;
+            for round in 1..=ROUNDS {
+                begun.store(round, Ordering::SeqCst);
+                let mut has_risen = false;
+                while risen.load(Ordering::SeqCst) != round {
+                    has_risen |= watch.has_risen();
+                }
+                heard += usize::from(has_risen | watch.has_risen());
+            }
+            assert_eq!(heard, ROUNDS);
+        });
+    }
+
+    #[tokio::test]
+    async fn a_watch_ends_with_the_store() {
+        let heads = Arc::new(Heads::default());
+        let mut watch = Watch::new(&heads);
+        watch.of([HEAD.within(scope(1))]);
+        heads.rises(HEAD.within(scope(1)));
+        assert!(watch.rises().await);
+        drop(heads);
+        assert!(!watch.rises().await);
     }
 }

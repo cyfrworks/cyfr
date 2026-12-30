@@ -9,14 +9,14 @@
 use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use canvas::{ACTED, Acted};
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
-use prima::{Class, Refusal, ScopeSet, ThreadRef};
+use prima::{Class, Refusal, ThreadRef};
 use sanctum::Entered;
 
 use super::pressed;
 use crate::engine::Engine;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
-use crate::threads::Threads;
+use crate::threads;
 
 pub(crate) struct Wake(pub(crate) Engine);
 
@@ -27,6 +27,7 @@ impl Consumer for Wake {
         subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED, ACTED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What a schedule, a webhook or a control on a canvas said is not in its thread.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -38,28 +39,28 @@ impl Consumer for Wake {
         if record.is(ACTED) {
             return used(engine, (tx, &rows), record);
         }
-        let (standing, thread, surface, note) = if record.is(SCHEDULE_FIRED) {
-            let ScheduleFired {
-                schedule, thread, ..
-            } = record.read()?;
-            let note = engine.opus.schedules().note(&rows, schedule)?;
-            (schedule, thread, "schedule", note)
+        let (standing, surface) = if record.is(SCHEDULE_FIRED) {
+            let ScheduleFired { schedule, .. } = record.read()?;
+            (schedule, "schedule")
         } else {
-            let WebhookReceived { webhook, thread } = record.read()?;
-            let note = engine.opus.webhooks().note(&rows, webhook)?;
-            (webhook, thread, "webhook", note)
+            let WebhookReceived { webhook } = record.read()?;
+            (webhook, "webhook")
         };
-        // What fired acts for its person still, or it begins nothing: a
-        // standing that was suspended since starts no turn.
+        let note = engine.opus.take_note(tx, &rows, record)?;
+        // What fired acts for its person still, or it begins nothing. One that
+        // was suspended since starts no turn, though it was given back: not
+        // here, nor once the thread is free, where that is asked again.
         let live = match engine.sanctum.standings().hold(tx, standing) {
             Ok(live) => live,
-            Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
-                return Err(why);
-            }
-            Err(_) => return Ok(Reaction::Done),
+            Err(why) if why.class == Class::Unauthenticated => return Ok(Reaction::Done),
+            Err(why) => return Err(why),
         };
-        // It may have been changed, and its thread thrown away, since.
-        let Some(note) = note.filter(|_| Threads::get(&rows, thread).is_ok()) else {
+        // It may have been paused, and its thread thrown away, since.
+        let thread = match &note {
+            Some((note, _)) => threads::find(&rows, note.thread)?,
+            None => None,
+        };
+        let (Some((note, drew_on)), Some(_)) = (note, thread) else {
             return Ok(Reaction::Done);
         };
         let key = format!(
@@ -67,16 +68,18 @@ impl Consumer for Wake {
             record.source_id(),
             record.source_revision().0
         );
-        // What it says is its person's own words, written from nothing else.
+        // What it says is its person's own words, or those of a turn that set
+        // it for them, which were written from all that had read.
         let by = By::Home {
             person: live.person(),
-            standing: Some(standing),
+            via: Some((standing, Some(live.revision()))),
             surface,
             key: &key,
-            read: &ScopeSet::new(),
+            read: &drew_on,
+            asked: Some(record.seq()),
         };
-        messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
-        let next = engine.turns(tx, &rows).begin(thread)?;
+        messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
+        let next = engine.turns(tx, &rows).begins_next(note.thread)?;
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }
@@ -94,19 +97,20 @@ fn used<'x>(
     let Acted { thread, revision } = record.read()?;
     let told = engine.canvas.take_told(rows, thread, revision)?;
     // It may have been thrown away since.
-    let Some(told) = told.filter(|_| Threads::get(rows, thread).is_ok()) else {
+    let (Some(told), Some(_)) = (told, threads::find(rows, thread)?) else {
         return Ok(Reaction::Done);
     };
     let key = format!("home:canvas:{thread}:{}", revision.0);
     let by = By::Home {
         person: told.person,
-        standing: None,
+        via: None,
         surface: "canvas",
         key: &key,
         read: &told.source_scopes,
+        asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
-    let next = engine.turns(tx, rows).begin(thread)?;
+    let next = engine.turns(tx, rows).begins_next(thread)?;
     engine.starts_after(tx, next.into_iter().collect());
     Ok(Reaction::Done)
 }

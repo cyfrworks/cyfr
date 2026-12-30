@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 17` and a `type`.
+// one JSON object per line, each carrying `"v": 21` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,53 +15,56 @@
 //
 // Client to keeper:
 //
-//	{"v":17,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":17,"type":"drop","place":…}
-//	{"v":17,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":17,"type":"rest","place":…,"rests":…}
-//	{"v":17,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":17,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":17,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":17,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":17,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":17,"type":"pool","id":…,"pool":…}
-//	{"v":17,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":17,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":17,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":17,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":17,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":17,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":17,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":17,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":17,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":17,"type":"identity","id":…}
-//	{"v":17,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":17,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":17,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
+//	{"v":21,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":21,"type":"drop","place":…}
+//	{"v":21,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":21,"type":"rest","place":…,"rests":…}
+//	{"v":21,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":21,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":21,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":21,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":21,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":21,"type":"pool","id":…,"pool":…}
+//	{"v":21,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":21,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":21,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":21,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":21,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":21,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":21,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":21,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":21,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":21,"type":"identity","id":…}
+//	{"v":21,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":21,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":21,"type":"certify","id":…,"public_key":…}
+//	{"v":21,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":17,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":17,"type":"assigned","id":…}
-//	{"v":17,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":17,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":17,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":17,"type":"give_way","place":…}
-//	{"v":17,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":17,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":17,"type":"released","spawn_id":…}
-//	{"v":17,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":17,"type":"home_made","id":…,"uid":…}
-//	{"v":17,"type":"home_measured","id":…,"bytes":…}
-//	{"v":17,"type":"home_retired","id":…}
-//	{"v":17,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":17,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":17,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":17,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":17,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":17,"type":"home_keyed","id":…,"key":…}
-//	{"v":17,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":17,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
+//	{"v":21,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":21,"type":"assigned","id":…}
+//	{"v":21,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":21,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":21,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":21,"type":"give_way","place":…}
+//	{"v":21,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
+//	{"v":21,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either","retired":…}
+//	{"v":21,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":21,"type":"released","spawn_id":…}
+//	{"v":21,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":21,"type":"home_made","id":…,"uid":…}
+//	{"v":21,"type":"home_measured","id":…,"bytes":…}
+//	{"v":21,"type":"home_retired","id":…}
+//	{"v":21,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":21,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":21,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":21,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":21,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":21,"type":"home_keyed","id":…,"key":…}
+//	{"v":21,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":21,"type":"certified","id":…,"certificate":…}
+//	{"v":21,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -231,7 +234,8 @@
 // `shared`: a kept spawn that carries it true is in one network with every
 // other such spawn of its person and sees their one /tmp and /var/tmp, from
 // the first of them to the last one's end, unless it names `hosts`, which
-// keep it in a network of its own. A
+// keep it in a network of its own. So is `apart`, which goes with neither
+// `shared` nor `packs`: such a spawn sees its home and no work folder. A
 // spawn's `pty` asks for a pseudo-terminal of its `rows` and `cols`,
 // exactly those two members, each 1..MaxPtySize; absent, the spawn has
 // none. The `home_make`, `home_measure`, `home_reset` and `home_retire`
@@ -250,8 +254,8 @@
 // anything else of the home is looked at, and nothing of it is touched. A
 // keeper given no --kept-homes refuses every home request and every kept
 // spawn as CodeUnavailable. The keeper runs a kept spawn under its disk's
-// uid in its home, with the disk's work folder at /work and no other home
-// in sight, and takes no uid of the pool for it; one naming a home no disk
+// uid in its home, with the disk's work folder at /work unless it is
+// `apart`, and no other home in sight, and takes no uid of the pool for it; one naming a home no disk
 // holds is refused as CodeHomeAbsent, and one whose home already holds
 // home_max_bytes as CodeHomeOverCap. A `pty`
 // spawn's stdin, stdout and stderr are a pseudo-terminal of the size it
@@ -373,9 +377,9 @@
 // knows a home by: it names the home by its own id, `home_id`, and, for a role
 // told apart by an id of its own, that `service`, and is answered `home_keyed`
 // with the key made for that role from the home's secret, which never leaves the
-// keeper. A home without a file, or with one that is not as it should be, is
-// refused as CodeUnknownHome, and one whose file this machine could not read as
-// CodeUnavailable. The file is read at each request, so a home taken away is
+// keeper. A home without a file is refused as CodeUnknownHome, one with a file
+// that is not as it should be as CodeUnreadHome, and one whose file this machine
+// could not read as CodeUnavailable. The file is read at each request, so a home taken away is
 // unknown from then on. An `identity`, of the role homes make their streams to
 // alone, is answered `identified` with the name they know the Locus by and the
 // seed of its TLS certificate's key.
@@ -395,6 +399,7 @@ package protocol
 import (
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -409,11 +414,12 @@ import (
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/wire/attested"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 17
+const Version = 21
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -498,12 +504,15 @@ const (
 	TypePacksPut     = "packs_put"
 	TypePacks        = "packs"
 	TypeGiveWay      = "give_way"
+	TypeHostRefused  = "host_refused"
 	TypeIdentity     = "identity"
 	TypeIdentified   = "identified"
 	TypeHomeKey      = "home_key"
 	TypeHomeKeyed    = "home_keyed"
 	TypeVouch        = "vouch"
 	TypeVouched      = "vouched"
+	TypeCertify      = "certify"
+	TypeCertified    = "certified"
 	TypeAttest       = "attest"
 	TypeAttested     = "attested"
 )
@@ -585,6 +594,9 @@ const (
 	// CodeUnknownHome refuses a home_key, a place, an assign, a spawn and an
 	// operation in a person's VM of a home that has no file, or no more.
 	CodeUnknownHome = "unknown_home"
+	// CodeUnreadHome refuses a home_key of a home whose file is there and not as
+	// it should be: it is as unknown as one that has none, but it has not gone.
+	CodeUnreadHome = "unread_home"
 )
 
 // Bounds on a request. These, signals, reservedEnv, ceilings and floors
@@ -855,6 +867,9 @@ type Request struct {
 	// Shared has a HomeKept spawn that names no hosts share its person's one
 	// network and temporary files.
 	Shared bool `json:"shared,omitempty"`
+	// Apart has a HomeKept spawn see its own kept home and nothing else of its
+	// person's: no work folder, no packs and nothing that others share.
+	Apart bool `json:"apart,omitempty"`
 	// Home is the id of the kept home a HomeKept spawn or a home request
 	// names (home.ValidID).
 	Home string `json:"home,omitempty"`
@@ -882,7 +897,8 @@ type Request struct {
 	HomeID  string `json:"home_id,omitempty"`
 	Service string `json:"service,omitempty"`
 	// Boot is a vouch's and an attest's: the start of the backends service that
-	// asks. PublicKey is the key it drew as it started.
+	// asks. PublicKey is a vouch's and a certify's: a key that the role that
+	// asks drew, a vouch's of P-256 and a certify's of Ed25519.
 	Boot      string `json:"boot,omitempty"`
 	PublicKey string `json:"public_key,omitempty"`
 	// Generation is the opening of the home that an attest is for, Nonce what
@@ -1259,6 +1275,16 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if !recipient.PublicKey(req.PublicKey) {
 			return nil, refuse("public_key must be an uncompressed point of P-256 in base64url")
 		}
+	case TypeCertify:
+		if !req.only("id", "public_key") {
+			return nil, refuse("certify carries only id and public_key")
+		}
+		if !idPattern.MatchString(req.ID) {
+			return nil, refuse("id must match " + idPattern.String())
+		}
+		if raw, ok := macenvelope.DecodeURL(req.PublicKey); !ok || len(raw) != ed25519.PublicKeySize {
+			return nil, refuse("public_key must be a key of Ed25519 in base64url")
+		}
 	case TypeAttest:
 		if !req.only("id", "place", "boot", "generation", "nonce", "wakes") {
 			return nil, refuse("attest carries only id, place, boot, generation, nonce and wakes")
@@ -1337,8 +1363,8 @@ func validateAthanorMax(req *Request) error {
 }
 
 func validateSpawn(req *Request) error {
-	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "pty", "hosts", "packs") {
-		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, pty, hosts and packs")
+	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "apart", "pty", "hosts", "packs") {
+		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, apart, pty, hosts and packs")
 	}
 	if p := req.Packs; p != nil && (!athanorPattern.MatchString(p.Athanor) || !digestPattern.MatchString(p.Digest)) {
 		return errors.New("packs must name an athanor and a set digest")
@@ -1404,8 +1430,8 @@ func validateHome(req *Request) error {
 	}
 	switch mode {
 	case HomeScratch:
-		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] {
-			return errors.New("home, home_max_bytes and shared need home_mode " + HomeKept)
+		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] || req.present["apart"] {
+			return errors.New("home, home_max_bytes, shared and apart need home_mode " + HomeKept)
 		}
 		return nil
 	case HomeKept:
@@ -1417,6 +1443,9 @@ func validateHome(req *Request) error {
 	}
 	if b := req.HomeMaxBytes; b != nil && (*b < 1 || *b > MaxHomeBytes) {
 		return fmt.Errorf("home_max_bytes must be within 1..%d", uint64(MaxHomeBytes))
+	}
+	if req.Apart && (req.Shared || req.Packs != nil) {
+		return errors.New("a spawn that is apart shares nothing and has no packs")
 	}
 	return nil
 }
@@ -1592,6 +1621,39 @@ func NewGiveWay(place string) GiveWay {
 	return GiveWay{V: Version, Type: TypeGiveWay, Place: place}
 }
 
+// Why a spawn held to its hosts did not reach one it asked for by name.
+const (
+	// ReasonNotNamed: it is none of them.
+	ReasonNotNamed = "not_named"
+	// ReasonNoIPv4: it is one of them, and has no IPv4 address, which is all
+	// that a space reaches.
+	ReasonNoIPv4 = "no_ipv4"
+)
+
+// RefusedHost is a host such a spawn asked for, and why it did not reach it.
+type RefusedHost struct {
+	Host   string `json:"host"`
+	Reason string `json:"reason"`
+}
+
+// Valid is whether r is an exact hostname and one of the reasons.
+func (r RefusedHost) Valid() bool {
+	return ValidHost(r.Host) && (r.Reason == ReasonNotNamed || r.Reason == ReasonNoIPv4)
+}
+
+// HostRefused says that the spawn asked for a host by name and did not reach it.
+type HostRefused struct {
+	V       int    `json:"v"`
+	Type    string `json:"type"`
+	SpawnID string `json:"spawn_id"`
+	RefusedHost
+}
+
+// NewHostRefused builds a `host_refused` message.
+func NewHostRefused(spawnID string, refused RefusedHost) HostRefused {
+	return HostRefused{V: Version, Type: TypeHostRefused, SpawnID: spawnID, RefusedHost: refused}
+}
+
 // Exited reports a leader's end: its exit code, or the signal that ended it,
 // and what memory limit the kernel killed processes of the spawn for.
 type Exited struct {
@@ -1602,9 +1664,16 @@ type Exited struct {
 	Signal  *string `json:"signal"`
 	// Memory is MemoryCap, MemoryMachine, MemoryEither or nil.
 	Memory *string `json:"memory"`
+	// Retired says that the end is the keeper's own, made as it retired the
+	// spawn, lost the guard of its route or ended the person's VM it ran in:
+	// the leader had not ended as that began, and, where it began with the
+	// kill, ended by it. Once a release with a grace has begun, whatever ends
+	// the leader is the release's; a kill by the kernel for memory never is.
+	Retired bool `json:"retired"`
 }
 
-// NewExited builds an `exited` reply; exactly one of code and signal is set.
+// NewExited builds an `exited` reply of an end the keeper did not make;
+// exactly one of code and signal is set.
 func NewExited(spawnID string, code *int, signal, memory *string) Exited {
 	return Exited{V: Version, Type: TypeExited, SpawnID: spawnID, Code: code, Signal: signal, Memory: memory}
 }
@@ -1880,6 +1949,20 @@ type Vouched struct {
 // NewVouched builds a `vouched` reply.
 func NewVouched(id, name, signature string) Vouched {
 	return Vouched{V: Version, Type: TypeVouched, ID: id, Name: name, Signature: signature}
+}
+
+// Certified answers a certify.
+type Certified struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// Certificate is the role's (locushomes.Identity.Certify), in base64url.
+	Certificate string `json:"certificate"`
+}
+
+// NewCertified builds a `certified` reply.
+func NewCertified(id string, certificate []byte) Certified {
+	return Certified{V: Version, Type: TypeCertified, ID: id, Certificate: macenvelope.EncodeURL(certificate)}
 }
 
 // Attested answers an attest.

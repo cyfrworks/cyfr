@@ -159,7 +159,7 @@ exec npm run build
 """ % (HELD, HOLDING)
 MEASURE = {"holding": HOLDING, "poll_ms": 200, "margin_ms": 100, "grace_ms": 0}
 # The keeper's protocol: every line carries its version.
-V = 17
+V = 21
 
 # The room case. A build's allowance, the room it needs
 # and its least charge until ten seconds after its spawn; the pool's work,
@@ -167,6 +167,7 @@ V = 17
 # allowance, so the room it leaves is less than a build needs both before
 # its reading, at its allowance, and after, at its reading.
 BUILD_ALLOWANCE = imagesuite.ALLOWANCE_BYTES["build"]
+RELAY = imagesuite.RELAY_BYTES
 ROOM_WORK = 1280 * MIB
 ROOM_HELD = BUILD_ALLOWANCE + 64 * MIB
 # Its places: the holder's, an athanor's with a subject; the asker of that
@@ -640,17 +641,19 @@ def judge_room(report, work=ROOM_WORK):
             charge = mine[0].get("bytes") if isinstance(mine, list) and mine and isinstance(mine[0], dict) else None
             expected = {"mine": [{"kind": "build", "subject": holder["subject"], "bytes": charge}], "others_bytes": 0}
         else:
-            charge = held.get("others_bytes")
-            expected = {"mine": [], "others_bytes": charge}
+            others = held.get("others_bytes")
+            charge = others - RELAY if type(others) is int else None
+            expected = {"mine": [], "others_bytes": others}
         # The holder's charge is its reading, which holds ROOM_HELD, more than a build's allowance, and never its bound.
         expect(type(charge) is int and ROOM_HELD <= charge <= BOUND,
                f"the {asker['name']} asker's refusal charges the holder its reading, at least the {mib(ROOM_HELD)} it "
                f"holds, more than a build's allowance of {mib(BUILD_ALLOWANCE)}", refusal)
         expect(unstamped(refusal) == {"v": V, "type": "error", "id": asker["place"], "code": "no_memory",
-                                      "held": {"need": BUILD_ALLOWANCE, "free": work - charge, **expected}},
-               f"the {asker['name']} asker's held is whole: a build's allowance needed, the work less the holder's "
-               f"charge free, and the holder " + ("among its own athanor's places, with its kind and subject" if same
-                                                   else "only in the sum of everyone else's"), refusal)
+                                      "held": {"need": BUILD_ALLOWANCE + RELAY, "free": work - charge - RELAY, **expected}},
+               f"the {asker['name']} asker's held is whole: a build's allowance and its relay needed, the work less "
+               f"the holder's charge and its relay free, and the holder " + (
+                   "among its own athanor's places, with its kind and subject, its relay not in it" if same
+                   else "only in the sum of everyone else's, its relay with it"), refusal)
     again = report["again"]
     answers = again["replies"]
     expect(len(answers) == 1 and answers[0]["seq"] > released and answers[0]["at_ms"] - again["sent_ms"] < ROOM_AT_ONCE_MS

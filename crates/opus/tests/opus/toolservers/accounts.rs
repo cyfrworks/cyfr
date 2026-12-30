@@ -109,7 +109,8 @@ impl Home {
     async fn signs_in(&self, who: &Caller, revision: u64, hosts: &[&str], expires_at: u64) {
         let args = json!({
             "entry": ACCOUNT, "revision": revision, "name": "Tools", "provider": "example",
-            "destination": only_there(hosts),
+            "destination": only_there(hosts), "placement": "authorization: Bearer {}",
+            "returns": "browser",
         });
         let waits = self.authorizes(who, raw(None, &args)).await;
         let signed = self.signs_for(who, waits, &args).await;
@@ -219,23 +220,15 @@ async fn a_token_that_ends_is_renewed_before_a_request_goes_with_it() {
 }
 
 /// Nothing goes where the token could not be renewed, and whoever looks, or
-/// uses a tool, is told why, in words for them. That nobody knows what
+/// uses a tool, is told why. That nobody knows what
 /// became of a renewal is not that nobody knows what the server did.
 #[tokio::test]
 async fn whoever_has_an_account_that_is_not_renewed_is_told_why() {
     let refused = |why| Ok(Answer::Refused { why, sent: true });
-    for (answers, reason, sentence) in [
-        (
-            vec![refused(TellerRefusal::GrantRefused)],
-            "grant_refused",
-            "The account no longer allows this. Connect it again.",
-        ),
+    for (answers, reason) in [
+        (vec![refused(TellerRefusal::GrantRefused)], "grant_refused"),
         // It is asked once more what it came to.
-        (
-            vec![refused(TellerRefusal::Timeout); 2],
-            "grant_unfinished",
-            "The account's provider did not finish this. Connect the account again.",
-        ),
+        (vec![refused(TellerRefusal::Timeout); 2], "grant_unfinished"),
     ] {
         let (home, who) = Home::with_an_account().await;
         home.clock.advance_ms(60 * MINUTE_MS);
@@ -252,7 +245,7 @@ async fn whoever_has_an_account_that_is_not_renewed_is_told_why() {
         let stands = &listed["servers"]["servers"][0];
         assert_eq!(
             (&stands["state"], &stands["reason"]),
-            (&json!("failing"), &json!(sentence))
+            (&json!("failing"), &json!("credential"))
         );
     }
 }

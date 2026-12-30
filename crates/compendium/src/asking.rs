@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::digest::Digest;
-use prima::{CardId, EntryRef, Operation, Refusal};
+use prima::{CardId, EntryRef, Operation, Refusal, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::{Fact, Registry};
@@ -45,7 +45,7 @@ pub(crate) fn about(
     let entry = on.unversioned();
     let on = entry.to_string();
     let at = registry.as_ref();
-    let at = at.map(|it| (&it.address, it.credential.to_string()));
+    let at = at.map(|it| (&it.address, it.credential.map(|it| it.to_string())));
     let whole = serde_json::to_string(&(&on, at, said)).map_err(|_| CORRUPT)?;
     Ok(About {
         digest: Digest::of(whole.as_bytes()),
@@ -53,6 +53,7 @@ pub(crate) fn about(
             on,
             entry: Some(entry),
             registry,
+            elsewhere: false,
         },
         facts,
     })
@@ -77,6 +78,16 @@ pub(crate) async fn goes_out<O: Operation<Args: Sync>>(
     })
 }
 
+/// Tells the Gate what `call` is told from beside the rows it reached. A turn
+/// that writes an entry may write into it whatever it had read, so whoever is
+/// told anything of one, that it is there or how far it has come, has read
+/// that. A refusal tells as much, so this is said before there may be one.
+pub(crate) fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
+    for scope in drew_on.iter() {
+        call.drew_on(*scope);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use prima::EntryId;
@@ -89,7 +100,7 @@ mod tests {
         let at = |address: &str, n: u8| {
             Some(Registry {
                 address: address.to_owned(),
-                credential: EntryId::mint(1, [n; 10]),
+                credential: (n > 0).then(|| EntryId::mint(1, [n; 10])),
             })
         };
         let of = |on: &str, registry, said: u64| {
@@ -107,6 +118,7 @@ mod tests {
             of("r:a.b", None, 1),
             of("r:a.b", at("https://b.example", 1), 1),
             of("r:a.b", at("https://a.example", 2), 1),
+            of("r:a.b", at("https://a.example", 0), 1),
             of("r:a.b", at("https://a.example", 1), 2),
         ] {
             assert_ne!(one, other);

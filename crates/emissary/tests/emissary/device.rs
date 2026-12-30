@@ -54,6 +54,16 @@ fn plain(value: &json::Value) -> Value {
     serde_json::from_str(&json::write(value)).unwrap()
 }
 
+fn intent(id: &str, operation: &str, args: Value) -> FromDevice {
+    let args: Members = document(&args).as_object().unwrap().clone();
+    FromDevice::Intent(Box::new(Intent {
+        id: Id::parse(id).unwrap(),
+        operation: OpName::parse(operation).unwrap(),
+        args,
+        confirmation: None,
+    }))
+}
+
 impl Device {
     async fn opens(house: &House, account: Account) -> Self {
         let ask = Kernel::asks_at("/device/websocket");
@@ -167,14 +177,7 @@ impl Device {
 
     /// Asks for one call, and waits for no answer.
     async fn asks(&mut self, id: &str, operation: &str, args: Value) {
-        let args: Members = document(&args).as_object().unwrap().clone();
-        let intent = Intent {
-            id: Id::parse(id).unwrap(),
-            operation: OpName::parse(operation).unwrap(),
-            args,
-            confirmation: None,
-        };
-        self.says(FromDevice::Intent(Box::new(intent))).await;
+        self.says(intent(id, operation, args)).await;
     }
 
     /// Makes one call, and answers what it came to.
@@ -308,6 +311,11 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
     let cookie = house.alice().await;
     let mut device = Device::opens(&house, alice()).await;
     device.signs_in(None).await;
+    // It is told where they answer, and then nothing until they do.
+    let FromHome::Waits(said) = device.hears().await else {
+        panic!("it is told that it waits")
+    };
+    assert!(said.contains("under Security"));
     device.socket.hears_nothing().await;
     let admit = json!({ "device": alice().device_kid(), "verdict": "admit" });
     let settled = house.calls(&cookie, "pairing.settle", &admit).await;
@@ -872,4 +880,102 @@ async fn a_challenge_a_device_never_answers_is_forgotten_and_its_channel_goes_on
     assert!(matches!(device.hears().await, FromHome::Certificate(_)));
     assert!(matches!(device.hears().await, FromHome::Standing(_)));
     assert!(house.lets(&cookie).await);
+}
+
+/// A device comes back over a channel of its own while the home still holds
+/// the one it lost, so it has a few. One past those is told to come again,
+/// and ends nothing the others have.
+#[tokio::test]
+async fn a_device_has_so_many_channels_and_the_next_waits_for_one_to_close() {
+    let house = House::new();
+    let (mut device, client, cookie) = set_up(&house).await;
+    device
+        .says(FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        })
+        .await;
+    device.proves().await;
+    let FromHome::Certificate(certificate) = device.hears().await else {
+        panic!("it is issued another")
+    };
+    assert!(matches!(device.hears().await, FromHome::Standing(_)));
+    let mut held = Vec::new();
+    for _ in 1..8 {
+        let mut another = Device::opens(&house, alice()).await;
+        let stands = another.connects(&client, &certificate).await;
+        assert!(matches!(stands, FromHome::Standing(_)));
+        held.push(another);
+    }
+    let one_more = async || {
+        let mut one_more = Device::opens(&house, alice()).await;
+        let connects = FromDevice::Connect {
+            client_id: client.clone(),
+            certificate: certificate.clone(),
+        };
+        one_more.says(connects).await;
+        one_more.proves().await;
+        one_more
+    };
+    assert_eq!(one_more().await.closes().await, Close::TryAgain.code());
+    assert!(house.lets(&cookie).await);
+    let stopped = device.calls("int_7", "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await, Ok(json!({ "idle": {} })));
+    // One that is gone leaves its place.
+    let at_rest = *house.emissary.open_connections().borrow();
+    drop(held.pop());
+    let mut open = house.emissary.open_connections();
+    let gone = open.wait_for(|open| *open < at_rest);
+    drop(tokio::time::timeout(WITHIN, gone).await.unwrap().unwrap());
+    let stands = one_more().await.hears().await;
+    assert!(matches!(stands, FromHome::Standing(_)));
+}
+
+/// A device that takes nothing of its answers is let go all the same, a second
+/// after it is let in no more: its person is gone, or its certificate has come
+/// to its end while the home was writing to it. Whatever it does not take the
+/// home would write for 20 seconds.
+#[tokio::test]
+async fn a_device_that_reads_nothing_is_let_go_as_its_right_ends() {
+    for how in ["departed", "expired"] {
+        let house = House::new();
+        let token = house.sanctum.mint_setup_token().await.unwrap();
+        let mut device = Device::opens(&house, alice()).await;
+        device.signs_in(Some(Admission::Setup(token))).await;
+        let (_, certificate) = device.admitted().await;
+        let cookie = house.alice().await;
+        let person = house.person(&cookie).await;
+        let asks = intent("int_9", "thread.stop", json!({ "thread": THREAD }));
+        let asks = plain(&asks.to_json(&|code: &Secret<String>| code.expose_secret().clone()));
+        // The home's clock is the test's, and goes on as time does.
+        let ends_in = |ms: u64| certificate.terms().expires_at - house.clock.now().0 - ms;
+        if how == "expired" {
+            house.clock.advance_ms(ends_in(2_000));
+        }
+        let clock = house.clock.clone();
+        let ticks = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                clock.advance_ms(50);
+            }
+        });
+        // The home hears no more of it once it cannot answer.
+        let soon = std::time::Duration::from_secs(1);
+        let heard = device.socket.says_over_and_over(&asks, 5_000);
+        assert!(tokio::time::timeout(soon, heard).await.is_err());
+        let mut open = house.emissary.open_connections();
+        assert_eq!(*open.borrow(), 1, "{how}");
+        if how == "departed" {
+            let sanctum = house.sanctum.clone();
+            let departs =
+                move |tx: &arca::WriteTx<'_>| sanctum::testing::departs(&sanctum, tx, person);
+            let store = house.sanctum.store();
+            store.write(arca::Lane::Control, departs).await.unwrap();
+        }
+        // Its channel is over before it reads another word.
+        let over = open.wait_for(|open| *open == 0);
+        let over = tokio::time::timeout(6 * soon, over).await;
+        assert!(over.is_ok(), "{how}: it is still written to");
+        ticks.abort();
+    }
 }

@@ -4,10 +4,9 @@
 //! A server that is connected with no credential. What it is asked goes by no
 //! teller, and is held to all that a request with one is held to.
 
-use opus::Unattached;
 use opus::ops::{RunHandlers, RunStart};
-use opus::testkit::Outside;
 use prima::Reason;
+use sanctum::Unattached;
 
 use super::*;
 
@@ -125,7 +124,7 @@ async fn one_of_the_operators_own_network_is_reached_in_the_clear() {
     assert!(sent.iter().all(|it| it.address == (private, 8080).into()));
     let home = Home::open();
     let args = json!({ "server": "github", "at": at("http://tools.example/mcp") });
-    let refused = home.connects(args).await;
+    let refused = home.create(&person(home.me), raw(None, &args)).await;
     assert_eq!(reason(refused), "server_address_invalid");
 }
 

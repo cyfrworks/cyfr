@@ -18,6 +18,8 @@ mod canvas;
 mod cards;
 #[path = "aqua/conformance.rs"]
 mod conformance;
+#[path = "aqua/lists.rs"]
+mod lists;
 #[path = "aqua/live.rs"]
 mod live;
 #[path = "aqua/origins.rs"]
@@ -34,6 +36,8 @@ mod seed;
 mod told;
 #[path = "aqua/turns.rs"]
 mod turns;
+#[path = "aqua/unreadable.rs"]
+mod unreadable;
 #[path = "aqua/waiting.rs"]
 mod waiting;
 

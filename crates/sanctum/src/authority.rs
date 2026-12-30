@@ -188,14 +188,37 @@ enum OnceOnly {
     },
 }
 
-/// An operation that is asked about each time where the entry it is done to
-/// is of this kind.
+/// An operation that is asked about each time where it is done to an entry of
+/// this kind, or so.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum OfEntries {
+    Kind(OfKind),
+    Moved(OfMoved),
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OfEntries {
+struct OfKind {
     operation: String,
     /// The kind's letter.
     kind: char,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfMoved {
+    operation: String,
+    /// It would have the entry send somewhere else than now.
+    #[serde(rename = "elsewhere")]
+    _elsewhere: Elsewhere,
+}
+
+/// What a row that says `elsewhere` says of it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Elsewhere {
+    Sends,
 }
 
 #[derive(Debug, Deserialize)]
@@ -262,6 +285,20 @@ struct Move {
     from: String,
     on: String,
     to: String,
+}
+
+/// What a guarded call would do.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Done<'a> {
+    /// An act of storage by its word, and an operation by its name.
+    pub what: &'a str,
+    /// What that operation declares.
+    pub approval: Option<TurnApproval>,
+    /// The kind of the entry it is done to or with: where nobody says, it may
+    /// be any.
+    pub entry: Option<EntryKind>,
+    /// Whether it would have that entry send where it does not now.
+    pub elsewhere: bool,
 }
 
 /// The whole file.
@@ -344,6 +381,8 @@ const fn plane_word(plane: Plane) -> &'static str {
 pub struct Circumstances {
     /// Whether the chat that answers was enabled to allow once.
     pub channel_allows_once: bool,
+    /// Whether whatever asked goes on no more, however it is answered.
+    pub asker_is_over: bool,
     /// Whether the home's storage is depleted.
     pub depleted: bool,
     /// Whether the change the card is for only takes authority away.
@@ -412,25 +451,25 @@ impl Tables {
         self.ceiling(kind).is_some_and(|ceiling| ceiling.home)
     }
 
-    /// The card a guarded call of `line` is asked on, where `what` of it is
-    /// done: an act of storage by its word, and an operation by its name.
-    /// `approval` is what that operation declares, and `entry` the kind of the
-    /// entry it is done to or with: where nobody says, it may be any.
-    pub fn card_of(
-        &self,
-        line: LineName,
-        what: &str,
-        approval: Option<TurnApproval>,
-        entry: Option<EntryKind>,
-    ) -> Option<Card> {
+    /// The card a guarded call of `line` is asked on, where this is done.
+    pub fn card_of(&self, line: LineName, done: Done<'_>) -> Option<Card> {
+        let Done {
+            what,
+            approval,
+            entry,
+            elsewhere,
+        } = done;
         let mut rows = self.lines.iter();
         let row = rows.find(|row| row.line == line)?;
         let each_time = match &row.once_only {
             OnceOnly::These(these) => holds(these, what),
             // One that nobody declares is asked about as strictly as any.
             OnceOnly::Declared { entries, .. } => {
-                let is_it = |it: &OfEntries| {
-                    it.operation == what && entry.is_none_or(|kind| kind.letter() == it.kind)
+                let is_it = |it: &OfEntries| match it {
+                    OfEntries::Kind(of) => {
+                        of.operation == what && entry.is_none_or(|kind| kind.letter() == of.kind)
+                    }
+                    OfEntries::Moved(of) => of.operation == what && elsewhere,
                 };
                 approval != Some(TurnApproval::Scoped) || entries.iter().any(is_it)
             }
@@ -472,7 +511,9 @@ impl Tables {
                 Depleted::Never => false,
                 Depleted::Reducing => now.reduces_authority,
             };
-        met && room
+        // What is allowed once is allowed to whoever asked.
+        let heard = verdict != Verdict::AllowOnce || !now.asker_is_over;
+        met && heard && room
     }
 
     /// Every verdict that settles `card` from `surface` now, in the order

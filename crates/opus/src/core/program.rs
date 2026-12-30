@@ -8,11 +8,14 @@
 use std::collections::BTreeMap;
 
 use prima::digest::Digest;
+use prima::placement::Placement;
 use prima::teller;
 use prima::{Class, EntryId, Reason, Refusal};
 use serde::{Deserialize, Serialize};
 
+use crate::card::Was;
 use crate::core::Url;
+use crate::core::egress::EgressPolicy;
 use crate::locus::backends::LITERAL_ENV_NAMES;
 use crate::locus::backends::message::{self, Unread, Why};
 use crate::locus::brain::relay;
@@ -20,9 +23,6 @@ use crate::ops::program::{Folder, Key, Provider, Variable, VariableIs, Way};
 
 /// What the backends service calls the one program of each owner.
 pub(crate) const PROGRAM: &str = "program";
-
-/// The field a credential that is no bundle is disclosed by.
-pub(crate) const WHOLE: &str = "value";
 
 const NAME: Refusal = refused(
     "program_name",
@@ -58,6 +58,10 @@ const KEY_TWICE: Refusal = refused("program_key_twice", "Give one key for each p
 const KEY_ADDRESS: Refusal = refused(
     "program_key_address",
     "Name a provider's base address as https://host or https://host/path, with nothing after it, not even a slash.",
+);
+const KEY_NOWHERE: Refusal = refused(
+    "program_key_address_refused",
+    "That provider's base address is one CYFR does not send to.",
 );
 const KEY_VARIABLE: Refusal = refused(
     "program_key_variable",
@@ -98,12 +102,12 @@ impl Provider {
         }
     }
 
-    /// The header its API takes a key in, and what the header says around it.
-    pub(crate) const fn placed(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Anthropic => ("x-api-key", "{}"),
-            Self::Openai | Self::Xai => ("authorization", "Bearer {}"),
-        }
+    /// Where in a request its API reads a key.
+    pub(crate) fn placed(self) -> Placement {
+        Placement::declared(match self {
+            Self::Anthropic => "x-api-key: {}",
+            Self::Openai | Self::Xai => "authorization: Bearer {}",
+        })
     }
 
     /// Whether a model is asked, or the models are read, by a request with
@@ -128,14 +132,12 @@ impl Provider {
     }
 }
 
-/// Whether `text` is a provider's base address, spelled as it is sent: what is
-/// asked there is that and a path after it.
-fn is_base(text: &str) -> bool {
-    Url::parse(text).is_some_and(|url| {
-        let spelled = url.form();
-        let spelled = spelled.strip_suffix('/').unwrap_or(&spelled);
-        url.scheme == "https" && url.query().is_none() && spelled == text && !text.ends_with('/')
-    })
+/// Whether `url`, written as `text`, is a provider's base address, spelled as it
+/// is sent: what is asked there is that and a path after it.
+fn is_base(url: &Url, text: &str) -> bool {
+    let spelled = url.form();
+    let spelled = spelled.strip_suffix('/').unwrap_or(&spelled);
+    url.scheme == "https" && url.query().is_none() && spelled == text && !text.ends_with('/')
 }
 
 /// Whether `name` is one a program may have.
@@ -148,10 +150,11 @@ pub(crate) fn check_name(name: &str) -> Result<(), Refusal> {
 }
 
 impl Definition {
-    /// Whether it may be run, used as `way`. What the backends service would
-    /// refuse is refused here, by the very rule it has.
-    pub(crate) fn check(&self, way: Way) -> Result<(), Refusal> {
-        self.wire(way).check().map_err(why)?;
+    /// Whether it may be run, used as `way`, where `egress` is what its keys
+    /// are sent by. What the backends service would refuse is refused here, by
+    /// the very rule it has.
+    pub(crate) fn check(&self, way: Way, egress: &EgressPolicy) -> Result<(), Refusal> {
+        self.wire(Some(way)).check().map_err(why)?;
         for Variable { name, is } in &self.environment {
             if let VariableIs::Text(text) = is
                 && (!LITERAL_ENV_NAMES.contains(&name.as_str()) || text.contains('\0'))
@@ -159,10 +162,10 @@ impl Definition {
                 return Err(TEXT);
             }
         }
-        self.check_keys(way)
+        self.check_keys(way, egress)
     }
 
-    fn check_keys(&self, way: Way) -> Result<(), Refusal> {
+    fn check_keys(&self, way: Way, egress: &EgressPolicy) -> Result<(), Refusal> {
         if self.keys.is_empty() {
             return Ok(());
         }
@@ -175,8 +178,9 @@ impl Definition {
             if self.keys[..at].iter().any(|it| it.provider == key.provider) {
                 return Err(KEY_TWICE);
             }
-            if !is_base(&key.url) {
-                return Err(KEY_ADDRESS);
+            let url = Url::parse(&key.url).filter(|url| is_base(url, &key.url));
+            if egress.is_nowhere(url.ok_or(KEY_ADDRESS)?.name()) {
+                return Err(KEY_NOWHERE);
             }
         }
         let is_its = |it: &Variable| driver.sets.contains(&it.name.as_str());
@@ -187,15 +191,15 @@ impl Definition {
     }
 
     /// It as the backends service runs it.
-    pub(crate) fn wire(&self, way: Way) -> message::Program {
-        let is_brain = way == Way::Brain;
+    pub(crate) fn wire(&self, way: Option<Way>) -> message::Program {
+        let is_brain = way == Some(Way::Brain);
         let driver = Driver::of(&self.command).filter(|_| is_brain);
         let folder = match &self.folder {
             Folder::Scratch(_) => message::Folder::Scratch,
             Folder::Kept(kept) => message::Folder::Kept {
                 max_bytes: Some(kept.megabytes << 20),
                 // What a person works with side by side is on one computer.
-                // Their browser and their servers of tools are each alone.
+                // Their servers of tools are each alone.
                 shared: is_brain,
             },
         };
@@ -215,20 +219,87 @@ impl Definition {
     /// it was given of its person's vault: what it ran, a host it could reach,
     /// or room in a folder that was kept.
     pub(crate) fn takes_from(&self, was: &Self) -> bool {
-        let reaches = |host: &String| {
-            let hosts = self.hosts.as_ref();
-            hosts.is_none_or(|hosts| hosts.contains(host))
-        };
-        // Without a list it is every public one.
-        let is_narrower = match &was.hosts {
-            Some(hosts) => !hosts.iter().all(reaches),
-            None => self.hosts.is_some(),
-        };
         let room = |of: &Self| match &of.folder {
             Folder::Scratch(_) => 0,
             Folder::Kept(kept) => kept.megabytes,
         };
-        self.command != was.command || is_narrower || room(self) < room(was)
+        self.command != was.command || was.reaches_past(self) || room(self) < room(was)
+    }
+
+    /// Whether it may reach a host that `other` may not.
+    fn reaches_past(&self, other: &Self) -> bool {
+        match (&self.hosts, &other.hosts) {
+            // Without a list it is every public one.
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(hosts), Some(others)) => !hosts.iter().all(|host| others.contains(host)),
+        }
+    }
+
+    /// How each part of it was that `now` has otherwise: what a variable or a
+    /// provider's key of the same name was, and the names of those it has no
+    /// more. What `now` has beside them was not there.
+    pub(crate) fn was(&self, now: &Self) -> Vec<Was> {
+        let mut parts = Vec::new();
+        let mut says = |label: &str, said: String, wrote: Option<&String>| {
+            parts.push(Was {
+                label: label.to_owned(),
+                said,
+                wrote: wrote.cloned(),
+            });
+        };
+        if self.command != now.command {
+            says("Command", String::new(), Some(&self.command));
+        }
+        let mut gone = Vec::new();
+        for Variable { name, is } in &self.environment {
+            match now.environment.iter().find(|it| it.name == *name) {
+                None => gone.push(name.as_str()),
+                Some(it) if it.is == *is => {}
+                Some(_) => match is {
+                    VariableIs::Text(text) => says(name, String::new(), Some(text)),
+                    VariableIs::Credential(shown) => match &shown.field {
+                        None => says(name, shown.entry.to_string(), None),
+                        field => says(name, format!("{}, its field ", shown.entry), field.as_ref()),
+                    },
+                },
+            }
+        }
+        if !gone.is_empty() {
+            says("Also in its environment", gone.join(", "), None);
+        }
+        let mut gone = Vec::new();
+        for key in &self.keys {
+            let provider = key.provider.wire().word();
+            match now.keys.iter().find(|it| it.provider == key.provider) {
+                None => gone.push(provider),
+                Some(it) if it == key => {}
+                Some(_) => {
+                    let label = format!("The key for {provider}");
+                    says(&label, format!("{} at {}", key.entry, key.url), None);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            says("Also a key for", gone.join(", "), None);
+        }
+        if self.folder != now.folder {
+            let folder = match &self.folder {
+                Folder::Scratch(_) => "none kept".to_owned(),
+                Folder::Kept(kept) => format!("{} megabytes kept", kept.megabytes),
+            };
+            says("Folder", folder, None);
+        }
+        if self.reaches_past(now) || now.reaches_past(self) {
+            let every = || "every public host".to_owned();
+            let hosts = self.hosts.as_ref();
+            says(
+                "May reach",
+                hosts.map_or_else(every, |it| it.join(", ")),
+                None,
+            );
+        }
+        parts
     }
 
     pub(crate) fn is_kept(&self) -> bool {
@@ -240,13 +311,12 @@ impl Definition {
         self.keys.iter().map(|key| key.provider)
     }
 
-    /// What of its person's vault its environment holds, in its order.
-    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, &str)> {
+    /// What of its person's vault its environment holds, in its order, and the
+    /// field of each that is named.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, Option<&str>)> {
         self.environment.iter().filter_map(|it| match &it.is {
             VariableIs::Text(_) => None,
-            VariableIs::Credential(shown) => {
-                Some((shown.entry, shown.field.as_deref().unwrap_or(WHOLE)))
-            }
+            VariableIs::Credential(shown) => Some((shown.entry, shown.field.as_deref())),
         })
     }
 
@@ -269,7 +339,7 @@ impl Definition {
 
     /// Of all of it and of how it is used: another is another program to
     /// whoever gave it a credential.
-    pub(crate) fn digest(&self, way: Way) -> Result<Digest, serde_json::Error> {
+    pub(crate) fn digest(&self, way: Option<Way>) -> Result<Digest, serde_json::Error> {
         let written = serde_json::to_vec(&(way, self))?;
         Ok(Digest::of(&written))
     }
@@ -485,7 +555,8 @@ mod tests {
     #[test]
     fn a_program_that_could_not_be_run_is_refused_by_what_is_wrong() {
         let whole = said("npx server", json!([shown("API_TOKEN"), text("TZ", "UTC")]));
-        assert_eq!(whole.check(Way::Mcp), Ok(()));
+        let checked = |it: &Definition, way| it.check(way, &EgressPolicy::default());
+        assert_eq!(checked(&whole, Way::Mcp), Ok(()));
         for (command, environment, expected) in [
             (" \t\n", json!([]), NO_COMMAND),
             ("a\0b", json!([]), NO_COMMAND),
@@ -499,13 +570,15 @@ mod tests {
             ("run", json!([text("TERM", "dumb")]), TEXT),
             ("run", json!([text("DEBUG", "a\0")]), TEXT),
         ] {
-            assert_eq!(said(command, environment).check(Way::Mcp), Err(expected));
+            let said = said(command, environment);
+            assert_eq!(checked(&said, Way::Mcp), Err(expected));
         }
         let hosts = |hosts: &[&str]| Definition {
             hosts: Some(hosts.iter().map(|&host| host.to_owned()).collect()),
             ..whole.clone()
         };
-        assert_eq!(hosts(&["api.example.com", "b"]).check(Way::Brain), Ok(()));
+        let named = hosts(&["api.example.com", "b"]);
+        assert_eq!(checked(&named, Way::Brain), Ok(()));
         for wrong in [
             &[][..],
             &["a", "a"],
@@ -516,7 +589,7 @@ mod tests {
             &["A.example"],
             &["a."],
         ] {
-            assert_eq!(hosts(wrong).check(Way::Brain), Err(HOSTS), "{wrong:?}");
+            assert_eq!(checked(&hosts(wrong), Way::Brain), Err(HOSTS), "{wrong:?}");
         }
     }
 
@@ -529,7 +602,7 @@ mod tests {
             max_bytes: Some(512 << 20),
             shared,
         };
-        let of = |command: &str, way| said(command, json!([])).wire(way);
+        let of = |command: &str, way| said(command, json!([])).wire(Some(way));
         assert_eq!(of("cyfr-codex codex", Way::Brain).folder, kept(true));
         assert_eq!(of("cyfr-codex codex", Way::Terminal).folder, kept(false));
         for (command, way, packs) in [
@@ -546,7 +619,7 @@ mod tests {
             folder: serde_json::from_value(json!({"scratch": {}})).unwrap(),
             ..said("cyfr-codex codex", json!([]))
         };
-        let run = scratch.wire(Way::Brain);
+        let run = scratch.wire(Some(Way::Brain));
         assert_eq!((run.folder, run.packs), (message::Folder::Scratch, false));
     }
 
@@ -556,14 +629,14 @@ mod tests {
         let program = said("run", json!([shown("C"), text("TZ", "UTC"), field]));
         let entry = EntryId::parse(ENTRY).unwrap();
         let fields: Vec<_> = program.shown().collect();
-        assert_eq!(fields, [(entry, WHOLE), (entry, "id")]);
+        assert_eq!(fields, [(entry, None), (entry, Some("id"))]);
         let sealed = &program.sealed_as()[PROGRAM];
         assert_eq!(sealed["C"], teller::Variable::Value(0));
         assert_eq!(sealed["B"], teller::Variable::Value(1));
         assert_eq!(sealed["TZ"], teller::Variable::Text("UTC".to_owned()));
         assert_eq!(sealed.len(), 3);
         // Any other is another, also by how it is used.
-        let of = |it: &Definition, way| it.digest(way).unwrap();
+        let of = |it: &Definition, way| it.digest(Some(way)).unwrap();
         assert_eq!(of(&program, Way::Mcp), of(&program.clone(), Way::Mcp));
         assert_ne!(of(&program, Way::Mcp), of(&program, Way::Brain));
         assert_ne!(

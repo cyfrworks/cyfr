@@ -20,7 +20,7 @@ use prima::Activation;
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::op::{IdempotencyKey, Lane};
-use prima::{GateRejection, MessageId, ThreadRef};
+use prima::{EntryId, GateRejection, MessageId, ThreadRef};
 use serde::Serialize;
 use serde_json::json;
 
@@ -30,7 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
-use crate::wire::{Fields, Raw, Text, Unfit, depth, text, written};
+use crate::wire::{Fields, Raw, Text, Unfit, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -67,7 +67,8 @@ pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
 /// A page of the host's own that the application may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    Secret,
+    /// For a new credential, or for what the one it names holds instead.
+    Secret(Option<EntryId>),
     Pair,
     Share,
     Security,
@@ -86,6 +87,41 @@ pub enum Saved {
         message: MessageId,
         index: u64,
     },
+}
+
+/// The application's pages, each by its name. A host holds the one its
+/// person is on, and never anything of what the page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageName {
+    Thread,
+    Entries,
+    Automation,
+    Files,
+    Settings,
+}
+
+impl PageName {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Thread => "thread",
+            Self::Entries => "entries",
+            Self::Automation => "automation",
+            Self::Files => "files",
+            Self::Settings => "settings",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Thread,
+            Self::Entries,
+            Self::Automation,
+            Self::Files,
+            Self::Settings,
+        ]
+        .into_iter()
+        .find(|it| it.name() == name)
+    }
 }
 
 /// What the application asks of the host itself.
@@ -126,6 +162,10 @@ pub enum FromApp {
         id: u64,
     },
     Draft(Text),
+    /// Which of its pages its person is on.
+    Page(PageName),
+    /// Whether something is there that its person has not seen.
+    Unread(bool),
     Host {
         id: u64,
         act: HostAct,
@@ -311,8 +351,15 @@ impl Bridge {
         }
     }
 
-    /// What the realm's home is now, whenever anything of it changes.
-    pub fn home(&self, home: &HomeSays<'_>, draft: Option<&str>) -> Payload {
+    /// What the realm's home is now, whenever anything of it changes. The
+    /// first word alone carries what the host held for the application: a
+    /// draft, and the page its person was on.
+    pub fn home(
+        &self,
+        home: &HomeSays<'_>,
+        draft: Option<&str>,
+        page: Option<PageName>,
+    ) -> Payload {
         let mut said = json!({"t": "home", "home": {
             "origin": home.origin,
             "name": home.name,
@@ -322,6 +369,9 @@ impl Bridge {
         }});
         if let Some(draft) = draft {
             said["draft"] = draft.into();
+        }
+        if let Some(page) = page {
+            said["page"] = page.name().into();
         }
         Payload {
             json: said.to_string(),
@@ -440,6 +490,8 @@ impl Bridge {
                 return Err(Refused::Message(Fault::TooLarge));
             }
             Message::Draft { draft } => return Ok(Some(FromApp::Draft(Text(draft.clone())))),
+            Message::Page { page } => return Ok(Some(FromApp::Page(*page))),
+            Message::Unread { unread } => return Ok(Some(FromApp::Unread(*unread))),
             Message::Op { id, call } => (*id, Request::Call, call.args.as_str().len()),
             Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
             Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits, 0),
@@ -504,7 +556,9 @@ impl Bridge {
             Message::Unsub { .. }
             | Message::Credit { .. }
             | Message::Cancel { .. }
-            | Message::Draft { .. } => Err(Refused::Message(Fault::Malformed)),
+            | Message::Draft { .. }
+            | Message::Page { .. }
+            | Message::Unread { .. } => Err(Refused::Message(Fault::Malformed)),
         }
     }
 }
@@ -516,7 +570,7 @@ fn envelope_of(message: &str) -> Result<(u64, Value), Fault> {
         return Err(Fault::TooLarge);
     }
     let value = match json::read(message.as_bytes()) {
-        Ok(value) if depth(&value) <= MAX_MESSAGE_DEPTH => value,
+        Ok(value) if value.depth() <= MAX_MESSAGE_DEPTH => value,
         Ok(_) | Err(json::Unreadable::TooDeep) => return Err(Fault::Unsendable),
         Err(_) => return Err(Fault::Malformed),
     };
@@ -564,6 +618,12 @@ enum Message {
     },
     Draft {
         draft: String,
+    },
+    Page {
+        page: PageName,
+    },
+    Unread {
+        unread: bool,
     },
     Host {
         id: u64,
@@ -656,6 +716,18 @@ impl Message {
                     draft: fields.need("draft", Value::as_text)?.to_owned(),
                 }
             }
+            "page" => {
+                only(&["t", "page"], &[])?;
+                Self::Page {
+                    page: fields.need("page", |it| PageName::parse(it.as_text()?))?,
+                }
+            }
+            "unread" => {
+                only(&["t", "unread"], &[])?;
+                Self::Unread {
+                    unread: fields.need("unread", Value::as_bool)?,
+                }
+            }
             "host" => {
                 only(&["t", "id", "act"], &["arg"])?;
                 let act = fields.need("act", Value::as_text)?;
@@ -673,7 +745,11 @@ impl HostAct {
     fn read(act: &str, arg: Option<&Value>) -> Result<Self, Unfit> {
         let unfit = Unfit("arg");
         let form = match act {
-            "secret_form" => Some(Form::Secret),
+            "secret_form" => {
+                let entry = arg.map(|it| it.as_text().and_then(|it| EntryId::parse(it).ok()));
+                let entry = entry.map(|it| it.ok_or(unfit)).transpose()?;
+                return Ok(Self::Form(Form::Secret(entry)));
+            }
             "pair_form" => Some(Form::Pair),
             "share_form" => Some(Form::Share),
             "security" => Some(Form::Security),

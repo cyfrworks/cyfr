@@ -16,8 +16,8 @@ use prima::chat::{
 };
 use prima::dest::Method;
 use prima::json::{self, Value, object};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, Template};
 
 /// Where Telegram answers its bots.
 pub const API: &str = "https://api.telegram.org/";
@@ -43,22 +43,19 @@ impl Telegram {
         method: &'static str,
         body: &Value,
     ) -> Result<Value, BridgeError> {
-        let request = self.request(method, body)?;
+        let request = self.request(method, body);
         wire::result(&cx.send(request).await?)
     }
 
-    fn request(&self, method: &'static str, body: &Value) -> Result<BridgeRequest, BridgeError> {
-        let template = Template::parse(&format!("/bot{{}}/{method}"));
-        Ok(BridgeRequest {
+    /// What is asked for comes after the token in the path.
+    fn request(&self, method: &'static str, body: &Value) -> BridgeRequest {
+        BridgeRequest {
             method: Method::Post,
-            url: self.base.as_str().to_owned(),
+            url: self.base.at(method),
             headers: vec![("content-type".to_owned(), "application/json".to_owned())],
             body: json::write(body).into_bytes(),
             credential: Credential::Bot,
-            placement: Placement::Path {
-                template: template.map_err(|_| BridgeError::Malformed)?,
-            },
-        })
+        }
     }
 }
 
@@ -77,6 +74,7 @@ impl ChatBridge for Telegram {
         vec![Need {
             with: Credential::Bot,
             to: self.base.takes(Method::Post, None),
+            placement: Placement::declared("/bot{}"),
         }]
     }
 
@@ -112,7 +110,7 @@ impl ChatBridge for Telegram {
                         // of it is said in the chat: whether Telegram is
                         // told in time changes nothing.
                         let answers = object([("callback_query_id", press.as_str().into())]);
-                        cx.tells(self.request("answerCallbackQuery", &answers)?);
+                        cx.tells(self.request("answerCallbackQuery", &answers));
                     }
                     // One nobody is handed is passed by all the same.
                     offset = Some(next);
@@ -126,24 +124,23 @@ impl ChatBridge for Telegram {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons. Once one of them has gone, whatever stops the
-    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons.
     /// No text is said to be marked up, so all of it is shown as it is.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
-            let text = out.text();
+            let (chat, mut messages) = (wire::chat(&out.chat)?, Vec::new());
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();
                 let message = object([
-                    ("chat_id", wire::chat(&out.chat)?),
+                    ("chat_id", chat.clone()),
                     ("text", (*text).into()),
                     // Or Telegram itself opens every address in it, a card's
                     // link to its person's own home among them.
@@ -155,13 +152,12 @@ impl ChatBridge for Telegram {
                 let buttons = wire::keyboard(&out.buttons).filter(|_| is_last);
                 let message = wire::with(message, "reply_markup", buttons);
                 let sent = self.call(cx, "sendMessage", &message).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
-                    Err(why) => return Err(why),
-                };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(messages, None)
         })
     }
 }

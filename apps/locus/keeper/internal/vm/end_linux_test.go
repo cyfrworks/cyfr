@@ -576,11 +576,11 @@ func folderGroup(t *testing.T) *cgroup.Group {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups, _, err := tree.Role("machines", 0, false)
+	groups, _, err := tree.Role("backends", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := groups.Create(cgroup.Name(59996), 256<<20, cgroup.CPUPeriod)
+	g, err := groups.Machines().Create(cgroup.Name(59996), 256<<20, cgroup.CPUPeriod)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,7 +606,7 @@ func TestAVMMsStageIsStartedAndReapedByItsKeepersStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Machine{dir: dir, group: folderGroup(t), done: make(chan struct{})}
-	if err := m.startStage(self, stage.Spec{UID: 59996, GID: 59996}, Config{Start: start}); err != nil {
+	if err := m.startStage(t.Context(), self, stage.Spec{UID: 59996, GID: 59996}, Config{Start: start}); err != nil {
 		t.Fatal(err)
 	}
 	select {

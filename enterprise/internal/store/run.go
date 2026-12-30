@@ -140,12 +140,14 @@ func says(at string, numbers ...string) error {
 	return syncFolder(filepath.Dir(at))
 }
 
-// held is what each home is by a hostd.db that was put back: it is barred, whatever it was,
-// or is once it is closed here again. That is so of one that is on its way to another node,
-// and that has not been handed over: it may be this node's again, with the files that were
-// put back. A home that another node has, or that this one stands by for, opens here by what
-// object storage has of it, and by nothing that was put back.
-const held = `UPDATE homes SET held = 1, state = CASE state WHEN 'moving' THEN state ELSE 'barred' END
+// held is what each home is by a hostd.db that was put back: it is barred, whatever it was. One
+// that was to go to another node is on its way, or is once it is closed here again, also where
+// nothing had moved yet: whose it is by now is not known, so it opens for nobody before that is
+// (olds). It may be this node's, with the files that were put back. A home that another node
+// has, or that this one stands by for, opens here by what object storage has of it, and by
+// nothing that was put back.
+const held = `UPDATE homes SET held = 1, state = CASE WHEN EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state IN ('preparing', 'draining', 'shipped'))
+		THEN 'moving' ELSE 'barred' END
 	WHERE state IN ('closed', 'waking', 'open', 'draining', 'barred')
 	OR state = 'moving' AND EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state IN ('draining', 'shipped'))`
 
@@ -154,6 +156,13 @@ const held = `UPDATE homes SET held = 1, state = CASE state WHEN 'moving' THEN s
 // homes were known here by such a word ends.
 const nobodys = `UPDATE credentials SET live = 0 WHERE by_node IN (SELECT id FROM nodes);
 UPDATE nodes SET held = 1`
+
+// olds is what a transfer or a standby that is not over is by such a hostd.db: from before.
+// Whatever became of it since, it says what was so then (Transfer.Restored). One whose home is
+// on its way by held is that too.
+const olds = `UPDATE transfers SET restored = 1, state = CASE WHEN state = 'preparing' AND EXISTS (SELECT 1 FROM homes WHERE id = home_id AND held = 1) THEN 'draining' ELSE state END
+	WHERE state NOT IN ('done', 'abandoned');
+UPDATE standbys SET restored = 1 WHERE state NOT IN ('taken', 'cleared')`
 
 // Found is what is held of a hostd.db that was found to be put back.
 type Found struct{ Homes, Nodes int }
@@ -206,7 +215,7 @@ func (s *Store) runs(at string, said []string, left, isNew bool) error {
 	var found *Found
 	err := s.writes(func(tx *sql.Tx) error {
 		if !left && !isNew {
-			if _, err := tx.Exec(held + ";\n" + nobodys); err != nil {
+			if _, err := tx.Exec(held + ";\n" + nobodys + ";\n" + olds + ";\nUPDATE run SET misses = 1"); err != nil {
 				return err
 			}
 			found = new(Found)
@@ -239,7 +248,7 @@ const waited = `SELECT (SELECT count(*) FROM homes WHERE held = 1 AND state <> '
 
 // Held is what is held yet of a hostd.db that was put back, and Restoring whether anything is.
 func (s *Store) Held() (is Found, err error) {
-	return is, s.db.QueryRow(waited).Scan(&is.Homes, &is.Nodes)
+	return is, s.asksOne(waited, nil, &is.Homes, &is.Nodes)
 }
 
 func (s *Store) Restoring() (bool, error) {
@@ -277,6 +286,18 @@ func (s *Store) Trusts() (nodes []string, err error) {
 
 // ErrHolds is of a restore that homes wait for yet.
 var ErrHolds = errors.New("homes are held for a restore yet, and no other node is trusted before `cyfr-hostd node unbar` has declared each, or `cyfr-hostd home remove` taken it away")
+
+// Misses is whether this node may have homes by their claims of which nothing is here, since
+// hostd.db was put back, and nobody was told of those yet. Missed is that they were.
+func (s *Store) Misses() (is bool, err error) {
+	return is, s.asksOne("SELECT misses FROM run", nil, &is)
+}
+
+func (s *Store) Missed() error { return s.one("run", "UPDATE run SET misses = 0") }
+
+// LetsGo writes down of a home that no restore waits for it, though none is declared: it is not
+// this node's by its claim. It stays barred, or on its way.
+func (s *Store) LetsGo(id string) error { return s.change(id, "held = 0") }
 
 // Declared writes down that the restore of a home is declared that was barred, or that is
 // held and on its way: it is closed, if it was barred, and its next opening here runs the

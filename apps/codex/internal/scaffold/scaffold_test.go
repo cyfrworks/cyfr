@@ -357,3 +357,101 @@ func TestAnUpdateRefreshesCYFRsOwnFilesAlone(t *testing.T) {
 		}
 	}
 }
+
+// Parse normalises archive names with slash paths on every platform, skips
+// entries that climb out, are absolute or carry backslashes, and keeps every
+// managed file under wit/ recognisable to Managed, File and Write.
+func TestParseKeepsManagedSlashPathsOnEveryPlatform(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	entries := []struct {
+		name string
+		dir  bool
+		body string
+	}{
+		{name: "./", dir: true},
+		{name: "wit/", dir: true},
+		{name: "./wit/host.wit", body: "package cyfr:host;\n"},
+		{name: "wit/cyfr/", dir: true},
+		{name: "wit/cyfr/added.wit", body: "package cyfr:added;\n"},
+		{name: "keeper.seccomp.json", body: `{"defaultAction":"SCMP_ACT_ERRNO"}` + "\n"},
+		{name: "container.seccomp.json", body: `{"defaultAction":"SCMP_ACT_ERRNO"}` + "\n"},
+		{name: "Caddyfile", body: ":80 {}\n"},
+		{name: "../escaped.wit", body: "nope"},
+		{name: "/abs.wit", body: "nope"},
+		{name: `wit\backslash.wit`, body: "nope"},
+	}
+	for _, e := range entries {
+		h := &tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.body)), Typeflag: tar.TypeReg}
+		if e.dir {
+			h.Mode, h.Size, h.Typeflag = 0o755, 0, tar.TypeDir
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if !e.dir {
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Parse(buf.Bytes())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	wantManaged := []string{"wit/host.wit", "wit/cyfr/added.wit", "keeper.seccomp.json", "container.seccomp.json"}
+	if got := r.Managed(); !slices.Equal(got, wantManaged) {
+		t.Fatalf("Managed() = %v, want %v", got, wantManaged)
+	}
+	if data, ok := r.File("wit/host.wit"); !ok || string(data) != "package cyfr:host;\n" {
+		t.Errorf("File(wit/host.wit) = %q, %v", data, ok)
+	}
+	if _, ok := r.File(`wit\backslash.wit`); ok {
+		t.Error("Parse kept an archive entry containing a backslash")
+	}
+
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("wit", "cyfr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("wit", "host.wit"), []byte("old host\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("Caddyfile", []byte("custom caddy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Write(true); err != nil {
+		t.Fatalf("Write(true): %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join("wit", "host.wit")); err != nil || string(got) != "package cyfr:host;\n" {
+		t.Errorf("wit/host.wit = %q (%v), want updated bytes", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join("wit", "cyfr", "added.wit")); err != nil || string(got) != "package cyfr:added;\n" {
+		t.Errorf("wit/cyfr/added.wit = %q (%v), want new bytes", got, err)
+	}
+	if got, err := os.ReadFile("Caddyfile"); err != nil || string(got) != "custom caddy\n" {
+		t.Errorf("Caddyfile = %q (%v), want existing operator file untouched", got, err)
+	}
+	if _, err := os.Lstat(`wit\backslash.wit`); err == nil {
+		t.Error("Write created a file from an entry containing a backslash")
+	}
+
+	// Where there is none, an update leaves it to its switch, and a first run
+	// lays it.
+	for _, update := range []bool{true, false} {
+		if err := os.RemoveAll("Caddyfile"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Write(update); err != nil {
+			t.Fatalf("Write(%t): %v", update, err)
+		}
+		if _, err := os.Lstat("Caddyfile"); (err == nil) == update {
+			t.Errorf("Write(%t) laid Caddyfile: %t", update, err == nil)
+		}
+	}
+}

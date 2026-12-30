@@ -6,12 +6,14 @@
 // here, and here alone.
 
 import type { Guard } from "./cards.ts";
-import { button, el } from "./dom.ts";
+import { el } from "./dom.ts";
 
 export class Bar {
   readonly element = el("aside", { "aria-label": "Your CYFR asks", "aria-live": "polite", hidden: "" });
   readonly #guard: Guard;
   readonly #busy: () => boolean;
+  /** Says in a question that its yes waits, while the kernel does not know who is signed in: no line says so where no card or form is open. */
+  readonly #unsure = el("small", { role: "status" });
 
   /** `busy` says whether a card or a form is open: nothing is asked beneath one. */
   constructor(guard: Guard, busy: () => boolean) {
@@ -38,10 +40,15 @@ export class Bar {
       done(yes);
     };
     this.#guard.arm();
-    act.addEventListener("click", (event) => (this.#guard.holds ? event.preventDefault() : end(true)));
-    this.element.replaceChildren(el("p", {}, ...question), button("Cancel", () => end(false)), act);
+    this.#guard.on(act, () => end(true));
+    this.element.replaceChildren(el("p", {}, ...question, this.#unsure), this.#guard.button("Cancel", () => end(false), {}, "nothing"), act);
     this.element.hidden = false;
     return () => end(false);
+  }
+
+  /** Whether the kernel knows who is signed in, as its guard is told it: what says yes here waits for that. */
+  sure(is: boolean): void {
+    this.#unsure.textContent = is ? "" : " This waits until your CYFR says who is signed in.";
   }
 
   /** Asks whether to open `url` in a tab of its own, naming the host it goes to. */

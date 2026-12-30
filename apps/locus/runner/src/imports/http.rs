@@ -16,12 +16,12 @@
 //! past the relay's body bound, `request_too_large`. Then it takes its
 //! permits, a post's and a fetch's, and its argument's room, or is refused
 //! at once; the run's redirect entry for its URL is taken too, and the
-//! run's next ask number (`super::guarded`), the request's own: a
+//! run's next ask number (`super::guarded_over`), the request's own: a
 //! redirect's hop is a request of its own, under a number of its own.
 //! Then:
 //!
 //! - **A pinned request** asks CYFR for its pin (`egress_pin`) under its
-//!   number, waiting while CYFR asks the person (`super::guarded`), which
+//!   number, waiting while CYFR asks the person (`super::guarded_over`), which
 //!   decides the host against the edge's domains (`domain_blocked`) and
 //!   its address (`private_ip_blocked`, `dns_error`), and a redirect's hop
 //!   against the pin it came from (`redirect_credentials`), and records
@@ -110,11 +110,13 @@ use wasmtime::component::{
 use zeroize::Zeroizing;
 
 use super::bindings::cyfr::host::http::{self, Method, Request, Response};
-use super::{Error, Guest, Run, Ticket, args, ended, guarded, run_of};
+use super::{Error, Guest, Run, Ticket, args, ended, guarded_over, run_of};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
-use crate::relay::{Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch};
+use crate::relay::{
+    Connection, Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch,
+};
 use crate::wire::{bounded, is_text};
 use crate::words;
 
@@ -726,18 +728,19 @@ pub(super) async fn send(
     ticket: &Ticket,
 ) -> wasmtime::Result<Result<Sent, Refusal>> {
     let host = run.host.clone();
-    let (frame, opener, pin) = match asked.connection.clone() {
+    let (frame, opener, pin, places) = match asked.connection.clone() {
         Some(connection) => match attached(host.attempt(), asked, ask_no, &connection) {
             Ok((frame, call_id)) => (
                 frame,
                 Some(Opener::new(host.caller().keyed.clone(), &call_id)),
                 None,
+                None,
             ),
             Err(refused) => return Ok(Err(refused)),
         },
         None => {
-            let pin = match pinned(run, asked, ask_no, from, ticket).await? {
-                Ok(pin) => pin,
+            let (pin, places) = match pinned(run, asked, ask_no, from, ticket).await? {
+                Ok(pinned) => pinned,
                 Err(refused) => return Ok(Err(refused)),
             };
             // The body moves into the frame, which clears it as it drops,
@@ -748,12 +751,13 @@ pub(super) async fn send(
                 method: asked.method.clone(),
                 path: (*asked.path).clone(),
                 headers: std::mem::take(&mut asked.headers.0),
+                left: 0,
                 body: std::mem::take(&mut *asked.body),
             };
-            (frame, None, Some(pin))
+            (frame, None, Some(pin), Some(places))
         }
     };
-    let held: Box<dyn std::any::Any + Send + Sync> = Box::new(ticket.clone());
+    let held: Box<dyn std::any::Any + Send + Sync> = Box::new((ticket.clone(), places));
     match host.relay().fetch(frame, opener, Some(held)).await {
         Ok(fetch) => Ok(Ok(Sent { fetch, pin })),
         Err(Unfetched::Busy) => Ok(Err(refusal(
@@ -781,7 +785,8 @@ pub(super) fn take_hop(hops: &Mutex<VecDeque<Hop>>, canonical: &str) -> Option<P
 }
 
 // CYFR's pin of a pinned request, a redirect's hop from the pin it came
-// from; or its refusal. A pin naming another origin than the URL's, or a
+// from, and its connection's places, which it had before the pin was asked
+// for; or its refusal. A pin naming another origin than the URL's, or a
 // hop's pin on another origin than its `from`'s, is the runner's own.
 async fn pinned(
     run: &Run,
@@ -789,7 +794,7 @@ async fn pinned(
     ask_no: u64,
     from: Option<Pin>,
     ticket: &Ticket,
-) -> wasmtime::Result<Result<Pin, Refusal>> {
+) -> wasmtime::Result<Result<(Pin, Connection), Refusal>> {
     let mut members = vec![
         ("ask_no", Value::from(ask_no)),
         ("url", Value::String((*asked.url).clone())),
@@ -801,21 +806,23 @@ async fn pinned(
         }
         None => members.push(("purpose", Value::String(PURPOSE.to_owned()))),
     }
-    let (outcome, _opening) = guarded(
+    let secured = asked.origin.scheme == "https";
+    let (places, outcome, _opening) = guarded_over(
         &run.host,
         Callback::EgressPin,
         &args(members),
         ask_no,
         ticket,
+        Some(secured),
     )
     .await?;
     let host = &asked.host;
-    let pin = match outcome {
-        Outcome::Answered(Reading::Ok(pin)) => match read_pin(pin.value()) {
-            Some(pin) => pin,
+    let (pin, places) = match (outcome, places) {
+        (Outcome::Answered(Reading::Ok(pin)), Some(places)) => match read_pin(pin.value()) {
+            Some(pin) => (pin, places),
             None => return Ok(Err(refusal(Kind::DnsError, words::PIN_NOT_CURRENT))),
         },
-        Outcome::Answered(Reading::Refused(why) | Reading::Line { refusal: why, .. }) => {
+        (Outcome::Answered(Reading::Refused(why) | Reading::Line { refusal: why, .. }), _) => {
             return Ok(Err(pin_refusal(why, host)));
         }
         _ => return Ok(Err(pin_refusal("lost", host))),
@@ -831,7 +838,7 @@ async fn pinned(
             words::redirect_refused(host),
         )));
     }
-    Ok(Ok(pin))
+    Ok(Ok((pin, places)))
 }
 
 /// How a pin that was not granted, for `why`, answers a guest's request to

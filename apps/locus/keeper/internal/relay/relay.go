@@ -99,6 +99,39 @@ func (s *socketStream) fromClient(payload []byte) {
 	}
 }
 
+// relayTaker writes what the client sends on the relay stream to the backend, one
+// frame at a time on a goroutine of its own, and tells the client once each is
+// taken. It has one frame's room, which a client that waits for that word finds
+// free.
+type relayTaker struct {
+	room  []byte
+	free  chan struct{}
+	given chan []byte
+}
+
+func newRelayTaker(to *socketStream, w *frameWriter) *relayTaker {
+	t := &relayTaker{room: make([]byte, frame.MaxPayload), free: make(chan struct{}, 1), given: make(chan []byte)}
+	t.free <- struct{}{}
+	go func() {
+		out := make([]byte, 0, frame.HeaderSize)
+		for payload := range t.given {
+			to.fromClient(payload)
+			t.free <- struct{}{}
+			if len(payload) > 0 {
+				_ = w.send(out, frame.StreamTaken, nil)
+			}
+		}
+	}()
+	return t
+}
+
+func (t *relayTaker) give(payload []byte) {
+	<-t.free
+	t.given <- t.room[:copy(t.room, payload)]
+}
+
+func (t *relayTaker) end() { close(t.given) }
+
 // Run relays until the backend has closed stdout, stderr, its control
 // channel when it has one and its relay once the client has used it, or
 // the client has closed the connection. Bytes from stream 0 go to stdin
@@ -113,7 +146,10 @@ func (s *socketStream) fromClient(payload []byte) {
 // which opens it: a zero-length first frame opens it and ends nothing,
 // since the service speaks second on a runner's relay. A client that
 // never uses the stream never receives a frame on it, and a relay it never
-// opened does not hold the run open. control and relay
+// opened does not hold the run open. What the client sends on it is written to the
+// backend beside everything else, and answered on frame.StreamTaken once the
+// backend took it: a backend that takes none of it still hears its control
+// channel. control and relay
 // are nil for a spawn without them, and a frame from the client on the
 // stream of either is then a protocol fault. Every file is closed on
 // return.
@@ -147,9 +183,9 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 	}
 
 	outputs := make(chan error, 4)
-	pump := func(r io.Reader, stream byte) {
-		buf := make([]byte, frame.MaxPayload)
-		out := make([]byte, 0, frame.HeaderSize+frame.MaxPayload)
+	pump := func(r io.Reader, stream byte, most int) {
+		buf := make([]byte, most)
+		out := make([]byte, 0, frame.HeaderSize+most)
 		for {
 			n, err := r.Read(buf)
 			if n > 0 {
@@ -164,12 +200,15 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 			}
 		}
 	}
-	open := 2
-	go pump(stdout, frame.StreamStdout)
-	go pump(stderr, frame.StreamStderr)
+	open, most := 2, frame.MaxPayload
+	if control != nil {
+		most = frame.OwnPayload
+	}
+	go pump(stdout, frame.StreamStdout, most)
+	go pump(stderr, frame.StreamStderr, most)
 	if control != nil {
 		open++
-		go pump(control, frame.StreamControl)
+		go pump(control, frame.StreamControl, frame.OwnPayload)
 	}
 
 	// relayStarted closes on the client's first frame on the relay stream;
@@ -180,7 +219,8 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 		buf := make([]byte, frame.MaxPayload)
 		stdinOpen := true
 		controlIn := &socketStream{sock: control, open: control != nil}
-		relayIn := &socketStream{sock: relay, open: relay != nil}
+		relayIn := newRelayTaker(&socketStream{sock: relay, open: relay != nil}, w)
+		defer relayIn.end()
 		started := false
 		for {
 			stream, payload, err := frame.Read(conn, buf)
@@ -217,7 +257,7 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 						continue
 					}
 				}
-				relayIn.fromClient(payload)
+				relayIn.give(payload)
 			default:
 				inputs <- errProtocol
 				return
@@ -228,7 +268,7 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 	startRelay := func() {
 		relayStarted = nil
 		open++
-		go pump(relay, frame.StreamRelay)
+		go pump(relay, frame.StreamRelay, frame.OwnPayload)
 	}
 	for {
 		if open == 0 {

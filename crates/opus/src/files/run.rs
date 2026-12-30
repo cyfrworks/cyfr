@@ -12,11 +12,11 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
 
-use super::tree::{self, Held, Wrote};
+use super::tree::{self, Held, Over, TAKEN, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
 use crate::core::storage::Act;
-use crate::host::storage::{By, Found, Puts, Room, Tree};
+use crate::host::storage::{By, Came, Found, NotBrought, Puts, Room, Tree};
 use crate::rows;
 
 /// How many names one listing has. A run that lists a folder is told all of
@@ -73,10 +73,20 @@ impl Kept {
         .await
     }
 
-    async fn finds(&self, by: &By, path: &FilePath) -> Result<(AthanorId, Option<Held>), Refusal> {
+    /// The file at `path` for a run that is to `act` there. One that adds to
+    /// it is told how much it has, by there being room for all of it or not.
+    async fn finds(
+        &self,
+        by: &By,
+        path: &FilePath,
+        act: Act,
+    ) -> Result<(AthanorId, Option<Held>), Refusal> {
         let path = path.clone();
-        self.acts(by, Lane::Normal, move |rows| {
-            Ok((athanor(rows)?, tree::find(rows, &path)?))
+        self.tells(by, Lane::Normal, move |rows| {
+            let there = tree::find(rows, &path)?;
+            let met = there.as_ref().filter(|_| act == Act::Append);
+            let met = met.map(|file| file.drew_on.clone());
+            Ok(((athanor(rows)?, there), met.unwrap_or_default()))
         })
         .await
     }
@@ -133,14 +143,20 @@ impl Tree for Kept {
     ) -> BoxFuture<'a, Result<Room, Refusal>> {
         Box::pin(async move {
             let path = file(path)?;
-            let looked = self.acts(by, Lane::Normal, move |rows| {
-                let there = tree::find(rows, &path)?;
-                if there.is_none() {
-                    tree::may_add(rows, &path)?;
-                }
-                Ok((athanor(rows)?, there.map_or(0, |file| file.size)))
+            let looked = self.tells(by, Lane::Normal, move |rows| {
+                let (may, met) = match tree::find(rows, &path)? {
+                    // What it is to write over it is told nothing of, and what
+                    // it adds to has to have room beside that.
+                    Some(file) => (Ok(file.size), (act == Act::Append).then_some(file.drew_on)),
+                    None => {
+                        let may = tree::may_add(rows, &path).map(|()| 0);
+                        (may, tree::taken_by(rows, &path)?)
+                    }
+                };
+                Ok(((athanor(rows)?, may), met.unwrap_or_default()))
             });
-            let (own, size) = looked.await?;
+            let (own, may) = looked.await?;
+            let size = may?;
             let stays = if act == Act::Append { size } else { 0 };
             let charge = tree::charge(&self.blobs, own, stays + bytes).await?;
             Ok(Room::charged(charge))
@@ -154,21 +170,26 @@ impl Tree for Kept {
         act: Act,
         contents: Vec<u8>,
         room: Room,
-    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
+    ) -> BoxFuture<'a, Result<Puts, NotBrought>> {
         Box::pin(async move {
             let path = file(path)?;
-            let (own, there) = self.finds(by, &path).await?;
-            let (whole, seen, had) = if act == Act::Append {
+            let (own, there) = self.finds(by, &path, act).await?;
+            let (whole, over) = if act == Act::Append {
                 let whole = match tree::with(&self.blobs, there.as_ref(), &contents).await {
                     // It was written again meanwhile.
-                    Err(why) if why.class == Class::NotFound => return Err(KEEPS_CHANGING),
-                    whole => whole?,
+                    Err(why) if why.class == Class::NotFound => {
+                        return Err(KEEPS_CHANGING.into());
+                    }
+                    Err(why) => {
+                        let came = Came::Underway;
+                        return Err(NotBrought { why, came });
+                    }
+                    Ok(whole) => whole,
                 };
-                let there = there.map(|file| (file.revision, file.drew_on));
-                let (seen, had) = there.unwrap_or_default();
-                (whole, Some(seen), had)
+                by.joins(&whole, contents.len()).await?;
+                (whole, Over::Behind(there.map_or(0, |file| file.revision)))
             } else {
-                (contents, None, ScopeSet::new())
+                (contents, Over::All(None))
             };
             let size = whole.len() as u64;
             let charge = match room.of(size) {
@@ -177,11 +198,13 @@ impl Tree for Kept {
             };
             let staged = tree::stage(&self.blobs, charge, whole).await?;
             let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
-                let mut all = had;
-                all.absorb(drew_on);
-                match tree::write(rows, &path, seen, staged, &all)? {
-                    Wrote::Written(_) => Ok(()),
-                    Wrote::Changed(_) => Err(KEEPS_CHANGING),
+                match tree::write(rows, &path, over, staged, drew_on) {
+                    Ok(Wrote::Written(_) | Wrote::Had(_)) => Ok(()),
+                    // What came in its way since is looked at first, as
+                    // whatever else is another by now.
+                    Ok(Wrote::Changed(_)) => Err(KEEPS_CHANGING),
+                    Err(why) if why == TAKEN => Err(KEEPS_CHANGING),
+                    Err(why) => Err(why),
                 }
             };
             Ok(Box::new(puts) as Puts)
@@ -201,7 +224,9 @@ impl Tree for Kept {
         Box::pin(async move {
             let folder = FolderPath::parse(folder).ok_or(PATH_INVALID)?;
             let listed = self.tells(by, Lane::Normal, move |rows| {
-                tree::list(rows, &folder, "", LISTED + 1)
+                let listed = tree::list(rows, &folder, "", LISTED + 1)?;
+                let drew_on = tree::listed_from(rows, &folder, &listed)?;
+                Ok((listed, drew_on))
             });
             let listed = listed.await?;
             if listed.len() > LISTED {

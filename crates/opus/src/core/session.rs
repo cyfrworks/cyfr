@@ -87,9 +87,13 @@ impl Over {
     pub(crate) const CLOSED: Self = Self::of("closed");
     /// Its process was ended for memory.
     pub(crate) const MEMORY: Self = Self::of("memory");
+    /// The relay stopped taking input.
+    pub(crate) const STDIN_TIMEOUT: Self = Self::of("stdin_timeout");
     /// Its program was changed, or removed.
     pub(crate) const CHANGED: Self = Self::of("changed");
     pub(crate) const REMOVED: Self = Self::of("removed");
+    /// Its program's folder was emptied.
+    pub(crate) const EMPTIED: Self = Self::of("emptied");
     /// What it ran on started again, or the home did.
     pub(crate) const RESTARTED: Self = Self::of("restarted");
     pub(crate) const REOPENED: Self = Self::of("reopened");
@@ -110,6 +114,11 @@ impl Over {
     pub(crate) const RENEWED: Self = Self::of("renewed");
     /// Its program did not do what it was there for, or stopped as if it had.
     pub(crate) const UNREADY: Self = Self::of("unready");
+    /// It said more at once than is read, or more than is held for whoever
+    /// does not ask for it.
+    pub(crate) const TOO_LARGE: Self = Self::of("driver:too_large");
+    /// Its driver could not carry a question the program asked.
+    pub(crate) const ASKED: Self = Self::of("driver:asked");
     /// What it ran in was not shown to be what it was.
     pub(crate) const UNATTESTED: Self = Self::of("unattested");
     /// Its person has as many sessions masked as may be at once.
@@ -204,8 +213,10 @@ impl Over {
         let sentence = match &*self.0 {
             "closed" => "It was closed.",
             "memory" => "It was ended for the memory it took.",
+            "stdin_timeout" => "It ended because the relay stopped taking input.",
             "changed" => "The program was changed.",
             "removed" => "The program was removed.",
+            "emptied" => "The program's folder was emptied.",
             "restarted" => "What runs your programs started again.",
             "reopened" => "This CYFR started again.",
             "let_go" => "It was ended to make room for other work.",
@@ -390,8 +401,10 @@ mod tests {
         for over in [
             Over::CLOSED,
             Over::MEMORY,
+            Over::STDIN_TIMEOUT,
             Over::CHANGED,
             Over::REMOVED,
+            Over::EMPTIED,
             Over::RESTARTED,
             Over::REOPENED,
             Over::LET_GO,
@@ -444,6 +457,7 @@ mod tests {
             Over::CLOSED,
             Over::CHANGED,
             Over::REMOVED,
+            Over::EMPTIED,
             Over::RESTARTED,
             Over::REOPENED,
             Over::LET_GO,

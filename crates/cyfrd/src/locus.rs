@@ -1,39 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The way to the home's Locus: one TCP connection, over TLS 1.3, to whoever
-//! has a key that the machine says is a Locus's of the home's.
+//! The way to the home's Locus: over TLS 1.3, to whoever has a key that the
+//! machine says is a Locus's of the home's, and to each role of it that has none
+//! of its own, to whoever that key certified as that role.
 //!
-//! That key is all there is to know them by. No authority vouches for a
-//! Locus, so what else its certificate says, its names and its dates among
-//! it, is read by nobody.
+//! The key is all there is to know a Locus by. No authority vouches for one, so
+//! what else its own certificate says, its names and its dates among it, is read
+//! by nobody. A role's says which role it is and until when, and both are held
+//! to: a role has its key from nobody, and what it could do by it ends by itself.
 
+use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, Read as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use opus::ports::{DialedLocus, LocusDial, NoLocus};
+use opus::ports::{DialedLocus, LocusDial, LocusRole, NoLocus, RoleBytes};
 use prima::locus::identity::{Identities, MAX_BYTES};
 use prima::locus::stream::{ALPN, EXPORTER};
 use prima::task::BoxFuture;
 use rustix::fs::OFlags;
-use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::{Resumption, WebPkiServerVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls13_signature};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
 use rustls::server::ParsedCertificate;
 use rustls::version::TLS13;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, Error, PeerIncompatible, PeerMisbehaved,
-    SignatureScheme,
+    RootCertStore, SignatureScheme,
 };
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 
 /// What a Locus's key signs with, and nothing else does.
 const SIGNS: SignatureScheme = SignatureScheme::ED25519;
+/// How long a role has to take a connection and to prove that it is one: less than
+/// whoever asks it waits for all of its answer, so that why it is not reached is
+/// known by then.
+const TAKES_WITHIN: Duration = Duration::from_secs(4);
+/// What a role is spoken to by.
+const HTTP: &[u8] = b"http/1.1";
+/// What a name that is one common name begins with, its length after it (RFC
+/// 5280, 4.1.2.4): the attribute, and its value as UTF-8.
+const COMMON_NAME: [u8; 5] = [0x06, 0x03, 0x55, 0x04, 0x03];
+/// What the public key info of an Ed25519 key says before its 32 bytes (RFC 8410).
+const ED25519: [u8; 10] = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+
+/// Why nobody is reached where what answers speaks no TLS.
+const OTHER_VERSION: &str = "what it answers does not read, as of a Locus of another version. \
+                             Update the Locus first, and then this home";
+
+fn provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
 
 /// Takes the certificate of a key that `identities` name, from whoever
 /// proves on this connection to have its private half.
@@ -85,21 +111,63 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
-/// What connects to whoever `identities` name, and to nobody else. Each
-/// connection is made anew: nothing is sent before the other end has proved
-/// who it is, and none goes on from another.
-fn connector(identities: Identities) -> Result<TlsConnector, Error> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let pinned = Pinned {
-        identities,
-        provider: provider.clone(),
+/// What a certificate by the key `key` of the Locus called `name` is held
+/// against: a name and a key are all there is of a trust anchor.
+fn anchor(name: &str, key: &[u8; 32]) -> TrustAnchor<'static> {
+    let tagged = |tag: u8, value: Vec<u8>| {
+        // A name is of 68 bytes at the most, so that one byte says how long each is.
+        let length = u8::try_from(value.len()).unwrap_or(u8::MAX);
+        [vec![tag, length], value].concat()
     };
-    let mut config = ClientConfig::builder_with_provider(provider)
+    let said = [COMMON_NAME.to_vec(), tagged(0x0c, name.into())].concat();
+    let subject = tagged(0x31, tagged(0x30, said));
+    TrustAnchor {
+        subject: subject.into(),
+        subject_public_key_info: [ED25519.as_slice(), key].concat().into(),
+        name_constraints: None,
+    }
+}
+
+/// Takes the certificate that a Locus of `identities` made for the role it is
+/// asked for, while that is good, from whoever has its key.
+fn certified(identities: &Identities) -> Result<Arc<dyn ServerCertVerifier>, Error> {
+    let mut roots = RootCertStore::empty();
+    roots.extend(identities.keys().map(|(name, key)| anchor(name, key)));
+    let verifies = WebPkiServerVerifier::builder_with_provider(roots.into(), provider()).build();
+    Ok(verifies.map_err(|why| Error::General(why.to_string()))?)
+}
+
+/// Takes whoever `identities` name for the Locus itself.
+fn pinned(identities: Identities) -> Arc<dyn ServerCertVerifier> {
+    Arc::new(Pinned {
+        identities,
+        provider: provider(),
+    })
+}
+
+/// Why a certificate proves nothing, in the same words for as long as it is so.
+fn unproved(why: &CertificateError) -> String {
+    match why {
+        CertificateError::Expired
+        | CertificateError::ExpiredContext { .. }
+        | CertificateError::NotValidYet
+        | CertificateError::NotValidYetContext { .. } => {
+            "its certificate is not good now, by this machine's clock".to_owned()
+        }
+        why => format!("its certificate is refused: {why:?}"),
+    }
+}
+
+/// What connects to whoever `takes` takes, to speak `protocol` to, and to nobody
+/// else. Each connection is made anew: nothing is sent before the other end has
+/// proved who it is, and none goes on from another.
+fn connector(takes: Arc<dyn ServerCertVerifier>, protocol: &[u8]) -> Result<TlsConnector, Error> {
+    let mut config = ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&TLS13])?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(pinned))
+        .with_custom_certificate_verifier(takes)
         .with_no_client_auth();
-    config.alpn_protocols = vec![ALPN.to_vec()];
+    config.alpn_protocols = vec![protocol.to_vec()];
     config.resumption = Resumption::disabled();
     config.enable_early_data = false;
     config.enable_sni = false;
@@ -134,6 +202,8 @@ pub(crate) struct Dial {
     whom: Whom,
     /// What was last said of there being none.
     said: Mutex<Option<NoLocus>>,
+    /// The same of each role that is not reached.
+    said_of: Mutex<BTreeMap<LocusRole, NoLocus>>,
 }
 
 impl Dial {
@@ -152,6 +222,7 @@ impl Dial {
             address,
             whom,
             said: Mutex::default(),
+            said_of: Mutex::default(),
         }
     }
 
@@ -182,23 +253,44 @@ impl Dial {
             .ok_or_else(|| "what says who it is does not read".to_owned())
     }
 
-    async fn connects(&self) -> Result<DialedLocus, String> {
-        let tls = connector(self.identities()?).map_err(|why| why.to_string())?;
+    /// A connection to `at`, whose other end is the one `takes` took for `name`,
+    /// and speaks `protocol`.
+    async fn connects(
+        &self,
+        at: &str,
+        takes: Arc<dyn ServerCertVerifier>,
+        (name, protocol): (&'static str, &[u8]),
+    ) -> Result<TlsStream<TcpStream>, NoLocus> {
+        let unreached = |why: &dyn Display| NoLocus::Unreached(why.to_string());
+        let tls = connector(takes, protocol).map_err(|why| unreached(&why))?;
         let connects = async {
-            let stream = TcpStream::connect(&self.address).await?;
+            let stream = TcpStream::connect(at).await?;
             stream.set_nodelay(true)?;
-            // Nobody reads the name.
-            let name = ServerName::try_from("locus").map_err(io::Error::other)?;
+            let name = ServerName::try_from(name).map_err(io::Error::other)?;
             tls.connect(name, stream).await
         };
-        let stream = connects.await.map_err(|why| why.to_string())?;
-        let (_, session) = stream.get_ref();
-        if session.alpn_protocol() != Some(ALPN) {
-            return Err("it speaks another protocol".to_owned());
+        let stream = connects.await.map_err(|why| {
+            let its = why.get_ref().and_then(|its| its.downcast_ref());
+            match its {
+                Some(Error::InvalidCertificate(its)) => NoLocus::Another(unproved(its)),
+                Some(Error::InvalidMessage(_)) => unreached(&OTHER_VERSION),
+                _ => unreached(&why),
+            }
+        })?;
+        if stream.get_ref().1.alpn_protocol() != Some(protocol) {
+            return Err(unreached(&"it speaks another protocol"));
         }
+        Ok(stream)
+    }
+
+    async fn dials(&self) -> Result<DialedLocus, NoLocus> {
+        let takes = pinned(self.identities().map_err(NoLocus::Unreached)?);
+        // Nobody reads the name.
+        let stream = self.connects(&self.address, takes, ("locus", ALPN)).await?;
+        let (_, session) = stream.get_ref();
         let exporter = session
             .export_keying_material([0; 32], EXPORTER.as_bytes(), None)
-            .map_err(|why| why.to_string())?;
+            .map_err(|why| NoLocus::Unreached(why.to_string()))?;
         let (from, to) = tokio::io::split(stream);
         Ok(DialedLocus {
             from: Box::new(from),
@@ -206,11 +298,69 @@ impl Dial {
             exporter,
         })
     }
+
+    async fn dials_role(&self, role: LocusRole, at: &str) -> Result<RoleBytes, NoLocus> {
+        let identities = self.identities().map_err(NoLocus::Unreached)?;
+        let takes = certified(&identities).map_err(|why| NoLocus::Unreached(why.to_string()))?;
+        let stream = self.connects(at, takes, (role.name(), HTTP)).await?;
+        Ok(Box::new(stream))
+    }
+
+    /// Says why `role` is not reached at `at`, once for as long as it is the same,
+    /// and that it is again.
+    fn tells_of(&self, role: LocusRole, at: &str, told: Option<&NoLocus>) {
+        let mut said = self.said_of.lock().unwrap_or_else(PoisonError::into_inner);
+        if said.get(&role) == told {
+            return;
+        }
+        let name = role.name();
+        match told {
+            None => eprintln!("cyfrd: its Locus is reached for {name} at {at} again"),
+            Some(NoLocus::Another(why)) => {
+                eprintln!("cyfrd: its Locus is not who answers for {name} at {at}: {why}");
+            }
+            Some(NoLocus::Unreached(why)) => {
+                eprintln!("cyfrd: its Locus is not reached for {name} at {at}: {why}");
+            }
+            // A role is greeted by nobody.
+            Some(NoLocus::Refused(_) | NoLocus::Silent) => {}
+        }
+        match told {
+            None => said.remove(&role),
+            Some(why) => said.insert(role, why.clone()),
+        };
+    }
 }
 
 impl LocusDial for Dial {
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>> {
-        Box::pin(self.connects())
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>> {
+        Box::pin(self.dials())
+    }
+
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
+        Box::pin(async move {
+            let reached = timeout(TAKES_WITHIN, self.dials_role(role, at)).await;
+            let reached = reached.unwrap_or_else(|_| {
+                let within = TAKES_WITHIN.as_secs();
+                Err(NoLocus::Unreached(format!(
+                    "it did not answer within {within} seconds. A firewall between the two has to \
+                     let this machine reach that port"
+                )))
+            });
+            self.tells_of(role, at, reached.as_ref().err());
+            reached
+        })
+    }
+
+    fn whom(&self) -> Option<&Identities> {
+        match &self.whom {
+            Whom::These(identities) => Some(identities),
+            Whom::Says(_) => None,
+        }
     }
 
     fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool {
@@ -231,6 +381,9 @@ impl LocusDial for Dial {
         match &told {
             None => eprintln!("cyfrd: the home is on its Locus"),
             Some(NoLocus::Unreached(why)) => eprintln!("cyfrd: no Locus is reached: {why}"),
+            Some(NoLocus::Another(why)) => {
+                eprintln!("cyfrd: its Locus is another than it was: {why}");
+            }
             Some(NoLocus::Refused(why)) => {
                 eprintln!("cyfrd: its Locus does not take the home: {why:?}");
             }

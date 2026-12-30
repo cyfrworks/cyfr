@@ -17,6 +17,11 @@ mod shared_thread;
 mod system;
 mod vault;
 
+pub(crate) use door::called as whom;
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
-pub(crate) use vault::{BINDING, called, narrows, shown_too};
+pub(crate) use share::lending;
+pub(crate) use vault::{
+    BINDING, called, kind_named, may_be_entered, narrows, paths_said, plainly, read, replacing,
+    shown_too, stays_first,
+};

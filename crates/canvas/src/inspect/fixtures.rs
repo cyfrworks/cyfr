@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `tests/fixtures/canvas_assets/`: a small file of every kind a canvas
-//! takes, one broken file for each refusal that a small file can meet, and
+//! takes, one broken file for each refusal that a small file can meet, two
+//! files for each rule that another reader could take otherwise, and
 //! `index.json`, which says of each what the home finds. Every suite reads
 //! them there by path.
 //!
@@ -209,7 +210,7 @@ pub(super) const FAULTS: &[Fault] = &[
             file.zeros(5125, "MAT4", most + u64::from(broken));
         })
     }),
-    fault("asset_triangles", "many_triangles.glb", |broken| {
+    fault("asset_drawn", "many_triangles.glb", |broken| {
         plate(|file| {
             let order = file.zeros(5121, "SCALAR", 1_500_000 + 3 * u64::from(broken));
             file.json["meshes"][0]["primitives"][0]["indices"] = json!(order);
@@ -221,6 +222,23 @@ pub(super) const FAULTS: &[Fault] = &[
         let primitive = json!({ "attributes": { "POSITION": points }, "mode": 0 });
         file.add("meshes", json!({ "primitives": [primitive] }));
         file.add("nodes", json!({ "mesh": 0 }));
+        file.done()
+    }),
+    fault("asset_morph_work", "many_starting_shapes.glb", |broken| {
+        let mut file = Glb::empty();
+        let points = file.zeros(5126, "VEC3", 20_000);
+        let primitive = json!({
+            "attributes": { "POSITION": points }, "mode": 0,
+            "targets": vec![json!({ "POSITION": points }); 100],
+        });
+        file.add("meshes", json!({ "primitives": [primitive] }));
+        for pose in 1..=5_u32 {
+            let pose = pose.min(4 + u32::from(broken));
+            file.add(
+                "nodes",
+                json!({ "mesh": 0, "weights": vec![f64::from(pose) / 8.0; 100] }),
+            );
+        }
         file.done()
     }),
     fault("asset_nodes", "many_nodes.glb", |broken| {
@@ -389,6 +407,417 @@ pub(super) const FAULTS: &[Fault] = &[
             });
         })
     }),
+];
+
+/// Something a file is held to that two readers of it could take two ways:
+/// `made(true)` breaks it, and `made(false)` is as near to that as a file
+/// that keeps it comes. Both are kept, so that every reader is held to both.
+struct Rule {
+    reason: &'static str,
+    /// It may be one of those that are there as a file of its kind.
+    kept: &'static str,
+    broken: &'static str,
+    made: fn(bool) -> Vec<u8>,
+}
+
+const fn rule(
+    reason: &'static str,
+    kept: &'static str,
+    broken: &'static str,
+    made: fn(bool) -> Vec<u8>,
+) -> Rule {
+    Rule {
+        reason,
+        kept,
+        broken,
+        made,
+    }
+}
+
+/// The most that every screen takes of a model's geometry.
+const MOST_GEOMETRY: u64 = 96 * 1_024 * 1_024;
+
+/// Fills `file` up with lists that nothing draws by, from the `held` bytes that
+/// a desk holds of it to the most it takes, or to one more.
+fn filled(file: &mut Glb, held: u64, broken: bool) {
+    let left = MOST_GEOMETRY + u64::from(broken) - held;
+    file.zeros(5125, "MAT4", left / 64);
+    if !left.is_multiple_of(64) {
+        file.zeros(5121, "SCALAR", left % 64);
+    }
+}
+
+/// A plate whose one material says `said` under the extension `name`.
+fn coated(name: &str, said: Value) -> Vec<u8> {
+    plate(|file| {
+        file.add("materials", json!({ "extensions": { name: said } }));
+        file.json["meshes"][0]["primitives"][0]["material"] = json!(0);
+    })
+}
+
+const RULES: &[Rule] = &[
+    // The pieces of a mesh morph between as many shapes, all of them.
+    rule(
+        "asset_malformed",
+        "pieces_morph_alike.glb",
+        "one_piece_morphs.glb",
+        |broken| {
+            plate(|file| {
+                let pieces = file.json["meshes"][0]["primitives"].as_array_mut().unwrap();
+                pieces.push(pieces[0].clone());
+                let shape = json!({ "POSITION": 1 });
+                pieces[0]["targets"] = json!([shape]);
+                if !broken {
+                    pieces[1]["targets"] = json!([shape]);
+                }
+            })
+        },
+    ),
+    // What a shape adds to a texture's places is of their form. What it adds
+    // to something of the file's own is in whichever that has.
+    rule(
+        "asset_malformed",
+        "shape_of_its_own.glb",
+        "shape_of_no_form.glb",
+        |broken| {
+            plate(|file| {
+                let places = file.floats("VEC2", &[0.; 8]);
+                let heat = file.floats("SCALAR", &[0.; 4]);
+                let piece = &mut file.json["meshes"][0]["primitives"][0];
+                piece["attributes"]["TEXCOORD_0"] = json!(places);
+                piece["attributes"]["_HEAT"] = json!(heat);
+                let name = if broken { "TEXCOORD_0" } else { "_HEAT" };
+                piece["targets"] = json!([{ "POSITION": 1, name: heat }]);
+            })
+        },
+    ),
+    // A channel that names no node moves nothing, whatever it says it does.
+    rule(
+        "asset_malformed",
+        "moves_no_part.glb",
+        "moves_a_part_somehow.glb",
+        |broken| {
+            let mut file = moving();
+            let mut target = json!({ "path": "pointer" });
+            if broken {
+                target["node"] = json!(0);
+            }
+            file.json["animations"][0]["channels"][0]["target"] = target;
+            file.done()
+        },
+    ),
+    rule(
+        "asset_malformed",
+        "movement_called_7.glb",
+        "movement_named_by_a_number.glb",
+        |broken| {
+            let mut file = moving();
+            file.json["animations"][0]["name"] = if broken { json!(7) } else { json!("7") };
+            file.done()
+        },
+    ),
+    // A mesh has as many sets of places as it likes, each by its number.
+    rule(
+        "asset_malformed",
+        "ninth_places.glb",
+        "places_and_a_half.glb",
+        |broken| {
+            plate(|file| {
+                let places = file.floats("VEC2", &[0., 1., 1., 1., 1., 0., 0., 0.]);
+                let piece = &mut file.json["meshes"][0]["primitives"][0];
+                for set in 0..9 {
+                    piece["attributes"][format!("TEXCOORD_{set}")] = json!(places);
+                }
+                piece["material"] = json!(0);
+                file.picture(&png(1, 1, [0; 3]));
+                file.add("textures", json!({ "source": 0 }));
+                let set = if broken { 7.5 } else { 8.0 };
+                let picture = json!({ "index": 0, "texCoord": set });
+                file.add(
+                    "materials",
+                    json!({ "pbrMetallicRoughness": { "baseColorTexture": picture } }),
+                );
+            })
+        },
+    ),
+    // A place in whole numbers is a share, and is said to be.
+    rule(
+        "asset_malformed",
+        "places_as_shares.glb",
+        "places_as_numbers.glb",
+        |broken| {
+            plate(|file| {
+                let most = u16::MAX;
+                let places = file.shorts("VEC2", &[0, most, most, most, most, 0, 0, 0]);
+                file.json["accessors"][places]["normalized"] = json!(!broken);
+                let piece = &mut file.json["meshes"][0]["primitives"][0];
+                piece["attributes"]["TEXCOORD_0"] = json!(places);
+            })
+        },
+    ),
+    rule(
+        "asset_malformed",
+        "held_twice.glb",
+        "held_by_no_weight.glb",
+        |broken| {
+            let mut file = skinned();
+            let piece = &mut file.json["meshes"][0]["primitives"][0];
+            let attributes = &mut piece["attributes"];
+            attributes["JOINTS_1"] = attributes["JOINTS_0"].clone();
+            if !broken {
+                attributes["WEIGHTS_1"] = attributes["WEIGHTS_0"].clone();
+            }
+            file.done()
+        },
+    ),
+    // Joints say which set they are. Under a name of the file's own they are
+    // no joints.
+    rule(
+        "asset_malformed",
+        "joints_of_its_own.glb",
+        "joints_of_no_set.glb",
+        |broken| {
+            let mut file = skinned();
+            let joints = file.octets("VEC4", &[2; 16]);
+            let piece = &mut file.json["meshes"][0]["primitives"][0];
+            let name = if broken { "JOINTS" } else { "_JOINTS" };
+            piece["attributes"][name] = json!(joints);
+            file.done()
+        },
+    ),
+    // The joints of every set are the skeleton's, whichever set is drawn by.
+    rule(
+        "asset_index_beyond",
+        "held_by_both.glb",
+        "held_by_a_third.glb",
+        |broken| {
+            let mut file = skinned();
+            let last = if broken { 2 } else { 1 };
+            let joints = file.octets("VEC4", &[last; 16]);
+            let piece = &mut file.json["meshes"][0]["primitives"][0];
+            let attributes = &mut piece["attributes"];
+            attributes["WEIGHTS_1"] = attributes["WEIGHTS_0"].clone();
+            attributes["JOINTS_1"] = json!(joints);
+            file.done()
+        },
+    ),
+    // glTF has no fraction said to be a share. Files say it all the same, and
+    // are drawn: a fraction is itself.
+    rule(
+        "asset_malformed",
+        "held_by_fractions.glb",
+        "held_by_a_number.glb",
+        |broken| {
+            let mut file = skinned();
+            let weights = &file.json["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"];
+            let weights = weights.as_u64().unwrap() as usize;
+            let said = if broken { json!(1) } else { json!(true) };
+            file.json["accessors"][weights]["normalized"] = said;
+            file.done()
+        },
+    ),
+    rule(
+        "asset_malformed",
+        "begins_at_nothing.glb",
+        "begins_nowhere.glb",
+        |broken| {
+            plate(|file| {
+                let start = if broken { json!(null) } else { json!(0) };
+                file.json["bufferViews"][0]["byteOffset"] = start;
+            })
+        },
+    ),
+    // What a desk holds of a file is what a home holds it to. A shape is a
+    // texel of 16 bytes for where each point goes, and one for how it turns.
+    rule(
+        "asset_geometry_memory",
+        "shapes_a_desk_holds.glb",
+        "shapes_past_a_desk.glb",
+        |broken| {
+            let mut file = Glb::empty();
+            let points = file.zeros(5126, "VEC3", 31_000);
+            let turned = file.zeros(5126, "VEC3", 31_000);
+            let shapes = file.zeros(5126, "VEC3", 31_000);
+            let piece = json!({
+                "attributes": { "POSITION": points, "NORMAL": turned }, "mode": 0,
+                "targets": vec![json!({ "NORMAL": shapes }); 100],
+            });
+            file.add("meshes", json!({ "primitives": [piece] }));
+            file.add("nodes", json!({ "mesh": 0 }));
+            filled(&mut file, 31_000 * (2 * 12 + 100 * 2 * 16), broken);
+            file.done()
+        },
+    ),
+    // A strip is written out as its triangles, beside the order it has.
+    rule(
+        "asset_geometry_memory",
+        "strip_a_desk_holds.glb",
+        "strip_past_a_desk.glb",
+        |broken| {
+            let mut file = Glb::empty();
+            let points = file.zeros(5126, "VEC3", 4);
+            let order = file.zeros(5121, "SCALAR", 500_002);
+            let piece =
+                json!({ "attributes": { "POSITION": points }, "indices": order, "mode": 5 });
+            file.add("meshes", json!({ "primitives": [piece] }));
+            file.add("nodes", json!({ "mesh": 0 }));
+            filled(&mut file, 4 * 12 + 500_002 + 500_000 * 3 * 2, broken);
+            file.done()
+        },
+    ),
+    // A picture is there once for each way it is read: here as a colour and as
+    // figures, beside another that fills up what is left.
+    rule(
+        "asset_texture_memory",
+        "pictures_a_desk_holds.glb",
+        "pictures_past_a_desk.glb",
+        |broken| {
+            plate(|file| {
+                let (width, height) = if broken {
+                    (2_048, 2_048)
+                } else {
+                    (2_047, 2_049)
+                };
+                file.picture(&png_header(4_096, 4_096));
+                file.picture(&png_header(width, height));
+                file.add("textures", json!({ "source": 0 }));
+                let shown = json!({ "index": 0 });
+                file.add(
+                    "materials",
+                    json!({ "emissiveTexture": shown, "normalTexture": shown }),
+                );
+            })
+        },
+    ),
+    // How far a shade is moved has no end, and how far a surface is put back
+    // among those drawn has.
+    rule(
+        "asset_extension_broken",
+        "shaded_far.glb",
+        "drawn_tenth.glb",
+        |broken| {
+            let place = if broken { 10 } else { 9 };
+            let said = json!({ "shadingShiftFactor": 1.5, "renderQueueOffsetNumber": place });
+            coated("VRMC_materials_mtoon", said)
+        },
+    ),
+    // What follows a node names it, and whatever else is said beside that is
+    // the file's own.
+    rule(
+        "asset_extension_broken",
+        "follows_a_part.glb",
+        "follows_nothing.glb",
+        |broken| {
+            plate(|file| {
+                file.add("nodes", json!({}));
+                let roll = if broken {
+                    json!({})
+                } else {
+                    json!({ "source": 1 })
+                };
+                let constraint = json!({ "roll": roll, "extras": "by hand" });
+                file.json["nodes"][0]["extensions"] =
+                    json!({ "VRMC_node_constraint": { "constraint": constraint } });
+            })
+        },
+    ),
+    rule(
+        "asset_extension_broken",
+        "basis_is_ktx2.glb",
+        "basis_is_a_png.glb",
+        |broken| {
+            plate(|file| {
+                file.picture(&png(1, 1, [0; 3]));
+                file.picture(&Ktx2::basis().done());
+                let basis = json!({ "source": usize::from(!broken) });
+                let said = json!({ "KHR_texture_basisu": basis });
+                file.add("textures", json!({ "source": 0, "extensions": said }));
+            })
+        },
+    ),
+    // A description begins with its first word, and no mark before it.
+    rule(
+        "asset_description_unreadable",
+        "plate.glb",
+        "marked.glb",
+        |broken| {
+            let mark = if broken { "\u{feff}" } else { "" };
+            Glb::plate().with_text(|text| format!("{mark}{text}"))
+        },
+    ),
+    rule(
+        "asset_picture_unreadable",
+        "orange.png",
+        "header_of_twelve.png",
+        |broken| {
+            let mut file = png(3, 2, [0xd9, 0x77, 0x57]);
+            file[11] = if broken { 12 } else { 13 };
+            file
+        },
+    ),
+    // Any number of the same byte may come before a marker.
+    rule(
+        "asset_picture_unreadable",
+        "filled.jpg",
+        "pixels_first.jpg",
+        |broken| {
+            let mut file = jpeg();
+            if broken {
+                let pixels = file.windows(2).position(|it| it == [0xff, 0xda]).unwrap();
+                file.drain(2..pixels);
+            } else {
+                file.splice(2..2, [0xff; 3]);
+            }
+            file
+        },
+    ),
+    // A picture is a frame that stands by itself.
+    rule(
+        "asset_picture_unreadable",
+        "still.webp",
+        "between_two.webp",
+        |broken| {
+            let mut file =
+                b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\0\0\x9d\x01\x2a\x80\x02\xe0\x01".to_vec();
+            file[20] |= u8::from(broken);
+            file
+        },
+    ),
+    // What says how a texture is encoded is one block, of one sample. ETC1S
+    // has another where it has alpha, and UASTC never has.
+    rule(
+        "asset_texture_broken",
+        "one_sample.ktx2",
+        "short_descriptor.ktx2",
+        |broken| texture(|it| it.described = if broken { 14 } else { 44 }),
+    ),
+    rule(
+        "asset_texture_broken",
+        "basis_with_alpha.ktx2",
+        "uastc_of_two.ktx2",
+        |broken| {
+            if broken {
+                texture(|it| it.described = 60)
+            } else {
+                Ktx2::basis_with_alpha().done()
+            }
+        },
+    ),
+    // A note is a word, a nul and what is said of it, which may be nothing.
+    rule(
+        "asset_texture_broken",
+        "empty_note.ktx2",
+        "unended_note.ktx2",
+        |broken| {
+            let mut file = texture(|it| it.notes = vec![("KTXwriter", "")]);
+            let word = file.windows(9).position(|it| it == b"KTXwriter");
+            let end = word.unwrap() + 9;
+            if broken {
+                file[end..end + 2].fill(b' ');
+            }
+            file
+        },
+    ),
 ];
 
 /// A plate whose faces a modeller tagged: its two triangles are of a plane,
@@ -703,7 +1132,15 @@ fn folder() -> BTreeMap<String, Vec<u8>> {
     let broken = FAULTS
         .iter()
         .filter_map(|it| Some((it.file?, (it.made)(true))));
-    let files: Vec<(&str, Vec<u8>)> = whole().into_iter().chain(broken).collect();
+    let mut files: Vec<(&str, Vec<u8>)> = whole().into_iter().chain(broken).collect();
+    for rule in RULES {
+        let kept = (rule.made)(false);
+        match files.iter().find(|(name, _)| *name == rule.kept) {
+            Some((name, there)) => assert!(*there == kept, "{name}"),
+            None => files.push((rule.kept, kept)),
+        }
+        files.push((rule.broken, (rule.made)(true)));
+    }
     let verdicts: Vec<String> = files
         .iter()
         .map(|(name, bytes)| {
@@ -772,6 +1209,16 @@ fn every_refusal_is_met_by_a_file_with_one_fault() {
         .collect();
     assert_eq!(met, there);
     assert_eq!(FAULTS.len(), REFUSALS.len() + BOUNDS.len(), "one of each");
+}
+
+#[test]
+fn every_rule_has_a_file_that_keeps_it_and_one_that_breaks_it() {
+    for rule in RULES {
+        let found = [false, true].map(|broken| inspect(&(rule.made)(broken)).map(|_| ()));
+        let [kept, broken] = found.map(|it| it.map_err(|why| why.reason.as_str().to_owned()));
+        assert_eq!(kept, Ok(()), "{}", rule.kept);
+        assert_eq!(broken, Err(rule.reason.to_owned()), "{}", rule.broken);
+    }
 }
 
 #[test]

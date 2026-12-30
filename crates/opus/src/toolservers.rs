@@ -26,32 +26,33 @@ mod rows;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
-use prima::dest::{Method, Scheme, Target};
 use prima::json;
-use prima::net;
-use prima::teller::Template;
-use prima::{Class, Generation, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Confirmed, Defined};
+use prima::placement::Placement;
+use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
-use crate::core::Url;
+use crate::card::{Listed, Stands, said, text};
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
+use crate::mcp::Unanswered;
 use crate::mcp::client::{Client, Greeted, Use, Used};
-use crate::mcp::{Unanswered, marks};
-use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
+use crate::mcp::message::{TOO_LARGE, TOO_MUCH};
+use crate::ops::toolserver::{Address, At, Attached, FailingFor, Kept, ServerState};
 use crate::ops::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverDelete, ToolserverList,
-    ToolserverListAnswer, ToolserverUpdate, toolserver,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
+    ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
+    ToolserverUpdate, ToolserverUpdateArgs, toolserver,
 };
+use crate::revisions;
 use crate::tables::OpusTables;
-use crate::{Opus, Programs};
+use crate::{EgressPolicy, Opus, Programs};
 use allowed::{LEAVE_OVER, Using};
 use asks::ASKS;
 use reach::Whose;
@@ -71,11 +72,6 @@ const HEADER_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("server_header_invalid"),
     "The credential cannot be sent in that header, or as that is written.",
-);
-const CREDENTIAL_ELSEWHERE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("server_credential_elsewhere"),
-    "No credential of your vault that you can use is that one and may be sent to this address.",
 );
 const NAME_TAKEN: Refusal = Refusal::new(
     Class::Conflict,
@@ -142,12 +138,20 @@ const UNCERTAIN: Refusal = Refusal::new(
     Reason::new("tool_use_uncertain"),
     "The server may or may not have done this: its answer was lost.",
 );
+/// It answered, with more than says anything here.
+const UNREAD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("tool_use_unread"),
+    "The server may or may not have done this: it answered more than CYFR reads.",
+);
 
 /// The most servers of one person: a list of them is one answer.
 const MAX_SERVERS: usize = 64;
 /// How many tools one answer lists, and how much each says of itself there.
 const AT_ONCE: u64 = 64;
 const MAX_LINE_CHARS: usize = 512;
+/// How long a server has to say what it offers.
+const ASK_WITHIN: Duration = Duration::from_secs(15);
 /// How long a tool may take.
 const USE_WITHIN: Duration = Duration::from_secs(110);
 /// How often one use greets a program that was started again since.
@@ -163,9 +167,28 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 /// asked by. None of it is kept: a server is greeted anew.
 #[derive(Default)]
 pub(crate) struct Links {
-    greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
+    greeted: Mutex<BTreeMap<RunId, Greeting>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
+    /// How many greetings began.
+    begun: AtomicU64,
     numbers: AtomicU64,
+}
+
+/// When somebody began to greet a server, of all who did: as it was at which
+/// revision, by which look at it or since which, and which of all greetings of
+/// this opening it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Began {
+    revision: u64,
+    look: u64,
+    number: u64,
+}
+
+/// How a server was greeted by whoever began that last.
+struct Greeting {
+    began: Began,
+    /// None where whoever is next greets it anew.
+    greeted: Option<Greeted>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -173,17 +196,50 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Links {
-    fn greeted(&self, server: &Server) -> Option<Greeted> {
+    /// How `server` was greeted, and when that began.
+    fn greeted(&self, server: &Server) -> Option<(Began, Greeted)> {
         let held = lock(&self.greeted);
-        let (revision, greeted) = held.get(&server.ask)?;
-        (*revision == server.revision).then(|| greeted.clone())
+        let last = held.get(&server.ask)?;
+        let greeted = last.greeted.clone()?;
+        (last.began.revision == server.revision).then_some((last.began, greeted))
     }
 
-    fn greets(&self, server: &Server, greeted: Greeted) {
-        lock(&self.greeted).insert(server.ask, (server.revision, greeted));
+    /// Whoever is about to use `server` greets it from here on.
+    fn begins_to_greet(&self, server: &Server) -> Began {
+        let held = lock(&self.greeted);
+        let last = held.get(&server.ask).map(|last| last.began);
+        let last = last.filter(|last| last.revision == server.revision);
+        self.began(server, last.map_or(0, |last| last.look))
     }
 
-    fn forgets(&self, ask: RunId) {
+    /// The look `look` at `server` begins, which greets it anew: how it was
+    /// greeted before that is good for nobody.
+    fn looks(&self, server: &Server, look: u64) -> Began {
+        let began = self.began(server, look);
+        self.greets(server, began, None);
+        began
+    }
+
+    fn began(&self, server: &Server, look: u64) -> Began {
+        Began {
+            revision: server.revision,
+            look,
+            number: self.begun.fetch_add(1, Ordering::Relaxed) + 1,
+        }
+    }
+
+    /// `server` was `greeted` so by whoever `began` it then, or not at all.
+    /// Whoever comes late changes nothing of what began after that.
+    fn greets(&self, server: &Server, began: Began, greeted: Option<Greeted>) {
+        let mut held = lock(&self.greeted);
+        let last = held.get(&server.ask);
+        if last.is_none_or(|last| last.began <= began) {
+            held.insert(server.ask, Greeting { began, greeted });
+        }
+    }
+
+    /// Nobody has this server any more.
+    fn drops(&self, ask: RunId) {
         lock(&self.greeted).remove(&ask);
     }
 
@@ -244,6 +300,212 @@ pub(crate) fn declared(
     }))
 }
 
+/// What a confirmation of a server shows first, and the credential the server
+/// is given. Each tool the change lets in is named whole, apart from those that
+/// were let in before it, and every tool is said where none is named. Of each
+/// part that is another than it was, what it was stands beside it. `lost` says
+/// whether the server is not given its credential any more: one that its person
+/// took back is given again by a change that names it. It is the server they
+/// looked at, and `update` changes no other. What would be refused once they
+/// had signed is refused here, by the same rules: how it is said, an address
+/// that `egress` lets nothing go to, and a credential that it cannot be given,
+/// as `fits` says.
+pub(crate) fn shows(
+    egress: &EgressPolicy,
+    rows: &impl ScopedRead,
+    operation: &OpName,
+    args: &str,
+    lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
+    fits: &dyn Fn(&cards::Definition) -> Result<(), Refusal>,
+) -> Result<Option<Defining>, Refusal> {
+    let named = Listed {
+        name: "tools",
+        label: "Tool",
+        new: ("new_tools", "New tool"),
+        again: None,
+    };
+    let tools = |patterns: &[String], let_in: &dyn Fn(&String) -> bool| -> Vec<_> {
+        let stands = |it: &String| match let_in(it) {
+            true => Stands::Before,
+            false => Stands::New,
+        };
+        let shown = named.apart(patterns, stands, |it| tools::quoted(it));
+        shown.into_iter().map(|(_, also)| also).collect()
+    };
+    let gives = |at: &At, first| Defining {
+        first,
+        given: reached(at).1.map(|it| it.entry).into_iter().collect(),
+    };
+    let may_be = |name: &str, at: &At, patterns: Option<&Vec<String>>| {
+        is_said_as_one(name, patterns)?;
+        is_a_program(rows, at)?;
+        if let At::Url(Address { url, attached }) = at {
+            is_reached(egress, url)?;
+            attached.as_ref().map(placed).transpose()?;
+        }
+        match rows::as_signed(name, at, patterns)? {
+            Some(server) => fits(&cards::Definition::ToolServer(server)),
+            None => Ok(()),
+        }
+    };
+    let every = || text("tools", "Tools", "Every tool it offers");
+    if *operation == ToolserverCreate::NAME {
+        let args: ToolserverCreateArgs = said(args)?;
+        may_be(&args.server, &args.at, args.tools.as_ref())?;
+        is_one_more(rows, &args.server)?;
+        let mut shown = match &args.tools {
+            None => vec![every()],
+            Some(patterns) => tools(patterns, &|_| true),
+        };
+        shown.extend(place(&args.at));
+        return Ok(Some(gives(&args.at, shown)));
+    }
+    if *operation != ToolserverUpdate::NAME {
+        return Ok(None);
+    }
+    let args: ToolserverUpdateArgs = said(args)?;
+    may_be(&args.server, &args.at, args.tools.as_ref())?;
+    let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
+    if was.revision != args.seen {
+        return Err(CHANGED_SINCE);
+    }
+    let let_in =
+        |it: &String| tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(it)));
+    let mut shown = match &args.tools {
+        None => vec![every()],
+        Some(patterns) => tools(patterns, &let_in),
+    };
+    if args.tools != was.patterns {
+        let was = was.patterns.as_deref();
+        let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
+        shown.push(text("until_now_tools", "Tools until now", &was));
+    }
+    shown.extend(place(&args.at));
+    let ((at, attached), (at_was, attached_was)) = (reached(&args.at), reached(&was.at));
+    if at != at_was {
+        shown.push(text("until_now_at", at_was.until_now, at_was.named));
+    }
+    let (is, before) = (placement(attached), placement(attached_was));
+    let again = match (attached, attached_was, was.as_signed()?) {
+        (Some(now), Some(then), Some(server)) if now.entry == then.entry => {
+            !lost(&cards::Definition::ToolServer(server))?.is_empty()
+        }
+        _ => false,
+    };
+    if again {
+        let before =
+            format!("{before}. You took it back, or changed it, since: this gives it again");
+        shown.push(text("until_now_sent", "Credential until now", &before));
+    } else if is != before {
+        shown.push(text("until_now_sent", "Credential until now", &before));
+    }
+    if attached.is_none() && attached_was.is_some() {
+        shown.push(text("sent", "Credential", "None"));
+    }
+    Ok(Some(gives(&args.at, shown)))
+}
+
+/// Refuses a server that cannot be called `name`, or have its tools named as
+/// `patterns` do.
+fn is_said_as_one(name: &str, patterns: Option<&Vec<String>>) -> Result<(), Refusal> {
+    if !tools::is_server_name(name) {
+        return Err(NAME_INVALID);
+    }
+    let mut patterns = patterns.into_iter().flatten();
+    let named = patterns.all(|it| tools::is_pattern(it));
+    named.then_some(()).ok_or(PATTERN_INVALID)
+}
+
+/// Refuses one more server where there is one called `name`, or as many as
+/// there may be.
+fn is_one_more(rows: &impl ScopedRead, name: &str) -> Result<(), Refusal> {
+    if rows::server(rows, name)?.is_some() {
+        return Err(NAME_TAKEN);
+    }
+    if rows::servers(rows)?.len() >= MAX_SERVERS {
+        return Err(TOO_MANY);
+    }
+    Ok(())
+}
+
+/// Refuses `address` where nothing is ever sent to a server there, as far as
+/// that is known by how it is written. A name is looked up before each
+/// request, and judged then.
+fn is_reached(egress: &EgressPolicy, address: &str) -> Result<(), Refusal> {
+    let url = tools::address(address, |host| egress.is_listed(host))?;
+    match egress.known(url.name()) {
+        Some(at) => reach::picked(egress, &url, &at).map(drop),
+        None => Ok(()),
+    }
+}
+
+/// Where a server is, for its person to read.
+#[derive(PartialEq, Eq)]
+struct Reached<'a> {
+    label: &'static str,
+    until_now: &'static str,
+    named: &'a str,
+}
+
+/// Where the server at `at` is, and what it is given.
+fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
+    match at {
+        At::Program(program) => {
+            let at = Reached {
+                label: "Program",
+                until_now: "Program until now",
+                named: program,
+            };
+            (at, None)
+        }
+        At::Url(Address { url, attached }) => {
+            let at = Reached {
+                label: "Address",
+                until_now: "Address until now",
+                named: url,
+            };
+            (at, attached.as_ref())
+        }
+    }
+}
+
+/// All that the argument `at` says, each part of it under a name of its own
+/// that begins with the argument's.
+fn place(at: &At) -> Vec<Also> {
+    let (reached, attached) = reached(at);
+    let mut shown = vec![text("at", reached.label, reached.named)];
+    if let Some(it) = attached {
+        // The argument is said here alone, so nothing it has is left out.
+        let Attached {
+            entry,
+            header,
+            template: _,
+        } = it;
+        let around = surrounds(it).unwrap_or("Alone, with nothing around it");
+        shown.push(text("at_entry", "Credential", &entry.to_string()));
+        shown.push(text("at_header", "Sent in the header", header));
+        shown.push(text("at_template", "Sent as", around));
+    }
+    shown
+}
+
+/// What stands around a credential in its header. None where nothing does.
+fn surrounds(attached: &Attached) -> Option<&str> {
+    attached.template.as_deref().filter(|it| *it != "{}")
+}
+
+/// Which credential a server is given, and how, for its person to read.
+fn placement(attached: Option<&Attached>) -> String {
+    let Some(it) = attached else {
+        return "None".to_owned();
+    };
+    let header = it.header.to_ascii_lowercase();
+    match surrounds(it) {
+        Some(around) => format!("{} in {header}, as \"{around}\"", it.entry),
+        None => format!("{} in {header}, alone", it.entry),
+    }
+}
+
 pub struct ToolServers<'o> {
     pub(crate) opus: &'o Opus,
 }
@@ -261,33 +523,30 @@ impl ToolServers<'_> {
             let owner = op.enter(tx)?;
             let signed = op.consume_confirmation(tx)?;
             let servers = opus.tool_servers();
-            servers.is_sent_there(tx, &owner, &definition.at)?;
             let rows = tx.athanor(&owner);
             is_a_program(&rows, &definition.at)?;
-            if rows::server(&rows, &definition.name)?.is_some() {
-                return Err(NAME_TAKEN);
-            }
-            if rows::servers(&rows)?.len() >= MAX_SERVERS {
-                return Err(TOO_MANY);
-            }
-            rows::add(&rows, &definition, ask)?;
+            is_one_more(&rows, &definition.name)?;
+            let revision = revisions::next(&rows)?;
+            rows::add(&rows, &definition, revision, ask)?;
             servers.gives(tx, &op, (&owner, signed), &definition)?;
             let now = tx.now().0;
             let home = tx.home::<OpusTables>();
             let ask = Ask {
                 id: ask,
                 person: op.person(),
-                revision: 1,
+                revision,
                 used_at: now,
                 asked_at: None,
                 due_at: Some(now),
                 failed: 0,
+                looks: 0,
+                heard: 0,
             };
             rows::add_ask(&home, owner.athanor(), &ask)?;
             home.signal(ASKS);
             Ok(Kept {
                 server: definition.name,
-                revision: 1,
+                revision,
             })
         });
         connected.await
@@ -304,11 +563,11 @@ impl ToolServers<'_> {
             let owner = op.enter(tx)?;
             let signed = op.consume_confirmation(tx)?;
             let servers = opus.tool_servers();
-            servers.is_sent_there(tx, &owner, &definition.at)?;
             let rows = tx.athanor(&owner);
             is_a_program(&rows, &definition.at)?;
             let server = rows::server(&rows, &definition.name)?.ok_or(NO_SERVER)?;
-            if !rows::set(&rows, &definition, seen)? {
+            let revision = revisions::next(&rows)?;
+            if !rows::set(&rows, &definition, revision, seen)? {
                 return Err(CHANGED_SINCE);
             }
             let offers =
@@ -317,7 +576,10 @@ impl ToolServers<'_> {
                 op.takes_away(tx)?;
             }
             servers.gives(tx, &op, (&owner, signed), &definition)?;
-            let (now, revision) = (tx.now().0, seen + 1);
+            if definition.at != server.at {
+                servers.leaves(tx, &rows, &server.at)?;
+            }
+            let now = tx.now().0;
             let home = tx.home::<OpusTables>();
             rows::change_ask(&home, server.ask, |ask| {
                 (ask.revision, ask.used_at) = (revision, now);
@@ -332,21 +594,42 @@ impl ToolServers<'_> {
         changed.await
     }
 
+    /// A server is at `at` no more: a program that no other server is any more
+    /// is used by nobody as one.
+    fn leaves(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &arca::AthanorTx<'_, '_>,
+        at: &At,
+    ) -> Result<(), Refusal> {
+        let At::Program(program) = at else {
+            return Ok(());
+        };
+        if rows::servers(rows)?.iter().all(|other| other.at != *at) {
+            self.opus.programs().serves_nobody(tx, rows, program)?;
+        }
+        Ok(())
+    }
+
     /// Disconnects a server: what it offered is offered no more.
     pub async fn delete(&self, op: Admitted<ToolserverDelete>) -> Result<String, Refusal> {
         // It only takes away, and is done though the disk is nearly full.
-        let cards = self.opus.sanctum.cards();
+        let opus = self.opus.clone();
         let gone = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let owner = op.enter(tx)?;
             let rows = tx.athanor(&owner);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
             rows::remove(&rows, &server.name)?;
-            cards.undefine(tx, &owner, Defined::ToolServer(&server.name))?;
+            let given = Defined::ToolServer(&server.name);
+            opus.sanctum
+                .cards()
+                .removed(tx, &owner, given, &server.name)?;
+            opus.tool_servers().leaves(tx, &rows, &server.at)?;
             rows::remove_ask(&tx.home::<OpusTables>(), server.ask)?;
             Ok::<_, Refusal>(server)
         });
         let gone = gone.await?;
-        self.opus.links.forgets(gone.ask);
+        self.opus.links.drops(gone.ask);
         Ok(gone.name)
     }
 
@@ -360,6 +643,20 @@ impl ToolServers<'_> {
         Ok(Kept {
             server: changed.name,
             revision: changed.revision,
+        })
+    }
+
+    /// One server of `rows` as `update` takes it.
+    pub(crate) fn inspected(
+        rows: &impl ScopedRead,
+        op: &Admitted<ToolserverInspect>,
+    ) -> Result<ToolserverInspectAnswer, Refusal> {
+        let server = rows::server(rows, &op.args().server)?.ok_or(NO_SERVER)?;
+        Ok(ToolserverInspectAnswer::Server {
+            server: server.name,
+            revision: server.revision,
+            at: server.at,
+            tools: server.patterns,
         })
     }
 
@@ -405,6 +702,10 @@ impl ToolServers<'_> {
         Ok(ToolserverListAnswer::Tools {
             tools: tools.collect(),
             next,
+            count: server.tools,
+            of: server.offers.map(|digest| digest.to_string()),
+            state: server.state,
+            reason: server.reason,
         })
     }
 
@@ -427,7 +728,8 @@ impl ToolServers<'_> {
         // more, unless it was only just.
         if !matches!(found.server.state, ServerState::Connected) && !found.just_asked {
             let (ask, revision) = (found.server.ask, found.server.revision);
-            self.asks(ask, op.person(), revision).await;
+            // What came of it stands in its rows, and is read there next.
+            drop(self.asks(ask, op.person(), revision).await);
             found = self.finds(&op).await?;
         }
         let server = found.server;
@@ -480,30 +782,14 @@ impl ToolServers<'_> {
         patterns: Option<&Vec<String>>,
         call_key: Option<String>,
     ) -> Result<Definition, Refusal> {
-        if !tools::is_server_name(name) {
-            return Err(NAME_INVALID);
-        }
-        let named = |patterns: &&Vec<String>| patterns.iter().all(|it| tools::is_pattern(it));
-        if !patterns.iter().all(named) {
-            return Err(PATTERN_INVALID);
-        }
+        is_said_as_one(name, patterns)?;
         let at = match at {
             At::Program(program) => At::Program(program.clone()),
             At::Url(address) => {
-                let egress = &self.opus.egress;
-                let listed = |host: &str| {
-                    let private = |it: &String| it.eq_ignore_ascii_case(host);
-                    egress.private_hosts.iter().any(private)
-                };
-                let url = tools::address(&address.url, listed)?;
-                // A name is looked up before each request. What is an
-                // address already is refused here.
-                let literal = url.literal();
-                if literal.is_some_and(|it| egress.pick(url.name(), [it]).is_none()) {
-                    return Err(reach::NOT_REACHED);
-                }
+                is_reached(&self.opus.egress, &address.url)?;
                 let attached = address.attached.as_ref().map(|attached| {
-                    let (header, _) = placed(attached)?;
+                    let header = attached.header.to_ascii_lowercase();
+                    placed(attached)?;
                     Ok::<_, Refusal>(Attached {
                         header,
                         ..attached.clone()
@@ -521,37 +807,6 @@ impl ToolServers<'_> {
             patterns: patterns.cloned(),
             call_key,
         })
-    }
-
-    /// Refuses a server whose credential is not one of `owner`'s own that
-    /// may be used now and be sent there. Which of these it is not is not
-    /// said.
-    fn is_sent_there<'x>(
-        &self,
-        tx: &WriteTx<'x>,
-        owner: &AthanorGrant<'x>,
-        at: &At,
-    ) -> Result<(), Refusal> {
-        let At::Url(address) = at else {
-            return Ok(());
-        };
-        let Some(attached) = &address.attached else {
-            return Ok(());
-        };
-        let url = Url::parse(&address.url).ok_or(CREDENTIAL_ELSEWHERE)?;
-        let kept = self.opus.sanctum.vault().entry(tx, owner, attached.entry)?;
-        let target = Target {
-            scheme: match url.scheme {
-                "https" => Scheme::Https,
-                _ => Scheme::Http,
-            },
-            host: url.name(),
-            port: url.port,
-            method: Method::Post,
-            path: url.path(),
-        };
-        let kept = kept.filter(|it| it.live && it.destination.covers(&target));
-        kept.map(drop).ok_or(CREDENTIAL_ELSEWHERE)
     }
 
     /// Has the server that is as `definition` says from here on be given the
@@ -602,7 +857,7 @@ impl ToolServers<'_> {
             let goes = match server.state {
                 ServerState::Connected => goes(&opus, &op, (&server, tool)),
                 ServerState::Unasked => Goes::Refused(NOT_ASKED),
-                ServerState::Failing => Goes::Refused(not_now(server.reason.clone())),
+                ServerState::Failing => Goes::Refused(not_now(server.reason)),
             };
             Ok::<_, Refusal>(Found {
                 server,
@@ -653,13 +908,14 @@ impl ToolServers<'_> {
             schema: &schema,
             arguments: op.args().arguments.value(),
         };
-        let greeted = match links.greeted(server) {
-            Some(greeted) => greeted,
+        let (mut began, greeted) = match links.greeted(server) {
+            Some(last) => last,
             None => {
+                let began = links.begins_to_greet(server);
                 // Its tool was asked for nothing yet, whatever came of this.
                 let greeted = client.greets(until).await.map_err(unanswered)?.0;
-                links.greets(server, greeted.clone());
-                greeted
+                links.greets(server, began, Some(greeted.clone()));
+                (began, greeted)
             }
         };
         let mut used = client.uses(&greeted, &what, until).await;
@@ -667,15 +923,18 @@ impl ToolServers<'_> {
             if used != Err(Unanswered::Forgotten) {
                 break;
             }
-            links.forgets(server.ask);
+            // That one is over, and none that began since.
+            links.greets(server, began, None);
             if let At::Url(_) = server.at {
                 return Err(SESSION_OVER);
             }
+            began = links.begins_to_greet(server);
             let greeted = client.shakes_hands(until).await.map_err(unanswered)?.0;
-            links.greets(server, greeted.clone());
+            links.greets(server, began, Some(greeted.clone()));
             used = client.uses(&greeted, &what, until).await;
         }
         used.map_err(|why| match why {
+            Unanswered::Lost(why) if [TOO_LARGE, TOO_MUCH].contains(&why) => UNREAD,
             Unanswered::Lost(_) => UNCERTAIN,
             why => unanswered(why),
         })
@@ -735,20 +994,22 @@ struct Found {
     just_asked: bool,
 }
 
-/// Why a server is not used now, in the home's own words.
-fn not_now(reason: Option<String>) -> Refusal {
-    const FAILING: Refusal = Refusal::new(
-        Class::Unavailable,
-        Reason::new("tool_server_failing"),
-        "The server does not answer as it should.",
-    );
-    match reason {
-        Some(reason) => Refusal {
-            message: reason.into(),
-            ..FAILING
-        },
-        None => FAILING,
-    }
+/// Why a server is not used now, for whoever would use it.
+fn not_now(reason: Option<FailingFor>) -> Refusal {
+    let message = match reason {
+        Some(FailingFor::Unreachable) => "Nothing answers at the server's address.",
+        Some(FailingFor::Troubled) => "The server says that it cannot answer now.",
+        Some(FailingFor::Credential) => "The server does not take the credential it is sent.",
+        Some(FailingFor::Address) => "The server is at an address CYFR does not send to.",
+        Some(FailingFor::Moved) => "The server sends whoever asks it to another address.",
+        Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
+        Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
+        Some(FailingFor::TooLong) => "The server's list of tools is longer than CYFR reads.",
+        Some(FailingFor::Program) => "The program that the server is does not run.",
+        None => "The server does not answer as it should.",
+    };
+    let reason = Reason::new("tool_server_failing");
+    Refusal::new(Class::Unavailable, reason, message)
 }
 
 impl From<Server> for toolserver::Server {
@@ -767,10 +1028,10 @@ impl From<Server> for toolserver::Server {
     }
 }
 
-/// How `attached` is attached: the header in lower case, and the credential
-/// alone where nothing is said beside it. It is a header that nothing else
-/// of a request says.
-fn placed(attached: &Attached) -> Result<(String, Template), Refusal> {
+/// Where in a request the server reads what is `attached`: a header, with
+/// the credential alone where nothing is said beside it. It is one that
+/// nothing else of a request says.
+fn placed(attached: &Attached) -> Result<Placement, Refusal> {
     let header = attached.header.to_ascii_lowercase();
     // What the protocol says itself, and what says how a body is written.
     let taken = header.starts_with("mcp-")
@@ -778,9 +1039,7 @@ fn placed(attached: &Attached) -> Result<(String, Template), Refusal> {
             header.as_str(),
             "accept" | "accept-encoding" | "content-type"
         );
-    let sent = marks::is_token(&header) && !taken && !net::is_framing_or_override(&header);
     let template = attached.template.as_deref().unwrap_or("{}");
-    let plain = template.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
-    let template = Template::parse(template).ok().filter(|_| sent && plain);
-    Ok((header, template.ok_or(HEADER_INVALID)?))
+    let placement = Placement::header(&header, template).ok();
+    placement.filter(|_| !taken).ok_or(HEADER_INVALID)
 }

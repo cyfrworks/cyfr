@@ -14,6 +14,8 @@ mod cards;
 mod children;
 #[path = "host/crash.rs"]
 mod crash;
+#[path = "host/defaults.rs"]
+mod defaults;
 #[path = "host/ends.rs"]
 mod ends;
 #[path = "host/events.rs"]
@@ -22,8 +24,12 @@ mod events;
 mod places;
 #[path = "host/questions.rs"]
 mod questions;
+#[path = "host/returned.rs"]
+mod returned;
 #[path = "host/secrets.rs"]
 mod secrets;
+#[path = "host/shares.rs"]
+mod shares;
 #[path = "host/storage.rs"]
 mod storage;
 #[path = "host/stream.rs"]
@@ -38,8 +44,10 @@ use std::net::IpAddr;
 use opus::testkit::Hosts;
 use opus::{RunEnd, RunState};
 use prima::dest::{HostPattern, Method, Scheme};
+use prima::json::MAX_DEPTH;
 use prima::locus::host_api::{Callback, Frame};
-use prima::teller::{Answer, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, Job};
 use prima::{CardId, Class};
 use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
@@ -162,6 +170,26 @@ async fn a_run_asked_for_again_under_its_key_is_the_one_that_was_started() {
         assert!(matches!(class, Class::InvalidArgument | Class::NotFound));
     }
     assert!(worker.started.try_recv().is_err());
+}
+
+/// Its runner reads a document so deep and no deeper, and what a run is given
+/// is one with its arguments in it.
+#[tokio::test]
+async fn a_run_is_given_nothing_deeper_than_its_runner_reads() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let start = |levels: usize| {
+        let input = (1..levels).fold(json!({}), |within, _| json!({ "a": within }));
+        home.start_keyed(None, HTTP, "api#fetch", input)
+    };
+    let refused = start(MAX_DEPTH).await.unwrap_err();
+    assert_eq!(refused.class(), Class::InvalidArgument);
+    assert_eq!(refused.refusal().reason.as_str(), "input_too_large");
+    assert!(worker.started.try_recv().is_err());
+
+    start(MAX_DEPTH - 1).await.unwrap();
+    let given = worker.started.recv().await.unwrap().input;
+    let read = prima::json::read(given.as_bytes()).unwrap();
+    assert_eq!(read.depth(), MAX_DEPTH);
 }
 
 #[tokio::test]
@@ -394,7 +422,7 @@ async fn the_web_reagent_s_request_waits_at_its_address_card_and_is_pinned_once_
 #[tokio::test]
 async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
     let (home, mut worker) = home(vec![LineAnswer::Allow; 8], FakeCustody::default()).await;
-    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let (run, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
     for (ask_no, url, refused) in [
         // The operator listed these two, and it changes nothing.
         (1, "http://loopback.test/", "denied"),
@@ -409,6 +437,10 @@ async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
         let answer = runner.call(Callback::EgressPin, &pin(ask_no, url)).await;
         assert_eq!(answer.refused().0, refused, "{url}");
     }
+    // Whoever watches the run is told of each, also where its name led there.
+    // One with no address at all was refused by nobody.
+    let told = value(r#"{"denied":"private_ip_blocked"}"#);
+    assert_eq!(home.events(run).await, vec![told; 6]);
     // A public address needs nobody's list.
     let pinned = runner
         .call(Callback::EgressPin, &pin(8, "https://example.com/"))
@@ -424,6 +456,106 @@ async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
         r#"{"ask_no":9,"purpose":"fetch","url":"ftp://x/"}"#,
     );
     assert_eq!(unread.await.refused().0, "malformed");
+}
+
+/// Nobody is asked about a request that is refused all the same, where that is
+/// known before anything is looked up. Of a name it is not, and its person is
+/// asked first.
+#[tokio::test]
+async fn nobody_is_asked_about_an_address_that_is_refused_as_it_is_written() {
+    let lines = vec![LineAnswer::Ask(card())];
+    let (home, mut worker) = home(lines, FakeCustody::default()).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    for (ask_no, url, refused) in [
+        (1, "http://localhost:11434/", "denied"),
+        (2, "http://LOCALHOST./", "denied"),
+        (3, "http://api.localhost/", "denied"),
+        (4, "http://127.0.0.1/", "denied"),
+        (5, "http://192.168.1.1/", "denied"),
+        (6, "http://[::1]:8080/", "denied"),
+        (7, "http://169.254.169.254/latest", "metadata"),
+        (8, "http://127.1/", "denied"),
+        (9, "http://2130706433/", "denied"),
+        (10, "http://0x7f000001/", "denied"),
+        (11, "http://192.168.257/", "denied"),
+        (12, "http://unlisted.test/", "asked"),
+    ] {
+        let answer = runner.call(Callback::EgressPin, &pin(ask_no, url)).await;
+        assert_eq!(answer.refused().0, refused, "{url}");
+    }
+    // Whoever watches the run is told of each, and each is one of its rate.
+    let told = value(r#"{"denied":"private_ip_blocked"}"#);
+    assert_eq!(home.events(run).await, vec![told; 11]);
+    let rate = r#"{"bucket":"http:r:local.http:2.0.4"}"#;
+    for _ in 11..60 {
+        let taken = runner.call(Callback::TakeRate, rate).await;
+        assert_eq!(taken.ok(), value("true"));
+    }
+    let spent = runner.call(Callback::TakeRate, rate).await.refused();
+    assert!(spent.1.contains("rate_limited"));
+}
+
+/// A name the operator listed may be another machine's, also one below
+/// `localhost`: it is looked up once its person has said yes.
+#[tokio::test]
+async fn a_listed_name_below_localhost_is_asked_about_and_looked_up() {
+    let mut worker = Worker::serve();
+    let name = "models.localhost";
+    let hosts = Hosts::default().at(name, "10.9.9.9".parse().unwrap());
+    let lines = vec![LineAnswer::Ask(card()), LineAnswer::Allow];
+    let egress = listed(&[name]);
+    let home = Home::open(
+        &worker.runtime,
+        lines,
+        hosts,
+        egress,
+        FakeCustody::default(),
+    )
+    .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let first = pin(1, "http://models.localhost:8080/");
+    let asked = runner.call(Callback::EgressPin, &first).await.refused();
+    assert_eq!(asked.0, "asked");
+    assert!(home.hosts.looked_up().is_empty());
+    home.settle(card(), true).await;
+    let pinned = runner.call(Callback::EgressPin, &first).await.ok();
+    assert_eq!(pinned.get("ip").unwrap().as_text(), Some("10.9.9.9"));
+}
+
+/// The same of a request that carries a credential, which is handed to nobody.
+#[tokio::test]
+async fn nobody_is_asked_about_a_credential_for_an_address_that_is_refused_as_it_is_written() {
+    for (host, expected) in [
+        ("192.168.1.1", "private_ip_blocked"),
+        ("localhost", "private_ip_blocked"),
+        ("api.localhost", "private_ip_blocked"),
+        ("example.com", "asked"),
+    ] {
+        let (home, mut worker) = home(vec![LineAnswer::Ask(card())], FakeCustody::default()).await;
+        let declares = json!({
+            "caps": { "egress": { "domains": [host] } },
+            "needs": { "said": {
+                "type": "api_key:example.com", "reason": "to send", "fields": [], "hosts": [host],
+                "attach": { "in": "header", "name": "X-Tenant", "template": "{value}" },
+            } },
+        });
+        home.holds_reagent("sends", declares).await;
+        let (run, _, mut runner) = attached(&home, &mut worker, "r:local.sends", "api#go").await;
+        let request = json!({
+            "ask_no": 1, "call_id": call_id(1), "connection": "said", "headers": [],
+            "method": "GET", "purpose": "fetch", "url": format!("https://{host}/items"),
+        })
+        .to_string();
+        let answer = runner.call(Callback::AttachedFetch, &request);
+        let (error, fields) = answer.await.refused();
+        assert!(error == expected || fields.contains(expected), "{host}");
+        let told = match expected {
+            "asked" => vec![],
+            why => vec![value(&json!({ "denied": why }).to_string())],
+        };
+        assert_eq!(home.events(run).await, told, "{host}");
+        assert!(home.custody.asked().is_empty() && home.hosts.looked_up().is_empty());
+    }
 }
 
 /// However the Gate would decide of it by then: a no is its number's for good.
@@ -545,7 +677,6 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
                 binding,
                 head,
                 address,
-                placement,
                 limits,
                 ..
             },
@@ -563,13 +694,8 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
     );
     assert!(body.is_empty());
     assert_eq!(address, std::net::SocketAddr::new(public(), 443));
-    let Placement::Header { name, template } = placement else {
-        panic!("placed in a header")
-    };
-    assert_eq!(
-        (name.as_str(), template.halves()),
-        ("Authorization", ("Bearer ", ""))
-    );
+    let placement = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!(limits.timeout_ms, 180_000);
     assert_eq!(limits.response_bytes, 5 * 1024 * 1024);
     let destination = &binding.destination;
@@ -761,6 +887,80 @@ async fn a_call_is_its_attempt_s_only_under_its_keys_its_opening_and_its_runner(
     let elsewhere = exited.replace(&runner.member, "another-opening");
     let answered = report(&home.opus, Callback::RunnerExited, &elsewhere).await;
     assert_eq!(answered.1, r#"{"v":5,"error":"lost"}"#);
+}
+
+/// It is told that nothing was done for the call, under its own keys, and
+/// whoever else calls waits for none of its calls.
+#[tokio::test]
+async fn a_run_that_calls_without_end_holds_up_itself_and_no_other() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (_, _, mut busy) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let (_, _, mut other) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let rate = r#"{"bucket":"b"}"#;
+    busy.has_called_without_end();
+    let kept = busy.calls_kept();
+    let refused = busy.call(Callback::TakeRate, rate).await.refused();
+    assert_eq!(refused, ("unavailable".to_owned(), "{}".to_owned()));
+    assert_eq!(busy.calls_kept(), kept);
+    assert_eq!(
+        other.call(Callback::TakeRate, rate).await.ok(),
+        value("true")
+    );
+    // It keeps its lease all the same, and ends as it ended.
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, busy.attempt.attempt);
+    busy.call(Callback::Renew, &renew).await.ok();
+    let outcome = completed(&busy, 200);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    assert_eq!(busy.call(Callback::Complete, &outcome).await.ok(), output);
+}
+
+/// Whoever still has the keys of a run that ended takes nothing of the home's
+/// by calling, and hears again what its end was answered.
+#[tokio::test]
+async fn nothing_is_kept_of_the_calls_of_a_run_that_ended() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let outcome = completed(&runner, 200);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    assert_eq!(runner.call(Callback::Complete, &outcome).await.ok(), output);
+    let kept = runner.calls_kept();
+    let rate = r#"{"bucket":"b"}"#;
+    for _ in 0..3 {
+        let refused = runner.call(Callback::TakeRate, rate).await.refused();
+        assert_eq!(refused.0, "ended");
+    }
+    let once = runner.fields();
+    for _ in 0..2 {
+        let again = runner.call_as(Callback::Complete, &outcome, once.clone(), |_| {});
+        assert_eq!(again.await.ok(), output);
+    }
+    assert_eq!(runner.calls_kept(), kept);
+}
+
+/// A run whose runner the keeper refused, or that ended for memory, ends at once and
+/// says so to whoever looks at it.
+#[tokio::test]
+async fn a_run_whose_runner_is_gone_says_why_its_service_says_it_is() {
+    for (said, reason) in [
+        (r#""refusal":"capacity","#, "locus_refused"),
+        (r#""refusal":"memory_unavailable","#, "locus_refused"),
+        (r#""memory":"cap","#, "run_memory_exceeded"),
+        (r#""memory":"machine","#, "memory_ran_out"),
+        (r#""memory":"either","#, "memory_limit_met"),
+    ] {
+        let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+        let (run, _, runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+        let exited = format!(
+            r#"{{"attempts":["{}"],{said}"member":"{}","runner":"run_one"}}"#,
+            runner.attempt.attempt, runner.member
+        );
+        let answered = report(&home.opus, Callback::RunnerExited, &exited).await;
+        assert_eq!(answered, (200, r#"{"v":5,"ok":true}"#.to_owned()), "{said}");
+        let RunState::Ended(RunEnd::Failed(why)) = home.run(run).await.unwrap().state else {
+            panic!("{said}: the run goes on")
+        };
+        assert_eq!(why.reason.as_str(), reason, "{said}");
+    }
 }
 
 #[tokio::test]
@@ -1090,7 +1290,7 @@ async fn a_request_with_a_credential_is_one_of_the_run_s_rate() {
     let function = "model:chat/chat@1.0.0#models";
     let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     // The keeper counts a request without a credential in the same bucket.
-    let rate = r#"{"bucket":"http:r:local.openai:2.0.3"}"#;
+    let rate = r#"{"bucket":"http:r:local.openai:2.1.0"}"#;
     assert_eq!(
         runner.call(Callback::TakeRate, rate).await.ok(),
         value("true")
@@ -1190,12 +1390,14 @@ async fn a_credential_goes_to_a_private_address_only_of_a_host_the_operator_list
 
     // Unlisted, the teller is handed nothing.
     let (home, mut worker) = reaching(hosts(), &[], "10.1.2.8/29", FakeCustody::default()).await;
-    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     let refused = runner
         .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
         .await;
     assert!(refused.refused().1.contains("private_ip_blocked"));
     assert!(home.custody.asked().is_empty());
+    let told = value(r#"{"denied":"private_ip_blocked"}"#);
+    assert_eq!(home.events(run).await, [told]);
     // And the home's own network is no stand-in's, listed or not.
     let (home, mut worker) = reaching(
         hosts(),

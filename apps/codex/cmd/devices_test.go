@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -57,34 +56,6 @@ func devicesAre(t *testing.T, kvm, tun string) {
 	}
 }
 
-// initDocker stands a docker in for the first run's one question, through the
-// engine's runner: the volumes of the project's name it lists, and its
-// exit status. It answers the log of its calls.
-func initDocker(t *testing.T, volumes string, exit int) func() []string {
-	t.Helper()
-	fake := t.TempDir()
-	for name, data := range map[string]string{"docker": fakeDocker, "volume.out": volumes, "volume.exit": strings.Repeat("1", min(exit, 1))} {
-		if name == "volume.exit" && exit == 0 {
-			continue
-		}
-		if err := os.WriteFile(filepath.Join(fake, name), []byte(data), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_DOCKER_DIR", fake)
-	return func() []string {
-		data, _ := os.ReadFile(filepath.Join(fake, "log"))
-		return strings.Split(strings.TrimSpace(string(data)), "\n")
-	}
-}
-
-// volumesAsked is the one docker call the first run makes before it gives a new
-// project the devices: the volumes Docker holds of the project's name.
-func volumesAsked(dir string) string {
-	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(dir)
-}
-
 // runInitHere runs the first run in the working directory and answers its
 // output.
 func runInitHere(t *testing.T) string {
@@ -112,16 +83,17 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			devicesHere(t, m.has)
-			dir := newInitProject(t)
-			useFakeEngine(t)
-			asked := initDocker(t, "", 0)
+			newInitProject(t)
+			forgetSetup(t)
+			docker := &markedDocker{marks: map[string]string{}}
+			useRealEngine(t, docker)
 			out := runInitHere(t)
 			devicesAre(t, m.kvm, m.tun)
 			if strings.Contains(out, devicesUpdateGives) {
 				t.Errorf("init of a new project says cyfr update gives the devices:\n%s", out)
 			}
-			if want := []string{volumesAsked(dir)}; m.has && !slices.Equal(asked(), want) {
-				t.Errorf("init asked docker %q, want %q", asked(), want)
+			if len(docker.calls) != 0 {
+				t.Errorf("init of a project it makes asked Docker for what it holds: %q", docker.calls)
 			}
 
 			for env, says := range map[string]bool{
@@ -159,29 +131,34 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 
 // A project whose folder holds no .env but whose volumes Docker still
 // holds, which a person's data outlives the folder's files in (cyfr
-// uninstall keeps them), is no new project: the first run gives it no device, so
-// no start removes their kept folders unasked, and says cyfr update turns
-// them on; so too where Docker answers the question with a failure. A
-// Docker not installed holds none.
+// uninstall keeps them), is no new project: the first run gives it its name
+// again and no device, so no start removes their kept folders unasked, and says
+// cyfr update turns them on. A Docker not installed holds none.
 func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 	for name, c := range map[string]struct {
-		volumes string
-		exit    int
-		noPath  bool
-		given   bool
+		marked, volumes string
+		absent          bool
+		given           bool
 	}{
-		"volumes of its name": {"cyfr_homes\ncyfr_data\n", 0, false, false},
-		"none":                {"", 0, false, true},
-		"Docker refuses":      {"", 1, false, false},
-		"Docker not here":     {"", 0, true, true},
+		"volumes of its name": {marked: "cyfr-old", volumes: "cyfr-old_homes\ncyfr-old_data\n"},
+		"none":                {given: true},
+		"Docker not here":     {absent: true, given: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			devicesHere(t, true)
 			dir := newInitProject(t)
-			useFakeEngine(t)
-			asked := initDocker(t, c.volumes, c.exit)
-			if c.noPath {
+			forgetSetup(t)
+			docker := &markedDocker{marks: map[string]string{}, under: observedDocker(func(context.Context, access.Call) (access.Result, error) {
+				return access.Result{Stdout: []byte(c.volumes)}, nil
+			})}
+			if c.marked != "" {
+				docker.marks[c.marked] = dir
+				recorded(t, dir, c.marked)
+			}
+			useRealEngine(t, docker)
+			if c.absent {
 				t.Setenv("PATH", t.TempDir())
+				openRealEngine(nil)
 			}
 			out := runInitHere(t)
 			if c.given {
@@ -192,10 +169,34 @@ func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 			if got := strings.Contains(out, devicesUpdateGives+"\n"); got == c.given {
 				t.Errorf("init says cyfr update gives the devices: %t, want %t:\n%s", got, !c.given, out)
 			}
-			if want := []string{volumesAsked(dir)}; !c.noPath && !slices.Equal(asked(), want) {
-				t.Errorf("init asked docker %q, want %q", asked(), want)
+			if got := projectName(dir); c.marked != "" && got != c.marked {
+				t.Errorf("init named the project %s, want the one Docker holds of this folder, %s", got, c.marked)
+			}
+			if want := "volume ls -q --filter label=" + projectLabel + "=" + c.marked; c.marked != "" && !slices.Contains(docker.calls, want) {
+				t.Errorf("init asked docker %q, want %q among it", docker.calls, want)
 			}
 		})
+	}
+}
+
+// A Docker that does not say whether it holds the folder's project stops the
+// first run, which would else name a second one beside it.
+func TestInitStopsWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
+	newInitProject(t)
+	forgetSetup(t)
+	useRealEngine(t, nil)
+	openEngine = func(dir string) (stackEngine, error) {
+		return access.Open(dir, observedDocker(func(context.Context, access.Call) (access.Result, error) {
+			return access.Result{ExitCode: 1, Stderr: []byte("permission denied")}, errors.New("docker exited with status 1")
+		}))
+	}
+	var out bytes.Buffer
+	err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "Docker could not say whose the stack is (permission denied)") {
+		t.Errorf("the first run answered %v\n%s", err, out.String())
+	}
+	if exists(".env") {
+		t.Error("the first run wrote .env")
 	}
 }
 
@@ -289,14 +290,12 @@ func TestUpdateWritesTheDevicesThisMachineHas(t *testing.T) {
 // What an update says of the devices, before it changes anything: the
 // update that first gives the Locus services both devices, which only an
 // update does, that each person signs their programs in again, in the
-// change it shows before its question, in the change the CYFR app's page
-// shows, and on a home on its release before its question; the update
+// change it shows before its question, a home on its release's too; the update
 // that takes them away, since the machine no longer has them, that a
 // program kept in a person's own computer does not start, said and not
 // asked. No other update says either. At a terminal or with --yes, a
 // device setting this machine does not have is emptied first, both
-// together, and said at once, whatever the update is then answered: the
-// app's offer empties nothing.
+// together, and said at once, whatever the update is then answered.
 func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	const on, off, neither = "on", "off", ""
 	strayKVM := kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n"
@@ -361,15 +360,6 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 				t.Errorf("a declined update left .env as %q, want %q", got, left)
 			}
 
-			s.edit(".env", scenarioEnv+c.env)
-			out.Reset()
-			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-				t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-			}
-			if got := said(offered(t, out.String()).Change); got != c.says {
-				t.Errorf("the app's offer says %q of the devices, want %q:\n%s", got, c.says, out.String())
-			}
-
 			s = newUpdateScenario(t, switched(shippedCompose(t)), nil)
 			s.edit(".env", scenarioEnv+c.env)
 			got, err := s.run(context.Background())
@@ -389,17 +379,6 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	}
 }
 
-// offered is the app's offer an --offer run printed last.
-func offered(t *testing.T, out string) shownChange {
-	t.Helper()
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	var shown shownChange
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &shown); err != nil {
-		t.Fatalf("the app's offer is %q (%v)", out, err)
-	}
-	return shown
-}
-
 // cyfr update makes the device settings true whatever it is then asked or
 // refused: at a terminal or with --yes it empties a device setting this
 // machine does not have, both together, and says so at once, before the
@@ -407,8 +386,8 @@ func offered(t *testing.T, out string) shownChange {
 // it says that from this update on programs run in spaces; for a value cyfr
 // never writes, on a machine that has both, that it emptied it, and then
 // asks to give them as any update does. Declined, it changed that and
-// nothing else, and cyfr up starts. With no terminal and no --yes, and for
-// the CYFR app's offer, it changes nothing.
+// nothing else, and cyfr up starts. With no terminal and no --yes it changes
+// nothing.
 func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) {
 	for name, c := range map[string]struct {
 		has          bool
@@ -431,20 +410,11 @@ func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) 
 				t.Fatal("the test's premise: cyfr up is refused for .env's devices")
 			}
 
-			// The app's offer empties nothing, even run at a terminal.
-			askWith(t, true, strings.NewReader(""))
 			var out bytes.Buffer
-			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-				t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-			}
-			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env {
-				t.Fatalf("the app's offer changed .env to %q:\n%s", got, out.String())
-			}
 			askWith(t, false, strings.NewReader(""))
-			out.Reset()
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env || strings.Contains(out.String(), "emptied") {
-				t.Fatalf("the app's offer, or an update with no terminal and no --yes (%v), changed .env to %q:\n%s", err, got, out.String())
+				t.Fatalf("an update with no terminal and no --yes (%v), changed .env to %q:\n%s", err, got, out.String())
 			}
 
 			askWith(t, true, strings.NewReader("no\n"))
@@ -626,54 +596,205 @@ func TestTheUpdateWritesTheDevicesItShowed(t *testing.T) {
 	}
 }
 
-// The CYFR app's confirmed update holds to the devices its offer showed:
-// where this machine's devices, or .env's, changed since, it changes
-// nothing and the app offers again; where neither did, it is made, the
-// devices with it. On a home on its release, the offer that would first
-// give the devices shows that change.
-func TestTheAppsConfirmedUpdateHoldsToTheDevicesItShowed(t *testing.T) {
-	refused := "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now"
-	for release, compose := range map[string]func(*testing.T) []byte{
-		"switch":         shippedCompose,
-		"on its release": func(t *testing.T) []byte { return switched(shippedCompose(t)) },
-	} {
-		for name, change := range map[string]func(t *testing.T, s *updateScenario){
-			"the machine's devices changed": func(t *testing.T, s *updateScenario) { devicesHere(t, false) },
-			".env's devices changed":        func(t *testing.T, s *updateScenario) { s.edit(".env", scenarioEnv+deviceLines("", "/dev/net/tun")) },
-			"nothing changed":               func(t *testing.T, s *updateScenario) {},
+// cyfr up asks the running Locus keeper (`cyfr-locus wall`) after a confirmed
+// start and warns whenever each person's programs run in Linux namespaces on
+// the shared kernel (no_room or lacking) or when the keeper cannot be asked,
+// independent of container logs or .env device settings, distinguishing
+// programs from the reagent runner's own namespace, and saying nothing about
+// running workloads before or on a refused start.
+func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
+	const (
+		wantExploit  = "a namespace sandbox cannot defend against Linux kernel exploits"
+		wantReagents = "Reagents always run in the runner's own namespace."
+		wantNoRoom   = "not enough work-pool memory for a VM"
+		wantLacking  = "KVM, /dev/net/tun, guest files, or guard support is unavailable"
+		wantUnknown  = "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel"
+	)
+	locusRunning := []access.Container{{Service: readerService, Name: "p-locus-1", State: "running"}}
+
+	t.Run("WallGiven does not warn even when .env leaves devices empty", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("", ""))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallGiven+"\n")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("cyfr up with WallGiven unexpectedly warned:\n%s", out.String())
+		}
+		if !slices.ContainsFunc(s.log(), func(l string) bool { return strings.HasPrefix(l, "exec p-locus-1 cyfr-locus wall") }) {
+			t.Errorf("cyfr up did not ask the running keeper:\n%s", strings.Join(s.log(), "\n"))
+		}
+	})
+
+	t.Run("both devices passed and WallNoRoom warns on initial and later up independent of logs", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallNoRoom+"\n")
+		// Even with noisy or JSON container logs lacking any startup line,
+		// repeated `cyfr up` asks the running keeper directly.
+		s.answer("container-logs.out", `{"level":"info","msg":"ordinary activity"}`+"\n")
+		for _, pass := range []string{"initial up", "later up after log activity"} {
+			var out bytes.Buffer
+			if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+				t.Fatalf("%s failed: %v\n%s", pass, err, out.String())
+			}
+			got := out.String()
+			if !strings.Contains(got, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+				!strings.Contains(got, wantNoRoom) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+				t.Errorf("%s with WallNoRoom printed:\n%s", pass, got)
+			}
+		}
+		if slices.ContainsFunc(s.log(), func(l string) bool { return strings.HasPrefix(l, "logs ") }) {
+			t.Errorf("cyfr up read container logs instead of asking cyfr-locus wall:\n%s", strings.Join(s.log(), "\n"))
+		}
+	})
+
+	t.Run("both devices passed and WallLacking warns", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallLacking+"\n")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		got := out.String()
+		if !strings.Contains(got, wantLacking) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+			t.Errorf("cyfr up with WallLacking printed:\n%s", got)
+		}
+	})
+
+	t.Run("both devices passed and keeper cannot be asked says it could not find out", func(t *testing.T) {
+		for name, setup := range map[string]func(*updateScenario){
+			"wall subcommand fails": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: locusRunning}
+				s.answer("wall.exit", "1")
+			},
+			"older keeper without wall subcommand": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: locusRunning}
+				s.answer("wall.exit", "64")
+			},
+			"unexpected output": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: locusRunning}
+				s.answer("wall.out", "something-else\n")
+			},
+			"locus container not running": func(s *updateScenario) {
+				s.engine.status = access.Status{Containers: []access.Container{{Service: readerService, Name: "p-locus-1", State: "exited"}}}
+			},
+			"no locus container observed": func(s *updateScenario) {
+				s.engine.locusWallErr = errors.New("no running locus container")
+			},
 		} {
-			t.Run(release+", "+name, func(t *testing.T) {
+			t.Run(name, func(t *testing.T) {
 				devicesHere(t, true)
-				s := newUpdateScenario(t, compose(t), nil)
+				s := newUpdateScenario(t, shippedCompose(t), nil)
+				s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+				s.engine.startReceipt = okReceipt("start")
+				setup(s)
 				var out bytes.Buffer
-				if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-					t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
+				if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+					t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
 				}
-				shown := offered(t, out.String())
-				if shown.Confirmation == "" || !strings.Contains(shown.Change, devicesSignInAgain+"\n") {
-					t.Fatalf("the app's offer shows %+v, want a change that says what giving the devices removes", shown)
-				}
-				if shown.OnRelease != (release == "on its release") {
-					t.Fatalf("the app's offer says it is on its release: %t, at its %s", shown.OnRelease, release)
-				}
-				change(t, s)
-				before := read(t, filepath.Join(s.project, ".env"))
-				out.Reset()
-				err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: shown.Confirmation})
-				if name == "nothing changed" {
-					if err != nil {
-						t.Fatalf("the confirmed update answered %v:\n%s", err, out.String())
-					}
-					devicesAre(t, "/dev/kvm", "/dev/net/tun")
-					return
-				}
-				if err == nil || err.Error() != refused {
-					t.Fatalf("the confirmed update answered %v, want %q:\n%s", err, refused, out.String())
-				}
-				if got := read(t, filepath.Join(s.project, ".env")); got != before {
-					t.Errorf("the refused update left .env as %q, want %q", got, before)
+				got := out.String()
+				if !strings.Contains(got, "CYFR is running.\n"+wantUnknown) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+					t.Errorf("%s: cyfr up did not report that it could not ask the keeper:\n%s", name, got)
 				}
 			})
 		}
-	}
+	})
+
+	t.Run("startedLocally with WallNoRoom still warns without claiming started", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = startedLocalReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallNoRoom+"\n")
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil || ExitStatus(err) != exitStartedLocally {
+			t.Fatalf("upSetUp answered %v (exit %d), want startedLocally", err, ExitStatus(err))
+		}
+		if !strings.Contains(out.String(), wantNoRoom) || !strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "started") {
+			t.Errorf("startedLocally with WallNoRoom printed:\n%s", out.String())
+		}
+	})
+
+	t.Run("first run confirms start before warning", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newFirstRunScenario(t)
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallLacking+"\n")
+		out, err := firstUp(t, false)
+		if err != nil {
+			t.Fatalf("first run failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+			!strings.Contains(out, wantLacking) || !strings.Contains(out, wantExploit) || !strings.Contains(out, wantReagents) {
+			t.Errorf("first run without KVM printed:\n%s", out)
+		}
+	})
+
+	t.Run("first run with WallGiven does not warn", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newFirstRunScenario(t)
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("wall.out", access.WallGiven+"\n")
+		out, err := firstUp(t, false)
+		if err != nil {
+			t.Fatalf("first run failed: %v\n%s", err, out)
+		}
+		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
+			t.Errorf("first run with WallGiven unexpectedly warned:\n%s", out)
+		}
+	})
+
+	t.Run("first run without compose file does not claim anything is running", func(t *testing.T) {
+		devicesHere(t, false)
+		newInitProject(t)
+		forgetSetup(t)
+		useRealEngine(t, &markedDocker{marks: map[string]string{}})
+		out := runInitHere(t)
+		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
+			t.Errorf("initProject without start unexpectedly warned:\n%s", out)
+		}
+	})
+
+	t.Run("refused start with lock held does not warn", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.holder = "update"
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil {
+			t.Fatal("expected upSetUp to fail when lock is held")
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("refused start unexpectedly warned:\n%s", out.String())
+		}
+	})
+
+	t.Run("failed start does not warn", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.startErr = errors.New("start refused")
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil {
+			t.Fatal("expected upSetUp to fail when Start errors")
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("failed start unexpectedly warned:\n%s", out.String())
+		}
+	})
 }

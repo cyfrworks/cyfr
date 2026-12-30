@@ -40,12 +40,81 @@ pub(super) mod program {
             });
         table
             .operation::<
+                ::opus::ops::ProgramEmpty,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.empty(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::ProgramErrors,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.errors(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::ProgramFolder,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.folder(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::ProgramInspect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.inspect(call).await })
+                }
+            });
+        table
+            .keyed::<
+                ::opus::ops::ProgramInstall,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.install(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.install_repeat(call).await })
+                    }
+                },
+            );
+        table
+            .operation::<
                 ::opus::ops::ProgramList,
             >({
                 let owner = owner.clone();
                 move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.list(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::ProgramRefusals,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.refusals(call).await })
                 }
             });
         table
@@ -101,7 +170,13 @@ pub(super) mod program {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::opus::ops::ProgramCreate>().await;
         held.operation::<::opus::ops::ProgramDelete>().await;
+        held.operation::<::opus::ops::ProgramEmpty>().await;
+        held.operation::<::opus::ops::ProgramErrors>().await;
+        held.operation::<::opus::ops::ProgramFolder>().await;
+        held.operation::<::opus::ops::ProgramInspect>().await;
+        held.operation::<::opus::ops::ProgramInstall>().await;
         held.operation::<::opus::ops::ProgramList>().await;
+        held.operation::<::opus::ops::ProgramRefusals>().await;
         held.operation::<::opus::ops::ProgramSession>().await;
         held.operation::<::opus::ops::ProgramUpdate>().await;
         held.stream::<::opus::ops::ProgramOutput>().await;

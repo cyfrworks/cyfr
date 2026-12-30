@@ -55,19 +55,20 @@
 // reports it: its owner learns from the exit that the runner is dead and
 // must give it no more work, and a release the keeper may hold would leave
 // it counted alive; a late relay's lines, which only a log reads, then
-// follow its exit. And at a connection's end its streams' ends come first,
-// then a held exit, then a fault, then the release, last. A spawn refused
-// before the keeper made
-// anything of it has nothing after its refusal; one refused once made is
-// released by the keeper, whose `released` follows.
+// follow its exit. A stdin timeout is reported while the relay is open.
+// At a connection's end its streams' ends come first, then any held exit
+// and any protocol fault.
+// The release comes last. A spawn refused before the keeper made anything
+// of it has nothing after its refusal. One refused once made is released
+// by the keeper, whose `released` follows.
 //
-// A relay's connection is read one read at a time, of at most one frame's
-// bytes beside a frame left partial by the last, and what it carried
-// reaches the owner a frame at a time, in the order the connection carried
+// A relay's connection is read a frame at a time, into one as long as it is,
+// and what it carried reaches the owner so, in the order the connection carried
 // it: each frame of a stream's bytes as one data event, the next handed
 // only once the owner has said with Taken that it took the last, and the
-// ends of streams where they came; the connection is read again only once
-// every whole frame of the last read was handed. What the relay writes past
+// ends of streams where they came. The next frame is read meanwhile and none
+// behind it, except that a piece of the relay stream was taken: a write waits
+// for that, and it is told as it comes. What the relay writes past
 // that waits in the socket, then in the relay, and the spawn's own writes
 // behind it, so nothing a spawn writes waits in this role's memory
 // uncounted. What the connection carried before
@@ -86,7 +87,9 @@
 // connection's own that writes in order, a frame at a time under
 // WriteBound, and answers each caller once its bytes are written or
 // refused; one whose caller stopped waiting before it began is not
-// written. At most MaxWaitingWrites callers' writes wait for one connection,
+// written. A write to a control spawn's relay stream is answered once the
+// spawn took it, which is waited for as long as the connection lasts, and
+// every other write goes before the stream's next frame. At most MaxWaitingWrites callers' writes wait for one connection,
 // held before its relay attaches or handed to its writer, and one past them
 // is refused at once (ErrBusy). A write made before the relay attaches is
 // written once it attaches, in order, before the zero-length frame that
@@ -150,8 +153,8 @@ const (
 	ChannelFD = 3
 	// AttachSocket is the attach socket's name in the attach directory.
 	AttachSocket = "attach.sock"
-	// WriteBound bounds one frame's write to a relay's connection: a relay
-	// that does not take it within the bound has its connection closed.
+	// WriteBound bounds one frame's write to a relay's connection, from when it
+	// begins.
 	WriteBound = 5 * time.Second
 	// DrainBound is how long an owner that owes its word may take nothing
 	// once its spawn's end began before its connection is closed, how long
@@ -440,6 +443,10 @@ func (c *Client) route(reply any) {
 		default:
 			c.log.Warn("the keeper asked a place this role does not follow to give way")
 		}
+	case protocol.HostRefused:
+		if sp := c.spawnOf(r.SpawnID); sp != nil {
+			sp.push(Event{Kind: EventHostRefused, SpawnID: r.SpawnID, Refused: r.RefusedHost})
+		}
 	case protocol.Exited:
 		if sp := c.spawnOf(r.SpawnID); sp != nil {
 			sp.exited(r)
@@ -475,6 +482,8 @@ func (c *Client) route(reply any) {
 	case protocol.HomeKeyed:
 		c.answered(r.ID, r, nil)
 	case protocol.Vouched:
+		c.answered(r.ID, r, nil)
+	case protocol.Certified:
 		c.answered(r.ID, r, nil)
 	case protocol.Attested:
 		c.answered(r.ID, r, nil)
@@ -741,7 +750,8 @@ var askable = map[string]bool{
 	protocol.TypeHomeMake: true, protocol.TypeHomeMeasure: true, protocol.TypeHomeReset: true,
 	protocol.TypeHomeRetire: true, protocol.TypeHomeList: true,
 	protocol.TypePacksHold: true, protocol.TypePacksPut: true, protocol.TypeDiskRemove: true,
-	protocol.TypeIdentity: true, protocol.TypeHomeKey: true, protocol.TypeVouch: true, protocol.TypeAttest: true,
+	protocol.TypeIdentity: true, protocol.TypeHomeKey: true, protocol.TypeVouch: true, protocol.TypeCertify: true,
+	protocol.TypeAttest: true,
 }
 
 // Ask sends req under an id of the client's own and answers the keeper's

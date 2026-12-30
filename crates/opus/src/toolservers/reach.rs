@@ -17,7 +17,7 @@
 //! One to a server that was connected without a credential is decided the
 //! same, but for the credential, and goes by no teller (`OutwardHttp`).
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,23 +25,23 @@ use arca::{AthanorGrant, Lane, Tx, WriteTx};
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, RequestHead, SendLimits};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, PersonId, Reason, Refusal};
 use sanctum::cards::Allowed;
-use sanctum::{Attach, Attached as Answered};
+use sanctum::{Attach, Attached as Answered, Unattached};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use super::TOOL_CHANGED;
 use super::allowed::Using;
 use super::asks::entered;
 use super::rows::{self, Server};
-use super::{TOOL_CHANGED, placed};
 use crate::core::Url;
 use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
-use crate::ops::toolserver::{At, Attached};
+use crate::ops::toolserver::At;
 use crate::places::{Place, Use};
 use crate::programs::entering;
-use crate::{Opus, Unattached};
+use crate::{EgressPolicy, Opus};
 
 /// How long the lookup of a host may take.
 const FOUND_WITHIN: Duration = Duration::from_secs(10);
@@ -51,10 +51,16 @@ const NOT_FOUND: Refusal = Refusal::new(
     Reason::new("tool_server_not_found"),
     "There is nothing at the server's address.",
 );
-pub(super) const NOT_REACHED: Refusal = Refusal::new(
+const NOT_REACHED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("tool_server_address_refused"),
     "The server is at an address CYFR does not send to.",
+);
+const IN_THE_CLEAR: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("tool_server_in_the_clear"),
+    "Without https, a server is asked only at a private address of a host that this CYFR's \
+     operator listed. Give its https address.",
 );
 const NOT_IN_TIME: Refusal = Refusal::new(
     Class::Timeout,
@@ -124,6 +130,17 @@ impl Whose {
     }
 }
 
+/// The one of `at`, where the host of `to` is, that a request there is sent
+/// to.
+pub(super) fn picked(egress: &EgressPolicy, to: &Url, at: &[IpAddr]) -> Result<IpAddr, Refusal> {
+    let pick = |is_over_tls| egress.pick_server(is_over_tls, to.name(), at.iter().copied());
+    let is_over_tls = to.scheme == "https";
+    pick(is_over_tls).ok_or_else(|| {
+        let with_tls = !is_over_tls && pick(true).is_some();
+        if with_tls { IN_THE_CLEAR } else { NOT_REACHED }
+    })
+}
+
 impl Opus {
     /// The address a request to `to` is pinned to: one its host is at that
     /// may be reached.
@@ -138,8 +155,7 @@ impl Opus {
         if at.is_empty() {
             return Err(NOT_FOUND);
         }
-        let address = self.egress.pick(to.name(), at).ok_or(NOT_REACHED)?;
-        Ok(SocketAddr::new(address, to.port))
+        Ok(SocketAddr::new(picked(&self.egress, to, &at)?, to.port))
     }
 
     /// What carries messages to `server`, for whoever `whose` is.
@@ -152,7 +168,7 @@ impl Opus {
             At::Url(address) => Ok(Box::new(Http(Arc::new(Outward {
                 opus: self.clone(),
                 to: Url::parse(&address.url).ok_or(rows::CORRUPT)?,
-                attached: address.attached.clone(),
+                is_attached: address.attached.is_some(),
                 server: server.clone(),
                 whose,
             })))),
@@ -174,7 +190,8 @@ impl Opus {
 struct Outward {
     opus: Opus,
     to: Url,
-    attached: Option<Attached>,
+    /// Whether a credential goes with each.
+    is_attached: bool,
     server: Server,
     whose: Whose,
 }
@@ -198,9 +215,10 @@ impl Outward {
             url: self.to.form(),
             headers: std::mem::take(&mut post.headers),
         };
-        let going = match self.attached.clone() {
-            Some(attached) => self.readies_attached(post, head, &attached).await?,
-            None => self.readies_bare(post, head).await?,
+        let going = if self.is_attached {
+            self.readies_attached(post, head).await?
+        } else {
+            self.readies_bare(post, head).await?
         };
         Ok((place, going))
     }
@@ -237,15 +255,13 @@ impl Outward {
         }))
     }
 
-    /// The same for one with the credential that `attached` names, and the
+    /// The same for one with the credential its person signed for, and the
     /// leave to attach it.
     async fn readies_attached(
         self: Arc<Self>,
         post: Post,
         head: RequestHead,
-        attached: &Attached,
     ) -> Result<Going, Refusal> {
-        let (name, template) = placed(attached)?;
         let request = rows::json(&(&head, Digest::of(&post.body)))?;
         let line = Digest::of(request.as_bytes());
         let store = self.opus.sanctum.store();
@@ -268,8 +284,6 @@ impl Outward {
             line,
             head,
             address,
-            placement: Placement::Header { name, template },
-            field: None,
             limits: post.limits(),
             body: post.body,
         };

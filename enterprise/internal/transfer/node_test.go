@@ -6,6 +6,7 @@ package transfer
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,6 +69,12 @@ type side struct {
 	// forgets has nothing be known of how far a home was.
 	forgets bool
 	runs    bool
+	// answers is how long it waits for another node's word that it has a home, or as briefly as a test
+	// can that has none come.
+	answers time.Duration
+	// waits has no transfer go on while hostd.db holds something for a restore, as is so of
+	// cyfr-hostd.
+	waits bool
 }
 
 // group is the storage as a node has it.
@@ -98,6 +106,9 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 	if _, err := os.Stat(program); err != nil {
 		program = hosttest.Program(t, root)
 	}
+	if err := fakehome.Renews(root, renewsEach); err != nil {
+		t.Fatal(err)
+	}
 	log := slog.New(slog.NewJSONHandler(s.log, nil))
 	s.host = homes.Host{
 		Cyfrd: program, CyfrTeller: program, Directory: "https://accounts.example", OneUser: os.Geteuid() != 0,
@@ -108,6 +119,14 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 	t.Cleanup(s.stops)
 	return s
 }
+
+// standsFor is how long a claim has to stand here before a home is taken by it, and renewsEach how often a
+// home that is open writes its own: six times as often, where it is four times in cyfrd. Each of those is
+// work for the machine, of which hundreds of cases have some home open.
+const (
+	standsFor  = 600 * time.Millisecond
+	renewsEach = 100 * time.Millisecond
+)
 
 func (s *side) starts() {
 	s.Helper()
@@ -145,7 +164,12 @@ func (s *side) starts() {
 	if s.knows != nil {
 		s.book.Rows = s.knows(rows)
 	}
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Silent: standsFor, Answers: cmp.Or(s.answers, standsFor)}
+	if held, _ := rows.Restoring(); held && s.waits {
+		s.Transfers = still(moves)
+	} else {
+		s.Transfers, err = Start(moves)
+	}
 	if err != nil {
 		s.Fatal(err)
 	}
@@ -166,6 +190,12 @@ func (s *side) stops() {
 	}
 }
 
+// givesUp has the operator of the node abandon a transfer.
+func (s *side) givesUp(ctx context.Context, id string) error {
+	_, err := s.Abandon(ctx, id, true)
+	return err
+}
+
 func (s *side) again() {
 	s.Helper()
 	s.stops()
@@ -184,10 +214,17 @@ func trusts(t *testing.T, a, b *side) {
 // which trusts the other.
 func two(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string) {
 	t.Helper()
+	bucket, a, b = none(t)
+	return bucket, a, b, a.makes(host)
+}
+
+// none are the two before there is any home.
+func none(t *testing.T) (bucket *replicatest.Bucket, a, b *side) {
+	t.Helper()
 	bucket = replicatest.New(t)
 	a, b = at(t, bucket, hosttest.Root(t, ""), nil), at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, a, b)
-	return bucket, a, b, a.makes(host)
+	return bucket, a, b
 }
 
 // makes a home that is kept in the bucket.
@@ -205,7 +242,7 @@ func (s *side) makes(host string) string {
 
 // asks asks the home of that name on this node what it is.
 func (s *side) asks(host, path string) (is fakehome.Answer, err error) {
-	visit, err := s.Enter(s.Context(), host)
+	visit, err := s.Enter(s.Context(), host, netip.IPv6Loopback())
 	if err != nil {
 		return is, err
 	}
@@ -285,7 +322,7 @@ func (s *side) why(id string) string {
 // eventually waits for what is to be so, and fails the test where it never is.
 func eventually(t *testing.T, what string, is func() bool, sides ...*side) {
 	t.Helper()
-	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(2 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {
 			for _, one := range sides {
 				t.Logf("%s wrote down\n%s", one.root, one.log)
@@ -311,7 +348,7 @@ func (s *side) gone(home string) {
 	if _, err := os.Lstat(filepath.Join(s.root, "homes", home)); !errors.Is(err, fs.ErrNotExist) {
 		s.Errorf("its folder is there: %v", err)
 	}
-	if _, err := s.Enter(s.Context(), host); !errors.Is(err, homes.ErrUnknown) {
+	if _, err := s.Enter(s.Context(), host, netip.IPv6Loopback()); !errors.Is(err, homes.ErrUnknown) {
 		s.Errorf("its name leads somewhere: %v", err)
 	}
 }

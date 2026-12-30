@@ -101,7 +101,7 @@ func TestAReadingSaysWhetherAProgramWaits(t *testing.T) {
 		says string
 		want bool
 	}{{`,"rests":true`, true}, {``, true}, {`,"rests":false`, false}, {``, false}} {
-		k.s.handle(k.c, parsed(t, `{"v":17,"type":"measure","id":"m","place":"p-s1"`+c.says+`}`))
+		k.s.handle(k.c, parsed(t, `{"v":21,"type":"measure","id":"m","place":"p-s1"`+c.says+`}`))
 		k.next(t)
 		k.s.mu.Lock()
 		got := k.s.ledger.Rests(place)

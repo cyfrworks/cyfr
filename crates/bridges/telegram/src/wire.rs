@@ -3,12 +3,12 @@
 
 //! What the Bot API answers, read as far as this bridge uses it.
 
-use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Press, Said};
+use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Platform, Press, Said};
 use prima::json::{self, Value, object};
 
 /// The most one message of Telegram's holds, counted as it counts: in the
 /// units of UTF-16.
-pub(crate) const MAX_MESSAGE_UNITS: usize = 4_096;
+pub(crate) const MAX_MESSAGE_UNITS: usize = Platform::Telegram.card_room();
 
 /// The result of a call, or why there is none. Nothing a failure says is
 /// kept: it may repeat what was asked.
@@ -22,8 +22,9 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
         // Another reader of the same queue, too many requests, or trouble of
         // its own.
         (409 | 429 | 500.., _) => Err(BridgeError::Unavailable),
-        // It will not do this, however often it is asked.
-        _ => Err(BridgeError::Malformed),
+        // It says neither that it did this nor that it did not.
+        (200, None) | (201..=299, _) => Err(BridgeError::Malformed),
+        _ => Err(BridgeError::Refused),
     }
 }
 
@@ -66,7 +67,7 @@ fn id(of: &Value) -> Option<String> {
 pub(crate) fn chat(id: &str) -> Result<Value, BridgeError> {
     match json::read(id.as_bytes()) {
         Ok(Value::Integer(id)) => Ok(Value::Integer(id)),
-        _ => Err(BridgeError::Malformed),
+        _ => Err(BridgeError::Refused),
     }
 }
 

@@ -14,10 +14,10 @@ use prima::teller::CredentialKind;
 use sanctum::testing::renews;
 
 use super::brain::{COMMAND, going_on, hears, saying, thinker, thread};
-use super::dropped::stops;
 use super::shown::{MINUTE_MS, elsewhere, key, rests, shown};
 use super::teller::secret;
 use super::*;
+use crate::support::stops;
 
 /// How many places one person has here, and the home.
 const PLACES: u8 = 3;
@@ -130,7 +130,10 @@ impl Home {
         assert_eq!(brain.rest().await, None);
         if at == At::Woke {
             says(json!({ "t": "woke" }));
-            assert_eq!(self.opus.programs().woke().await.thread, thread(n));
+            // The service hears that it waits for nothing any more.
+            while self.backends.waits(&process) {
+                tokio::task::yield_now().await;
+            }
         }
     }
 

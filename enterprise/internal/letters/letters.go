@@ -112,6 +112,26 @@ func (b *Box) Hear(ctx context.Context, about, kind string, body Body) (from str
 	return message.From, nil
 }
 
+// Said has in body what this node itself said of the kind, and is the node that it said so to,
+// or nothing where nothing of its own is there.
+func (b *Box) Said(ctx context.Context, about, kind string, body Body) (to string, err error) {
+	text, err := b.Kept.Read(ctx, about, kind)
+	if err != nil || text == nil {
+		return "", err
+	}
+	to = identity.Addressed(text)
+	message, err := identity.Verify(text, to, func(from string) (ed25519.PublicKey, bool) { return b.Key.Public(), from == b.Key.ID() })
+	if err != nil || message.Of != b.Of || message.About != about || message.Kind != kind {
+		return "", nil
+	}
+	read := json.NewDecoder(bytes.NewReader(message.Body))
+	read.DisallowUnknownFields()
+	if read.Decode(body) != nil || read.More() || !body.Has(kind) {
+		return "", nil
+	}
+	return to, nil
+}
+
 // Doubt writes down, once, that something is there which is not heeded.
 func (b *Box) Doubt(about, kind string) {
 	b.mu.Lock()

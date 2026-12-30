@@ -56,7 +56,7 @@ func TestTheNodeThatAHomeGoesToKnowsWhereItKeepsSomething(t *testing.T) {
 	k := at(t, bucket, keeper, nil)
 	trusts(t, a, k)
 	for _, one := range []*side{k, b} {
-		if _, err := a.rows.Draw(home, one.key.ID(), a.key.ID(), 0); err != nil {
+		if _, _, err := a.rows.Draw(home, one.key.ID(), a.key.ID(), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,19 +67,19 @@ func TestTheNodeThatAHomeGoesToKnowsWhereItKeepsSomething(t *testing.T) {
 	was := a.is(host)
 	arrives(t, bucket, a, b, home, begins(t, a, b, home, false), was)
 	mine.Live = false // It is the home's own node by now.
-	want := []store.Credential{mine, {Home: home, Node: k.key.ID(), By: b.key.ID(), Epoch: 1}}
+	want := []store.Credential{mine, {Home: home, Node: k.key.ID(), By: b.key.ID()}}
 	if got := b.credentials(home); len(got) != 2 || got[0] != want[0] && got[1] != want[0] || got[0] != want[1] && got[1] != want[1] {
 		t.Errorf("it holds %+v, and not %+v", got, want)
 	}
 	was = b.is(host)
 	arrives(t, bucket, b, c, home, begins(t, b, c, home, false), was)
-	last := store.Credential{Home: home, Node: k.key.ID(), By: c.key.ID(), Epoch: 1}
+	last := store.Credential{Home: home, Node: k.key.ID(), By: c.key.ID()}
 	if got := c.credentials(home); len(got) != 1 || got[0] != last {
 		t.Errorf("the last holds %+v", got)
 	}
 	// The one between knew the home by the first's word before it came, and knows it by the
 	// last one's since it went.
-	left := store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 4, Opening: b.lastOf(home)}
+	left := store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Term: 1, Opening: b.lastOf(home)}
 	if got := b.credentials(home); !slices.Contains(got, left) {
 		t.Errorf("the one before holds %+v, and not %+v", got, left)
 	}
@@ -240,7 +240,7 @@ func TestTheDisksOfAHomeThatDoesNotComeStayWhereTheyAre(t *testing.T) {
 	holds(bucket, puts(bundle))
 	id := begins(t, a, b, home, true)
 	a.comes(id, store.TransferDraining)
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it is all gone there but its row", func() bool { return strings.Contains(b.why(id), "the disk says no") }, a, b)
@@ -546,7 +546,7 @@ func TestAHomeThatWentOnIsPlacedWhereItWasLong(t *testing.T) {
 		t.Fatal(err)
 	}
 	places := func(shown [][]byte) error {
-		return b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: d.key.ID(), Epoch: 99, Live: true}, d.key.Public(), false, shown)
+		return b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: d.key.ID(), Term: 2, Epoch: 99, Live: true}, d.key.Public(), false, shown)
 	}
 	if err := places(shown); !errors.Is(err, store.ErrOwn) {
 		t.Errorf("before the last of it is gone: %v", err)
@@ -574,7 +574,7 @@ func TestAHomeIsPlacedWhereItOnceWasToGo(t *testing.T) {
 	free := holds(bucket, puts(importKey))
 	id := begins(t, a, b, home, false)
 	b.comes(id, store.TransferPreparing)
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	free()

@@ -227,7 +227,7 @@ func startService(t *testing.T, setup func(*ServiceOptions), wrap func(http.Hand
 	r.k.homes[r.home] = r.key
 	o := ServiceOptions{
 		Keys: homekeys.New(r.k, ""), TimeoutMs: 270_000, Cap: 2, Keeper: r.k, Log: r.log,
-		Count:  count.New(int64(locusroles.Builds.Memory.Answering)),
+		Count:  count.New(int64(*locusroles.Builds.Memory.Answering)),
 		Nonces: &nonceTable{seen: map[string]bool{}},
 	}
 	if setup != nil {
@@ -247,7 +247,7 @@ func startService(t *testing.T, setup func(*ServiceOptions), wrap func(http.Hand
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(h, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	r.addr = ln.Addr().String()
 	return r

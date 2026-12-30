@@ -29,8 +29,9 @@ const (
 	RestoreDeclared Event = "restore declared"
 	// HandedOver, Arrived and Reclaimed are of a home that moves to another
 	// node: it leaves this one, there is no more of it here, or it is this one's
-	// again, but for one that is held, which is barred. Arrived is also of one that was to come here and does not, or that this
-	// node is not to stand by for any more.
+	// again, but for one that is held, which is barred. One that is barred is handed over where
+	// hostd.db was put back since. Arrived is also of one that was to come here and does not, or
+	// that this node is not to stand by for any more.
 	HandedOver Event = "handed over"
 	Arrived    Event = "arrived"
 	Reclaimed  Event = "reclaimed"
@@ -47,9 +48,9 @@ var moves = map[store.State]map[Event]store.State{
 	store.Waking:   {Answered: store.Open, Ended: store.Closed},
 	store.Open:     {Dismissed: store.Draining, Ended: store.Closed},
 	store.Draining: {Ended: store.Closed},
-	store.Barred:   {RestoreDeclared: store.Closed, Deleted: store.Removed},
+	store.Barred:   {RestoreDeclared: store.Closed, HandedOver: store.Moving, Deleted: store.Removed},
 	store.Moving:   {Answered: store.Open, Ended: store.Moving, Arrived: store.Removed, Reclaimed: store.Closed, RestoreBegun: store.Barred, RestoreDeclared: store.Moving},
-	store.Standby:  {Answered: store.Open, Ended: store.Standby, Arrived: store.Removed},
+	store.Standby:  {Answered: store.Open, Ended: store.Standby, Arrived: store.Removed, RestoreBegun: store.Barred},
 	store.Removed:  {Deleted: store.Removed},
 }
 

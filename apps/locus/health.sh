@@ -12,13 +12,11 @@
 # has no home yet is asked as any other:
 #
 #   runtime   the connection a home makes, under the key the homes know this
-#             Locus by, but for the hello (cyfr-locus stream-check)
-#   builds    the builds wire's health operation (Prima.BuilderProtocol)
-#   backends  the backends wire's health operation (Prima.LocusBackends)
+#             Locus by, but for the hello (cyfr-locus role-check)
+#   builds, backends  the health operation of the role's wire, on the
+#             connection a home makes (cyfr-locus role-check)
 #
-# Each wire refuses a health body at another version, so a step of a
-# wire's version moves its body here (tests/imagesuite_test.py holds each to its
-# wire). It names the first role that does not answer, and exits 1.
+# It names the first role that does not answer, and exits 1.
 set -eu
 
 # The first IPv4 address of this namespace's own on an island subnet: a
@@ -58,12 +56,6 @@ if [ -z "$address" ]; then
   exit 1
 fi
 
-cyfr-locus stream-check "$address:4200" || exit 1
-
-curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":4}' \
-  "http://$address:4100/locus/v1/builds/health" \
-  || { echo "locus: builds does not answer at $address:4100" >&2; exit 1; }
-
-curl -fsS -o /dev/null -X POST -H 'content-type: application/json' -d '{"version":12}' \
-  "http://$address:4101/locus/v1/backends/health" \
-  || { echo "locus: backends does not answer at $address:4101" >&2; exit 1; }
+cyfr-locus role-check runtime "$address:4200" || exit 1
+cyfr-locus role-check builds "$address:4100" || exit 1
+cyfr-locus role-check backends "$address:4101" || exit 1

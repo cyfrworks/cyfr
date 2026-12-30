@@ -67,6 +67,7 @@ pub mod memory {
                 kind: "memory",
             }),
             labels: &[("memory", "Memory"), ("thread", "Thread")],
+            as_written: &[],
             summary: "Forget one thing that is remembered.",
             args_schema: None,
             title: "Forget this",
@@ -76,6 +77,15 @@ pub mod memory {
         };
         type Args = MemoryForgetArgs;
         type Answer = MemoryForgetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    MemoryForgetAnswer::Absent { .. } => ::prima::op::CameTo::Nothing,
+                    MemoryForgetAnswer::Forgotten { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             args.thread.map(::prima::ThreadRef::Shared)
         }
@@ -158,6 +168,7 @@ pub mod memory {
             recorded: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "Thread")],
+            as_written: &[],
             summary: "What is remembered, the newest first.",
             args_schema: None,
             title: "Memory",
@@ -227,6 +238,7 @@ pub mod memory {
             recorded: false,
             resource: None,
             labels: &[("about", "About"), ("limit", "At most")],
+            as_written: &[],
             summary: "Find what you and your Aqua remember, by what it is about.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"about\":{\"description\":\"About\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"limit\":{\"description\":\"At most\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"about\"],\"type\":\"object\"}",

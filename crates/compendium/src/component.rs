@@ -876,7 +876,7 @@ pub(crate) mod tests {
     /// can be built from, beside `cyfr:host`: whoever reads it copies it.
     #[test]
     fn the_worlds_the_shipped_scroll_shows_are_read() {
-        let builder = root().join("seed/entries/local/s/cyfr/1.0.0/skills/builder");
+        let builder = root().join("seed/entries/local/s/cyfr/1.1.0/skills/builder");
         let read = |shown: &str| {
             let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());
             let world = ("world.wit".to_owned(), shown.into());
@@ -918,6 +918,23 @@ pub(crate) mod tests {
             } else {
                 files.insert(name, std::fs::read(entry.path()).unwrap());
             }
+        }
+    }
+
+    /// The components that the proofs publish (`tests/teller-proof/registry.mjs`)
+    /// are kept beside the documents of their functions, and a home takes
+    /// neither where the two are not alike.
+    #[test]
+    fn the_proofs_documents_are_those_of_their_components() {
+        for name in ["probe", "question_probe"] {
+            let kept = root().join("tests/wasm").join(name);
+            let mut wit = Files::new();
+            read_folder(&kept.join("wit"), "", &mut wit);
+            let bytes = std::fs::read(kept.join(format!("{name}.wasm"))).unwrap();
+            let made = read(&bytes, &wit).unwrap();
+            let document = root().join(format!("tests/teller-proof/{name}.json"));
+            let document = std::fs::read(document).unwrap();
+            assert_eq!(same_functions(&document, &made), Ok(()), "{name}");
         }
     }
 

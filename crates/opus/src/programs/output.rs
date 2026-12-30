@@ -17,16 +17,24 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 use sanctum::{Items, Raw, Reader, Source};
 
+use super::errors::Errors;
 use super::held::{Live, lock};
 use super::sessions::over_by;
 use super::yields::Yields;
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::answer::{Ended, Reading};
+use crate::locus::backends::answer::{EndedBy, Reading, Reported};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::Mode;
-use crate::locus::backends::{Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
+use crate::locus::backends::{
+    Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS, STDERR_END_BYTES,
+};
+use crate::ops::program::Way;
 use crate::places::{SESSION_WAITS, Use};
+
+/// The longest line of a process that is read. Masked, one may be longer than
+/// it was.
+pub(super) const LONGEST_LINE_BYTES: usize = 2 * MAX_LINE_BYTES;
 
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
@@ -82,6 +90,9 @@ struct Came {
     after: u64,
     left: Left,
     next: VecDeque<Next>,
+    /// What it wrote of its errors, as it was heard to have ended by itself,
+    /// until that is held for its person.
+    errors: Option<(Option<Reported>, u64)>,
 }
 
 /// What the process of one session writes, as the service has it, asked for
@@ -93,10 +104,11 @@ struct Pulls {
 }
 
 /// How the end of a process that ended reads.
-fn ended_by(ended: Ended) -> Over {
-    match ended.ended_by {
-        Some(_) => Over::MEMORY,
-        None => Over::exited(ended.exit_code),
+pub(super) fn ended_by(cause: Option<EndedBy>, exit_code: Option<u8>) -> Over {
+    match cause {
+        Some(EndedBy::StdinTimeout) => Over::STDIN_TIMEOUT,
+        Some(EndedBy::Cap | EndedBy::Machine | EndedBy::Either) => Over::MEMORY,
+        None => Over::exited(exit_code),
     }
 }
 
@@ -131,6 +143,12 @@ impl Pulls {
     /// Asks the service once for what there is past `after`. None is where
     /// it did not say, and may if it is asked again.
     async fn ask(&self, after: u64) -> Result<(), Option<Over>> {
+        let named = self.opus.process(&self.live).await;
+        let Ok(named) = named else {
+            return Err(self.live.over().cloned());
+        };
+        let locus = self.opus.programs_of(self.live.athanor).await;
+        let locus = locus.map_err(|_| None)?;
         let undone = |undone| match undone {
             Undone::Lost => None,
             // One it has no room to hear now is asked again as well.
@@ -138,17 +156,11 @@ impl Pulls {
                 if refused.code == Code::StaleBoot
                     && let Some(asked) = self.live.asked()
                 {
-                    self.opus.restarted(&asked.owner.of.boot);
+                    self.opus.restarted(&locus, &asked.owner.of.boot);
                 }
                 over_by(refused.code)
             }
         };
-        let named = self.opus.process(&self.live).await;
-        let Ok(named) = named else {
-            return Err(self.live.over().cloned());
-        };
-        let locus = self.opus.loci.programs_now(self.live.athanor);
-        let locus = locus.map_err(|_| None)?;
         let backends = locus.backends().map_err(|_| None)?;
         let asked = self.live.asked().ok_or(None)?;
         let of = &asked.owner.of;
@@ -177,7 +189,70 @@ impl Pulls {
         Ok(())
     }
 
-    fn comes<T>(&self, after: u64, reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+    /// What is to be known of its errors is held by the time that its end is
+    /// told. Whoever stops waiting for it before finds both again.
+    async fn stops(&self, next: Next) -> Next {
+        let next = self.keeps(next);
+        let Next::Over(over) = &next else {
+            return next;
+        };
+        let errors = lock(&self.came).errors.clone();
+        if let Some((errors, at)) = errors {
+            let wrote = match errors {
+                None => Errors::Nothing,
+                Some(Reported::Kept { stderr_bytes }) => Errors::Kept(stderr_bytes),
+                Some(Reported::Scratch { stderr_tail }) => {
+                    let said = self.masks_errors(stderr_tail, over).await;
+                    said.map_or(Errors::Unshown, Errors::Said)
+                }
+            };
+            if lock(&self.came).errors.take().is_some() {
+                self.opus.held.errors.wrote(&self.live, wrote, at);
+            }
+        }
+        next
+    }
+
+    /// `tail`, the end of the errors of a process that ended as `over` says, as
+    /// it may be shown. None where nobody can say that of it.
+    async fn masks_errors(&self, tail: String, over: &Over) -> Option<String> {
+        if !self.live.is_shown {
+            return Some(tail);
+        }
+        // What is as long as it may be was cut, maybe within a credential, and
+        // no mask knows the rest of one: it begins with the next line.
+        let is_whole = tail.len() + char::MAX.len_utf8() <= STDERR_END_BYTES;
+        let from = if is_whole { 0 } else { tail.find('\n')? + 1 };
+        let raw = || {
+            let cut = (!over.is_exit()).then_some(Raw::Cut);
+            let data = Raw::Data(tail.as_bytes()[from..].to_vec());
+            Source::new(Errs(std::iter::once(data).chain(cut).collect()))
+        };
+        let mut masked = masks(self, raw).await.ok()?;
+        let mut said = Vec::new();
+        while let Some(piece) = masked.next().await {
+            said.extend(piece.ok()?);
+        }
+        let said = String::from_utf8_lossy(&said).into_owned();
+        // Masked, it may be longer than it was.
+        let past = said.chars().count().saturating_sub(STDERR_END_BYTES);
+        Some(said.chars().skip(past).collect())
+    }
+
+    /// The end is there for whoever asks again.
+    fn keeps(&self, next: Next) -> Next {
+        if let Next::Over(_) = &next {
+            let mut came = lock(&self.came);
+            came.next.clear();
+            came.next.push_front(next.clone());
+        }
+        next
+    }
+
+    fn comes<T>(&self, after: u64, mut reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+        let now = self.opus.sanctum.store().now().0;
+        let refused = std::mem::take(&mut reading.refused_hosts);
+        self.opus.held.refuses(&self.live, refused, now);
         let mut came = lock(&self.came);
         came.after = reading.past(after);
         if reading.dropped > 0 {
@@ -186,8 +261,16 @@ impl Pulls {
         let entries = reading.entries.into_iter();
         came.next
             .extend(entries.map(|entry| Next::Wrote(bytes(entry.of))));
-        if let Some(ended) = reading.ended {
-            came.next.push_back(Next::Over(ended_by(ended)));
+        if let Some(mut ended) = reading.ended {
+            let errors = ended.errors.take();
+            // Whoever ends a session finds that first. At its terminal its
+            // person sees what a program writes, and a brain's driver says why
+            // it ended.
+            if self.live.way == Way::Mcp && self.live.over().is_none() {
+                came.errors = Some((errors, now));
+            }
+            let over = ended_by(ended.ended_by, ended.exit_code);
+            came.next.push_back(Next::Over(over));
         }
     }
 }
@@ -217,6 +300,16 @@ impl Items<Raw> for Unbroken {
                 }
             }
         })
+    }
+}
+
+/// What a process wrote of its errors, on its way through the same mask.
+struct Errs(VecDeque<Raw>);
+
+impl Items<Raw> for Errs {
+    fn next(&mut self) -> BoxFuture<'_, Option<Raw>> {
+        let next = self.0.pop_front();
+        Box::pin(async move { next })
     }
 }
 
@@ -261,6 +354,9 @@ impl Written {
     pub(super) async fn line(&mut self) -> Line {
         loop {
             let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
+            if ends.map_or(self.begun.len(), |at| self.looked + at) > LONGEST_LINE_BYTES {
+                return self.breaks(Over::TOO_LARGE);
+            }
             if let Some(at) = ends {
                 let rest = self.begun.split_off(self.looked + at + 1);
                 let mut line = std::mem::replace(&mut self.begun, rest);
@@ -269,10 +365,6 @@ impl Written {
                 return Line::Said(line);
             }
             self.looked = self.begun.len();
-            // Masked, a line may be longer than it was.
-            if self.begun.len() > 2 * MAX_LINE_BYTES {
-                return self.breaks(Over::driver("too_large"));
-            }
             match self.next().await {
                 Next::Wrote(bytes) => self.begun.extend(bytes),
                 Next::Missed(_) => return self.breaks(Over::driver("dropped")),
@@ -282,7 +374,7 @@ impl Written {
     }
 
     fn breaks(&self, over: Over) -> Line {
-        self.keeps(Next::Over(over.clone()));
+        self.pulls.keeps(Next::Over(over.clone()));
         Line::Over(over)
     }
 
@@ -290,7 +382,7 @@ impl Written {
     pub(super) async fn next(&mut self) -> Next {
         if !self.pulls.live.is_shown {
             let next = self.pulls.pull().await;
-            return self.keeps(next);
+            return self.pulls.stops(next).await;
         }
         loop {
             if self.masked.is_none() {
@@ -301,11 +393,17 @@ impl Written {
                     stops.then(|| came.next.pop_front()).flatten()
                 };
                 if let Some(stop) = stop {
-                    return self.keeps(stop);
+                    return self.pulls.stops(stop).await;
                 }
-                match masks(&self.pulls).await {
+                let raw = || {
+                    Source::new(Unbroken {
+                        pulls: self.pulls.clone(),
+                        is_cut: false,
+                    })
+                };
+                match masks(&self.pulls, raw).await {
                     Ok(masked) => self.masked = Some(masked),
-                    Err(over) => return self.keeps(Next::Over(over)),
+                    Err(over) => return self.pulls.stops(Next::Over(over)).await,
                 }
             }
             let Some(masked) = &mut self.masked else {
@@ -324,28 +422,21 @@ impl Written {
                     self.masked = None;
                     self.failed += 1;
                     if self.failed >= MASKS {
-                        return self.keeps(Next::Over(Over::UNSHOWN));
+                        return self.pulls.stops(Next::Over(Over::UNSHOWN)).await;
                     }
                     return Next::Missed(1);
                 }
             }
         }
     }
-
-    /// The end is there for whoever asks again.
-    fn keeps(&self, next: Next) -> Next {
-        if let Next::Over(_) = &next {
-            let mut came = lock(&self.pulls.came);
-            came.next.clear();
-            came.next.push_front(next.clone());
-        }
-        next
-    }
 }
 
-/// Begins to mask what comes next, once the process runs: whom it was shown
-/// to is written down by then.
-async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, Over> {
+/// Begins to mask what is `raw`, once the process runs: whom it was shown to is
+/// written down by then.
+async fn masks(
+    pulls: &Pulls,
+    raw: impl Fn() -> Source<Raw>,
+) -> Result<Source<Result<Vec<u8>, Refusal>>, Over> {
     let live = &pulls.live;
     for tried in 0..MASKS {
         if tried > 0 {
@@ -356,16 +447,12 @@ async fn masks(pulls: &Arc<Pulls>) -> Result<Source<Result<Vec<u8>, Refusal>>, O
         }
         let ready = pulls.opus.process(live).await;
         if let (Ok(_), Some(asked)) = (ready, live.asked()) {
-            let raw = Unbroken {
-                pulls: pulls.clone(),
-                is_cut: false,
-            };
             let of = Reader::Session(asked.owner.of.clone());
             // What is at nothing gives its own up to whoever has work.
             let (opus, rested) = (&pulls.opus, Yields(&pulls.opus));
             let place = opus.place_beside(live.person, Use::Stream, SESSION_WAITS, &rested);
             let place = place.await.map_err(|_| Over::BUSY)?;
-            let masked = place.masks(of, Source::new(raw)).await;
+            let masked = place.masks(of, raw()).await;
             // What it was shown is forgotten once its session is over. A mask
             // that was begun after may know nothing of it.
             if let (Ok(masked), None) = (masked, live.over()) {
@@ -461,7 +548,7 @@ impl Tail {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::locus::backends::answer::Entry;
+    use crate::locus::backends::answer::{Ended, Entry};
     use crate::places::Place;
 
     /// A mask that says nothing, at its place.
@@ -494,9 +581,11 @@ pub(super) mod tests {
                 .into_iter()
                 .collect(),
             dropped: 0,
+            refused_hosts: Vec::new(),
             ended: has_ended.then_some(Ended {
                 exit_code: Some(0),
                 ended_by: None,
+                errors: None,
             }),
         };
         let no = Err(Some(Over::UNATTESTED));

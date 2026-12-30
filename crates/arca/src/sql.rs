@@ -97,6 +97,31 @@ pub(crate) fn replaces(table: &str) -> Result<bool, String> {
     Ok(text.tokens.windows(clause.len()).any(said))
 }
 
+/// Whether a table declares the check that keeps a byte column nonnegative.
+pub(crate) fn nonnegative(table: &str, column: &str) -> Result<bool, String> {
+    let text = Text::of(table, true)?;
+    let mut depth = 0;
+    for (at, token) in text.tokens.iter().enumerate() {
+        if depth == 1
+            && token.word("check")
+            && let Some([open, name, gt, eq, zero, close]) = text.tokens.get(at + 1..at + 7)
+            && open.is(b'(')
+            && matches!(name.kind, Kind::Word(_) | Kind::Quoted(_))
+            && name
+                .name()
+                .is_some_and(|it| it.eq_ignore_ascii_case(column))
+            && gt.is(b'>')
+            && eq.is(b'=')
+            && &table[zero.start..zero.end] == "0"
+            && close.is(b')')
+        {
+            return Ok(true);
+        }
+        depth += i32::from(token.is(b'(')) - i32::from(token.is(b')'));
+    }
+    Ok(false)
+}
+
 /// What the text by which a table, an index or a trigger is there says,
 /// however it is spaced, quoted and commented: its tokens. Each is in the case
 /// it is written in: a column of another is another to whoever looks for it
@@ -268,6 +293,13 @@ impl<'s> Text<'s> {
             ] => Some(name),
             _ => None,
         }
+    }
+
+    /// Whether whoever runs it gives something of it: it has a parameter.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn is_given(&self) -> bool {
+        let mut tokens = self.tokens.iter();
+        tokens.any(|token| matches!(token.kind, Kind::Param(_)))
     }
 
     /// The table this names and the name it is given there: `own_notes n`,

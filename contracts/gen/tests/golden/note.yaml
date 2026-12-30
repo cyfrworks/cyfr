@@ -90,6 +90,7 @@ operations:
       sent: { $ref: "#/$defs/Destination" }
       unchanged: { type: object, additionalProperties: false }
       asked: { $ref: "#/$defs/Asked" }
+    comes_to: { written: done, kept: done, sent: begun, unchanged: nothing, asked: asked }
     cases:
       - why: a destination without a host's name
         expect: refused
@@ -125,6 +126,7 @@ operations:
       properties: { note: { type: string, minLength: 1, maxLength: 40 } }
     answers:
       erased: { type: object, additionalProperties: false }
+    comes_to: { erased: done }
     words: { title: Erase, labels: { note: Note } }
 
   # Signed for, and answered once. A chat and a turn may ask, and neither has
@@ -150,8 +152,9 @@ operations:
       published:
         type: object
         additionalProperties: false
-        required: [note]
-        properties: { note: { $ref: "#/$defs/Note" } }
+        required: [note, match]
+        properties: { note: { $ref: "#/$defs/Note" }, match: { type: boolean } }
+    comes_to: { published: { done_unless: match } }
     words: { title: Publish, labels: { note: Note } }
 
   note.count:
@@ -197,6 +200,10 @@ operations:
         properties:
           piece: { type: string, maxLength: 100 }
           still: { $ref: "#/$defs/Pointing" }
+      # One that failed may have changed something, so of a change alone
+      # nobody says that it was done.
+      unseen: { type: object, additionalProperties: false }
+    comes_to: { shown: done, unseen: failed }
     words:
       title: Show it
 
@@ -216,6 +223,7 @@ operations:
     answers:
       gathered: { type: object, additionalProperties: false }
       asked: { $ref: "#/$defs/Asked" }
+    comes_to: { gathered: done, asked: asked }
     words: { title: Gather }
 
 streams:

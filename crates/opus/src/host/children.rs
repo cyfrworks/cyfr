@@ -20,7 +20,7 @@ use prima::{Class, EntryRef, Generation, Reason, Refusal, RunId};
 
 use super::{Halt, LOST, Live, Of, Step, answered, deliverable, denied, unread};
 use crate::core::budget::{DEPTH, Kind};
-use crate::core::run::{Attempt, Closed};
+use crate::core::run::Attempt;
 use crate::locus::calls::{Child, read_admit_child, read_release_child};
 use crate::locus::host::Answer;
 use crate::locus::{now_ms, random};
@@ -32,6 +32,12 @@ use crate::{Opus, rows};
 
 /// The most bytes of a function's canonical name.
 const MAX_FUNCTION_BYTES: usize = 512;
+
+const NO_SHARE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("runs_full"),
+    "CYFR has as many runs just now as it can hear.",
+);
 
 const GIVEN_BACK: Refusal = Refusal::new(
     Class::Unavailable,
@@ -49,7 +55,12 @@ fn invalid<T>(message: &str) -> Step<T> {
     answered(Answer::guest("invalid_request", message))
 }
 
-/// All that `child` asks for beside its key and its connection.
+/// What a run is told that has a child use a credential of its person's, by
+/// name. A run uses what its own manifest declares, as its person answers.
+const NAMED: &str =
+    "A credential that is named for a child is not used here. Leave the child's connection out.";
+
+/// All that `child` asks for beside its key.
 fn digest(child: &Child) -> Digest {
     let all = object([
         ("args", child.args.clone()),
@@ -95,6 +106,12 @@ impl Opus {
         let opus = self.clone();
         self.answered(move |tx| {
             let live = of.live(tx, false)?;
+            // Whatever it names is told the same, unread: nobody learns so
+            // what their person has.
+            if child.connection.is_some() {
+                denied(&live, "child_connection")?;
+                return answered(Answer::guest("connection_not_granted", NAMED));
+            }
             let key = keyed(&of, &child.key);
             match rows::called(&live.rows, &key)? {
                 Some(known) => opus.known(&of, &live, &child, known),
@@ -113,9 +130,6 @@ impl Opus {
         child: &Child,
         known: rows::Called,
     ) -> Step<Answer> {
-        if known.connection != child.connection {
-            return invalid("Invalid child_key: its child was admitted with another connection");
-        }
         if known.digest != digest(child) {
             return invalid("Invalid child_key: its child was admitted with another call");
         }
@@ -124,7 +138,7 @@ impl Opus {
         }
         let run = rows::run(&live.rows, known.run)?.ok_or(rows::CORRUPT)?;
         let entries = of.compendium.entries();
-        let runnable = entries.runnable(&live.rows, &run.entry)?;
+        let runnable = run.runnable(&entries, &live.rows)?;
         let deadline = rows::live(&live.home, known.run)?.and_then(|it| it.deadline);
         let deadline = deadline.ok_or(rows::CORRUPT)?;
         self.handed_over(of, live, &run, &runnable, child, deadline)
@@ -167,21 +181,20 @@ impl Opus {
             let message = "A run is only so deep under another.";
             return answered(Answer::guest("resource_limit", message));
         }
-        if let Some(name) = &child.connection {
-            let kept = of.sanctum.vault().entries(tx, &live.grant)?;
-            if !kept.iter().any(|entry| entry.live && entry.name == *name) {
-                let message = "This connection is none of your own vault entries the reagent can \
-                               use; name one of them, or none.";
-                return answered(Answer::guest("connection_not_granted", message));
-            }
-        }
-        let runnable = match of.compendium.entries().runnable(&live.rows, &entry) {
+        let entries = of.compendium.entries();
+        let runnable = match entries.runnable(&live.rows, &entry) {
             Ok(runnable) => runnable,
             Err(why) if undecided(&why) => return Err(why.into()),
-            Err(why) => return answered(Answer::guest("dispatch_error", &why.message)),
+            Err(why) => {
+                // Why it is not run says something of what there is of it.
+                let drew_on = entries.drew_on(&live.rows, &entry)?;
+                rows::reads(&live.rows, &live.run, &drew_on)?;
+                return answered(Answer::guest("dispatch_error", &why.message));
+            }
         };
         let bytes = usize::try_from(runnable.artifact.size);
         if !bytes.is_ok_and(deliverable) {
+            rows::reads(&live.rows, &live.run, &runnable.sources)?;
             let message = &UNDELIVERABLE.message;
             return answered(Answer::guest("dispatch_error", message));
         }
@@ -195,19 +208,25 @@ impl Opus {
         // called with.
         let mut read_scopes = run.read_scopes.clone();
         read_scopes.insert(live.rows.scope());
+        read_scopes.absorb(&runnable.sources);
         rows::admit(
             &live.rows,
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
+                most_output: runnable.limits.max_response_size,
+                changes: runnable.changes.as_deref(),
                 function,
+                input: &child.args,
                 origin: run.origin,
                 person: live.attempt.person,
                 standing: live.attempt.standing,
+                thread: run.thread,
                 under: Some((run.id, root, run.depth + 1)),
                 key: Some(key),
-                called: Some((digest(child), child.connection.as_deref())),
+                called: Some(digest(child)),
                 read_scopes: &read_scopes,
                 opening: &of.call.member,
                 claim_until: tx.now().0 + CLAIM_MS,
@@ -228,10 +247,11 @@ impl Opus {
         self.handed_over(of, live, &run, &runnable, child, deadline)
     }
 
-    /// The child `run`, as its runner is handed it: its assignment, its keys
-    /// sealed for the attempt that asked, and what its function is called
-    /// with. All of it is made before the child is so: where any of it cannot
-    /// be, none was admitted.
+    /// The child `run`, as its runner is handed it: what admits it, its
+    /// assignment and its keys sealed for the attempt that asked; and beside
+    /// that its attempt again, and what its function is called with. All of it
+    /// is made before the child is so: where any of it cannot be, none was
+    /// admitted.
     fn handed_over(
         &self,
         of: &Of,
@@ -241,7 +261,7 @@ impl Opus {
         child: &Child,
         deadline: u64,
     ) -> Step<Answer> {
-        let input = call_document(&child.function, &child.args);
+        let input = call_document(runnable, &child.function, &child.args);
         let endpoint = of.locus.endpoint()?;
         let assigned = self.assign(&Given {
             endpoint,
@@ -256,16 +276,25 @@ impl Opus {
             chain: &chain(&live.rows, run)?,
             deadline,
         })?;
+        // It is claimed as it is admitted, as `Attach` is of any other.
+        if !self.nonces.sets_aside((run.id, Generation::FIRST)) {
+            return Err(Halt::Failed(NO_SHARE));
+        }
         let unsealed = |_| Halt::Failed(UNASSIGNABLE);
         let root = &endpoint.root;
         let own = root.attempt_keys(&of.call.attempt).map_err(unsealed)?;
         let iv = random()?;
         let sealed = seal_attempt_keys(&own.seal, &assigned.attempt, &assigned.keys, &iv);
-        Ok(Answer::Ok(object([
-            ("assignment", assigned.token.as_str().into()),
-            ("attempt_keys", sealed.map_err(unsealed)?.as_str().into()),
-            ("input", input.as_str().into()),
-        ])))
+        Ok(Answer::Admitted {
+            admits: object([
+                ("assignment", assigned.token.as_str().into()),
+                ("attempt_keys", sealed.map_err(unsealed)?.as_str().into()),
+            ]),
+            answer: object([
+                ("attempt", assigned.attempt.attempt.as_str().into()),
+                ("input", input.as_str().into()),
+            ]),
+        })
     }
 
     /// Takes back a child its runner was handed and did not start. One that
@@ -280,11 +309,12 @@ impl Opus {
                 return Ok(Answer::refused(LOST));
             };
             if !child.ended {
-                let how = Ending {
-                    closed: Closed::Exited,
-                    kill: false,
-                };
-                settle(&live.rows, child.run, &RunEnd::Failed(GIVEN_BACK), how)?;
+                settle(
+                    &live.rows,
+                    child.run,
+                    &RunEnd::Failed(GIVEN_BACK),
+                    Ending::GONE,
+                )?;
             }
             Ok(Answer::Ok(Value::Bool(true)))
         })

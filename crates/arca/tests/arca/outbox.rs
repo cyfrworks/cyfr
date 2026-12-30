@@ -42,7 +42,11 @@ pub(super) fn copy<'x>(tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<React
 }
 
 /// Emits `payload` in the scope of `ids()`.
-async fn owe(store: &Store, source: &str, payload: serde_json::Value) -> Result<Seq, StoreError> {
+pub(super) async fn owe(
+    store: &Store,
+    source: &str,
+    payload: serde_json::Value,
+) -> Result<Seq, StoreError> {
     let record = changed(source, payload);
     let owed = store.write(Lane::Normal, move |tx| {
         tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)
@@ -65,6 +69,71 @@ async fn standing(store: &Store) -> (Vec<i64>, Option<i64>, Vec<i64>) {
         ))
     });
     read.await.unwrap()
+}
+
+/// Whoever keeps the last place there is as something begins tells what a
+/// record says happened before from what happened since, and in the same
+/// transaction as well.
+#[tokio::test]
+async fn what_begins_knows_which_records_are_of_what_happened_since() {
+    let store = home(&testkit::clock()).await.store;
+    let begins = async || {
+        let begun = store.write(Lane::Normal, |tx| {
+            tx.athanor(&testkit::athanor(tx, ids().0)).last_record()
+        });
+        begun.await.unwrap()
+    };
+    let first = begins().await;
+    let before = owe(&store, "a", serde_json::json!({})).await.unwrap();
+    let begun = begins().await;
+    assert!(first < before && before <= begun);
+    let within = store.write(Lane::Normal, |tx| {
+        let rows = tx.athanor(&testkit::athanor(tx, ids().0));
+        let before = rows.emit(changed("b", serde_json::json!({})))?;
+        let begun = rows.last_record()?;
+        let since = rows.emit(changed("c", serde_json::json!({})))?;
+        Ok::<_, StoreError>([before, begun, since])
+    });
+    let [before, within, since] = within.await.unwrap();
+    assert!(begun < before && before <= within && within < since);
+}
+
+/// Whoever comes upon a row before its consumer did learns what that is still
+/// to be told of it, by the thing it is of and of nothing else.
+#[tokio::test]
+async fn what_a_consumer_is_still_to_be_told_of_one_thing_is_known() {
+    let store = home(&testkit::clock()).await.store;
+    let copier = Arc::new(Copier);
+    let last = async |of: &'static str| {
+        let last = store.write(Lane::Normal, move |tx| tx.last_told::<Copier>(of));
+        let last = last.await.unwrap();
+        last.map(|told| (told.seq, told.revision, told.is_passed))
+    };
+    assert_eq!(last("a").await, None);
+    let first = owe(&store, "a", serde_json::json!({"note": 5}))
+        .await
+        .unwrap();
+    owe(&store, "b", serde_json::json!({"note": 6}))
+        .await
+        .unwrap();
+    assert_eq!(last("a").await, Some((first, Revision(1), false)));
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(first)));
+    assert_eq!(last("a").await, Some((first, Revision(1), true)));
+    assert!(matches!(last("b").await, Some((.., false))));
+    assert_eq!(last("c").await, None);
+
+    // One that it gave up on it is past, and not through with: nor while that is
+    // to be tried again.
+    store.deliver(&copier).await.unwrap();
+    let lost = owe(&store, "d", serde_json::json!({"note": 7})).await;
+    let lost = lost.unwrap();
+    assert_eq!(testkit::gives_up::<Copier>(&store).await, lost);
+    let not_yet = Some((lost, Revision(1), false));
+    assert_eq!(last("d").await, not_yet);
+    store.retry(lost).await.unwrap();
+    assert_eq!(last("d").await, not_yet);
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(lost)));
+    assert_eq!(last("d").await, Some((lost, Revision(1), true)));
 }
 
 #[tokio::test]
@@ -429,7 +498,7 @@ async fn a_revision_that_cannot_be_kept_is_refused() {
 }
 
 /// Passes whatever it is handed.
-struct Other;
+pub(super) struct Other;
 
 impl Consumer for Other {
     type Domain = NoteTables;
@@ -446,7 +515,7 @@ impl Consumer for Other {
 /// The last of them: it ends once the others did. It counts how often it is
 /// asked, which is once for each transaction.
 #[derive(Default)]
-struct Last(AtomicU64);
+pub(super) struct Last(AtomicU64);
 
 impl Last {
     fn asked(&self) -> u64 {
@@ -473,7 +542,7 @@ impl Consumer for Last {
 }
 
 /// `NOTES` with all three of them.
-const THREE: &[DomainSpec] = &[
+pub(super) const THREE: &[DomainSpec] = &[
     PEOPLE,
     DomainSpec::of::<NoteTables>()
         .emitting(&[CHANGED])
@@ -516,6 +585,35 @@ async fn a_purge_waits_for_every_other_consumer_of_its_record() {
     );
 }
 
+/// What a record names is kept for as long as this says so: until each of its
+/// consumers passed it, and for good where one gave up on it.
+#[tokio::test]
+async fn a_record_is_owed_until_everyone_is_through_with_it() {
+    let opening = testkit::opening_with_domains(&testkit::clock(), THREE);
+    let store = admitted(opening).await.store;
+    let (copier, other, last) = (Arc::new(Copier), Arc::new(Other), Arc::new(Last::default()));
+    let is_owed = async |source: &'static str| {
+        let owed = store.write(Lane::Normal, move |tx| tx.is_owed(CHANGED, source));
+        owed.await.unwrap()
+    };
+    assert!(!is_owed("w").await);
+    owe(&store, "w", serde_json::json!({})).await.unwrap();
+    store.deliver(&copier).await.unwrap();
+    store.deliver(&other).await.unwrap();
+    assert!(is_owed("w").await);
+    store.deliver(&last).await.unwrap();
+    assert!(!is_owed("w").await);
+
+    let failing = serde_json::json!({"do": "fail"});
+    owe(&store, "a", failing).await.unwrap();
+    for _ in 0..MAX_FAILURES {
+        store.deliver(&copier).await.unwrap();
+    }
+    store.deliver(&other).await.unwrap();
+    store.deliver(&last).await.unwrap();
+    assert!(is_owed("a").await && !is_owed("w").await);
+}
+
 /// It is past the record and never through with it, so whoever waits for it
 /// gives up on the record as well, and not on those after it.
 #[tokio::test]
@@ -546,14 +644,20 @@ async fn whoever_waits_for_one_that_gave_up_gives_up_too() {
         tokio::task::yield_now().await;
     }
     assert_eq!(store.deliver(&copier).await, Ok(Delivery::Parked(lost)));
-    let of = |consumer: &str| Parked {
+    let of = |consumer: &str, why: &str| Parked {
         consumer: consumer.to_owned(),
         seq: lost,
         scope: Some(athanor_scope()),
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
+        reason: Some(why.to_owned()),
+        undone: Copier::SPEC.undone,
+        erases: false,
     };
-    let both = vec![of("note.copier"), of("note.last")];
+    let both = vec![
+        of("note.copier", "store_failed"),
+        of("note.last", "another_gave_up"),
+    ];
     // Whoever is told so finds it there.
     soon(async {
         while store.parked().await != Ok(both.clone()) {
@@ -759,6 +863,44 @@ fn kept(folder: &Folder) -> Vec<i64> {
     rows.map(Result::unwrap).collect()
 }
 
+/// What it says of the last record holds in the transaction that adds one, for
+/// one that came to nothing, and once every record is gone.
+#[tokio::test]
+async fn the_last_record_is_known_by_its_place_for_as_long_as_the_home_is() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let Opening { store, cap, .. } = admitted(opening).await;
+    let cap = Arc::new(cap);
+    let last = async |adds: bool, stays: bool| {
+        let cap = cap.clone();
+        let (sent, seen) = std::sync::mpsc::channel();
+        let read = store.write(Lane::Normal, move |tx| {
+            let before = tx.security(&cap).last_record()?;
+            if adds {
+                let record = changed(&before.0.to_string(), serde_json::json!({}));
+                tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)?;
+            }
+            sent.send((before, tx.security(&cap).last_record()?))
+                .unwrap();
+            if stays {
+                Ok(())
+            } else {
+                Err(StoreError::Internal)
+            }
+        });
+        assert_eq!(read.await.is_ok(), stays);
+        seen.recv().unwrap()
+    };
+    assert_eq!(last(false, true).await, (Seq(0), Seq(0)));
+    assert_eq!(last(true, false).await, (Seq(0), Seq(1)));
+    assert_eq!(last(true, true).await, (Seq(0), Seq(1)));
+    assert_eq!(last(true, true).await, (Seq(1), Seq(2)));
+    while store.deliver(&Arc::new(Copier)).await != Ok(Delivery::Idle) {}
+    let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    assert_eq!(file.execute("DELETE FROM outbox", []).unwrap(), 2);
+    assert_eq!(last(false, true).await, (Seq(2), Seq(2)));
+}
+
 /// The writer does it by itself, more than one transaction's worth of them,
 /// and a place is not used again though nothing is left.
 #[tokio::test]
@@ -805,7 +947,8 @@ async fn records_that_everyone_passed_are_deleted_once_they_are_old() {
 }
 
 /// A later release may have neither the consumer that gave up on it nor its
-/// kind. It is still there for a person, long after it was due to go.
+/// kind. Nobody lists it then, and it is still there, long after it was due to go,
+/// until whoever opens the home lets go of it.
 #[tokio::test]
 async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     let (folder, clock) = (Folder::new(), testkit::clock());
@@ -824,6 +967,9 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
         scope: Some(athanor_scope()),
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
+        reason: Some("store_failed".to_owned()),
+        undone: Copier::SPEC.undone,
+        erases: false,
     }];
     assert_eq!(store.parked().await, Ok(given_up.clone()));
     let well = owe(&store, "b", serde_json::json!({})).await.unwrap();
@@ -844,7 +990,6 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     };
     soon(pruned()).await;
     assert_eq!(kept(&folder), [lost.0 as i64]);
-    assert_eq!(later.store.parked().await, Ok(given_up));
 }
 
 #[tokio::test]

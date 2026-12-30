@@ -52,13 +52,16 @@ const (
 	// balloonPoll is how often a balloon that gives its memory back is read
 	// until it holds none.
 	balloonPoll = 2 * time.Millisecond
+	// memoryRestoreWait covers a synchronous disk flush and the time for the
+	// guest to take back its memory. Each VMM API request has its own bound.
+	memoryRestoreWait = 20 * time.Second
 )
 
 // wholeWait bounds a VM's having everything back, its balloon empty and its
 // memory plugged, which takes it milliseconds: past it the guest is in no
 // known state, and the VM ends with nothing sent to it. A variable its tests
 // shorten.
-var wholeWait = 10 * time.Second
+var wholeWait = memoryRestoreWait
 
 // tended is a VM's memory as tendMemory last asked for it: its goroutine's
 // alone.
@@ -66,9 +69,12 @@ type tended struct {
 	s  *server
 	m  *machine
 	vm guestVM
-	// plugged and target are what is asked to be plugged and what the
-	// balloon is asked to hold, in MiB.
+	// plugged bounds what has been asked to be plugged, including requests
+	// whose answers did not arrive. target is what the balloon is asked to hold.
 	plugged, target int
+	// plugUnconfirmed means the VMM may have applied a request whose answer
+	// the keeper did not receive.
+	plugUnconfirmed bool
 	// has is what the balloon held and what was plugged at the last look,
 	// and before what the guest had last said when a look first found that:
 	// only what it says after is of the memory it has.
@@ -123,13 +129,15 @@ func (t *tended) look() (again bool, err error) {
 
 // plug has mib plugged beside the boot's.
 func (t *tended) plug(ctx context.Context, mib int) error {
-	if mib == t.plugged {
+	if mib == t.plugged && !t.plugUnconfirmed {
 		return nil
 	}
 	if err := t.vm.Plug(ctx, mib); err != nil {
+		t.plugged = max(t.plugged, mib)
+		t.plugUnconfirmed = true
 		return err
 	}
-	t.plugged = mib
+	t.plugged, t.plugUnconfirmed = mib, false
 	return nil
 }
 
@@ -310,16 +318,16 @@ func (t *tended) giveBack(plug int) (again bool, err error) {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	why := t.restore(ctx, plug)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	switch late := !time.Now().Before(deadline); {
 	case late && why == nil:
 		return false, fmt.Errorf("it had all its memory back only after %s", wholeWait)
 	case late:
-		return false, fmt.Errorf("it has not all its memory back within %s: %w", wholeWait, why)
+		return false, fmt.Errorf("it has not all its memory back within %s: %v", wholeWait, why)
 	case why != nil:
 		return true, nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	*t = tended{s: s, m: m, vm: t.vm, plugged: t.plugged, lookedAt: t.lookedAt}
 	s.ledger.Restored(m.entry, now())
 	close(m.whole)
@@ -357,9 +365,10 @@ func (t *tended) restore(ctx context.Context, plug int) error {
 }
 
 // awaitWhole says that work comes to m, and answers once m runs and has all its
-// memory for it, or false once it has ended, or sleeps on for want of room.
-// Whatever sends work into a VM calls it first, and sends nothing on false.
-func (s *server) awaitWhole(m *machine) bool {
+// memory for it, or false once it has ended, or sleeps on for want of room, or
+// once gone closes, nil where the wait is no role's. Whatever sends work into
+// a VM calls it first, and sends nothing on false.
+func (s *server) awaitWhole(m *machine, gone <-chan struct{}) bool {
 	s.mu.Lock()
 	s.ledger.Comes(m.entry, now())
 	whole, refused := m.whole, m.refused
@@ -374,6 +383,8 @@ func (s *server) awaitWhole(m *machine) bool {
 	case <-refused:
 		return false
 	case <-m.gone:
+		return false
+	case <-gone:
 		return false
 	}
 }

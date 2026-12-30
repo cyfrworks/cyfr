@@ -40,6 +40,7 @@ if (config.action === "setup") {
     revision: 1,
     kind: "api_key",
     destination,
+    placement: "authorization: Bearer {}",
     disclosable: true,
   };
   const probeSecret = await sealed(
@@ -113,6 +114,43 @@ if (config.action === "setup") {
     literal,
     tools,
   }));
+} else if (config.action === "provider") {
+  const { alice } = accountsIn(config.accounts_file);
+  const session = home.session(config.cookie, alice);
+  const provider = new URL(config.provider);
+  const attached = await session.stores({
+    name: "Image proof provider key",
+    fields: { value: config.provider_key },
+    disclosable: false,
+    destination: { hosts: [provider.hostname], scheme: "https", port: Number(provider.port), methods: ["POST"], paths: ["/v1/responses"] },
+  });
+  const program = "e2e-keyed-brain";
+  const created = await session.confirmed("program.create", {
+    program,
+    way: "brain",
+    command: config.command,
+    folder: { kept: { megabytes: 64 } },
+    environment: [{ name: "PROBE_SECRET", is: { credential: { entry: config.control_entry } } }],
+    keys: [{ provider: "openai", url: config.provider, entry: attached.entry }],
+  });
+  assert.equal(created.created?.program, program);
+  // What nobody chose of their Aqua is left out, and stays so.
+  const look = async () => (await session.call("crew.inspect", { name: "aqua" })).crew.crew;
+  const { revision, release, text, tools } = await look();
+  const { set } = await session.call("crew.set", {
+    name: "aqua",
+    seen: revision,
+    ...(text === undefined ? { release: release.revision } : { text }),
+    ...(tools === undefined ? {} : { tools }),
+    brain: { program: { name: program } },
+  });
+  const now = await look();
+  assert.deepEqual([now.revision, now.brain], [set?.revision, { program: { name: program } }]);
+  const { sent } = await session.call("message.send", { body: "Check the provider attachment." });
+  const body = await session.first("thread.events", { thread: sent.thread }, ({ message }) =>
+    message?.author.aqua ? message.body : undefined);
+  assert.equal(body, "Provider echoed [REDACTED].");
+  console.log(JSON.stringify({ entry: attached.entry }));
 } else if (config.action === "calls") {
   const { alice } = accountsIn(config.accounts_file);
   const session = home.session(config.cookie, alice);

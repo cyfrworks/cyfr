@@ -786,7 +786,7 @@ func TestARefusalBeforeTheBodyIsReadByAClientThatWritesItsWholeBodyFirst(t *test
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(r.s.Handler(), stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	c, err := (&net.Dialer{Control: sized(syscall.SO_SNDBUF)}).Dial("tcp4", ln.Addr().String())
 	if err != nil {

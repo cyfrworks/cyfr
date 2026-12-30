@@ -87,17 +87,19 @@ func resolveHosts(hosts []string) ([]guard.Host, string, error) {
 // routeGuard is the island's guard as the keeper speaks to it:
 // *guard.Client in production.
 type routeGuard interface {
-	Admit(spawnID, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error)
+	Admit(spawnID, whose, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error)
 	AdmitRole(spawnID string, port uint16, private bool, netns, udp, tcp *os.File) (guard.Route, error)
 	// AdmitMachine and Change are a person's VM's route's
 	// (machine_linux.go): its admit, from its VMM's space's four
 	// descriptors, and a change of what it allows.
-	AdmitMachine(spawnID string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error)
+	AdmitMachine(spawnID, whose string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error)
 	Change(spawnID string, r guard.Route, reach string, hosts []guard.Host) error
 	Clear(spawnID string, r guard.Route) error
 	// Live reports whether r's connection is the live one at this instant,
-	// with no end waiting unread on it.
+	// not closed behind anything that waits unread on it.
 	Live(r guard.Route) bool
+	// Heard returns once what the guard has said until now was handed on.
+	Heard()
 	// Machines is why the guard of the last hello routes no person's VM,
 	// "" where it routes them or before any hello (guard.Client.Machines).
 	// It takes the client's lock, so it is read outside the keeper's.
@@ -124,28 +126,28 @@ func (s *server) spawnEgress(req *protocol.Request) (egress, string, error) {
 	return egress{listed: true, hosts: hosts}, "", nil
 }
 
-// admitSpawn has the guard make a routed spawn's route (admitRoute): the
-// island's rule, or exactly its hosts.
-func (s *server) admitSpawn(sp *spawn, route *os.File, e egress) (string, error) {
+// admitSpawn has the guard make the route of a routed spawn, the athanor
+// whose's (admitRoute): the island's rule, or exactly its hosts.
+func (s *server) admitSpawn(sp *spawn, whose string, route *os.File, e egress) (string, error) {
 	reach := guard.ReachIsland
 	if e.listed {
 		reach = guard.ReachHosts
 	}
 	return s.admitRoute(route, &sp.route, sp.client, func(netns, udp, tcp *os.File) (guard.Route, error) {
-		return s.guard.Admit(sp.id, reach, e.hosts, netns, udp, tcp)
+		return s.guard.Admit(sp.id, whose, reach, e.hosts, netns, udp, tcp)
 	})
 }
 
 // admitRoute takes the descriptors a routed stage handed up on route (its
 // network namespace and two name sockets) and has the guard make the
-// space's route with them (admit). Only once the guard has said admitted,
-// and its connection has not ended since, is the route the space's, held
-// in held, and the stage told to go on: anything else refuses the space,
-// and the stage, which waits for that word before it executes anything, is
-// killed by its starter's failure path. A spawn's stage is told only while
-// owner, its role's client, owns it (owns); a role's own start (owner nil)
-// only while the keeper's end has not begun. Such a refusal holds the
-// route admitted in held, for the failure path to withdraw.
+// space's route with them (admit). A route the guard said admitted is held
+// in held, whatever follows, for the space's end or its starter's failure
+// path to withdraw. Only while its connection has not ended since is the
+// stage told to go on: anything else refuses the space, and the stage, which
+// waits for that word before it executes anything, is killed by its
+// starter's failure path. A spawn's stage is told only while owner, its
+// role's client, owns it (owns); a role's own start (owner nil) only while
+// the keeper's end has not begun.
 func (s *server) admitRoute(route *os.File, held **guard.Route, owner *client, admit func(netns, udp, tcp *os.File) (guard.Route, error)) (string, error) {
 	if err := route.SetReadDeadline(time.Now().Add(stageTimeout)); err != nil {
 		return protocol.CodeInternal, fmt.Errorf("the stage's route socket: %w", err)
@@ -170,10 +172,10 @@ func (s *server) admitRoute(route *os.File, held **guard.Route, owner *client, a
 	// the end kills the space.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	*held = &r
 	if s.lostRoutes[r.Conn] || !s.guard.Live(r) {
 		return protocol.CodeGuardUnavailable, errors.New("the guard's connection ended as its route was admitted")
 	}
-	*held = &r
 	if owner != nil && !s.owns(owner) || owner == nil && s.closing.Load() {
 		return protocol.CodeInternal, errNotOwned
 	}
@@ -267,6 +269,52 @@ func (s *server) retryClears() {
 	}
 }
 
+// hostRefused is the guard client's word that the space of spawnID asked for a
+// host by name and does not reach it. A route of no spawn's, a role's or a VM's,
+// is not held to hosts of its own.
+func (s *server) hostRefused(spawnID string, refused protocol.RefusedHost) {
+	s.mu.Lock()
+	sp := s.routing[spawnID]
+	s.mu.Unlock()
+	if sp != nil {
+		s.refusedHost(sp, refused)
+	}
+}
+
+// refusedHost records what the guard said that sp does not reach, or its
+// guest's keeper, which is trusted for no more than the guard says: each host
+// once, guard.MaxUnreached at most.
+func (s *server) refusedHost(sp *spawn, refused protocol.RefusedHost) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	same := func(told protocol.RefusedHost) bool { return told.Host == refused.Host }
+	if !refused.Valid() || len(sp.refusedHosts) == guard.MaxUnreached || slices.ContainsFunc(sp.refusedHosts, same) {
+		return
+	}
+	sp.refusedHosts = append(sp.refusedHosts, refused)
+	s.tellRefusedLocked(sp)
+}
+
+// announce sends the spawned of sp, which names it to its role, and then each
+// host it was refused by then. From here on each is told as it is met.
+func (s *server) announce(sp *spawn, spawned protocol.Spawned) {
+	s.send(sp.client, spawned)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp.hostsTold = true
+	s.tellRefusedLocked(sp)
+}
+
+func (s *server) tellRefusedLocked(sp *spawn) {
+	if !sp.hostsTold {
+		return
+	}
+	for _, refused := range sp.refusedHosts[sp.toldHosts:] {
+		sp.client.queue(protocol.NewHostRefused(sp.id, refused))
+	}
+	sp.toldHosts = len(sp.refusedHosts)
+}
+
 // guardLost is the guard client's word that connection conn has ended: the
 // guard withdraws every route made over it, or has lost them with its
 // namespace, and every space routed over it is killed here, before the
@@ -312,7 +360,7 @@ func (s *server) guardLost(conn uint64) {
 	// Its end has begun, so nothing asks it to end after (endMachines).
 	machines := s.machineRoutes(conn)
 	for _, m := range machines {
-		m.ending = true
+		m.ending, m.cut = true, true
 		m.wake()
 	}
 	// No role starts again from here, nor any spawn: the end is marked in
@@ -368,7 +416,9 @@ func (s *server) guardLost(conn uint64) {
 		wg.Add(1)
 		go func(sp *spawn) {
 			defer wg.Done()
-			s.signalChild(sp.leader, syscall.SIGKILL)
+			s.mu.Lock()
+			s.endLeader(sp, 0)
+			s.mu.Unlock()
 			if !s.killGroup(sp) {
 				survived.Store(true)
 				s.log.Error("spawn %s: processes outlived its group's kill after the guard's connection ended", sp.id)

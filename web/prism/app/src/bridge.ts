@@ -30,7 +30,10 @@ export type ToHost =
   | { t: "asset"; id: number; thread: string; blob: string }
   | { t: "cancel"; id: number }
   | { t: "draft"; draft: string }
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "page"; page: Page }
+  | { t: "unread"; unread: boolean }
+  | { t: "host"; id: number; act: "secret_form"; arg?: string }
+  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
@@ -38,7 +41,11 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; refused?: { op: string; args: Record<string, unknown> } } | { t: "sys_state"; open: boolean; waiting: number };
+
+/** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
+export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;
+export type Page = (typeof PAGES)[number];
 
 /** The most a draft is, as UTF-8. */
 export const DRAFT_BYTES = 64 * 1024;
@@ -62,8 +69,8 @@ export function portTransport(port: Pick<MessagePort, "postMessage" | "start"> &
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message may carry a draft. A new session or activation sets `restarted`. */
-  home(home: Home, more: { draft?: string; restarted: boolean }): void;
+  /** The home as it changes. The first message may carry a draft, and the page its person was on. A new session or activation sets `restarted`. */
+  home(home: Home, more: { draft?: string; page?: Page; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
   closed(refusal: Refusal): void;
@@ -141,6 +148,16 @@ export class HostBridge {
     return true;
   }
 
+  /** Tells the host which page its person is on. The newest replaces the one before. */
+  page(page: Page): void {
+    this.post({ t: "page", page });
+  }
+
+  /** Tells the host whether something is unread. */
+  unread(unread: boolean): void {
+    this.post({ t: "unread", unread });
+  }
+
   #hear(message: unknown): void {
     if (this.#closed || !isHeld(message)) return;
     if (message.t === "home" && isHeld(message.home)) {
@@ -155,7 +172,8 @@ export class HostBridge {
         this.#waiting = undefined;
         for (const msg of waiting) this.post(msg);
       }
-      this.#to.home(home, { ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), restarted });
+      const page = first ? PAGES.find((name) => name === message.page) : undefined;
+      this.#to.home(home, { ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), restarted });
       return;
     }
     if (message.t === "sys_state") return this.#to.heard(message as { t: "sys_state"; open: boolean; waiting: number });

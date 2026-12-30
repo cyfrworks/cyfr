@@ -132,7 +132,11 @@ async fn locus(tls: ServerConfig) -> (String, mpsc::UnboundedReceiver<Made>) {
 /// What a home of its own comes to at `at`, once it took what is there for its
 /// Locus: the bytes TLS gives out for the connection.
 async fn reaches(dial: &Dial) -> Result<[u8; 32], String> {
-    let mut dialed = dial.dial().await?;
+    let dialed = dial.dial().await;
+    let mut dialed = dialed.map_err(|why| match why {
+        NoLocus::Unreached(why) | NoLocus::Another(why) => why,
+        why => format!("{why:?}"),
+    })?;
     dialed.to.write_all(b"?").await.unwrap();
     dialed.to.flush().await.unwrap();
     assert_eq!(dialed.from.read_u8().await.unwrap(), b'!');
@@ -354,4 +358,148 @@ fn a_locuss_word_is_by_its_own_key_and_name() {
     assert!(!own.vouches(name, statement, &signature));
     file.is(text);
     assert!(own.vouches(name, statement, &signature));
+}
+
+/// The certificates that every home takes for a role and those that none does, as
+/// the keeper makes them.
+#[test]
+fn a_role_is_taken_by_what_its_locus_certified_it_as_and_while_that_is_good() {
+    let homes = prima::testkit::vectors("locus_homes");
+    let public = homes.cases("public")[0]["text"].as_str().unwrap();
+    let takes = certified(&Identities::read(public.as_bytes()).unwrap()).unwrap();
+    let is_taken = |case: &serde_json::Value| {
+        let shown = prima::testkit::unhex(&case["certificate_hex"]);
+        let role = ServerName::try_from(case["role"].as_str().unwrap().to_owned()).unwrap();
+        let at = Duration::from_secs(case["at"].as_u64().unwrap());
+        let at = UnixTime::since_unix_epoch(at);
+        takes.verify_server_cert(&CertificateDer::from(shown), &[], &role, &[], at)
+    };
+    for case in homes.cases("certificates") {
+        assert!(is_taken(case).is_ok(), "{}", case["why"]);
+    }
+    for case in homes.cases("certificates_refused") {
+        let Error::InvalidCertificate(refused) = is_taken(case).unwrap_err() else {
+            panic!("{}", case["why"])
+        };
+        // What is not good now is said the same however late it is.
+        let is_of_its_time = unproved(&refused).ends_with("by this machine's clock");
+        let when = ["before it is good", "once its day is over"];
+        let when = when.contains(&case["why"].as_str().unwrap());
+        assert_eq!(is_of_its_time, when, "{}: {refused:?}", case["why"]);
+    }
+}
+
+/// What the keeper makes of the key `key` for `role`, by the Locus called `name`.
+fn certifies(name: &str, locus: &KeyPair, role: &str, key: &KeyPair) -> CertificateDer<'static> {
+    let called = |name: &str, names: Vec<String>| {
+        let mut its = CertificateParams::new(names).unwrap();
+        its.distinguished_name = rcgen::DistinguishedName::new();
+        let name = rcgen::DnValue::Utf8String(name.to_owned());
+        its.distinguished_name.push(rcgen::DnType::CommonName, name);
+        its
+    };
+    let issuer = rcgen::Issuer::new(called(name, Vec::new()), locus);
+    let mut its = called(role, vec![role.to_owned()]);
+    its.is_ca = rcgen::IsCa::ExplicitNoCa;
+    its.signed_by(key, &issuer).unwrap().der().clone()
+}
+
+/// A home reaches a role of its Locus, and nothing it asks goes to anybody else:
+/// not to another role, nor to the Locus's own key there, nor to another Locus's
+/// role, nor to one that has seen the certificate and not its key.
+#[tokio::test]
+async fn a_home_asks_a_role_of_its_locus_and_nobody_else() {
+    let (own, role, other) = (ed25519(), ed25519(), ed25519());
+    let builds = certifies("loc_node", &own, "builds", &role);
+    let is = |certificate, key| config(certificate, key, &TLS13, &[HTTP]);
+    let asks = async |tls: ServerConfig| {
+        let (at, mut made) = locus(tls).await;
+        let dial = Dial::to("127.0.0.1:1".to_owned(), named("loc_node", &own));
+        let reached = dial.reaches(LocusRole::Builds, &at).await;
+        let said = match reached {
+            Ok(mut stream) => {
+                stream.write_all(b"?").await.unwrap();
+                stream.flush().await.unwrap();
+                assert_eq!(stream.read_u8().await.unwrap(), b'!');
+                Ok(())
+            }
+            Err(why) => Err(why),
+        };
+        (said, made.recv().await.unwrap().is_some())
+    };
+    assert_eq!(asks(is(builds.clone(), &role)).await, (Ok(()), true));
+    for tls in [
+        is(certifies("loc_node", &own, "backends", &role), &role),
+        is(certificate(&own), &own),
+        is(certifies("loc_node", &other, "builds", &role), &role),
+        is(certifies("loc_other", &own, "builds", &role), &role),
+        is(builds.clone(), &other),
+    ] {
+        let (refused, is_asked) = asks(tls).await;
+        assert!(matches!(refused, Err(NoLocus::Another(_))), "{refused:?}");
+        assert!(!is_asked);
+    }
+    for tls in [
+        config(builds.clone(), &role, &TLS12, &[HTTP]),
+        config(builds, &role, &TLS13, &[ALPN]),
+    ] {
+        let (refused, is_asked) = asks(tls).await;
+        assert!(matches!(refused, Err(NoLocus::Unreached(_))), "{refused:?}");
+        assert!(!is_asked);
+    }
+}
+
+/// A role of another version, which answers in no TLS, is said to be that, with what
+/// to do.
+#[tokio::test]
+async fn a_role_that_answers_in_the_clear_is_said_to_be_of_another_version() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap().to_string();
+    let answers = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let said = b"HTTP/1.1 400 Bad Request\r\n\r\n";
+        stream.write_all(said).await.unwrap();
+        stream
+    };
+    let dial = Dial::to("127.0.0.1:1".to_owned(), named("loc_node", &ed25519()));
+    let (reached, _stream) = tokio::join!(dial.reaches(LocusRole::Backends, &at), answers);
+    let Err(NoLocus::Unreached(why)) = reached else {
+        panic!("it is reached");
+    };
+    assert_eq!(why, OTHER_VERSION);
+}
+
+/// A role that has a certificate makes one of another role with it, and shows both.
+/// It is none: only the Locus certifies.
+#[test]
+fn a_role_certifies_no_other() {
+    let (own, role, other) = (ed25519(), ed25519(), ed25519());
+    let its = certifies("loc_node", &own, "backends", &role);
+    let made = certifies("backends", &role, "builds", &other);
+    let takes = certified(&named("loc_node", &own)).unwrap();
+    let is_taken = |shown: &CertificateDer<'_>, beside: &[CertificateDer<'_>], role| {
+        let role = ServerName::try_from(role).unwrap();
+        takes.verify_server_cert(shown, beside, &role, &[], UnixTime::now())
+    };
+    assert!(is_taken(&its, &[], "backends").is_ok());
+    let refused = is_taken(&made, &[its], "builds").unwrap_err();
+    assert!(matches!(refused, Error::InvalidCertificate(_)), "{refused}");
+}
+
+/// A role that takes a connection and says nothing, or whose port nothing comes back
+/// from, is said not to be reached, with where it was looked for, and once.
+#[tokio::test(start_paused = true)]
+async fn a_role_that_does_not_answer_is_said_to_be_none() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap().to_string();
+    let dial = Dial::to("127.0.0.1:1".to_owned(), named("loc_node", &ed25519()));
+    for _ in 0..2 {
+        let reached = dial.reaches(LocusRole::Builds, &at).await;
+        let Err(NoLocus::Unreached(why)) = reached else {
+            panic!("it is reached");
+        };
+        assert!(why.contains("within 4 seconds"), "{why}");
+        let said = dial.said_of.lock().unwrap().clone();
+        assert_eq!(said, [(LocusRole::Builds, NoLocus::Unreached(why))].into());
+    }
 }

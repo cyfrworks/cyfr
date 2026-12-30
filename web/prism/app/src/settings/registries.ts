@@ -1,65 +1,198 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Where entries are looked for: the registries a person uses, and the ones this CYFR begins with.
+// Where entries are got from: the registries a person uses, and the ones this
+// CYFR has for whoever chose none. Each change is made to what was read, and
+// sent whole with the revision it was read at.
 
 import { el } from "../dom.ts";
-import { type Ground, type Page, empty, part, pill, row, several } from "../parts.ts";
+import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
+import type { Listed } from "../gen/vault.ts";
+import { Choices, type Field, type Ground, Missing, type Page, empty, part, picker, pill, row, turns } from "../parts.ts";
+import type { Me } from "../people.ts";
+import { UNREAD, fitting, goesTo, hostOf, listed, misfit, whole } from "./credentials.ts";
+import type { Viewer } from "./viewer.ts";
 
-export function registries(ground: Ground, page: Page): void {
-  const { kernel, people } = ground;
+/** What stands for no credential, which is a choice of its own. */
+const NONE = "none";
+const NONE_NEEDED = "None: what is public needs none";
+/** How every registry reads its credential in a request (`registry::client::bearer`). */
+const READ_AS = "authorization: Bearer {}";
+const LET_GO = "No registry of its own, and no key";
+
+export function registries(ground: Ground, page: Page, viewer: Viewer): void {
+  const { kernel } = ground;
+  /** Whether its person administers this CYFR, as the home says by now, and not where it does not say. */
+  const runsIt = (asked: Promise<Me>) => asked.then((me) => me.administrator, () => false);
   const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
   const shown = el("div", { class: "setting-panels" }, loading);
-  const typed = (lines: string) => lines.split("\n").map((line) => line.trim().split(/\s+/)).filter(([first]) => first);
-  const read = async () => {
-    const answer = await page.does(() => kernel.call("registry.set", {}), "Your registries could not be read.");
+  const read = () => reads(runsIt(viewer.ask()));
+  const reads = async (administers: Promise<boolean>) => {
+    const found = await page.does(() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries could not be read.");
     loading.remove();
-    if (!answer) return;
-    const { registries, namespaces, defaults } = answer.registries;
-    const change = page.form(
+    if (!found) return;
+    const [{ registries: { revision, registries, namespaces, defaults } }, credentials, runs] = found;
+
+    const yours = registries.map(({ address }) => address);
+    const own = (change: Partial<RegistrySetArgs>) => ({ seen: revision, registries, namespaces, ...change });
+    const uses = (credential: string) => {
+      const name = credentials.find(({ entry, kind, state }) => entry === credential && kind === "registry" && state === "live")?.name;
+      return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${name}`);
+    };
+    /**
+     * What a registry at `address` is asked with, of what its person keeps for one: chosen by what it is called and
+     * where it goes, or none. What was chosen for another address is chosen no more. The one that `stood` stays.
+     */
+    const taken = (name: string, address: () => string, stood?: string): { field: Field; follows(): void; sent(chosen: string): Promise<string | undefined> } => {
+      const fits = ({ kind, placement, hosts }: Listed) => kind === "registry" && placement === READ_AS && goesTo(hosts, hostOf(address()) ?? "");
+      const now = () => fitting(credentials, hostOf(address()) === undefined ? ({ kind }) => kind === "registry" : fits, stood);
+      const choices = new Choices("");
+      void choices.offer(async () => () => [[NONE, NONE_NEEDED], ...now()]);
+      const why = el("p", { class: "quiet", role: "status", hidden: "" });
+      const trouble = el("p", { class: "row-trouble", role: "alert" });
+      /** Why the registry cannot be asked with `chosen`: everything of one is read, and below its own address. */
+      const wrong = async (chosen: string, unread?: string) => {
+        if (chosen === stood || chosen === NONE) return undefined;
+        const held = await whole(ground, chosen);
+        return held ? misfit(held, { url: address(), methods: ["GET", "HEAD"], path: "/v2/", as: READ_AS }) : unread;
+      };
+      const isLast = turns();
+      const shows = async () => {
+        const isMine = isLast();
+        why.textContent = `You keep none ${hostOf(address()) ? `that goes to ${hostOf(address())}` : "for a registry"}. Add one under Settings, Credentials.`;
+        why.hidden = now().length > 0;
+        trouble.textContent = "";
+        const says = await wrong(one.read() ?? NONE, UNREAD);
+        if (!isMine()) return;
+        if (says !== UNREAD) trouble.textContent = says ?? "";
+        else [why.textContent, why.hidden] = [UNREAD, false];
+      };
+      const one = picker("Credential", choices, { value: stood ?? NONE, chose: () => void shows() });
+      const follows = () => {
+        choices.anew();
+        const chosen = one.read();
+        if (choices.state === "whole" && chosen !== stood && !choices.now.some(([of]) => of === chosen)) one.empties();
+        void shows();
+      };
+      void shows();
+      return {
+        field: { name, label: "Credential", make: () => ({ element: el("div", {}, one.element, why, trouble), read: one.read, wants: () => (one.read() === undefined ? "What was chosen does not go to this address. Choose another credential, or none." : undefined), clear: () => (one.clear(), void shows()) }) },
+        follows,
+        async sent(chosen) {
+          const says = await wrong(chosen);
+          if (says !== undefined) throw new Missing(says);
+          return chosen === NONE ? undefined : chosen;
+        },
+      };
+    };
+    const choose = (address: string, stood?: string) => {
+      const its = taken("credential", () => address, stood);
+      const sent = async (chosen: string) => {
+        const credential = await its.sent(chosen);
+        return own({ registries: registries.map((one) => (one.address === address ? { address, ...(credential ? { credential } : {}) } : one)) });
+      };
+      return page.form("registry.set", [its.field], ({ credential }) => sent(credential), read, "Choose its credential");
+    };
+    const rows = registries.map((registry, at) => {
+      const { address, credential } = registry;
+      const others = registries.filter((one) => one !== registry);
+      const left = [...new Set([...yours.filter((one) => one !== address), ...defaults.registries])];
+      const placed = namespaces.filter((one) => one.registry === address);
+      return el("div", {},
+        row(
+          address,
+          el("span", { class: "setting-meta" }, credential && uses(credential), at === 0 && registries.length > 1 && pill("First")),
+          at > 0 && page.act("registry.set", own({ registries: [registry, ...others] }), read, "Make first"),
+          placed.length === 0 && page.act("registry.set", own({ registries: others }), read, "Remove"),
+        ),
+        choose(address, credential),
+        placed.length > 0 && page.form("registry.set", [elsewhere(left, address)], ({ to }) => own({ registries: others, namespaces: moved(namespaces, address, to) }), read, "Remove", comesFrom(placed)),
+      );
+    });
+    let typed = "";
+    const its = taken("entry", () => typed);
+    const add = page.form(
+      "registry.add",
+      [{ name: "address", label: "Address", like: "https://registry.example", typed: (text) => ((typed = text.trim()), its.follows()) }, its.field],
+      async ({ address, entry: chosen }) => {
+        const entry = await its.sent(chosen);
+        return { address, ...(entry ? { entry } : {}) };
+      },
+      read,
+    );
+
+    const addresses = [...new Set([...yours, ...defaults.registries])];
+    const places = namespaces.map((of) =>
+      row(
+        of.namespace,
+        el("span", { class: "setting-meta" }, of.signer !== undefined && pill("Signed"), !addresses.includes(of.registry) && pill("This registry was removed", "warn"), of.registry),
+        page.act("registry.set", own({ namespaces: namespaces.filter((one) => one !== of) }), read, "Remove"),
+      ),
+    );
+    const signer: Field = { name: "signer", kind: "long", optional: true, label: "Public key that has to have signed it, if any", like: "-----BEGIN PUBLIC KEY-----" };
+    const place = page.form(
       "registry.set",
-      [
-        { name: "registries", kind: "long", optional: true, label: "Registries, one to a line, each with its credential where it takes one", value: registries.map(({ address, credential }) => [address, credential].filter(Boolean).join(" ")).join("\n") },
-        { name: "namespaces", kind: "long", optional: true, label: "Namespaces, one to a line, each with its registry", value: namespaces.map(({ namespace, registry }) => `${namespace} ${registry}`).join("\n") },
-      ],
-      ({ registries: lines = "", namespaces: named = "" }) => ({
-        registries: typed(lines).map(([address = "", credential]) => ({ address, ...(credential ? { credential } : {}) })),
-        // Whose key signs for a namespace is kept as it was: a key is not typed in a line.
-        namespaces: typed(named).map(([namespace = "", registry = ""]) => ({ namespace, registry, ...signerOf(namespaces, namespace, registry) })),
-      }),
+      [{ name: "namespace", label: "Namespace", like: "example" }, { name: "registry", kind: "choice", label: "Registry", options: addresses.map((address) => [address, address]) }, signer],
+      ({ namespace, registry, signer }) => own({ namespaces: put(namespaces, { namespace, registry, ...(signer ? { signer } : {}) }) }),
       read,
-      "Change your registries",
+      "Choose where a namespace comes from",
+      "One that is listed already is changed, its key too.",
     );
-    const personal = registries.map(({ address, credential }) => row(address, credential ? pill("Uses a credential") : ""));
-    const mapped = namespaces.map(({ namespace, registry, signer }) =>
-      row(namespace, el("span", { class: "setting-meta" }, signer !== undefined && pill("Signed"), registry)),
+
+    const everyones = (change: Partial<RegistryDefaultsArgs>) => ({ seen: defaults.revision, registries: defaults.registries, namespaces: defaults.namespaces, ...change });
+    const defaultRows = defaults.registries.map((address, at) => {
+      const others = defaults.registries.filter((one) => one !== address);
+      const placed = defaults.namespaces.filter((one) => one.registry === address);
+      return el("div", {},
+        row(
+          address,
+          at === 0 && defaults.registries.length > 1 && pill("First"),
+          runs && at > 0 && page.act("registry.defaults", everyones({ registries: [address, ...others] }), read, "Make first"),
+          runs && placed.length === 0 && page.act("registry.defaults", everyones({ registries: others }), read, "Remove"),
+        ),
+        runs && placed.length > 0 && page.form("registry.defaults", [elsewhere(others)], ({ to }) => everyones({ registries: others, namespaces: moved(defaults.namespaces, address, to) }), read, "Remove", comesFrom(placed)),
+      );
+    });
+    const defaultPlaces = defaults.namespaces.map((of) =>
+      row(
+        of.namespace,
+        el("span", { class: "setting-meta" }, of.signer !== undefined && pill("Signed"), of.registry),
+        runs && page.act("registry.defaults", everyones({ namespaces: defaults.namespaces.filter((one) => one !== of) }), read, "Remove"),
+      ),
     );
-    const defaultRows = defaults.registries.map((address) => row(address, ""));
-    const defaultsForm = people.me?.administrator ? page.form(
-      "registry.defaults",
-      [{ name: "registries", kind: "long", value: defaults.registries.join("\n") }],
-      ({ registries }) => ({ registries: several(registries) }),
-      read,
-    ) : undefined;
+    const offer = runs && page.form("registry.offer", [{ name: "address", like: "https://registry.example" }], ({ address }) => ({ address }), read);
     shown.replaceChildren(
       part("Your registries",
-        personal.length > 0 ? el("div", { class: "rows" }, ...personal) : empty("You use the default registries."),
-        el("h3", {}, "Namespace mappings"),
-        mapped.length > 0 ? el("div", { class: "rows" }, ...mapped) : empty("No personal namespace mappings."),
-        change,
+        rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty(defaultRows.length > 0 ? "You have chosen none, so the default ones below are used." : "You have chosen none."),
+        add,
+        el("h3", {}, "Namespaces"),
+        places.length > 0 ? el("div", { class: "rows" }, ...places) : empty("You have placed none. Each comes from where this CYFR places it, or else from the first registry."),
+        addresses.length > 0 && place,
       ),
       part("Default registries",
-        defaultRows.length > 0 ? el("div", { class: "rows" }, ...defaultRows) : empty("This CYFR has no default registries."),
-        defaultsForm,
+        defaultRows.length > 0 ? el("div", { class: "rows" }, ...defaultRows) : empty("There are none. Whoever gets an entry chooses a registry first."),
+        offer,
+        defaultPlaces.length > 0 && el("h3", {}, "Namespaces"),
+        defaultPlaces.length > 0 && el("div", { class: "rows" }, ...defaultPlaces),
       ),
     );
   };
   page.add(shown);
-  void read();
+  void reads(runsIt(viewer.first));
 }
 
-/** The key a namespace was held to, where it still comes from the same registry. */
-function signerOf(held: { namespace: string; registry: string; signer?: string }[], namespace: string, registry: string): { signer?: string } {
-  const signer = held.find((one) => one.namespace === namespace && one.registry === registry)?.signer;
-  return signer ? { signer } : {};
+/** `all` with `one` in the place of the one of its name, or last. */
+function put(all: Namespace[], one: Namespace): Namespace[] {
+  const at = all.findIndex(({ namespace }) => namespace === one.namespace);
+  return at < 0 ? [...all, one] : all.with(at, one);
 }
+
+/** What still comes from a registry that is to go. */
+const comesFrom = (placed: Namespace[]) => `${placed.map(({ namespace }) => namespace).join(", ")} ${placed.length === 1 ? "comes" : "come"} from here. Say where from once it is gone.`;
+
+/** Where that comes from then: one of `left`, which may be the same one as this CYFR has it for everyone, or nowhere it is held to. */
+const elsewhere = (left: string[], gone?: string): Field => ({ name: "to", kind: "choice", optional: true, label: "From then on", options: [...left.map((address): [string, string] => [address, address === gone ? `${address}, as everyone here uses it` : address]), ["", LET_GO]] });
+
+/** `all` once what came from `gone` comes from `to`, held to the same key, or is let go of. */
+const moved = (all: Namespace[], gone: string, to?: string): Namespace[] =>
+  all.flatMap((of) => (of.registry !== gone ? [of] : to ? [{ ...of, registry: to }] : []));

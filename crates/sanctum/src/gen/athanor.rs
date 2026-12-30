@@ -56,6 +56,7 @@ pub mod athanor {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            as_written: &[],
             summary: "Erase the athanor of someone who was removed from this CYFR.",
             args_schema: None,
             title: "Erase this athanor",
@@ -65,6 +66,10 @@ pub mod athanor {
         };
         type Args = AthanorEraseArgs;
         type Answer = AthanorEraseAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -113,6 +118,13 @@ pub mod athanor {
             administrator: bool,
             athanor: ::prima::AthanorId,
             bytes: u64,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            name: Option<String>,
+            name_read: bool,
             person: ::prima::PersonId,
             state: AthanorGetAthanorState,
         },
@@ -141,6 +153,7 @@ pub mod athanor {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "Who you are here, and how your athanor stands.",
             args_schema: None,
             title: "Your athanor",

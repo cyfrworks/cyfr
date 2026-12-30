@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"runtime"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -115,6 +117,7 @@ func (r *rows) Replicate(_ string, is bool) error {
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
 func (r *rows) Declared(string) error               { return r.write("row declared") }
+func (r *rows) LetsGo(string) error                 { return r.write("row let go") }
 func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
 func (r *rows) Closed(_ string, to store.State, said store.Said) error {
 	what := fmt.Sprintf("row %s %d", to, said.Generation)
@@ -160,9 +163,13 @@ type machine struct {
 	// stored is what object storage has of the home each time that is asked, or
 	// nil where there is none.
 	stored func() (Stored, error)
+	// whose is what the home is by its claim, or nil where it is this node's.
+	whose func(store.Home) (restored.Is, error)
 	// lacks is a home that has no file here, and keeps one whose programs keep
 	// something. free is how much room there is.
 	lacks bool
+	// aside is whether its file is out of the way, and not deleted yet.
+	aside bool
 	keeps func(closed bool) (bool, error)
 	free  int64
 	// custody is what the teller does as a home moves, or nil where it does it all.
@@ -224,6 +231,42 @@ func (m *machine) Stored(context.Context, store.Home) (Stored, error) {
 		return Stored{}, errNoGroup
 	}
 	return m.stored()
+}
+
+// Whose is that the home is this node's, unless whose says otherwise.
+func (m *machine) Whose(_ context.Context, home store.Home) (restored.Is, bool, error) {
+	if m.whose == nil {
+		return restored.Is{What: restored.Ours}, m.stored == nil, nil
+	}
+	is, err := m.whose(home)
+	return is, false, err
+}
+
+func (m *machine) Empties(store.Home) error { m.did("empties"); return nil }
+
+func (m *machine) SetsAside(store.Home) (bool, error) {
+	if m.lacks {
+		return false, nil
+	}
+	m.did("sets aside")
+	m.lacks, m.aside = true, true
+	return true, nil
+}
+
+func (m *machine) Returns(store.Home) error {
+	if m.aside {
+		m.did("returns")
+		m.lacks, m.aside = false, false
+	}
+	return nil
+}
+
+func (m *machine) Drops(store.Home) error {
+	if m.aside {
+		m.did("drops")
+		m.aside = false
+	}
+	return nil
 }
 
 func (m *machine) Make(_ context.Context, home store.Home) error {
@@ -523,9 +566,17 @@ func (h *Home) now() store.State {
 	return h.state
 }
 
+// someone is the client that whoever comes to a home is.
+var someone = netip.MustParseAddr("192.0.2.1")
+
 func (b bench) enter() Visit {
 	b.Helper()
-	visit, err := b.node.Enter(b.Context(), host)
+	return b.enterAs(someone)
+}
+
+func (b bench) enterAs(client netip.Addr) Visit {
+	b.Helper()
+	visit, err := b.node.Enter(b.Context(), host, client)
 	if err != nil {
 		b.Error(err)
 		return Visit{Leave: func() {}}
@@ -536,7 +587,12 @@ func (b bench) enter() Visit {
 // refused is a request that is refused, and when it may come again.
 func (b bench) refused() time.Duration {
 	b.Helper()
-	_, err := b.node.Enter(b.Context(), host)
+	return b.refusedAs(someone)
+}
+
+func (b bench) refusedAs(client netip.Addr) time.Duration {
+	b.Helper()
+	_, err := b.node.Enter(b.Context(), host, client)
 	var refused *Refused
 	if !errors.As(err, &refused) {
 		b.Errorf("it is not refused: %v", err)
@@ -1184,7 +1240,7 @@ func TestANodeOpensSoManyHomesAtOnceAndNoMore(t *testing.T) {
 		}
 		b := with(t, all, lives)
 		enter := func(id string) error {
-			visit, err := b.node.Enter(t.Context(), id+".example")
+			visit, err := b.node.Enter(t.Context(), id+".example", someone)
 			if err == nil {
 				visit.Leave()
 			}
@@ -1212,17 +1268,84 @@ func TestANodeOpensSoManyHomesAtOnceAndNoMore(t *testing.T) {
 	})
 }
 
+// far is one of many clients, each at an address of its own.
+func far(i int) netip.Addr { return netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}) }
+
 func TestAHomeIsGivenNoMoreConnectionsThanItTakes(t *testing.T) {
 	on(t, func(b bench) {
-		first := b.enter()
-		for range mostVisits - 1 {
-			defer b.enter().Leave()
+		first := b.enterAs(far(0))
+		for i := range mostVisits - 1 {
+			defer b.enterAs(far(i % 100)).Leave()
 		}
 		if after := b.refused(); after != time.Second {
 			b.Errorf("told to come back after %s", after)
 		}
 		first.Leave()
 		b.enter().Leave()
+	}, lives)
+}
+
+// Whoever asks for all that one client may at once leaves the home to others.
+func TestOneClientHasAPartOfWhatAHomeIsAsked(t *testing.T) {
+	for _, one := range []struct{ why, client, same, other string }{
+		{"by IPv4", "192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"},
+		{"by IPv6, whose network is its own", "2001:db8:0:1::1", "2001:db8:0:1:ffff::2", "2001:db8:0:2::1"},
+	} {
+		t.Run(one.why, func(t *testing.T) {
+			on(t, func(b bench) {
+				first := b.enterAs(netip.MustParseAddr(one.client))
+				for range mostRequestsOfAClient - 1 {
+					defer b.enterAs(netip.MustParseAddr(one.client)).Leave()
+				}
+				if after := b.refusedAs(netip.MustParseAddr(one.same)); after != time.Second {
+					b.Errorf("told to come back after %s", after)
+				}
+				b.enterAs(netip.MustParseAddr(one.other)).Leave()
+				first.Leave()
+				b.enterAs(netip.MustParseAddr(one.same)).Leave()
+			}, lives)
+		})
+	}
+}
+
+// Everybody of an office has the home open before them, and all of them are at
+// one address: they may ask it for things still, and so may anybody else, even
+// while the office asks for all that it may.
+func TestAHomesWebSocketsLeaveRoomForWhatItIsAsked(t *testing.T) {
+	on(t, func(b bench) {
+		upgraded := func() (Visit, error) {
+			visit := b.enter()
+			return visit, visit.Upgrade()
+		}
+		first, err := upgraded()
+		if err != nil {
+			b.Fatal(err)
+		}
+		for range mostSockets - 1 {
+			visit, err := upgraded()
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer visit.Leave()
+		}
+		over, err := upgraded()
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.After != time.Second {
+			b.Errorf("one WebSocket more: %v", err)
+		}
+		over.Leave()
+		for range mostRequestsOfAClient {
+			defer b.enter().Leave()
+		}
+		for i := range mostVisits - mostSockets - mostRequestsOfAClient {
+			defer b.enterAs(far(i)).Leave()
+		}
+		first.Leave()
+		visit := b.enterAs(far(0))
+		if err := visit.Upgrade(); err != nil {
+			b.Error(err)
+		}
+		visit.Leave()
 	}, lives)
 }
 
@@ -1249,7 +1372,7 @@ func TestANameThatLeadsNowhereIsUnknown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Removed}}, lives)
 		for _, name := range []string{host, "other.example", ""} {
-			if _, err := b.node.Enter(t.Context(), name); !errors.Is(err, ErrUnknown) {
+			if _, err := b.node.Enter(t.Context(), name, someone); !errors.Is(err, ErrUnknown) {
 				t.Errorf("%q: %v", name, err)
 			}
 		}
@@ -1270,7 +1393,7 @@ func TestWhoGivesUpWaitingIsLetGo(t *testing.T) {
 		}
 		enter, cancelEnter := context.WithTimeout(b.Context(), time.Second)
 		defer cancelEnter()
-		if _, err := b.node.Enter(enter, host); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := b.node.Enter(enter, host, someone); !errors.Is(err, context.DeadlineExceeded) {
 			b.Error(err)
 		}
 		// The home wakes all the same.
@@ -1421,7 +1544,7 @@ func TestWhoComesTooLateToAHomeThatEndsHasItOpenedAgain(t *testing.T) {
 		}
 		within, done := context.WithTimeout(b.Context(), time.Millisecond)
 		defer done()
-		if _, err := b.node.Enter(within, host); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := b.node.Enter(within, host, someone); !errors.Is(err, context.DeadlineExceeded) {
 			b.Error(err)
 		}
 	}, lives)
@@ -1444,14 +1567,14 @@ func TestOneRequestStartsAHomeTwiceAtTheMost(t *testing.T) {
 		p.ends(0)
 	}
 	on(t, func(b bench) {
-		_, err := b.node.Enter(late{b.Context()}, host)
+		_, err := b.node.Enter(late{b.Context()}, host, someone)
 		if starts := len(b.machine.started); !errors.As(err, new(*Refused)) || starts != 2 {
 			b.Errorf("%v, after %d starts", err, starts)
 		}
 	}, flash, flash, lives)
 	// Once is nothing: it is opened again for whoever missed it.
 	on(t, func(b bench) {
-		visit, err := b.node.Enter(late{b.Context()}, host)
+		visit, err := b.node.Enter(late{b.Context()}, host, someone)
 		if starts := len(b.machine.started); err != nil || starts != 2 {
 			b.Fatalf("%v, after %d starts", err, starts)
 		}
@@ -1652,7 +1775,7 @@ func TestAHomeThatIsReadyTooLateIsNeverOpen(t *testing.T) {
 	on(t, func(b bench) {
 		closed := make(chan error, 1)
 		b.meanwhile("row open act", func() { closed <- b.node.Close(b.Context(), "one") })
-		if visit, err := b.node.Enter(b.Context(), host); err == nil {
+		if visit, err := b.node.Enter(b.Context(), host, someone); err == nil {
 			visit.Leave()
 		}
 		if err := <-closed; err != nil {
@@ -1755,7 +1878,7 @@ func TestARequestThatIsHeldUpDoesNotReachTheHomeBeforeItIsOpen(t *testing.T) {
 				}
 				request := make(chan entered, 1)
 				go func() {
-					visit, err := b.node.Enter(b.Context(), host)
+					visit, err := b.node.Enter(b.Context(), host, someone)
 					request <- entered{visit, err}
 				}()
 				<-held

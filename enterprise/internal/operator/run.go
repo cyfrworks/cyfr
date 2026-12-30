@@ -19,6 +19,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/place"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
@@ -33,12 +34,14 @@ type Node interface {
 	Open(ctx context.Context, id string) error
 	Close(ctx context.Context, id string) error
 	Replicate(ctx context.Context, id string) error
-	Remove(ctx context.Context, id string) error
+	// Remove deletes a home. at is the node that has it by its claim, where only what was here
+	// of it is deleted.
+	Remove(ctx context.Context, id string) (at string, err error)
 	List() ([]homes.Listed, error)
 	Status() Status
 	Stop(ctx context.Context) error
 	Bar(ctx context.Context, ids ...string) (held []string, err error)
-	Unbar(ctx context.Context, ids ...string) (declared []homes.Declared, skipped []string, err error)
+	Unbar(ctx context.Context, ids ...string) (homes.Unbarred, error)
 	// Trusts has the other nodes be trusted again that are held since hostd.db was put
 	// back, once no home is, and is their ids.
 	Trusts() (nodes []string, err error)
@@ -65,7 +68,9 @@ type Node interface {
 	// are all there are and were, and Abandon has nothing come of one.
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
 	Transfers() ([]transfer.Listed, error)
-	Abandon(ctx context.Context, id string) error
+	// Abandon is what becomes of the home by that. meant is the word that it may be taken
+	// from another node, or be kept from there, without which that is transfer.Unmeant.
+	Abandon(ctx context.Context, id string, meant bool) (is string, err error)
 	// Appoint has another node stand by for a home of this one's, and Clear has none
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
 	// this node's that it stands by for.
@@ -117,8 +122,11 @@ type Directory struct {
 // Answer is what the operator's terminal is told, which a setup link may be
 // in: it is kept and written down by nobody.
 type Answer struct {
-	Out  string `json:"out,omitempty"`
-	Err  string `json:"err,omitempty"`
+	Out string `json:"out,omitempty"`
+	Err string `json:"err,omitempty"`
+	// Asks is what the command would come to, where it is done only once the operator says that this
+	// is meant.
+	Asks string `json:"asks,omitempty"`
 	Exit int    `json:"exit"`
 }
 
@@ -171,12 +179,15 @@ const (
 // What an operator is told beside what a command prints, of what it does
 // that cannot be undone.
 const (
-	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
+	barsFor     = "a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost"
+	elsewhere   = "the home %s does not open here, and no restore of it is declared: %s. " + restored.Removes
+	unasked     = "this cyfr-hostd has no object storage to ask whether a home went to another node since the backup. If one was kept in a bucket by then, type `cyfr-hostd node bar` with it before it opens, start `cyfr-hostd serve` with `--replica-bucket`, and type `cyfr-hostd node unbar` again"
 	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
 	trusts      = "trusted again, as when the backup was made: %s. `cyfr-hostd node untrust` takes out one that is not to be"
 	distrusts   = "no other node is trusted yet, since hostd.db was put back: `cyfr-hostd node list` shows them, `cyfr-hostd node untrust` takes out one that is not to be trusted again, and `cyfr-hostd node unbar`, with no home named, has the others be"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
+	hereAlone   = "the home %s (%s) is on the node %s by its claim: only what was here of it is deleted, and nothing of what that node or the object storage has"
 	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
@@ -255,7 +266,11 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		default:
 			return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and nothing is removed", c.Confirm, of[0])), of
 		}
-		answer := said(about("removed"), node.Remove(ctx, of[0]))
+		at, err := node.Remove(ctx, of[0])
+		answer := said(about("removed"), err)
+		if at != "" && err == nil {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+hereAlone+"\n", found[0].ID, found[0].Host, at)
+		}
 		answer.Err += rests(node)
 		return answer, of
 	case "home list":
@@ -284,7 +299,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node unbar":
 		// Those that were declared are said, and with how many only where that
 		// is all: whoever reads it takes nothing else for a restore.
-		declared, skipped, err := node.Unbar(ctx, of...)
+		is, err := node.Unbar(ctx, of...)
 		var nodes []string
 		if len(of) == 0 && (err == nil || errors.Is(err, homes.ErrNoneHeld)) {
 			again, failed := node.Trusts()
@@ -292,13 +307,19 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 				err = failed
 			}
 		}
-		answer := Answer{Out: homes.WriteDeclared(declared)}
+		answer := Answer{Out: homes.WriteDeclared(is.Declared)}
 		if err != nil {
 			answer = Refusal(err)
-			answer.Out = homes.WriteDeclaredSoFar(declared)
+			answer.Out = homes.WriteDeclaredSoFar(is.Declared)
 		}
-		if len(skipped) > 0 {
-			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(skipped, " ") + "\n"
+		for _, one := range is.Elsewhere {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+elsewhere+"\n", one.Home, one.Why)
+		}
+		if is.Unasked && len(is.Declared) > 0 {
+			answer.Err += "cyfr-hostd: " + unasked + "\n"
+		}
+		if len(is.Skipped) > 0 {
+			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(is.Skipped, " ") + "\n"
 		}
 		if len(nodes) > 0 {
 			answer.Err += fmt.Sprintf("cyfr-hostd: "+trusts+"\n", strings.Join(nodes, " "))
@@ -307,7 +328,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 			answer.Err += rests(node)
 		}
 		if len(of) == 0 {
-			for _, one := range declared {
+			for _, one := range is.Declared {
 				of = append(of, one.Home)
 			}
 		}
@@ -337,7 +358,16 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range all {
 			if one.ID == c.Transfer {
-				answer := said(fmt.Sprintf("abandoned %s: %s %s stays here\n", one.ID, one.Home, one.Host), node.Abandon(ctx, one.ID))
+				if c.Confirm != "" && c.Confirm != one.Host {
+					return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and %w", c.Confirm, one.Home, errNotDone)), []string{one.Home}
+				}
+				is, err := node.Abandon(ctx, one.ID, c.Yes || c.Confirm != "")
+				if unmeant := new(transfer.Unmeant); errors.As(err, &unmeant) {
+					answer := Refusal(fmt.Errorf("%w. Nothing is done: --yes says that it is meant", err))
+					answer.Asks = err.Error()
+					return answer, []string{one.Home}
+				}
+				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, is), err)
 				answer.Err += rests(node)
 				return answer, []string{one.Home}
 			}

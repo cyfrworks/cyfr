@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -350,8 +351,9 @@ func types(t *testing.T, root string, args ...string) (out, said string, exit in
 // beside is what a command says beside what it prints, where it is done: the
 // line that writes it down, where no cyfr-hostd serves that would, and what
 // it tells its operator of what cannot be undone.
-var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there",
-	"cyfr-hostd: hostd.db was put back", "cyfr-hostd: trusted again", "cyfr-hostd: no other node is trusted yet", "has to do with no other node before it is started again"}
+var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home opens again by", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there",
+	"cyfr-hostd: hostd.db was put back", "cyfr-hostd: trusted again", "cyfr-hostd: no other node is trusted yet", "has to do with no other node before it is started again",
+	"cyfr-hostd: this cyfr-hostd has no object storage to ask", "and no restore of it is declared"}
 
 // does is types, of a command that is done, and that says nothing else.
 func does(t *testing.T, root string, args ...string) string {
@@ -1131,24 +1133,25 @@ func TestNoHomeWakesBeforeItsLocusIsSwept(t *testing.T) {
 	with := []string{"--locus", "locus.example"}
 	d := must(t, root, with...)
 	id, _ := creates(t, root, "home.example")
-	due := time.Now().Add(500 * time.Millisecond)
-	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s/rest?next_wake=%d", d.address, due.UnixMilli()), nil)
-	if err != nil {
-		t.Fatal(err)
+	if _, status := d.ask("home.example"); status != http.StatusOK {
+		t.Fatalf("it answered %d", status)
 	}
-	request.Host, request.Close = "home.example", true
-	got, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got.Body.Close()
 	does(t, root, "home", "close", id)
 	d.kill()
 	was := rows(t, root)["home.example"]
-	if was.State != store.Closed || was.NextWake.V != due.UnixMilli() {
+	if was.State != store.Closed {
 		t.Fatalf("it is left as %+v", was)
 	}
-	time.Sleep(time.Until(due))
+	// Make the home due while the node is stopped, so only its next start can wake it.
+	db, err := store.New(databaseOf(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := sql.Null[int64]{V: time.Now().UnixMilli(), Valid: true}
+	if err := errors.Join(db.Due(id, due), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	was.NextWake = due
 	// What cannot be swept ends the node as it begins.
 	stays := filepath.Join(root, "locus", "homes", "qrstuvwxyz234567.json.new")
 	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
@@ -1156,9 +1159,11 @@ func TestNoHomeWakesBeforeItsLocusIsSwept(t *testing.T) {
 	}
 	if next, err := starts(t, root, with...); err == nil {
 		t.Errorf("it serves:\n%s", next.ends(next.terminate))
+	} else if !strings.Contains(err.Error(), "what the node's Locus knows homes by that are not here") {
+		t.Errorf("it could not start: %v", err)
 	}
-	if is := rows(t, root)["home.example"]; is.State != store.Closed || is.Activation != was.Activation {
-		t.Errorf("it was opened: %+v, and was %+v", is, was)
+	if is := rows(t, root)["home.example"]; is.State != store.Closed || is.Activation != was.Activation || is.NextWake != was.NextWake {
+		t.Errorf("after the failed sweep it is %+v, and was %+v", is, was)
 	}
 	if err := os.RemoveAll(stays); err != nil {
 		t.Fatal(err)

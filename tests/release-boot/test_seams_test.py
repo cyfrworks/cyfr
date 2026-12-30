@@ -8,10 +8,13 @@
 # Usage: python3 -I tests/release-boot/test_seams_test.py
 
 import importlib.util
+import io
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -41,6 +44,7 @@ class Release(unittest.TestCase):
         for part in seams.SEED:
             shutil.copytree(seams.ROOT / part, self.rel / "share/cyfr" / part,
                             ignore=shutil.ignore_patterns("node_modules", "target"))
+        shutil.rmtree(self.rel / "share/cyfr" / seams.TINCTURES)
         (self.rel / "bin").mkdir()
         for name, (crate, usage) in seams.PROGRAMS.items():
             (self.rel / "bin" / name).write_bytes(b"\x7fELF\0_RNv" + crate + b"4main\0" + usage + b"\0")
@@ -91,7 +95,7 @@ class Release(unittest.TestCase):
         soul.write_text("Another Aqua's.\n")
         self.refused("its seed/aqua/aqua.md is not the tree's seed/aqua/aqua.md")
         shutil.copyfile(seams.ROOT / "seed/aqua/aqua.md", soul)
-        shutil.copytree(seams.ROOT / "seed/entries/local/s/cyfr/1.0.0/skills/web", self.rel / "share/cyfr/seed/aqua/web")
+        shutil.copytree(seams.ROOT / "seed/entries/local/s/cyfr/1.1.0/skills/web", self.rel / "share/cyfr/seed/aqua/web")
         self.refused("it has share/cyfr/seed/aqua/web/SKILL.md")
 
     def test_an_entry_that_is_not_there_is_missed(self):
@@ -99,6 +103,12 @@ class Release(unittest.TestCase):
         gone = sorted(str(path.relative_to(self.rel)) for path in entry.rglob("*") if path.is_file())
         shutil.rmtree(entry)
         self.refused(*(f"it has no {name}" for name in gone))
+
+    def test_a_tincture_is_in_no_release(self):
+        at = "entries/local/t/weather-lookup/0.5.0/index.html"
+        (self.rel / "share/cyfr/seed" / at).parent.mkdir(parents=True)
+        shutil.copyfile(seams.ROOT / "seed" / at, self.rel / "share/cyfr/seed" / at)
+        self.refused(f"it has share/cyfr/seed/{at}, which no release has")
 
     def test_a_program_that_is_not_there_is_missed(self):
         (self.rel / "bin/cyfr-teller").unlink()
@@ -123,6 +133,48 @@ class Release(unittest.TestCase):
     def test_a_program_with_no_symbols_is_not_taken_for_a_clean_one(self):
         (self.rel / "bin/cyfrd").write_bytes(b"\x7fELF\0" + seams.PROGRAMS["cyfrd"][1])
         self.refused("cyfrd has no symbols")
+
+    def audit_image(self, kind, *, replace=None, extra=None):
+        fake = self.rel / "bin" / "docker"
+        fake.write_text("""#!/bin/sh
+case "$1" in
+    create) echo fixture ;;
+    export) cat "$IMAGE_FIXTURE" ;;
+    rm) ;;
+    *) exit 64 ;;
+esac
+""")
+        fake.chmod(0o755)
+        archive = self.rel / "image.tar"
+        programs = {name: b"\x7fELF\0" + marker + b"\0" + usage
+                    for name, (marker, usage) in seams.IMAGE_PROGRAMS[kind].items()}
+        programs.update(replace or {})
+        programs.update(extra or {})
+        with tarfile.open(archive, "w") as image:
+            for path, data in programs.items():
+                member = tarfile.TarInfo(path)
+                member.mode = 0o755
+                member.size = len(data)
+                image.addfile(member, io.BytesIO(data))
+        env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}", IMAGE_FIXTURE=str(archive))
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--image-programs", kind, "fixture"],
+                              env=env, capture_output=True, text=True)
+
+    def test_image_program_scan_checks_locus_identity_and_test_code(self):
+        keeper = b"\x7fELF\0\xff Go buildinf:\tpath\tgithub.com/cyfr/locus/keeper\nbuild\t-tags=directlaunch\n"
+        ran = self.audit_image("cyfr-locus", replace={"usr/local/bin/cyfr-locus": keeper, "usr/local/bin/cyfr-runner": keeper})
+        self.assertEqual(ran.returncode, 1, ran.stderr)
+        self.assertIn("cyfr-locus was built with directlaunch", ran.stderr)
+        self.assertIn("cyfr-runner has no symbols, or is not that program", ran.stderr)
+
+    def test_image_program_scan_refuses_unlisted_programs(self):
+        control = self.audit_image("cyfr-enterprise")
+        self.assertEqual((control.returncode, control.stdout, control.stderr), (0, "CYFR_TEST_SEAMS=ok\n", ""))
+        extras = {"usr/local/bin/extra": b"\x7fELF", "usr/bin/cyfr-surprise": b"\x7fELF"}
+        ran = self.audit_image("cyfr-enterprise", extra=extras)
+        self.assertEqual((ran.returncode, ran.stdout), (1, ""), ran.stderr)
+        for path in extras:
+            self.assertIn(f"it has an unlisted program: {path}", ran.stderr)
 
 
 if __name__ == "__main__":

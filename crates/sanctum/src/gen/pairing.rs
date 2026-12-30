@@ -56,6 +56,7 @@ pub mod pairing {
                 kind: "device",
             }),
             labels: &[("device", "Device")],
+            as_written: &[],
             summary: "Let a device of yours back in.",
             args_schema: None,
             title: "Let this device back in",
@@ -65,6 +66,10 @@ pub mod pairing {
         };
         type Args = PairingReadmitArgs;
         type Answer = PairingReadmitAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -122,6 +127,7 @@ pub mod pairing {
                 kind: "device",
             }),
             labels: &[("device", "Device")],
+            as_written: &[],
             summary: "Remove a device of yours.",
             args_schema: None,
             title: "Remove this device",
@@ -131,6 +137,10 @@ pub mod pairing {
         };
         type Args = PairingRemoveArgs;
         type Answer = PairingRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -208,6 +218,7 @@ pub mod pairing {
                 kind: "device",
             }),
             labels: &[("device", "Device"), ("verdict", "Answer")],
+            as_written: &[],
             summary: "Let a device that waits in, or refuse it.",
             args_schema: None,
             title: "Answer a device that waits",
@@ -215,6 +226,10 @@ pub mod pairing {
         };
         type Args = PairingSettleArgs;
         type Answer = PairingSettleAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -266,6 +281,7 @@ pub mod pairing {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "Your devices that ask to be let in here.",
             args_schema: None,
             title: "Devices that wait",

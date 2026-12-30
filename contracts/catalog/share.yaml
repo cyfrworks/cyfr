@@ -4,12 +4,13 @@
 family: share
 owner: sanctum
 
-# A share is one owner's leave for others to use one thing of theirs. It is
-# the only way anything in one person's athanor is used by another.
+# A share is one owner's leave for others to send a credential of theirs with
+# their own requests. It is the only way anything in one person's athanor is
+# used by another.
 operations:
   # The submit of the kernel's share form.
   share.create:
-    summary: Let someone else use something of yours.
+    summary: Let someone else use a credential of yours.
     effect: write
     planes: [external]
     caller: person
@@ -35,13 +36,14 @@ operations:
         required: [share]
         properties:
           share: { $ref: "#/$defs/ShareId" }
+    comes_to: { shared: done }
     words:
       title: Share this
       sentence: They can use it. It stays yours, and you can stop sharing at any time.
       labels: { subject: What, audience: Shared with, caps: Uses a day }
 
   share.audience:
-    summary: Change who something of yours is shared with.
+    summary: Change who a credential of yours is shared with.
     effect: write
     planes: [external]
     caller: person
@@ -66,13 +68,14 @@ operations:
         required: [share]
         properties:
           share: { $ref: "#/$defs/ShareId" }
+    comes_to: { shared: done }
     words:
       title: Change who this is shared with
       sentence: They can use it. It stays yours, and you can stop sharing at any time.
       labels: { share: Share, audience: Shared with }
 
   share.revoke:
-    summary: Stop sharing something of yours.
+    summary: Stop sharing a credential of yours.
     effect: write
     planes: [external]
     caller: person
@@ -95,6 +98,7 @@ operations:
         required: [share]
         properties:
           share: { $ref: "#/$defs/ShareId" }
+    comes_to: { revoked: done }
     words:
       title: Stop sharing
       labels: { share: Share }
@@ -172,11 +176,17 @@ $defs:
     maxLength: 40
     x-rust: prima::SharedThreadId
     examples: [sth_01a09fee-045b-770b-b745-a62792bb8798]
-  # One thing of the owner's, in one line: a vault entry by its id or a
-  # reagent by its reference.
-  Subject: { type: string, minLength: 5, maxLength: 200 }
+  # A credential of the owner's vault, by its id: one that runs send with their
+  # requests.
+  Subject:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
   # One person, those seated in one shared thread as they are at each use, or
-  # everyone this CYFR lets in.
+  # everyone this CYFR lets in. A share with a thread ends as its owner's seat
+  # there does.
   Audience:
     oneOf:
       - type: object

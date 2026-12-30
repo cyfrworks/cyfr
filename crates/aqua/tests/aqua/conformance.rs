@@ -11,12 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use aqua::ops::{
-    CardAct, CardList, CardOpenLink, CardsChanges, CrewList, CrewSet, MessageAttachment,
-    MessageSend, MessageSendArgs, NoteAdd, NoteList, NoteRemove, ThreadCreate, ThreadEvents,
-    ThreadList, ThreadStop, ThreadUpdate,
+    CardAct, CardList, CardOpenLink, CardsChanges, CrewInspect, CrewList, CrewSet,
+    MessageAttachment, MessageSend, MessageSendArgs, NoteAdd, NoteList, NoteRemove, ThreadChanges,
+    ThreadCreate, ThreadEvents, ThreadList, ThreadSeen, ThreadStop, ThreadUnread, ThreadUpdate,
 };
 use arca::AthanorRead;
-use prima::op::{Bounded, CallerClass, Effect, ScopeClass, TurnApproval};
+use prima::op::{Bounded, CallerClass, Effect, Reduces, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
@@ -244,9 +244,12 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<ThreadCreate>().await;
     homes.operation::<ThreadUpdate>().await;
     homes.operation::<ThreadStop>().await;
+    homes.operation::<ThreadUnread>().await;
+    homes.operation::<ThreadSeen>().await;
     homes.operation::<MessageAttachment>().await;
     homes.operation::<MessageSend>().await;
     homes.operation::<CrewList>().await;
+    homes.operation::<CrewInspect>().await;
     homes.operation::<CrewSet>().await;
     homes.operation::<NoteAdd>().await;
     homes.operation::<NoteList>().await;
@@ -255,6 +258,7 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<CardList>().await;
     homes.operation::<CardOpenLink>().await;
     homes.stream::<CardsChanges>().await;
+    homes.stream::<ThreadChanges>().await;
     homes.stream::<ThreadEvents>().await;
 
     // And there is no other.
@@ -342,7 +346,7 @@ async fn no_chat_makes_a_thread_or_lists_threads_or_the_crew() {
 fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call() {
     let catalog = aqua::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 14);
+    assert_eq!(operations.len(), 17);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -394,12 +398,18 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call
             "card.list",
             "card.open_link",
             "message.attachment",
-            "message.send"
+            "message.send",
+            "thread.seen"
         ])
     );
     assert_eq!(
         named(&|decl| decl.effect == Effect::Destructive),
         these(&["note.remove"])
+    );
+    // What only takes away is let through though the disk is nearly full.
+    assert_eq!(
+        named(&|decl| decl.reduces_authority != Reduces::No),
+        these(&["thread.stop"])
     );
 }
 

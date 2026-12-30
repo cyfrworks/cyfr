@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/repotest"
 )
 
@@ -32,7 +32,7 @@ import (
 // the fake docker, where a run through the stack mounts it.
 func (s *updateScenario) addLocus() string {
 	s.t.Helper()
-	name := access.ProjectName(s.project) + "_homes"
+	name := projectName(s.project) + "_homes"
 	s.addKept(map[string]any{"type": "volume", "source": "homes", "target": keptRoot, "volume": map[string]any{}}, name)
 	volume := filepath.Join(s.fake, "volumes", name)
 	if err := os.MkdirAll(volume, 0o755); err != nil {
@@ -140,10 +140,10 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 		t.Errorf("what was written since the snapshot is still there (%v)", err)
 	}
 	head := func(capabilities string) string {
-		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + access.ProjectName(r.project) +
+		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + projectName(r.project) +
 			" --pull never --network none --log-driver none --user 0:0 --cap-drop ALL " + capabilities + " --security-opt no-new-privileges --read-only"
 	}
-	mount := " --mount type=volume,source=" + access.ProjectName(r.project) + "_homes,target=" + keptRoot + " " + readerImage
+	mount := " --mount type=volume,source=" + projectName(r.project) + "_homes,target=" + keptRoot + " " + readerImage
 	want := []string{
 		head("--cap-add DAC_OVERRIDE") + " --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -delete",
 		head("--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID") + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
@@ -194,7 +194,7 @@ func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	head := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
-	mount := " --mount type=volume,source=" + access.ProjectName(s.project) + "_homes,target=" + keptRoot + ",readonly " + readerImage
+	mount := " --mount type=volume,source=" + projectName(s.project) + "_homes,target=" + keptRoot + ",readonly " + readerImage
 	search := head + " -e LC_ALL=C --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -regextype posix-extended -regex .{" + strconv.Itoa(keptNameMax+len(keptRoot)) + ",} -printf %p\\0"
 	want := []string{
 		search,
@@ -267,7 +267,7 @@ func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
 	}
 	s.nothingStopped()
 	s.noBackups()
-	if err := os.Remove(filepath.Join(s.fake, "volumes", access.ProjectName(s.project)+"_homes", folder, "work", "past-the-limit-name")); err != nil {
+	if err := os.Remove(filepath.Join(s.fake, "volumes", projectName(s.project)+"_homes", folder, "work", "past-the-limit-name")); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := s.backup(); err != nil {
@@ -353,7 +353,7 @@ func TestABackupRefusesAVolumeItCannotLookFor(t *testing.T) {
 	s.answer("volume.exit", "1")
 	s.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
 		!strings.HasSuffix(err.Error(), "; nothing was stopped") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -375,7 +375,7 @@ func TestARestoreRefusesAVolumeItCannotLookFor(t *testing.T) {
 	r.answer("volume.exit", "1")
 	r.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(r.project)+"_homes, which holds the folders programs keep, is there") {
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+projectName(r.project)+"_homes, which holds the folders programs keep, is there") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
@@ -442,7 +442,7 @@ func TestAKeptVolumeNotThereYetIsNeitherMeasuredNorMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.answer("volume.exit", "1")
-	s.answer("volume.err", "Error response from daemon: get "+access.ProjectName(s.project)+"_homes: no such volume\n")
+	s.answer("volume.err", "Error response from daemon: get "+projectName(s.project)+"_homes: no such volume\n")
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -577,6 +577,135 @@ func TestARefusalSaysNoAthanorAnEditedRecordChose(t *testing.T) {
 					t.Errorf("the refusal says %q of the record", said)
 				}
 			}
+		})
+	}
+}
+
+// A damaged or altered homes archive is refused before anything stops, so
+// neither the database nor people's live program folders are touched.
+func TestRestoreRefusesDamagedHomesArchiveBeforeStopping(t *testing.T) {
+	writeTar := func(t *testing.T, entries ...*tar.Header) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for _, h := range entries {
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Typeflag == tar.TypeReg && h.Size > 0 {
+				if _, err := tw.Write(bytes.Repeat([]byte("a"), int(h.Size))); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	setHomesAndManifest := func(t *testing.T, r *restoreScenario, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(r.dir, "homes"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		r.record(func(m map[string]any) { m["homes_size"], m["homes_sha256"] = len(data), hex.EncodeToString(sum[:]) })
+	}
+
+	cases := map[string]func(t *testing.T, r *restoreScenario){
+		"empty file": func(t *testing.T, r *restoreScenario) {
+			setHomesAndManifest(t, r, nil)
+		},
+		"not a tar archive": func(t *testing.T, r *restoreScenario) {
+			setHomesAndManifest(t, r, []byte("not a tar archive at all"))
+		},
+		"truncated mid-file": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 2048})
+			setHomesAndManifest(t, r, raw[:1024])
+		},
+		"truncated at block boundary without EOF blocks": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
+			// Strip the two 512-byte zero end-of-archive blocks.
+			setHomesAndManifest(t, r, raw[:len(raw)-1024])
+		},
+		"truncated to a single EOF zero block": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
+			setHomesAndManifest(t, r, raw[:len(raw)-512])
+		},
+		"trailing garbage after EOF blocks": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
+			garbage := append(slices.Clone(raw), bytes.Repeat([]byte("X"), 512)...)
+			setHomesAndManifest(t, r, garbage)
+		},
+		"bit flip breaks recorded sha256": func(t *testing.T, r *restoreScenario) {
+			p := filepath.Join(r.dir, "homes")
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Flip a byte inside the file payload (valid tar, wrong digest).
+			idx := bytes.Index(raw, []byte("token-of-the-program"))
+			if idx < 0 {
+				t.Fatal("signIn payload not found in homes tar")
+			}
+			raw[idx] ^= 0x01
+			if err := os.WriteFile(p, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another size than the record's": func(t *testing.T, r *restoreScenario) {
+			r.record(func(m map[string]any) { m["homes_size"] = 999999 })
+		},
+	}
+
+	for name, spoil := range cases {
+		t.Run(name, func(t *testing.T) {
+			var volume string
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				volume = s.addLocus()
+				keptFile(t, volume, signIn, "token-of-the-program")
+			})
+			keptFile(t, volume, signIn, "live-work-since")
+			r.edit(databaseAt, migratedDatabase)
+			spoil(t, r)
+
+			out, err := r.restore(false)
+			if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			r.nothingStopped()
+			if writes := r.stackWrites(); len(writes) != 0 {
+				t.Errorf("refused restore wrote through the stack:\n%s", strings.Join(writes, "\n"))
+			}
+			if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "live-work-since" {
+				t.Errorf("live program folder was altered to %q", got)
+			}
+			if got := read(t, filepath.Join(r.project, databaseAt)); got != migratedDatabase {
+				t.Errorf("live database was altered")
+			}
+		})
+	}
+}
+
+// A snapshot whose home.db or home.json is a symlink is refused before
+// anything stops.
+func TestRestoreRefusesNonRegularHomeFilesBeforeStopping(t *testing.T) {
+	for _, target := range []string{"home/home.db", "home/home.json"} {
+		t.Run(target, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+			at := filepath.Join(r.dir, filepath.FromSlash(target))
+			moved := at + ".real"
+			if err := os.Rename(at, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Base(moved), at); err != nil {
+				t.Fatal(err)
+			}
+			out, err := r.restore(false)
+			if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Fatalf("restore with symlink %s answered %v\n%s", target, err, out)
+			}
+			r.nothingStopped()
 		})
 	}
 }

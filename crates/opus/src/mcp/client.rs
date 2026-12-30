@@ -10,7 +10,9 @@ use prima::json::{self, Members, Value, object};
 use prima::{Class, Reason, Refusal};
 use tokio::time::Instant;
 
-use super::message::{self, Fault, INVALID_PARAMS, METHOD_NOT_FOUND, Revision};
+use super::message::{
+    self, Fault, INVALID_PARAMS, METHOD_NOT_FOUND, NO_ANSWER, Revision, TOO_LARGE,
+};
 use super::{Greeting, Sent, Transport, Unanswered, marks};
 use crate::core::tools::cut;
 
@@ -26,11 +28,6 @@ const MAX_CONTENT_BYTES: usize = 128 * 1024;
 /// it.
 const SESSION_CHARS: std::ops::RangeInclusive<usize> = 8..=1_024;
 
-pub(super) const NO_ANSWER: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_answer_unknown"),
-    "The server answered something CYFR does not read.",
-);
 const NOT_SPOKEN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_spoken"),
@@ -70,6 +67,17 @@ pub(crate) struct Greeted {
     /// What it named the session, if it opened one: whoever has it is taken
     /// for whoever greeted the server.
     session: Option<String>,
+}
+
+#[cfg(test)]
+impl Greeted {
+    /// One that named the session so.
+    pub(crate) fn within(session: &str) -> Self {
+        Self {
+            revision: Revision::Current,
+            session: Some(session.to_owned()),
+        }
+    }
 }
 
 /// The revision, and that there is a session, but not its name.
@@ -128,6 +136,13 @@ fn finished(result: Value) -> Result<Value, Unanswered> {
         // It would have a person or a model asked something in its name.
         Some(_) => Err(Unanswered::Refused(ASKED_BACK)),
     }
+}
+
+/// What is kept of what a server answers its greeting: whether it declares
+/// tools, in the same form.
+pub(crate) fn offer(greeting: &Value) -> Value {
+    let tools = has_tools(greeting).then(|| ("tools".to_owned(), object([])));
+    object([("capabilities", Value::Object(tools.into_iter().collect()))])
 }
 
 /// Whether what a server answers its greeting declares tools.
@@ -231,27 +246,44 @@ impl Client<'_> {
         Ok((greeted, has_tools(&result)))
     }
 
-    /// Every tool the server lists, page by page, each as it wrote it. One
-    /// that its server marks as the protocol does not let it is not among
-    /// them.
+    /// Has `takes` have every tool the server lists, each as it wrote it. No
+    /// page is kept once its tools were taken. One that its server marks as
+    /// the protocol does not let it is not among them.
     pub(crate) async fn tools(
         &self,
         greeted: &Greeted,
         until: Instant,
-    ) -> Result<Vec<Value>, Unanswered> {
-        let (mut tools, mut cursor) = (Vec::new(), None);
+        takes: &mut (dyn FnMut(&Value) -> Result<(), Refusal> + Send),
+    ) -> Result<(), Unanswered> {
+        let is_marked_so = |tool: &&Value| {
+            let schema = schema_of(tool).filter(|_| greeted.revision == Revision::Current);
+            schema.is_none_or(|it| marks::mirrored(it, &Value::Null).is_some())
+        };
+        let mut cursor = None;
         let mut left = MAX_LIST_BYTES;
         for _ in 0..MAX_PAGES {
             let after = cursor.take().map(|cursor| ("cursor".to_owned(), cursor));
             let page = ("tools/list", after.into_iter().collect());
             let asked = self.ask(greeted, page, Vec::new(), left, until);
-            let Ok(page) = asked.await?.0 else {
-                return Err(Unanswered::Refused(NO_LIST));
+            let page = match asked.await {
+                Ok((Ok(page), _)) => page,
+                Ok((Err(_), _)) => return Err(Unanswered::Refused(NO_LIST)),
+                // What is left of the bound is all of it that a page may take. One
+                // that is nested too deep is not too long.
+                Err(Unanswered::Lost(why)) if why == TOO_LARGE => {
+                    return Err(Unanswered::Refused(LIST_TOO_LONG));
+                }
+                Err(why) => return Err(why),
             };
             let page = finished(page)?;
             left = left.saturating_sub(json::write(&page).len());
             match page.get("tools") {
-                Some(Value::List(listed)) => tools.extend(listed.iter().cloned()),
+                Some(Value::List(listed)) => {
+                    let mut listed = listed.iter().filter(is_marked_so);
+                    listed
+                        .try_for_each(&mut *takes)
+                        .map_err(Unanswered::Refused)?;
+                }
                 None if page.as_object().is_some() => {}
                 _ => return Err(Unanswered::Refused(NO_LIST)),
             }
@@ -261,13 +293,7 @@ impl Client<'_> {
             });
             cursor = next.cloned();
             if cursor.is_none() {
-                if greeted.revision == Revision::Current {
-                    tools.retain(|tool| {
-                        let schema = schema_of(tool);
-                        schema.is_none_or(|it| marks::mirrored(it, &Value::Null).is_some())
-                    });
-                }
-                return Ok(tools);
+                return Ok(());
             }
             if left == 0 {
                 break;

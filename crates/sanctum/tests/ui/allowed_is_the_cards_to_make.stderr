@@ -1,4 +1,4 @@
-error[E0451]: fields `line`, `credential` and `disclosure` of struct `sanctum::cards::Allowed` are private
+error[E0451]: fields `line`, `credential`, `lent` and `disclosure` of struct `sanctum::cards::Allowed` are private
   --> tests/ui/allowed_is_the_cards_to_make.rs:11:9
    |
 10 |     Allowed {
@@ -7,7 +7,9 @@ error[E0451]: fields `line`, `credential` and `disclosure` of struct `sanctum::c
    |         ^^^^ private field
 12 |         credential: None,
    |         ^^^^^^^^^^ private field
-13 |         disclosure: None,
+13 |         lent: None,
+   |         ^^^^ private field
+14 |         disclosure: None,
    |         ^^^^^^^^^^ private field
 
 error: type `cards::Attachable` is private
@@ -16,8 +18,14 @@ error: type `cards::Attachable` is private
 12 |         credential: None,
    |                     ^^^^ private type
 
-error: type `cards::Disclosure` is private
-  --> tests/ui/allowed_is_the_cards_to_make.rs:13:21
+error: type `cards::Lent` is private
+  --> tests/ui/allowed_is_the_cards_to_make.rs:13:15
    |
-13 |         disclosure: None,
+13 |         lent: None,
+   |               ^^^^ private type
+
+error: type `cards::Disclosure` is private
+  --> tests/ui/allowed_is_the_cards_to_make.rs:14:21
+   |
+14 |         disclosure: None,
    |                     ^^^^ private type

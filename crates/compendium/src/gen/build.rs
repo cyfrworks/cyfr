@@ -28,9 +28,14 @@ pub mod build {
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             if let Some(value) = &self.libraries {
                 ::prima::op::check_len("libraries", value.len(), 0, 2)?;
-                for item in value {
-                    ::prima::op::check_written("libraries", item, 5, 200)?;
-                }
+                ::prima::op::check_each(
+                    "libraries",
+                    value,
+                    |item| {
+                        ::prima::op::check_written("libraries", item, 5, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -70,6 +75,7 @@ pub mod build {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("libraries", "Built in")],
+            as_written: &[],
             summary: "Build a version of an entry from its source.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"libraries\":{\"description\":\"Built in\",\"items\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"maxItems\":2,\"minItems\":0,\"type\":\"array\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -81,12 +87,21 @@ pub mod build {
         };
         type Args = BuildCompileArgs;
         type Answer = BuildCompileAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    BuildCompileAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    BuildCompileAnswer::Build(..) => ::prima::op::CameTo::Begun,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
     }
     impl ::prima::op::Keyed for BuildCompile {}
-    /// What this CYFR can build with.
+    /// What this CYFR can build with, where that is known yet. A build waits for no such word.
     pub struct BuildToolchains;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -107,6 +122,8 @@ pub mod build {
     pub enum BuildToolchainsAnswer {
         #[serde(rename = "toolchains")]
         Toolchains { toolchains: Vec<Offered> },
+        #[serde(rename = "unknown")]
+        Unknown {},
     }
     ::prima::object_only!(BuildToolchainsAnswer);
     impl ::std::fmt::Debug for BuildToolchainsAnswer {
@@ -132,7 +149,8 @@ pub mod build {
             recorded: false,
             resource: None,
             labels: &[],
-            summary: "What this CYFR can build with.",
+            as_written: &[],
+            summary: "What this CYFR can build with, where that is known yet. A build waits for no such word.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}",
             ),
@@ -199,6 +217,7 @@ pub mod build {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            as_written: &[],
             summary: "Whether an entry's source can be built.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -243,7 +262,7 @@ pub mod build {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub reason: Option<String>,
+        pub reason: Option<Why>,
         pub state: BuildState,
     }
     ::prima::object_only!(Build);
@@ -256,9 +275,6 @@ pub mod build {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("build", &self.build, 41, 41)?;
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
-            if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 64)?;
-            }
             Ok(())
         }
     }
@@ -281,6 +297,71 @@ pub mod build {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Why {
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "reagent_invalid")]
+        ReagentInvalid,
+        #[serde(rename = "reagent_feature_refused")]
+        ReagentFeatureRefused,
+        #[serde(rename = "reagent_import_refused")]
+        ReagentImportRefused,
+        #[serde(rename = "wit_invalid")]
+        WitInvalid,
+        #[serde(rename = "wit_mismatch")]
+        WitMismatch,
+        #[serde(rename = "tincture_invalid")]
+        TinctureInvalid,
+        #[serde(rename = "scroll_empty")]
+        ScrollEmpty,
+        #[serde(rename = "scroll_path_invalid")]
+        ScrollPathInvalid,
+        #[serde(rename = "scroll_name_reserved")]
+        ScrollNameReserved,
+        #[serde(rename = "entry_too_large")]
+        EntryTooLarge,
+        #[serde(rename = "version_immutable")]
+        VersionImmutable,
+        #[serde(rename = "library_invalid")]
+        LibraryInvalid,
+        #[serde(rename = "storage_depleted")]
+        StorageDepleted,
+        #[serde(rename = "storage_quota_reached")]
+        StorageQuotaReached,
+        #[serde(rename = "capacity")]
+        Capacity,
+        #[serde(rename = "timeout")]
+        Timeout,
+        #[serde(rename = "memory")]
+        Memory,
+        #[serde(rename = "no_memory")]
+        NoMemory,
+        #[serde(rename = "unavailable")]
+        Unavailable,
+        #[serde(rename = "unauthorized")]
+        Unauthorized,
+        #[serde(rename = "malformed")]
+        Malformed,
+        #[serde(rename = "protocol_mismatch")]
+        ProtocolMismatch,
+        #[serde(rename = "output_invalid")]
+        OutputInvalid,
+        #[serde(rename = "abandoned")]
+        Abandoned,
+        #[serde(rename = "other")]
+        Other,
+    }
+    ::prima::name_only!(Why);
     /// What answers for `build`. `cyfrd` binds each method to its name.
     pub trait BuildHandlers: Send + Sync + 'static {
         /// Build a version of an entry from its source.
@@ -293,7 +374,7 @@ pub mod build {
             &self,
             call: ::sanctum::Repeat<BuildCompile>,
         ) -> ::prima::task::BoxFuture<'_, Result<BuildCompileAnswer, ::prima::Refusal>>;
-        /// What this CYFR can build with.
+        /// What this CYFR can build with, where that is known yet. A build waits for no such word.
         fn toolchains(
             &self,
             call: ::sanctum::Admitted<BuildToolchains>,

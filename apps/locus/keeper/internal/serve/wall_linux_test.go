@@ -265,7 +265,7 @@ func TestAReportCarriesTheWallTheKeepersStartDecided(t *testing.T) {
 		k.s.roles = []*role{k.c.role}
 		c.set(k)
 		k.s.giveWall()
-		req, perr := protocol.ParseRequest([]byte(`{"v":17,"type":"report","id":"rp","after":0}`))
+		req, perr := protocol.ParseRequest([]byte(`{"v":21,"type":"report","id":"rp","after":0}`))
 		if perr != nil {
 			t.Fatal(perr)
 		}
@@ -292,6 +292,124 @@ func TestAPersonsVMMayHaveTheOperatorsCeiling(t *testing.T) {
 		}
 		if got := (&server{rest: c.rest}).machineCeiling(most); got != c.want {
 			t.Errorf("a rest of %d MiB and a ceiling of %d: %d MiB, want %d", c.rest>>20, c.set>>20, got, c.want)
+		}
+	}
+}
+
+// writeWall and giveWall record the keeper's one-word wall decision under
+// runRoot so `cyfr-locus wall` reports it independent of log rotation or
+// format, returning ExitWallPending when absent and rejecting bad values.
+func TestWallSubcommandReadsAndValidatesWallFile(t *testing.T) {
+	savedWallDir := wallDir
+	t.Cleanup(func() { wallDir = savedWallDir })
+
+	t.Run("giveWall writes lacking without KVM", func(t *testing.T) {
+		wallSeams(t)
+		kvmPath = "/dev/null"
+		k := newVMKeeper(t)
+		k.s.runRoot = t.TempDir()
+		k.s.wall, k.s.imageDisks = false, false
+		k.s.roles = []*role{k.c.role}
+		k.s.giveWall()
+
+		info, err := os.Stat(wallPath(k.s.runRoot))
+		if err != nil {
+			t.Fatalf("stat wall file: %v", err)
+		}
+		if info.Mode().Perm() != 0o644 {
+			t.Errorf("wall file mode = %o, want 644", info.Mode().Perm())
+		}
+		wallDir = k.s.runRoot
+		var stdout, stderr bytes.Buffer
+		if code := WallMain(nil, &stdout, &stderr); code != 0 || stdout.String() != protocol.WallLacking+"\n" || stderr.Len() != 0 {
+			t.Errorf("WallMain exited %d, stdout=%q, stderr=%q, want 0 and %q", code, stdout.String(), stderr.String(), protocol.WallLacking+"\n")
+		}
+	})
+
+	for _, want := range []string{protocol.WallGiven, protocol.WallNoRoom, protocol.WallLacking} {
+		t.Run("writeWall and WallMain round-trip "+want, func(t *testing.T) {
+			dir := t.TempDir()
+			s := &server{runRoot: dir, log: logx.NewWriter(&bytes.Buffer{}, "cyfr-locus", false)}
+			s.writeWall(want)
+			info, err := os.Stat(wallPath(dir))
+			if err != nil {
+				t.Fatalf("stat wall file: %v", err)
+			}
+			if info.Mode().Perm() != 0o644 {
+				t.Errorf("wall file mode = %o, want 644", info.Mode().Perm())
+			}
+			wallDir = dir
+			var stdout, stderr bytes.Buffer
+			if code := WallMain(nil, &stdout, &stderr); code != 0 || stdout.String() != want+"\n" || stderr.Len() != 0 {
+				t.Errorf("WallMain exited %d, stdout=%q, stderr=%q, want 0 and %q", code, stdout.String(), stderr.String(), want+"\n")
+			}
+		})
+	}
+
+	t.Run("missing file returns ExitWallPending", func(t *testing.T) {
+		wallDir = t.TempDir()
+		var stdout, stderr bytes.Buffer
+		if code := WallMain(nil, &stdout, &stderr); code != ExitWallPending || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Errorf("missing wall file: exited %d, stdout=%q, stderr=%q, want %d", code, stdout.String(), stderr.String(), ExitWallPending)
+		}
+	})
+
+	t.Run("unexpected content exits 1", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(wallPath(dir), []byte("maybe\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wallDir = dir
+		var stdout, stderr bytes.Buffer
+		if code := WallMain(nil, &stdout, &stderr); code != 1 || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Errorf("bad wall file: exited %d, stdout=%q, stderr=%q, want 1", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("extra arguments exit ExitUsage", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := WallMain([]string{"extra"}, &stdout, &stderr); code != ExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "usage: cyfr-locus wall") {
+			t.Errorf("extra arg: exited %d, stdout=%q, stderr=%q, want %d", code, stdout.String(), stderr.String(), ExitUsage)
+		}
+	})
+}
+
+// On a host with usable VM devices, giveWall writes given, no_room and lacking
+// to runRoot matching wallOf's decision.
+func TestWallFileRecordsGiveWallForAllClasses(t *testing.T) {
+	dev := t.TempDir()
+	files := []string{filepath.Join(dev, "firecracker"), filepath.Join(dev, "vmlinux")}
+	for _, f := range files {
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wallSeams(t)
+	usableDevices(t)
+	savedWallDir := wallDir
+	t.Cleanup(func() { wallDir = savedWallDir })
+
+	for _, c := range []struct {
+		want string
+		set  func(k *vmKeeper)
+	}{
+		{protocol.WallGiven, func(*vmKeeper) {}},
+		{protocol.WallNoRoom, func(k *vmKeeper) { k.s.rest = 512 << 20 }},
+		{protocol.WallLacking, func(*vmKeeper) { kvmPath = "/dev/null" }},
+	} {
+		kvmPath, tunPath, guestFiles = vm.KVM, tunDevice, files
+		openDevice = func(string) error { return nil }
+		k := newVMKeeper(t)
+		k.s.runRoot = t.TempDir()
+		k.s.wall, k.s.imageDisks = false, false
+		k.s.roles = []*role{k.c.role}
+		c.set(k)
+		k.s.giveWall()
+
+		wallDir = k.s.runRoot
+		var stdout, stderr bytes.Buffer
+		if code := WallMain(nil, &stdout, &stderr); code != 0 || stdout.String() != c.want+"\n" || stderr.Len() != 0 {
+			t.Errorf("%s: WallMain exited %d, stdout=%q, stderr=%q, want 0 and %q", c.want, code, stdout.String(), stderr.String(), c.want+"\n")
 		}
 	}
 }

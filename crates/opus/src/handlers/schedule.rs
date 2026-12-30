@@ -7,8 +7,9 @@ use sanctum::{Admitted, Repeat};
 
 use crate::Opus;
 use crate::ops::{
-    ScheduleDelete, ScheduleDeleteAnswer, ScheduleHandlers, ScheduleList, ScheduleListAnswer,
-    ScheduleSet, ScheduleSetAnswer,
+    ScheduleDelete, ScheduleDeleteAnswer, ScheduleHandlers, ScheduleInspect, ScheduleInspectAnswer,
+    ScheduleList, ScheduleListAnswer, SchedulePause, SchedulePauseAnswer, ScheduleResume,
+    ScheduleResumeAnswer, ScheduleSet, ScheduleSetAnswer,
 };
 
 impl ScheduleHandlers for Opus {
@@ -19,11 +20,32 @@ impl ScheduleHandlers for Opus {
         Box::pin(async move { self.schedules().delete(call).await })
     }
 
+    fn inspect(
+        &self,
+        call: Admitted<ScheduleInspect>,
+    ) -> BoxFuture<'_, Result<ScheduleInspectAnswer, Refusal>> {
+        Box::pin(async move { self.schedules().inspect(call).await })
+    }
+
     fn list(
         &self,
         call: Admitted<ScheduleList>,
     ) -> BoxFuture<'_, Result<ScheduleListAnswer, Refusal>> {
         Box::pin(async move { self.schedules().list(call).await })
+    }
+
+    fn pause(
+        &self,
+        call: Admitted<SchedulePause>,
+    ) -> BoxFuture<'_, Result<SchedulePauseAnswer, Refusal>> {
+        Box::pin(async move { self.schedules().pause(call).await })
+    }
+
+    fn resume(
+        &self,
+        call: Admitted<ScheduleResume>,
+    ) -> BoxFuture<'_, Result<ScheduleResumeAnswer, Refusal>> {
+        Box::pin(async move { self.schedules().resume(call).await })
     }
 
     fn set(

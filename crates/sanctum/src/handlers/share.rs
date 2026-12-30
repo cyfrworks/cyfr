@@ -4,18 +4,28 @@
 //! Shares: what one person lets others use.
 
 use arca::{Lane, ScopedRead as _};
+use prima::confirm::Detail;
+use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
-use prima::{AthanorId, Class, PersonId, Reason, Refusal, ScopeId, ShareId};
+use prima::{
+    AthanorId, Class, EntryId, OpDecl, Operation as _, PersonId, Reason, Refusal, ScopeId, ShareId,
+    Stage,
+};
 
-use crate::gate::CallKey;
+use super::read;
+use crate::cards::{Also, Arguments};
+use crate::deck::{self, Stands, inert};
+use crate::gate::{CallKey, Found};
 use crate::ops::share::{
-    Audience as Named, AudienceEveryone, Caps, Offered, Share, ShareListUsesUsesItem, ShareState,
+    Audience as Named, AudienceEveryone, Caps, Offered, Share, ShareAudienceArgs, ShareCreateArgs,
+    ShareListUsesUsesItem, ShareState,
 };
 use crate::ops::{
     ShareAudience, ShareAudienceAnswer, ShareCreate, ShareCreateAnswer, ShareHandlers, ShareList,
     ShareListAnswer, ShareRevoke, ShareRevokeAnswer,
 };
+use crate::people::Belief;
 use crate::rows::{Audience, ShareRow};
 use crate::shares::{self, NOT_SHARED};
 use crate::tables::Rows;
@@ -30,7 +40,7 @@ const MOST_USERS: usize = 1_000;
 const ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("share_ended"),
-    "You stopped sharing this. Share it again instead.",
+    "This is shared no more. Share it again instead.",
 );
 
 pub(crate) const fn audience_of(named: &Named) -> Audience {
@@ -83,12 +93,106 @@ fn own(rows: &Rows<'_, '_>, athanor: AthanorId, share: ShareId) -> Result<ShareR
     row.ok_or(NOT_SHARED)
 }
 
+/// `share` of `athanor`, whose audience is to change. One that ended is with
+/// nobody again.
+fn going(rows: &Rows<'_, '_>, athanor: AthanorId, share: ShareId) -> Result<ShareRow, Refusal> {
+    let row = own(rows, athanor, share)?;
+    if row.live { Ok(row) } else { Err(ENDED) }
+}
+
+/// What is lent, and whom to, as its owner is asked to sign for it.
+struct Lending<'a> {
+    entry: EntryId,
+    /// The share it is lent by already, where it is one's audience that
+    /// changes.
+    by: Option<&'a ShareRow>,
+    audience: Audience,
+}
+
+impl Lending<'_> {
+    /// What the confirmation of it says beside what was asked for: which
+    /// credential it is where the call names a share alone, and where that
+    /// goes. What is lent stands as its person named, entered and narrowed it,
+    /// at the revision of its share, and since they sit in the thread it is
+    /// lent to. Fails for what is lent to nobody however it is signed.
+    fn shown(
+        &self,
+        rows: &Rows<'_, '_>,
+        (person, athanor): (PersonId, AthanorId),
+    ) -> Result<Stands, Refusal> {
+        let row = shares::may_share(rows, athanor, self.entry)?;
+        shares::may_share_with(rows, person, self.audience)?;
+        let seat = match self.audience {
+            Audience::Thread(thread) => rows.seat(thread, person)?,
+            Audience::Person(_) | Audience::Everyone => None,
+        };
+        let (revision, since) = (self.by.map(|it| it.revision), seat.map(|it| it.since));
+        let named = format!("{} ({})", inert(&row.name), row.id);
+        let named = self.by.map(|_| Also::says("lent", "Credential", named));
+        let mut shown: Vec<_> = named.into_iter().collect();
+        shown.extend(goes(&row.destination));
+        Stands::of(shown, &(deck::bound(&row)?, &row.name, revision, since))
+    }
+}
+
+/// Where what is lent is sent, and with which requests.
+fn goes(to: &Destination) -> [Also; 3] {
+    let list = |name, label, items: Vec<String>| Also {
+        name,
+        label,
+        value: Detail::List(items),
+    };
+    let scheme = to.scheme.word();
+    let hosts = to.hosts.iter();
+    let hosts = hosts.map(|host| format!("{scheme}://{host}:{}", to.port));
+    let methods = to.methods.iter().map(|method| method.word().to_owned());
+    let paths = to.paths.iter().map(|path| inert(&path.to_string()));
+    [
+        list("hosts", "Sent to", hosts.collect()),
+        list("methods", "With the methods", methods.collect()),
+        list("paths", "Under the paths", paths.collect()),
+    ]
+}
+
+/// What a confirmation of `decl` shows of the credential that is lent by it
+/// (`Lending::shown`). Any other operation shows nothing of this.
+pub(crate) fn lending(
+    rows: &Rows<'_, '_>,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Stands, Refusal> {
+    let whose = (found.person, found.athanor);
+    let shown = if decl.name == ShareCreate::NAME {
+        let args: ShareCreateArgs = read(asked)?;
+        let lent = Lending {
+            entry: args.subject,
+            by: None,
+            audience: audience_of(&args.audience),
+        };
+        lent.shown(rows, whose)
+    } else if decl.name == ShareAudience::NAME {
+        let args: ShareAudienceArgs = read(asked)?;
+        going(rows, found.athanor, args.share).and_then(|row| {
+            let lent = Lending {
+                entry: row.entry,
+                by: Some(&row),
+                audience: audience_of(&args.audience),
+            };
+            lent.shown(rows, whose)
+        })
+    } else {
+        return Ok(Stands::default());
+    };
+    shown.map_err(|why| why.at(Stage::Fresh))
+}
+
 /// A share as its owner is shown it.
 fn shown(rows: &Rows<'_, '_>, row: ShareRow, day: u64) -> Result<Share, Refusal> {
     let today = rows.share_uses(row.id, day)?;
     Ok(Share {
         share: row.id,
-        subject: row.subject.to_string(),
+        subject: row.entry,
         audience: named(row.audience),
         caps: Caps {
             each_person: row.cap_each,
@@ -108,12 +212,13 @@ fn shown(rows: &Rows<'_, '_>, row: ShareRow, day: u64) -> Result<Share, Refusal>
 /// after.
 fn page(
     rows: &Rows<'_, '_>,
+    belief: Belief,
     (person, athanor): (PersonId, AthanorId),
     after: Option<ShareId>,
     day: u64,
 ) -> Result<ShareListAnswer, Refusal> {
     let own = rows.shares_of(athanor)?.into_iter().map(|row| (row, None));
-    let offered = shares::offered_to(rows, person)?.into_iter();
+    let offered = shares::offered_to(rows, belief, person)?.into_iter();
     let offered = offered.map(|(row, owner)| (row, Some(owner.person)));
     let mut all: Vec<_> = own.chain(offered).collect();
     all.retain(|(row, _)| after.is_none_or(|after| row.id > after));
@@ -125,7 +230,7 @@ fn page(
             None => yours.push(shown(rows, row, day)?),
             Some(owner) => offered.push(Offered {
                 share: row.id,
-                subject: row.subject.to_string(),
+                subject: row.entry,
                 owner,
             }),
         }
@@ -157,7 +262,8 @@ fn uses(
 }
 
 /// Makes the share a call asks for, once everything that could refuse it
-/// has: its signature is used up in the commit that makes it.
+/// has: its signature is used up in the commit that makes it, and is good for
+/// what its person was shown and nothing else.
 fn create(
     core: &Core,
     tx: &arca::WriteTx<'_>,
@@ -166,20 +272,25 @@ fn create(
 ) -> Result<ShareId, Refusal> {
     let grant = call.enter(tx)?;
     let (rows, args, now) = (core.rows_mut(tx), call.args(), tx.now().0);
-    let subject = shares::subject(core, tx, &grant, &args.subject)?;
     let audience = audience_of(&args.audience);
-    shares::may_share_with(&rows, call.person(), audience)?;
-    drop(call.consume_confirmation(tx)?);
+    let lent = Lending {
+        entry: args.subject,
+        by: None,
+        audience,
+    };
+    let shown = lent.shown(&rows, (call.person(), grant.athanor()))?;
+    call.consume_confirmation(tx)?.holds_for(&shown)?;
     let caps = args.caps.as_ref();
     let row = ShareRow {
         id: ShareId::mint(now, drawn),
         athanor: grant.athanor(),
-        subject,
+        entry: args.subject,
         audience,
         cap_each: caps.and_then(|caps| caps.each_person),
         cap_all: caps.and_then(|caps| caps.everyone),
         live: true,
         made_at: now,
+        revision: 1,
     };
     rows.add_share(&row)?;
     rows.signal(shares::SHARES);
@@ -224,15 +335,18 @@ impl ShareHandlers for Sanctum {
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let grant = call.enter(tx)?;
             let (rows, share) = (core.rows_mut(tx), call.args().share);
-            let row = own(&rows, grant.athanor(), share)?;
-            if !row.live {
-                return Err(ENDED);
-            }
+            let row = going(&rows, grant.athanor(), share)?;
             let audience = audience_of(&call.args().audience);
-            shares::may_share_with(&rows, call.person(), audience)?;
+            let lent = Lending {
+                entry: row.entry,
+                by: Some(&row),
+                audience,
+            };
+            let shown = lent.shown(&rows, (call.person(), grant.athanor()))?;
             // Everything that could refuse the change has. The signature is
-            // used up in the commit that makes it.
-            drop(call.consume_confirmation(tx)?);
+            // used up in the commit that makes it, and is good for what its
+            // person was shown and nothing else.
+            call.consume_confirmation(tx)?.holds_for(&shown)?;
             shares::share_with(&rows, row, audience)?;
             Ok(ShareAudienceAnswer::Shared { share })
         }))
@@ -277,7 +391,10 @@ impl ShareHandlers for Sanctum {
             let today = shares::day(tx.now().0);
             match args.share {
                 Some(share) => uses(&rows, athanor, share, today),
-                None => page(&rows, (call.person(), athanor), args.after, today),
+                None => {
+                    let of = (call.person(), athanor);
+                    page(&rows, Belief::of(&core, tx), of, args.after, today)
+                }
             }
         }))
     }

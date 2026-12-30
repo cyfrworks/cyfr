@@ -41,6 +41,7 @@ not.
 | `audience` | another key is shared with those who sit in a thread, and is offered to Ana, who does, and not to Bea. Moved to Bea alone, which its owner signs for, it is out of Ana's reach, though she always allowed it |
 | `seat` | shared with the thread again, Ana's answer still holds. She leaves the thread, and uses it no more |
 | `revoked` | the share is ended while a card that names it waits. Allowed then, nothing is sent |
+| `owner` | the key is shared with the thread once more, and Ana uses it. She takes its owner out and seats Bea: neither uses it again, and its owner sees that the share ended. Seated again, its owner shares nothing there |
 | `denied` | Bea is denied at the door while her run waits for the key. She is signed out at once and let in no more, and her run sends nothing |
 
 At the end no key is in any card or run's output that Ana or Bea was answered,
@@ -59,7 +60,6 @@ It needs Go beside what every consent proof needs.
 
 - **That a count begins anew the next day.** That is
   `crates/sanctum/tests/home/shares.rs`, which moves the clock.
-- **A shared reagent.** What is shared here is a key.
 - **Aqua's use of a share.** No turn is run, and no brain is asked.
 - **A real provider, how a page looks, and what Locus's own image keeps a run
   from.** The same as for

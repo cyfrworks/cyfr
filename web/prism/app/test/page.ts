@@ -12,9 +12,15 @@ export class Page {
   readonly attributes = new Map<string, string>();
   readonly style: Record<string, string> = {};
   readonly #listeners = new Map<string, Listener[]>();
+  #value = "";
   children: (Page | string)[] = [];
+  /** Taken out of what it was in. What was never put anywhere is taken to be on the screen. */
+  #isOut = false;
+  /** That it opened or closed is about to be said. */
+  #isTold = false;
   parentElement: Page | undefined;
-  value = "";
+  selectionStart = 0;
+  selectionEnd = 0;
   disabled = false;
   inert = false;
   checked = false;
@@ -36,12 +42,74 @@ export class Page {
     throw new Error("no HTML is written here");
   }
 
+  get value(): string {
+    return this.#value;
+  }
+  /** What a browser makes of a text: a field of several lines ends each with one character, and one of a single line has none. The caret is left at its end. */
+  set value(text: string) {
+    this.#value = this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : this.tagName === "input" ? text.replace(/[\r\n]/g, "") : text;
+    this.selectionStart = this.selectionEnd = this.#value.length;
+  }
+  setRangeText(text: string, from: number, to: number, _: "preserve"): void {
+    const [start, end] = [this.selectionStart, this.selectionEnd].map((at) => (at <= from ? at : at < to ? from : at - (to - from) + text.length)) as [number, number];
+    this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
+    [this.selectionStart, this.selectionEnd] = [start, end];
+  }
+  /** A person selects from `from` to `to`, or puts the caret there. */
+  selects(from: number, to = from): void {
+    [this.selectionStart, this.selectionEnd] = [from, to];
+  }
+  /** Whether nobody can press or type here: it, or what it is in, is inert. */
+  get #isStill(): boolean {
+    for (let one: Page | undefined = this; one; one = one.parentElement) if (one.inert) return true;
+    return false;
+  }
+  /** A person puts `text` where the caret is, over what is selected. */
+  types(text: string): void {
+    if (this.#isStill) return;
+    const how = { inputType: text === "" ? "deleteContentBackward" : "insertText" };
+    this.dispatch("beforeinput", how);
+    const [from, to] = [this.selectionStart, this.selectionEnd];
+    this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
+    this.selects(from + text.length);
+    this.dispatch("input", how);
+  }
+  /** A person deletes the letter before the caret. */
+  deletes(): void {
+    const how = { inputType: "deleteContentBackward" };
+    this.dispatch("beforeinput", how);
+    const at = this.selectionStart;
+    this.#value = this.#value.slice(0, Math.max(0, at - 1)) + this.#value.slice(at);
+    this.selects(Math.max(0, at - 1));
+    this.dispatch("input", how);
+  }
+  /** A person presses Undo or Redo: the field says `text` again, with what came back selected or the caret behind it. */
+  brings(back: "historyUndo" | "historyRedo", text: string, from: number, to = from): void {
+    this.dispatch("beforeinput", { inputType: back });
+    this.#value = text;
+    this.selects(from, to);
+    this.dispatch("input", { inputType: back });
+  }
+
   setAttribute(name: string, value: string): void {
+    const isOpened = name === "open" && !this.open;
     this.attributes.set(name, value);
     if (name === "value") this.value = value;
+    if (isOpened) this.#toggles();
   }
   removeAttribute(name: string): void {
+    const isClosed = name === "open" && this.open;
     this.attributes.delete(name);
+    if (isClosed) this.#toggles();
+  }
+  /** A browser says that something opened or closed once whatever did it is done, and once for all of it. */
+  #toggles(): void {
+    if (this.#isTold) return;
+    this.#isTold = true;
+    queueMicrotask(() => {
+      this.#isTold = false;
+      this.dispatch("toggle");
+    });
   }
   hasAttribute(name: string): boolean {
     return this.attributes.has(name);
@@ -73,6 +141,10 @@ export class Page {
     this.toggleAttribute("open", on);
   }
 
+  get isConnected(): boolean {
+    return this.parentElement?.isConnected ?? !this.#isOut;
+  }
+
   get hidden(): boolean {
     return this.attributes.has("hidden");
   }
@@ -85,6 +157,7 @@ export class Page {
       if (typeof child !== "string") {
         child.remove();
         child.parentElement = this;
+        child.#isOut = false;
       }
       this.children.push(child);
     }
@@ -98,7 +171,7 @@ export class Page {
     return child;
   }
   replaceChildren(...children: (Page | string)[]): void {
-    for (const child of this.children) if (typeof child !== "string") child.parentElement = undefined;
+    for (const child of this.children) if (typeof child !== "string") child.#leaves();
     this.children = [];
     this.append(...children);
   }
@@ -107,11 +180,15 @@ export class Page {
     if (!parentElement) return;
     parentElement.children = parentElement.children.map((child) => (child === this ? other : child));
     other.parentElement = parentElement;
-    this.parentElement = undefined;
+    this.#leaves();
   }
   remove(): void {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
+    this.#leaves();
+  }
+  #leaves(): void {
     this.parentElement = undefined;
+    this.#isOut = true;
   }
 
   get textContent(): string {
@@ -142,6 +219,10 @@ export class Page {
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
+  /** What a button says that it does: what it asks, for as long as it does. */
+  get says(): string {
+    return this.getAttribute("aria-label") ?? this.textContent;
+  }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
     const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
@@ -152,27 +233,67 @@ export class Page {
   addEventListener(type: string, run: Listener): void {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), run]);
   }
+  removeEventListener(type: string, run: Listener): void {
+    this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
+  }
   dispatch(type: string, more: object = {}): void {
-    for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+    // What is filled in is heard of by all it is in.
+    const heard = type === "input" || type === "change";
+    for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
-    if (!this.disabled) this.dispatch("click");
+    if (this.disabled || this.#isStill) return;
+    this.dispatch("click");
+    // A browser opens and closes what is folded once its summary was heard.
+    if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;
+  }
+  /** Tells whoever listens of an event, as a page's own script may. */
+  dispatchEvent(event: { type: string }): void {
+    this.dispatch(event.type);
   }
   focus(): void {
     Object.assign(document, { activeElement: this });
   }
   scrollIntoView(): void {}
+  showPopover(): void {}
+  scrollBy(_: number, by: number): void {
+    this.scrollTop += by;
+  }
   setPointerCapture(): void {}
+  get offsetWidth(): number {
+    return this.rect.width;
+  }
+  get offsetHeight(): number {
+    return this.rect.height;
+  }
   getBoundingClientRect(): object {
-    return this.rect;
+    const { x, y, width, height } = this.rect;
+    return { ...this.rect, left: x, top: y, right: x + width, bottom: y + height };
   }
 }
 
-/** Makes `document` one of these, and resolves to its body. */
+/** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const body = new Page("body");
-  Object.assign(globalThis, { document: { body, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
+  const [body, defaultView, itself] = [new Page("body"), new Page("window"), new Page("document")];
+  Object.assign(globalThis, {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener: defaultView.addEventListener.bind(defaultView),
+    removeEventListener: defaultView.removeEventListener.bind(defaultView),
+    document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag), addEventListener: itself.addEventListener.bind(itself), removeEventListener: itself.removeEventListener.bind(itself), visibilityState: "visible", hasFocus: () => inFront },
+  });
+  inFront = true;
   return body;
 }
+
+let inFront = true;
+/** The window comes to the front, or another one takes its place. */
+export function comesToFront(is: boolean): void {
+  inFront = is;
+  happens(is ? "focus" : "blur");
+}
+
+/** Something happens to the window: it is made another size, or a key is pressed. */
+export const happens = (type: string, more: object = {}): void => (document.defaultView as unknown as Page).dispatch(type, more);
 
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));

@@ -14,7 +14,7 @@ use prima::{AthanorId, PersonId};
 
 use super::*;
 use crate::testing::{self, Parts, athanor_of, people};
-use crate::{Foundation, Sanctum, deck};
+use crate::{Foundation, Sanctum, deck, door};
 
 /// A home's folder, which goes with the test however it ends.
 struct Folder(PathBuf);
@@ -113,8 +113,8 @@ fn has(folder: &Path, person: PersonId, many: u32) {
         ),
         (
             "sanctum_shares",
-            "share_id, athanor_id, subject_kind, subject, audience_kind, state, made_at",
-            format!("'h{athanor}' || i, '{athanor}', 'entry', '', 'everyone', 'revoked', 0"),
+            "share_id, athanor_id, entry_id, audience_kind, state, made_at",
+            format!("'h{athanor}' || i, '{athanor}', '', 'everyone', 'revoked', 0"),
         ),
         (
             "sanctum_share_uses",
@@ -278,7 +278,7 @@ fn decides(folder: &Path, from: u64, many: usize, at: u64) {
                  keyed, admitted, at, answer_bytes)
              WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {last})
              SELECT i, '', '', 0, '', 0, 0, 1, {at}, 0 FROM n;
-             UPDATE sanctum_decision_places SET last = {last};"
+             UPDATE sanctum_decision_places SET last = {last} WHERE person_id = '';"
         ),
     );
 }
@@ -325,17 +325,50 @@ async fn the_decisions_that_were_kept_long_enough_go_so_many_at_a_time() {
     assert_eq!(count(folder, "sanctum_decisions"), 7);
 }
 
-/// Makes `folder` the home of a release that had the first `many` of these
-/// migrations, a table of frames, and none of the tables of `later`.
-async fn was(folder: &Path, parts: &Parts, many: usize, later: &[&str]) {
-    let frames = arca::Table {
-        name: "sanctum_frames",
-        scope: arca::TableScope::Security,
+/// Invitations whose time is up go, however many they are, and those that wait
+/// stay. Nothing is taken away with them: they let nobody in.
+#[tokio::test]
+async fn the_invitations_whose_time_is_up_go_and_those_that_wait_stay() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    let parts = Parts::default();
+    let clock = parts.clock.clone();
+    let (sanctum, _lease) = sanctum_of(folder, parts);
+    let core = sanctum.core.clone();
+    let by = PersonId::mint(1, [1; 10]);
+    testing::resident(&sanctum, by).await;
+    let invites = async |many: u64| {
+        let held = core.clone();
+        let invited = core.store.write(Lane::Normal, move |tx| {
+            (0..many).try_for_each(|_| door::invite(&held, tx, by, "Bob").map(drop))
+        });
+        invited.await.unwrap();
     };
+    invites(BATCH + 1).await;
+    clock.advance_ms(door::INVITATION_MS - 1);
+    invites(2).await;
+    let token = Token::default();
+    assert_eq!(lapse(&core, &token).await, Ok(0));
+    clock.advance_ms(1);
+    let taken = core.store.mark().await.unwrap().authority_rev;
+    assert_eq!(lapse(&core, &token).await, Ok(BATCH + 1));
+    assert_eq!(count(folder, "sanctum_door"), 2);
+    let after = core.store.mark().await.unwrap().authority_rev;
+    assert_eq!(after, taken);
+}
+
+/// Makes `folder` the home of a release that had the first `many` of these
+/// migrations, the tables that have gone since, and none of the tables of
+/// `later`.
+async fn was(folder: &Path, parts: &Parts, many: usize, later: &[&str]) {
+    let gone = ["sanctum_frames", "sanctum_rates"].map(|name| arca::Table {
+        name,
+        scope: arca::TableScope::Security,
+    });
     let tables = crate::DOMAIN.tables.iter().copied();
     let tables = tables.filter(|table| !later.contains(&table.name));
     let release = arca::DomainSpec {
-        tables: Vec::leak(tables.chain([frames]).collect()),
+        tables: Vec::leak(tables.chain(gone).collect()),
         statements: &[],
         migrations: &crate::DOMAIN.migrations[..many],
         ..crate::DOMAIN
@@ -345,31 +378,44 @@ async fn was(folder: &Path, parts: &Parts, many: usize, later: &[&str]) {
 }
 
 /// A home that had decisions before their numbers were counted goes on after
-/// the last of them.
+/// the last of them, and tells each person theirs by numbers of their own, in
+/// the order they stood in.
 #[tokio::test]
 async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
     let folder = Folder::new();
     let folder = folder.0.as_path();
     let parts = Parts::default();
-    was(folder, &parts, 2, &["sanctum_decision_places"]).await;
+    was(
+        folder,
+        &parts,
+        2,
+        &["sanctum_decision_places", "sanctum_names"],
+    )
+    .await;
     by_hand(
         folder,
         "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
              keyed, admitted, at, answer_bytes)
-         VALUES (3, '', '', 0, '', 0, 0, 1, 0, 0), (41, '', '', 0, '', 0, 0, 1, 0, 0)",
+         VALUES (3, 'a', '', 0, '', 0, 0, 1, 0, 0), (7, 'b', '', 0, '', 0, 0, 1, 0, 0),
+             (19, 'a', '', 0, '', 0, 0, 1, 0, 0), (41, 'b', '', 0, '', 0, 0, 1, 0, 0)",
     );
     let (sanctum, _lease) = sanctum_of(folder, parts);
     assert_eq!(testing::last_decision(&sanctum).await, 41);
+    let places = "SELECT person_id || place FROM sanctum_decisions ORDER BY decision_id";
+    assert_eq!(asked(folder, places), ["a1", "b1", "a2", "b2"]);
+    let last = "SELECT person_id || last FROM sanctum_decision_places ORDER BY person_id";
+    assert_eq!(asked(folder, last), ["41", "a2", "b2"]);
 }
 
 /// A home that had frames keeps the cards none of them raised, with what
-/// became of each, and the shares of what may be shared.
+/// became of each, and the shares of keys. One of a bundle ends, since nobody
+/// can use it.
 #[tokio::test]
 async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     let folder = Folder::new();
     let folder = folder.0.as_path();
     let parts = Parts::default();
-    was(folder, &parts, 3, &[]).await;
+    was(folder, &parts, 3, &["sanctum_names"]).await;
     by_hand(
         folder,
         "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
@@ -393,10 +439,17 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
              (3, 'home', 'signed', 0, 'open');
          INSERT INTO sanctum_shares (share_id, athanor_id, subject_kind, subject, audience_kind,
              state, made_at)
-         VALUES ('reagent', 'home', 'reagent', '', 'everyone', 'live', 0),
+         VALUES ('key', 'home', 'entry', 'api_key', 'everyone', 'live', 0),
+             ('bundle', 'home', 'entry', 'bundle', 'everyone', 'live', 0),
+             ('reagent', 'home', 'reagent', '', 'everyone', 'live', 0),
              ('tincture', 'home', 'tincture', '', 'everyone', 'live', 0);
+         INSERT INTO sanctum_vault_entries (entry_id, athanor_id, name, kind, destination,
+             disclosable, preferred, state, revision, entered)
+         SELECT kind, 'home', kind, kind, '', 0, 0, 'live', 1, 1
+             FROM (SELECT 'api_key' AS kind UNION ALL SELECT 'bundle');
          INSERT INTO sanctum_share_uses (share_id, person_id, day, athanor_id, uses)
-         VALUES ('reagent', 'me', 1, 'home', 1), ('tincture', 'me', 1, 'home', 1);",
+         VALUES ('key', 'me', 1, 'home', 1), ('reagent', 'me', 1, 'home', 1),
+             ('tincture', 'me', 1, 'home', 1);",
     );
     drop(sanctum_of(folder, parts));
     let frames = "SELECT count(*) FROM sqlite_schema WHERE tbl_name = 'sanctum_frames'";
@@ -404,8 +457,9 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     for (table, left) in [
         ("sanctum_cards", "line"),
         ("sanctum_card_events", "line"),
-        ("sanctum_shares", "reagent"),
-        ("sanctum_share_uses", "reagent"),
+        ("sanctum_shares WHERE state = 'live'", "key"),
+        ("sanctum_shares WHERE state = 'revoked'", "bundle"),
+        ("sanctum_share_uses", "key"),
     ] {
         let id = if table.contains("card") {
             "card_id"
@@ -418,6 +472,41 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     let of_a_frame = "SELECT name FROM pragma_table_info('sanctum_cards')
          WHERE name IN ('stored_call', 'came_to', 'frame')";
     assert_eq!(asked(folder, of_a_frame), Vec::<String>::new());
+}
+
+/// What a share ends by is found by a key as well: somebody's live shares
+/// without those they ended, those with one thread without the others, and the
+/// answers that name a share without anybody else's.
+#[test]
+fn what_a_share_ends_by_is_found_by_key() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    drop(sanctum(folder));
+    for (name, key) in [
+        ("LIVE_SHARES_OF", "sanctum_shares_by_state"),
+        ("LIVE_SHARES_WITH", "sanctum_shares_by_state"),
+        ("DROP_ANSWERS_BY_SHARE", "sanctum_answers_by_share"),
+    ] {
+        let mut statements = SanctumTables::ALL.iter();
+        let statement = statements.find(|it| it.name == name).unwrap();
+        let mut asked = match &statement.shape {
+            Shape::Query { sql } => (*sql).to_owned(),
+            Shape::Delete { table, condition } => format!("DELETE FROM {table} WHERE {condition}"),
+            _ => panic!("{name} reads or deletes"),
+        };
+        for param in [":athanor_id", ":shared_thread_id", ":share"] {
+            asked = asked.replace(param, "'1'");
+        }
+        let plan = read_by_hand(folder, &format!("EXPLAIN QUERY PLAN {asked}"));
+        let steps: Vec<_> = plan.into_iter().flatten().collect();
+        let steps = steps.iter().filter(|(column, _)| column == "detail");
+        for (_, step) in steps {
+            assert!(
+                step.starts_with("SEARCH") && step.contains(key),
+                "{name}: {step}"
+            );
+        }
+    }
 }
 
 /// However much the home has of others, a batch looks at the rows it deletes

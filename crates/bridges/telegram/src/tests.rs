@@ -37,15 +37,10 @@ impl Api {
     fn asked(&self) -> Vec<(String, String)> {
         let asked = self.asked.lock().unwrap();
         let read = |request: &BridgeRequest| {
-            assert_eq!(request.url, "https://telegram.test/");
+            let path = request.url.strip_prefix("https://telegram.test");
             assert_eq!(request.method, Method::Post);
-            let Placement::Path { template } = &request.placement else {
-                panic!("the token goes in the path")
-            };
-            let (before, after) = template.halves();
-            assert_eq!(before, "/bot");
             let body = String::from_utf8(request.body.clone()).unwrap();
-            (after.to_owned(), body)
+            (path.unwrap().to_owned(), body)
         };
         asked.iter().map(read).collect()
     }
@@ -234,7 +229,7 @@ fn only_a_person_writing_to_the_bot_alone_is_heard() {
 
 #[test]
 fn what_telegram_refuses_is_told_apart() {
-    use BridgeError::{Malformed, Unauthorized, Unavailable};
+    use BridgeError::{Malformed, Refused, Unauthorized, Unavailable};
     for (answer, why) in [
         (failed(401), Unauthorized),
         (failed(404), Unauthorized),
@@ -243,13 +238,16 @@ fn what_telegram_refuses_is_told_apart() {
         (failed(429), Unavailable),
         (failed(500), Unavailable),
         ((502, "<html>".to_owned()), Unavailable),
-        (failed(400), Malformed),
-        (failed(403), Malformed),
-        ((302, String::new()), Malformed),
+        (failed(400), Refused),
+        (failed(403), Refused),
+        ((302, String::new()), Refused),
         ((200, "not json".to_owned()), Malformed),
         ((200, r#"{"result":[]}"#.to_owned()), Malformed),
         ((200, r#"{"ok":true}"#.to_owned()), Malformed),
         ((200, r#"{"ok":"true","result":[]}"#.to_owned()), Malformed),
+        ((201, ok("[]").1), Malformed),
+        ((202, String::new()), Malformed),
+        ((204, String::new()), Malformed),
         (ok("{}"), Malformed),
         (ok(r#"[{"message":{}}]"#), Malformed),
         (ok(r#"[{"update_id":-1}]"#), Malformed),
@@ -264,19 +262,24 @@ fn what_telegram_refuses_is_told_apart() {
             link: None,
         };
         let api = Api::of([answer.clone()]);
-        let sent = done(bridge().send(&cx(&api, None), out));
+        let sent = done(bridge().send(&cx(&api, None), out, 0));
         assert_eq!(sent, Err(why), "{answer:?}");
     }
 }
 
 fn sends(api: &Arc<Api>, body: &str) -> Result<Delivered, BridgeError> {
+    sends_after(0, api, body)
+}
+
+/// The same but for the first `taken` parts of it.
+fn sends_after(taken: usize, api: &Arc<Api>, body: &str) -> Result<Delivered, BridgeError> {
     let out = Outbound {
         chat: "77".to_owned(),
         body: body.to_owned(),
         buttons: Vec::new(),
         link: None,
     };
-    done(bridge().send(&cx(api, None), out))
+    done(bridge().send(&cx(api, None), out, taken))
 }
 
 #[test]
@@ -284,7 +287,7 @@ fn a_message_is_sent_as_it_is_to_the_chat_it_names() {
     let api = Api::of([ok(r#"{"message_id":9,"chat":{"id":77}}"#)]);
     let said = "It said \"no\".\nTwice. ☂";
     let delivered = sends(&api, said).unwrap();
-    assert_eq!(delivered.message, "9");
+    assert_eq!(delivered.messages, ["9"]);
     let [(method, body)] = &api.asked()[..] else {
         panic!("one request")
     };
@@ -304,12 +307,21 @@ fn one_too_long_for_telegram_goes_in_pieces_and_never_twice() {
     let sent = |id: u64| ok(&format!(r#"{{"message_id":{id}}}"#));
     let api = Api::of((1..=9).map(sent));
     let delivered = sends(&api, &long).unwrap();
-    assert_eq!(delivered.message, pieces.len().to_string());
-    // What stops the second leaves the first where it is.
-    let api = Api::of([sent(1), failed(500)]);
-    assert_eq!(sends(&api, &long), Err(BridgeError::Uncertain));
+    let all: Vec<_> = (1..=pieces.len()).map(|id| id.to_string()).collect();
+    assert_eq!((delivered.messages, delivered.missing), (all, None));
+    let (all, api) = (api.asked(), Api::of((2..=9).map(sent)));
+    sends_after(1, &api, &long).unwrap();
+    assert_eq!(api.asked(), all[1..]);
+    // What stops the second leaves the first where it is, and says why.
+    for (status, why) in [(500, BridgeError::Unavailable), (400, BridgeError::Refused)] {
+        let api = Api::of([sent(1), failed(status), sent(3)]);
+        let delivered = sends(&api, &long).unwrap();
+        let first = vec!["1".to_owned()];
+        assert_eq!((delivered.messages, delivered.missing), (first, Some(why)));
+        assert_eq!(api.asked().len(), 2);
+    }
     let api = Api::of([]);
-    assert_eq!(sends(&api, ""), Err(BridgeError::Malformed));
+    assert_eq!(sends(&api, ""), Err(BridgeError::Refused));
     assert!(api.asked().is_empty());
 }
 
@@ -418,15 +430,15 @@ fn incoming() -> Vec<(&'static str, Vec<Inbound>, BridgeError)> {
 
 /// What becomes of each transcript of something the bot says.
 fn outgoing() -> Vec<(&'static str, Result<&'static str, BridgeError>)> {
-    use BridgeError::{Malformed, Unavailable};
+    use BridgeError::{Refused, Unavailable};
     vec![
         ("pair-with-code", Ok("42")),
         ("pair-by-start-link", Ok("44")),
         ("text-and-reply", Ok("46")),
         ("reply-kept-as-written", Ok("47")),
         ("card-with-buttons", Ok("50")),
-        ("refused-blocked-by-user", Err(Malformed)),
-        ("refused-malformed", Err(Malformed)),
+        ("refused-blocked-by-user", Err(Refused)),
+        ("refused-malformed", Err(Refused)),
         ("refused-rate-limited", Err(Unavailable)),
     ]
 }
@@ -455,7 +467,7 @@ fn what_is_written_is_handed_on_and_what_is_not_for_it_is_passed_by() {
     for (name, wanted, ended) in incoming() {
         let transcript = Transcript::read(TRANSCRIPTS, name).without(is_message);
         let offset = asked_from(&transcript);
-        let played = transcript.plays();
+        let played = transcript.plays(&bridge_of(API));
         let came_to = played.carries(&bridge_of(API), offset.as_deref());
         assert_eq!((played.took(), came_to), (wanted, Err(ended)), "{name}");
         played.is_over();
@@ -468,7 +480,7 @@ fn what_is_written_is_handed_on_and_what_is_not_for_it_is_passed_by() {
 fn what_was_not_taken_is_asked_for_again() {
     let transcript = Transcript::read(TRANSCRIPTS, "redelivered-update");
     let offset = asked_from(&transcript);
-    let played = transcript.plays();
+    let played = transcript.plays(&bridge_of(API));
     let water = wrote("48", "Remind me to water the plants");
     *played.refuses.lock().unwrap() = Some("48".to_owned());
     let ended = played.carries(&bridge_of(API), offset.as_deref());
@@ -515,11 +527,11 @@ fn what_the_bot_says_is_sent_as_it_is_with_its_buttons_below() {
                 .collect(),
             link,
         };
-        let played = played.plays();
+        let played = played.plays(&bridge_of(API));
         let sent = played.sends(&bridge_of(API), out);
         assert_eq!(
-            sent.map(|it| it.message),
-            wanted.map(str::to_owned),
+            sent.map(|it| it.messages),
+            wanted.map(|id| vec![id.to_owned()]),
             "{name}"
         );
         played.is_over();
@@ -528,10 +540,19 @@ fn what_the_bot_says_is_sent_as_it_is_with_its_buttons_below() {
 
 #[test]
 fn it_needs_a_token_that_may_go_to_any_path_of_the_bot_api() {
-    let [Need { with, to }] = &bridge_of("https://bots.example:8443/").needs()[..] else {
+    let needs = bridge_of("https://bots.example:8443/").needs();
+    let [
+        Need {
+            with,
+            to,
+            placement,
+        },
+    ] = &needs[..]
+    else {
         panic!("it has one token")
     };
     assert_eq!(*with, Credential::Bot);
+    assert_eq!(placement.as_str(), "/bot{}");
     let to = serde_json::to_value(to).unwrap();
     let anywhere = serde_json::json!({
         "hosts": ["bots.example"], "scheme": "https", "port": 8443, "methods": ["POST"], "paths": [],

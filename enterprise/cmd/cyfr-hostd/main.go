@@ -114,6 +114,14 @@ func run(args []string, oneUser bool) int {
 	switch {
 	case err == nil:
 		answer = commands(told, root, command, oneUser)
+		if answer.Asks == "" || !atTerminal(os.Stdin) {
+			break
+		}
+		if err = command.Meant(told, answer, os.Stdin, os.Stderr); err != nil {
+			answer = operator.Refusal(err)
+		} else {
+			answer = commands(told, root, command, oneUser)
+		}
 	case errors.Is(err, operator.ErrNotMeant):
 		answer = operator.Refusal(err)
 	default:

@@ -6,17 +6,20 @@ use prima::{Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
-    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramHandlers,
-    ProgramList, ProgramListAnswer, ProgramOutput, ProgramSession, ProgramSessionAnswer,
-    ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramEmpty,
+    ProgramEmptyAnswer, ProgramErrors, ProgramErrorsAnswer, ProgramFolder, ProgramFolderAnswer,
+    ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer,
+    ProgramList, ProgramListAnswer, ProgramOutput, ProgramRefusals, ProgramRefusalsAnswer,
+    ProgramSession, ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
 };
 use crate::{Acted, Opus, Programs};
 
 impl From<Acted> for ProgramSessionAnswer {
     fn from(acted: Acted) -> Self {
         match acted {
-            Acted::Opened(session) => Self::Opened {
+            Acted::Opened(session, revision) => Self::Opened {
                 session: session.to_string(),
+                revision,
             },
             Acted::Done(session) => Self::Done {
                 session: session.to_string(),
@@ -56,6 +59,56 @@ impl ProgramHandlers for Opus {
         })
     }
 
+    fn empty(
+        &self,
+        call: Admitted<ProgramEmpty>,
+    ) -> BoxFuture<'_, Result<ProgramEmptyAnswer, Refusal>> {
+        Box::pin(async move {
+            let program = self.programs().empty(call).await?;
+            Ok(ProgramEmptyAnswer::Emptied { program })
+        })
+    }
+
+    fn errors(
+        &self,
+        call: Admitted<ProgramErrors>,
+    ) -> BoxFuture<'_, Result<ProgramErrorsAnswer, Refusal>> {
+        Box::pin(async move { self.programs().errors(call).await })
+    }
+
+    fn folder(
+        &self,
+        call: Admitted<ProgramFolder>,
+    ) -> BoxFuture<'_, Result<ProgramFolderAnswer, Refusal>> {
+        Box::pin(async move { self.programs().folder(call).await })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<ProgramInspect>,
+    ) -> BoxFuture<'_, Result<ProgramInspectAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            Programs::inspected(&rows, &call)
+        }))
+    }
+
+    fn install(
+        &self,
+        call: Admitted<ProgramInstall>,
+    ) -> BoxFuture<'_, Result<ProgramInstallAnswer, Refusal>> {
+        Box::pin(async move { self.programs().install(call).await })
+    }
+
+    /// What it came to was said once and is kept nowhere.
+    fn install_repeat(
+        &self,
+        call: Repeat<ProgramInstall>,
+    ) -> BoxFuture<'_, Result<ProgramInstallAnswer, Refusal>> {
+        drop(call);
+        Box::pin(async { Err(Repeat::<ProgramInstall>::unanswerable()) })
+    }
+
     fn list(
         &self,
         call: Admitted<ProgramList>,
@@ -63,6 +116,18 @@ impl ProgramHandlers for Opus {
         Box::pin(self.sanctum.store().read(move |tx| {
             let programs = Programs::listed(&tx.athanor(&call.enter(tx)?))?;
             Ok(ProgramListAnswer::Programs { programs })
+        }))
+    }
+
+    fn refusals(
+        &self,
+        call: Admitted<ProgramRefusals>,
+    ) -> BoxFuture<'_, Result<ProgramRefusalsAnswer, Refusal>> {
+        let opus = self.clone();
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let (revision, refusals) = opus.programs().refusals(&rows, &call.args().program)?;
+            Ok(ProgramRefusalsAnswer::Refusals { refusals, revision })
         }))
     }
 
@@ -77,10 +142,11 @@ impl ProgramHandlers for Opus {
         &self,
         call: Repeat<ProgramSession>,
     ) -> BoxFuture<'_, Result<ProgramSessionAnswer, Refusal>> {
-        Box::pin(self.sanctum.store().read(move |tx| {
-            let opened = Programs::opened(&call.read(tx)?, &call)?;
-            Ok(Acted::Opened(opened).into())
-        }))
+        Box::pin(
+            self.sanctum
+                .store()
+                .read(move |tx| Ok(Programs::opened(&call.read(tx)?, &call)?.into())),
+        )
     }
 
     fn update(

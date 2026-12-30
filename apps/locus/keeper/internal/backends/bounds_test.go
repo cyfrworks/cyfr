@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -247,7 +248,7 @@ func TestAReaderThatWaitsForRoomHoldsNothing(t *testing.T) {
 	if got := r.c.Session(t, o, "recv", map[string]any{"session": id, "after": 2, "max_wait_ms": 0}); got.Body["dropped"] != 0.0 {
 		t.Fatalf("a reader past the second line answered %s", got.Raw)
 	}
-	r.setRoom(int64(locusroles.Backends.Memory.Answering))
+	r.setRoom(int64(*locusroles.Backends.Memory.Answering))
 	if got := answerWithin(t, read, "the reader that waited"); !strings.Contains(got.Raw, `"dropped":2,"lines":[{"seq":3,"text":"three"}]`) {
 		t.Fatalf("the reader that waited answered %s", got.Raw)
 	}
@@ -269,7 +270,7 @@ func TestAStatusIsMadeOnceThereIsRoomForIt(t *testing.T) {
 		t.Fatal(got.Raw)
 	}
 	r.setRoom(lb.MaxStatusAnswerBytes)
-	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":12}` {
+	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":14}` {
 		t.Fatalf("a status given room once its owner was released answered %s", got.Raw)
 	}
 }
@@ -604,6 +605,40 @@ func TestWhatAnOwnerRecordsIsBounded(t *testing.T) {
 	}
 }
 
+// What a process wrote of its errors is told with how it ended, whatever of its
+// program began since, and of a kept program only how much it was.
+func TestAnEndSaysWhatItsOwnProcessWroteOfItsErrors(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	two := append(program("scratch", nil), map[string]any{"name": "keeps", "command": "true", "env_names": []string{}, "home": "kept"})
+	if got := r.c.Sync(t, o, 60_000, 600_000, two, map[string]map[string]string{"fetch": {"API_TOKEN": canary}, "keeps": {}}); got.Status != 200 {
+		t.Fatal(got.Raw)
+	}
+	long := strings.Repeat("é", lb.StderrEndBytes)
+	for i, c := range []struct{ named, wrote, want string }{
+		{"fetch", "no " + canary, `"stderr_tail":"no [REDACTED]"`},
+		{"fetch", long, `"stderr_tail":"` + long[lb.StderrEndBytes:] + `"`},
+		{"keeps", "mine", `"stderr_bytes":4`},
+		{"fetch", "", `"running":false`},
+	} {
+		more := map[string]any{"program": c.named, "key": fmt.Sprint("k", i)}
+		if c.named == "keeps" {
+			more["home_id"] = "one"
+		}
+		id := r.open(t, o, 2*i+1, more)
+		if c.wrote != "" {
+			r.spawnOf(t, id).push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte(c.wrote)})
+		}
+		r.exits(t, id)
+		next := r.open(t, o, 2*i+2, more)
+		r.spawnOf(t, next).push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte("another")})
+		got := r.c.Session(t, o, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
+		if got.Status != 200 || !strings.Contains(got.Raw, c.want) || strings.Contains(got.Raw, "another") || c.wrote == "" && strings.Contains(got.Raw, "stderr") {
+			t.Errorf("%s that wrote %.20q ended as %.300s", c.named, c.wrote, got.Raw)
+		}
+	}
+}
+
 // A session that is forgotten leaves nothing it buffered: the stderr of its
 // program's latest stays, counted, for the program's status, until another
 // session of the program is, or its owner is retired.
@@ -645,4 +680,46 @@ func TestAForgottenSessionLeavesItsStderrAlone(t *testing.T) {
 	if outs, total := held(); outs != lb.MaxSessions || total != 0 {
 		t.Fatalf("%d outputs hold %d once the owner was retired", outs, total)
 	}
+}
+
+func TestScratchStatusHoldsBackAnUnfinishedCredential(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	owner := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, owner, 600_000, program("scratch", nil))
+
+	check := func(t *testing.T, want string) {
+		t.Helper()
+		got := r.c.Control(t, "status", map[string]any{
+			"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}},
+		})
+		field := `"stderr_tail":` + strconv.Quote(want)
+		if got.Status != 200 || !strings.Contains(got.Raw, field) {
+			t.Fatalf("status stderr wanted %s, received %s", field, got.Raw)
+		}
+	}
+	write := func(t *testing.T, id, data string) {
+		t.Helper()
+		r.spawnOf(t, id).push(t, keeperclient.Event{
+			Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte(data),
+		})
+	}
+
+	for cut := 0; cut <= len(canary); cut++ {
+		t.Run(strconv.Itoa(cut), func(t *testing.T) {
+			id := r.open(t, owner, cut+1, nil)
+			defer r.exits(t, id)
+			write(t, id, "before "+canary[:cut])
+			if cut < len(canary) {
+				check(t, "before ")
+			} else {
+				check(t, "before [REDACTED]")
+			}
+			write(t, id, canary[cut:]+" after")
+			check(t, "before [REDACTED] after")
+		})
+	}
+	id := r.open(t, owner, len(canary)+2, nil)
+	write(t, id, "before "+canary[:len(canary)-1])
+	r.gone(t, id)
+	check(t, "before ")
 }

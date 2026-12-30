@@ -18,7 +18,7 @@ import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d
 import { Laid } from "./laid3d.ts";
 import { Transcoder } from "./transcoder.ts";
 import type { NodeId, Point } from "./types.ts";
-import type { Look, Met, Region, Seen } from "./viewport3d.ts";
+import type { Frame, Look, Met, Region, Seen } from "./viewport3d.ts";
 
 /** The worlds a thread is walked in wait with the rest of what draws 3D. */
 export { mountWorld } from "./world3d.ts";
@@ -43,6 +43,11 @@ export class Stage {
   /** What this device's own texture format takes for a block. */
   get block(): BlockBytes {
     return this.#transcoder.block;
+  }
+
+  /** The longest edge of a texture this device's graphics card takes. */
+  get edge(): number {
+    return this.#renderer.capabilities.maxTextureSize;
   }
 
   resize(width: number, height: number, ratio: number): void {
@@ -103,8 +108,8 @@ export class Stage {
     this.#camera.updateMatrixWorld(true);
   }
 
-  /** Draws each scene that is on the screen into its own region, `seconds` on. Answers where each scene's words stand. */
-  frame(shown: readonly Region[], seconds: number): Map<NodeId, (Point | undefined)[]> {
+  /** Draws each scene that is on the screen into its own region, `seconds` on. Where one cannot be drawn it stops there: three.js holds on to what it was drawing as it stopped, and is not to draw again. */
+  frame(shown: readonly Region[], seconds: number): Frame {
     const renderer = this.#renderer;
     const placed = new Map<NodeId, (Point | undefined)[]>();
     renderer.setScissorTest(false);
@@ -115,23 +120,29 @@ export class Stage {
       const built = this.#scenes.get(region.scene);
       const { rect } = region;
       if (!built || rect.w < 1 || rect.h < 1) continue;
-      for (const mixer of built.mixers) mixer.update(seconds);
-      for (const avatar of built.avatars) avatar.update(seconds);
-      this.#aim(region);
-      renderer.setViewport(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
-      renderer.setScissor(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
-      renderer.setClearColor(built.sky, 1);
-      renderer.clear();
-      renderer.render(built.scene, this.#camera);
-      placed.set(
-        region.scene,
-        built.labels.map(({ at }) => {
-          const seen = at.clone().project(this.#camera);
-          return seen.z < -1 || seen.z > 1 ? undefined : { x: ((seen.x + 1) / 2) * rect.w, y: ((1 - seen.y) / 2) * rect.h };
-        }),
-      );
+      try {
+        for (const mixer of built.mixers) mixer.update(seconds);
+        for (const avatar of built.avatars) avatar.update(seconds);
+        this.#aim(region);
+        renderer.setViewport(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
+        renderer.setScissor(rect.x, this.#height - rect.y - rect.h, rect.w, rect.h);
+        renderer.setClearColor(built.sky, 1);
+        renderer.clear();
+        renderer.render(built.scene, this.#camera);
+        // Notes on one part stand at one place, worked out once a frame.
+        const stands = new Map([...new Set(built.labels.map(({ at }) => at))].map((at) => [at, at()]));
+        placed.set(
+          region.scene,
+          built.labels.map(({ at }) => {
+            const seen = (stands.get(at) as Vector3).clone().project(this.#camera);
+            return seen.z < -1 || seen.z > 1 ? undefined : { x: ((seen.x + 1) / 2) * rect.w, y: ((1 - seen.y) / 2) * rect.h };
+          }),
+        );
+      } catch {
+        return { placed, failed: region.scene };
+      }
     }
-    return placed;
+    return { placed };
   }
 
   /** What a press at `at`, within a scene's region, met. */

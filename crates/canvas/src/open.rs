@@ -16,7 +16,7 @@ use arca::{
 use prima::{
     AthanorId, Class, Operation, Reason, Refusal, ScopeId, SharedThreadId, ThreadId, ThreadRef,
 };
-use sanctum::{Admitted, Place, Repeat};
+use sanctum::{Admitted, Repeat};
 
 use crate::ports::OwnThreads;
 
@@ -43,15 +43,6 @@ pub enum Opened<'t, 'x> {
     Shared(SharedTx<'t, 'x>, SharedThreadId, LetIn),
 }
 
-/// Fails unless `place`, where a turn may act, is of `thread`. A person has
-/// none, and goes by their right alone.
-fn acts_there(place: Option<Place>, thread: ThreadRef) -> Result<(), Refusal> {
-    match place {
-        Some(place) if !place.is_of(thread) => Err(NOT_FOUND),
-        _ => Ok(()),
-    }
-}
-
 /// Opens `thread` for `call` to write.
 pub fn open<'t, 'x, O: Operation>(
     call: &Admitted<O>,
@@ -59,7 +50,7 @@ pub fn open<'t, 'x, O: Operation>(
     threads: &dyn OwnThreads,
     thread: ThreadRef,
 ) -> Result<Opened<'t, 'x>, Refusal> {
-    acts_there(call.place(tx)?, thread)?;
+    call.acts_in(tx, thread)?;
     match thread {
         ThreadRef::Own(thread) => {
             let grant = call.enter(tx)?;
@@ -83,7 +74,7 @@ pub(crate) fn look<'t, 'x, O: Operation>(
     threads: &dyn OwnThreads,
     thread: ThreadRef,
 ) -> Result<EitherRead<'t, 'x>, Refusal> {
-    acts_there(call.place(tx)?, thread)?;
+    call.acts_in(tx, thread)?;
     match thread {
         ThreadRef::Own(thread) => {
             let rows = tx.athanor(&call.enter(tx)?);
@@ -112,7 +103,7 @@ pub(crate) fn reopen<'t, 'x, O: Operation>(
     threads: &dyn OwnThreads,
     thread: ThreadRef,
 ) -> Result<AthanorRead<'t, 'x>, Refusal> {
-    acts_there(call.place(tx)?, thread)?;
+    call.acts_in(tx, thread)?;
     // The rows the first call reached, whose right is asked for again here.
     call.read(tx)?;
     let own = tx.athanor(&call.enter(tx)?);

@@ -29,8 +29,8 @@ use prima::locus::instance;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
-    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, RequestHead,
-    Sealed, SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
+    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, RequestHead, Sealed,
+    SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
 };
 use prima::{Class, EntryId, Generation, HomeId, Mark, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
@@ -396,6 +396,10 @@ impl Connection {
         if !self.is_open || self.failed.is_some() || self.exchange.done() {
             return Err(SOCKET_OVER);
         }
+        // The first that a platform is sent is the message with the token.
+        if !self.is_injected && !matches!(said, Said::Inject) {
+            return Err(MESSAGE_FIRST);
+        }
         self.waiting.push_back(match said {
             Said::Data(bytes) => Piece::Data(Arc::new(bytes), 0),
             Said::Inject if self.is_injected => return Err(MESSAGE_SPENT),
@@ -679,7 +683,7 @@ impl dyn Courier {
     ) -> Result<Envelope, Refusal> {
         let job = Job::Seal {
             generation,
-            binding,
+            binding: Box::new(binding),
             sealed,
         };
         match self.answered(job).await? {
@@ -725,8 +729,6 @@ impl dyn Courier {
             envelope: held.envelope,
             head: request.head,
             address: request.address,
-            placement: request.placement,
-            field: request.field,
             limits: SendLimits {
                 request_bytes: length,
                 ..request.limits
@@ -925,22 +927,24 @@ pub(crate) trait Kept: Send + Sync {
     /// Every credential any field of which `to` was disclosed, each once.
     fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>>;
 
-    /// The client the account `of` is authorized as at its provider, or `of`
-    /// itself where it is a client: a grant is begun before its account is
-    /// there.
+    /// The client `of`, as which a grant is begun.
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
 
-    /// Spends the attempt at authorizing `of` that was begun with `state`,
-    /// and answers it. One that was spent before, or is past its time, is
-    /// none.
-    fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
-
-    /// The tokens the account `of` has now, for whoever has leave to use its
-    /// `revision`. One that is another account since is refused.
-    fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>>;
+    /// What the account `of` is renewed with, as all of it stands at one
+    /// moment, for whoever has leave to use its `revision`. One that is
+    /// another account since is refused.
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>>;
 }
 
-/// An attempt at an account's grant, as it was begun.
+/// The tokens an account has, and the client it is authorized as at its
+/// provider.
+pub(crate) struct Renewal {
+    pub(crate) client: Held,
+    pub(crate) account: Held,
+}
+
+/// An attempt at an account's grant, as it was begun. Whoever holds it spent
+/// it.
 pub(crate) struct Attempt {
     /// The client it was begun as.
     pub(crate) client: Held,
@@ -959,6 +963,20 @@ pub(crate) enum Exchanged {
     Begun(Begun),
     /// The account's tokens, to be kept before anything is done with them.
     Granted(Granted),
+}
+
+impl Tokens {
+    /// The same, as those of the account they are sealed for.
+    fn of(self, binding: Box<Binding>) -> Granted {
+        Granted {
+            account: Held {
+                binding,
+                envelope: self.envelope,
+            },
+            expires_at: self.expires_at,
+            scopes: self.scopes,
+        }
+    }
 }
 
 /// An account's new tokens and what they are sealed for.
@@ -984,7 +1002,7 @@ pub struct Floor {
     pub intake: IntakeKey,
 }
 
-/// One request to send with a credential placed in it.
+/// One request to send with a credential in the place that is bound to.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attach {
     /// The line this request was allowed as: the digest whoever sends it
@@ -993,10 +1011,6 @@ pub struct Attach {
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
     pub address: SocketAddr,
-    pub placement: Placement,
-    /// Which field of a bundle is placed. A credential of any other kind
-    /// has the one, and names none.
-    pub field: Option<String>,
     pub limits: SendLimits,
     pub body: Vec<u8>,
 }
@@ -1111,18 +1125,12 @@ impl Verified {
 pub enum GrantStep {
     /// What its person is sent to the provider's page with.
     Begin,
-    /// What they came back with.
-    Code {
-        code: GrantCode,
-        state: String,
-        /// The address the caller pinned for the host of the provider's
-        /// token endpoint.
-        address: SocketAddr,
-    },
+    /// New tokens for the ones the account has.
     Refresh {
         /// The revision that whoever asks has leave to use.
         revision: u64,
-        /// As for a code.
+        /// The address the caller pinned for the host of the provider's
+        /// token endpoint.
         address: SocketAddr,
     },
 }
@@ -1132,7 +1140,6 @@ impl std::fmt::Debug for GrantStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Begin => "begin",
-            Self::Code { .. } => "code",
             Self::Refresh { .. } => "refresh",
         })
     }
@@ -1187,9 +1194,9 @@ impl Relayed {
         self.rest.say(Said::Data(bytes)).await
     }
 
-    /// Has the message with the token in it go out here, behind what was
-    /// sent before and before what is sent next. It goes once, and within
-    /// 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
+    /// Has the message with the token in it go out, the first that the
+    /// platform is sent: nothing is sent or ended before it. It goes once,
+    /// and within 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
     pub async fn inject(&mut self) -> Result<(), Refusal> {
         self.rest.say(Said::Inject).await
     }
@@ -1317,12 +1324,27 @@ impl Custody {
         }
     }
 
-    /// Takes one step of an account's grant at its provider: begins it as
-    /// the client `entry`, trades the code the person of the account `entry`
-    /// came back with, or renews what that account holds.
+    /// Trades the code a person came back with for the tokens of the account
+    /// that `attempt`, which is spent, was for. The provider's token endpoint
+    /// is dialed at `address`, which the caller pinned.
     /// The tokens stay with the teller, which answers their envelope, when
     /// they end and what they were granted. Nothing of it is kept here:
     /// whoever asks writes it down before it is used.
+    pub(crate) async fn trade(
+        &self,
+        attempt: Attempt,
+        code: GrantCode,
+        address: SocketAddr,
+    ) -> Result<Granted, Refusal> {
+        let generation = self.kept()?.generation();
+        let binding = attempt.account.clone();
+        let tokens = self.courier.code(generation, attempt, code, address);
+        Ok(tokens.await?.of(binding))
+    }
+
+    /// Takes one step of an account's grant at its provider: begins it as
+    /// the client `entry`, or renews what the account `entry` holds. What
+    /// comes of that is as `trade` has it.
     pub(crate) async fn exchange(
         &self,
         entry: EntryId,
@@ -1330,39 +1352,20 @@ impl Custody {
     ) -> Result<Exchanged, Refusal> {
         let kept = self.kept()?;
         let generation = kept.generation();
-        let (tokens, binding) = match step {
+        match step {
             GrantStep::Begin => {
                 let client = kept.client(entry).await?;
                 let begun = self.courier.begin(generation, client).await?;
-                return Ok(Exchanged::Begun(begun));
-            }
-            GrantStep::Code {
-                code,
-                state,
-                address,
-            } => {
-                let attempt = kept.attempt(entry, state).await?;
-                let binding = attempt.account.clone();
-                let tokens = self.courier.code(generation, attempt, code, address);
-                (tokens.await?, binding)
+                Ok(Exchanged::Begun(begun))
             }
             GrantStep::Refresh { revision, address } => {
-                let client = kept.client(entry).await?;
-                let account = kept.account(entry, revision).await?;
+                let Renewal { client, account } = kept.renewal(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);
-                (tokens.await?, binding)
+                Ok(Exchanged::Granted(tokens.await?.of(binding)))
             }
-        };
-        Ok(Exchanged::Granted(Granted {
-            account: Held {
-                binding,
-                envelope: tokens.envelope,
-            },
-            expires_at: tokens.expires_at,
-            scopes: tokens.scopes,
-        }))
+        }
     }
 
     /// Opens a connection a chat platform keeps open, with the bot's token
@@ -1402,6 +1405,7 @@ fn held(allowed: Allowed) -> Result<(Generation, Held), Refusal> {
         generation,
         binding,
         envelope,
+        bound: _,
     } = *allowed.credential.ok_or(NOTHING_TO_ATTACH)?;
     let binding = Box::new(binding);
     Ok((generation, Held { binding, envelope }))
@@ -1420,7 +1424,7 @@ pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
 );
 /// The teller is not at its socket, or went away in the middle of a job
 /// that does nothing outside it.
-const UNAVAILABLE: Refusal = Refusal::new(
+pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
     "Credentials cannot be used just now.",
@@ -1432,6 +1436,22 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
     "The request may or may not have been sent.",
+);
+/// The other side answered more than the request's limits let anybody read.
+/// What it did with the request is not known. A body that goes past them ends
+/// so, by whichever way it came.
+pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_answer_too_large"),
+    "The request may have been carried out: its answer is more than CYFR reads.",
+);
+/// The other side answered with a part, or compressed, in which no credential
+/// would be found: it is not passed on. What it did with the request is not
+/// known.
+pub const ANSWER_UNMASKABLE: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_answer_unmaskable"),
+    "The answer came in part or compressed, and is not passed on.",
 );
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
@@ -1468,7 +1488,13 @@ pub(crate) const SOCKET_OVER: Refusal = Refusal::new(
     Reason::new("connection_over"),
     "The connection has ended.",
 );
-/// A socket takes its one message once.
+/// A socket takes nothing before its one message.
+pub(crate) const MESSAGE_FIRST: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("message_first"),
+    "The bot has not signed in on this connection yet.",
+);
+/// And that once.
 pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("message_spent"),
@@ -1478,11 +1504,18 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
-/// own answer: its provider refused the grant.
+/// own answer: its provider refused the grant. That it answered too much, or
+/// in a form that is not passed on, is said, and is no less uncertain: a
+/// request is measured before it is sent, so what was too large by then came
+/// back.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
     if sent && why != Why::GrantRefused {
-        return UNCERTAIN;
+        return match why {
+            Why::TooLarge => ANSWER_TOO_LARGE,
+            Why::Unmaskable => ANSWER_UNMASKABLE,
+            _ => UNCERTAIN,
+        };
     }
     let (class, reason, message) = match why {
         // The home asked what this wire has no place for, or of another
@@ -1545,7 +1578,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::TemplateRefused => (
             Class::InvalidArgument,
             "template_refused",
-            "The message needs exactly one place for the credential.",
+            "The message has the credential anywhere but as its token.",
         ),
         Why::DestinationMismatch => (
             Class::Forbidden,
@@ -1560,7 +1593,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::HeaderRefused => (
             Class::InvalidArgument,
             "header_refused",
-            "The request sets a header it may not set.",
+            "The request says something only its credential may, or a header it may not set.",
         ),
         Why::TooLarge => (
             Class::InvalidArgument,
@@ -1664,12 +1697,15 @@ mod tests {
             NOT_ITS_ANSWER,
             UNAVAILABLE,
             UNCERTAIN,
+            ANSWER_TOO_LARGE,
+            ANSWER_UNMASKABLE,
             NOT_THIS_REQUEST,
             NOTHING_TO_ATTACH,
             NOTHING_TO_DISCLOSE,
             NOTHING_KEPT,
             NOTHING_DISCLOSED,
             SOCKET_OVER,
+            MESSAGE_FIRST,
             MESSAGE_SPENT,
         ];
         let theirs = std::iter::successors(Some(TellerRefusal::Malformed), |why| after(*why));

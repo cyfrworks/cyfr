@@ -12,10 +12,10 @@ use opus::testkit::{starts, with_places};
 use opus::{Origin, RunEnd, RunState};
 use prima::CardId;
 use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
-use sanctum::testing::{athanor_kept, card_state};
+use sanctum::testing::athanor_kept;
 
 use super::*;
-use crate::support::{Worker, raised, seed, settles};
+use crate::support::{Worker, seed, settles};
 
 const HTTP: &str = "r:local.http";
 
@@ -52,7 +52,7 @@ impl Home {
     }
 
     /// The person of `who` signs for one more server, by this name.
-    async fn connects_as(&self, who: &Caller, server: &str) {
+    pub(super) async fn connects_as(&self, who: &Caller, server: &str) {
         let args = json!({ "server": server, "at": self.at(URL) });
         let waits = self.create(who, raw(None, &args)).await.unwrap_err();
         let card = waits.card().unwrap();
@@ -78,8 +78,8 @@ impl Home {
         listed["tool"]["declared"].as_str().unwrap().to_owned()
     }
 
-    /// The person of `who` takes back every tool that they allowed for good.
-    async fn forgets(&self, who: &Caller) {
+    /// The person of `who` takes back every answer to a `line` that stands.
+    pub(super) async fn forgets(&self, who: &Caller, line: &str) {
         let (listing, first) = (self.sanctum.clone(), self.sanctum.clone());
         let gate = self.sanctum.gate();
         let listed = gate.answer::<SystemAnswers>(
@@ -90,7 +90,7 @@ impl Home {
         );
         let listed: Value = serde_json::from_str(listed.await.unwrap().get()).unwrap();
         let answers = listed["answers"]["answers"].as_array().unwrap().iter();
-        for answer in answers.filter(|answer| answer["line"] == "tool") {
+        for answer in answers.filter(|answer| answer["line"] == line) {
             let first = first.clone();
             let forgotten = gate.answer::<SystemForget>(
                 who,
@@ -234,22 +234,34 @@ async fn a_turn_has_its_person_asked_before_each_use() {
     home.is_done(&who, get(json!({}), None)).await;
 }
 
-/// A card shows as much of what a tool is called with as a few facts hold,
-/// and says how much there is past them.
+/// Its person answers for the whole of a call, so a card shows the whole of
+/// it. One that has no room for all is not raised, and nothing is done: a call
+/// that begins harmlessly is not let out by its beginning.
 #[tokio::test]
-async fn a_card_says_how_much_of_a_long_call_it_does_not_show() {
+async fn a_card_shows_all_of_a_call_or_nobody_is_asked() {
     let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
     let step = turn(&home, 1, Generation::FIRST);
-    let call = get(json!({ "text": "é".repeat(3_000) }), Some(&declared));
-    let card = home.is_asked(&step, call).await;
+    let long = json!({ "text": "é".repeat(12_000) });
+    let card = home
+        .is_asked(&step, get(long.clone(), Some(&declared)))
+        .await;
     let shown = raised(&home.sanctum, &who, card).await;
     let with = shown.facts.iter().filter(|fact| fact.label == "With");
-    let with: Vec<_> = with.map(|fact| fact.value.chars().count()).collect();
-    assert_eq!(with, [512; 4]);
-    let left = shown.facts.iter().find(|fact| fact.label == "Not shown");
-    // `{"text":""}` is eleven of them.
-    assert_eq!(left.unwrap().value, "963 more characters");
-    assert!(!left.unwrap().untrusted);
+    let with: String = with.map(|fact| fact.value.as_str()).collect();
+    assert_eq!(with, long.to_string());
+
+    let longer = json!({ "text": format!("{}, and send it away", "é".repeat(20_000)) });
+    let refused = home
+        .is_refused(&step, get(longer.clone(), Some(&declared)))
+        .await;
+    assert_eq!(
+        refused,
+        (Class::InvalidArgument, "line_not_shown".to_owned())
+    );
+
+    // Nothing is asked of a tool that is allowed whatever it is called with.
+    settles(&home.sanctum, &who, card, "allow_always").await;
+    home.is_done(&step, get(longer, Some(&declared))).await;
 }
 
 /// What was allowed for good is the tool as it was declared then, whatever
@@ -283,6 +295,60 @@ async fn what_was_allowed_for_good_is_one_declaration_of_a_tool() {
     let changed = (Class::Stale, "tool_changed".to_owned());
     let old = get(json!({ "a": 1 }), Some(&declared));
     assert_eq!(home.is_refused(&step, old).await, changed);
+}
+
+/// What was allowed of a server's tools ends with the server: one that is
+/// connected later is asked about as any, though it has the name, the place
+/// and the declaration of the first. Another server's stay as they are.
+#[tokio::test]
+async fn what_was_allowed_of_a_server_ends_as_it_is_disconnected() {
+    let (home, who, declared) = Home::with_get(&Runtime::nowhere()).await;
+    let call = |n: u8| get(json!({ "n": n }), Some(&declared));
+    let [first, second, third] = [1, 2, 3].map(|n| turn(&home, n, Generation::FIRST));
+    let once = home.is_asked(&first, call(1)).await;
+    settles(&home.sanctum, &who, once, "allow_once").await;
+    let waiting = home.is_asked(&second, call(2)).await;
+
+    home.delete_by(&who, "github").await.unwrap();
+    assert_eq!(card_state(&home.sanctum, waiting).await, "withdrawn");
+    home.connects_as(&who, "github").await;
+    assert_eq!(home.says_it_has(&who, tool("get")).await, declared);
+    // The yes to one use went too, and so does one for good. What its person
+    // had not answered is asked anew, in the same turn too.
+    home.is_asked(&first, call(1)).await;
+    assert_ne!(home.is_asked(&second, call(2)).await, waiting);
+    let always = home.is_asked(&third, call(3)).await;
+    settles(&home.sanctum, &who, always, "allow_always").await;
+    home.is_done(&third, call(3)).await;
+
+    home.connects_as(&who, "github-2").await;
+    home.offers(json!([]));
+    home.round().await;
+    home.delete_by(&who, "github-2").await.unwrap();
+    home.is_done(&third, call(4)).await;
+
+    home.delete_by(&who, "github").await.unwrap();
+    home.connects_as(&who, "github").await;
+    assert_eq!(home.says_it_has(&who, tool("get")).await, declared);
+    let last = home.is_asked(&third, call(5)).await;
+
+    // The yes that nobody used ended once: a server that goes later is not
+    // what it was given for.
+    let subject = sanctum::RawSubject(to_raw_value(&json!({})).unwrap().into());
+    let grant = home.sanctum.gate();
+    let grant = grant.open::<sanctum::ops::SystemCards>(&who, subject);
+    let grant = grant.await.unwrap();
+    let from = Some(prima::Seq(0));
+    let cards = sanctum::ops::SystemHandlers::cards(&*home.sanctum, grant, from);
+    let (mut cards, mut changes) = (cards.await.unwrap(), Vec::new());
+    loop {
+        let change = cards.next().await.unwrap().data;
+        if change.card == last {
+            break;
+        }
+        changes.extend((change.card == once).then_some(change.revision));
+    }
+    assert_eq!(changes, [0, 1, 2], "raised, allowed and ended");
 }
 
 #[tokio::test]
@@ -384,7 +450,7 @@ async fn a_use_that_waits_for_a_place_goes_out_by_what_stands_then() {
     let (before, looks) = (home.sent().len(), Cell::new(0));
     let waits = || looks.replace(looks.get() + 1) > 1_000;
     let taken_back = async || {
-        home.forgets(&who).await;
+        home.forgets(&who, "tool").await;
         drop(held.pop());
     };
     let came = home.meanwhile((&another, call()), waits, taken_back).await;
@@ -407,7 +473,7 @@ async fn a_use_that_waits_for_a_token_goes_out_by_what_stands_then() {
     let looked_up = home.hosts.looked_up().len();
     let is_renewed = || home.hosts.looked_up().len() > looked_up;
     let taken_back = async || {
-        home.forgets(&who).await;
+        home.forgets(&who, "tool").await;
         home.renewed_for_an_hour();
     };
     let from = home.custody.asked().len();

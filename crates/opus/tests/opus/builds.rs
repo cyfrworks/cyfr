@@ -27,8 +27,8 @@ use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::locus::worker::Root;
 use prima::testkit::vectors;
-use prima::{Catalog, EntryRef, HomeId, Operation, RunId, Secret};
-use sanctum::testing::{AllowGate, Inline, NoQuota, Parts, athanor_of, people, person};
+use prima::{AthanorId, Catalog, EntryRef, HomeId, Operation, RunId, Secret};
+use sanctum::testing::{AllowGate, Inline, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Admitted, RawCall, Sanctum};
 use serde::Serialize;
 use tokio::time::Instant;
@@ -63,10 +63,15 @@ pub(crate) fn made() -> Files {
     ])
 }
 
+/// Whose builds they are.
+fn whose() -> AthanorId {
+    athanor_of(people().seated[0])
+}
+
 pub(crate) fn order(kind: EntryKind) -> BuildOrder {
     BuildOrder {
         build: RunId::mint(1, [1; 10]),
-        athanor: athanor_of(people().seated[0]),
+        athanor: whose(),
         kind,
         toolchain: match kind {
             EntryKind::Reagent => "rust".to_owned(),
@@ -286,13 +291,16 @@ async fn a_home_whose_role_is_not_there_builds_nothing() {
     for builds in [client(None), client(Some(locus(None)))] {
         let refused = builds.run(order(EntryKind::Reagent)).await;
         assert_eq!(refused, Err(BuildRefusal::Unavailable));
-        assert_eq!(builds.toolchains().await, Ok(Vec::new()));
+        assert_eq!(builds.toolchains(whose()).await, Ok(Some(Vec::new())));
     }
     // Nobody listens there.
     let builds = client(Some(locus(Some("127.0.0.1:1".to_owned()))));
     let refused = builds.run(order(EntryKind::Reagent)).await;
     assert_eq!(refused, Err(BuildRefusal::Unavailable));
-    assert_eq!(builds.toolchains().await, Err(BuildRefusal::Unavailable));
+    assert_eq!(
+        builds.toolchains(whose()).await,
+        Err(BuildRefusal::Unavailable)
+    );
 
     // Nothing is sent of an order that names another toolchain than its
     // kind's, or that the role would not read.
@@ -322,7 +330,7 @@ async fn a_home_its_locus_does_not_know_is_told_that_nothing_builds_now() {
         let refused = builds.run(order(EntryKind::Reagent)).await;
         assert_eq!(refused, Err(BuildRefusal::Unavailable));
         // What it builds with is told to anybody.
-        assert_eq!(builds.toolchains().await.unwrap().len(), 2);
+        assert_eq!(builds.toolchains(whose()).await.unwrap().unwrap().len(), 2);
     };
     let stranger = LocusEndpoint {
         root: Root::new(Secret::new([1; 32])),
@@ -371,7 +379,7 @@ async fn a_build_that_says_nothing_more_is_let_go_after_its_time() {
     let deaf = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let builds = deaf.local_addr().unwrap().to_string();
     let from = Instant::now();
-    let asked = client(Some(locus(Some(builds)))).toolchains().await;
+    let asked = client(Some(locus(Some(builds)))).toolchains(whose()).await;
     assert_eq!(asked, Err(BuildRefusal::Unavailable));
     assert!(from.elapsed() < Duration::from_secs(10));
 }
@@ -380,13 +388,16 @@ async fn a_build_that_says_nothing_more_is_let_go_after_its_time() {
 async fn a_home_offers_what_its_role_has() {
     let role = BuildsRole::start().await;
     let builds = role.client(home());
-    let both = builds.toolchains().await.unwrap();
+    let both = builds.toolchains(whose()).await.unwrap().unwrap();
     let names: Vec<_> = both.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(names, vectors("locus_builds").texts("languages"));
     assert_ne!(both[0].digest, both[1].digest);
     // Each is the same for as long as the role says the same of it.
     role.lacks("rust");
-    assert_eq!(builds.toolchains().await.unwrap(), both[1..]);
+    assert_eq!(
+        builds.toolchains(whose()).await.unwrap().unwrap(),
+        both[1..]
+    );
     let refused = builds.run(order(EntryKind::Reagent)).await;
     assert_eq!(refused, Err(BuildRefusal::Unavailable));
 }
@@ -440,7 +451,13 @@ impl Builds {
     fn compendium(sanctum: &Arc<Sanctum>, role: &BuildsRole) -> Arc<Compendium> {
         let builds = role.client(sanctum.store().home());
         let quota = Arc::new(NoQuota);
-        Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()))
+        Arc::new(Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        ))
     }
 
     async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
@@ -470,10 +487,12 @@ impl Builds {
         let args = EntryInspectArgs {
             entry: entry("r:local.made"),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,
             log,
+            webhook: None,
         };
         let call = self.admit::<EntryInspect>(args).await;
         let answer = EntryHandlers::inspect(&*self.compendium, call).await;
@@ -497,7 +516,11 @@ impl Builds {
             State::Built => "built",
             State::Refused => "refused",
         };
-        (state, build.reason, versions.len())
+        let why = build.reason.map(|why| {
+            let named = serde_json::to_value(why).unwrap();
+            named.as_str().unwrap().to_owned()
+        });
+        (state, why, versions.len())
     }
 
     async fn log(&self, build: RunId) -> String {
@@ -555,7 +578,9 @@ async fn an_order_goes_from_its_source_to_its_version() {
 
     let call = home.admit::<BuildToolchains>(BuildToolchainsArgs {}).await;
     let offered = BuildHandlers::toolchains(&*home.compendium, call).await;
-    let BuildToolchainsAnswer::Toolchains { toolchains } = offered.unwrap();
+    let BuildToolchainsAnswer::Toolchains { toolchains } = offered.unwrap() else {
+        panic!("it is known")
+    };
     assert_eq!(toolchains.len(), 2);
 }
 
@@ -597,6 +622,16 @@ async fn an_order_that_makes_nothing_says_why() {
     }
 }
 
+/// Starts the home's Compendium, which looks once for what was left. Answers
+/// what it ran for that.
+async fn opens(home: &Builds) -> Vec<&'static str> {
+    home.compendium.start();
+    let (stops, looks) = home.tasks.take("compendium.builds").unwrap();
+    stops.cancel();
+    looks.await;
+    home.tasks.settle().await
+}
+
 /// The home ends while its build runs. Its row says so, and the next opening
 /// orders the same again.
 #[tokio::test]
@@ -614,9 +649,7 @@ async fn an_order_the_last_opening_left_running_is_run_again() {
 
     home.compendium = Builds::compendium(&home.sanctum, &home.role);
     home.role.replies(Reply::built(made()));
-    home.compendium.start();
-    let ran = home.tasks.settle().await;
-    assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+    assert_eq!(opens(&home).await, ["compendium.build"]);
     assert_eq!(home.stands().await, ("built", None, 1));
     let again = home.role.ordered().await.unwrap();
     assert_eq!(again.athanor, first.athanor);
@@ -624,6 +657,5 @@ async fn an_order_the_last_opening_left_running_is_run_again() {
 
     // Nothing is left for the opening after it.
     home.compendium = Builds::compendium(&home.sanctum, &home.role);
-    home.compendium.start();
-    assert_eq!(home.tasks.settle().await, ["compendium.recover"]);
+    assert!(opens(&home).await.is_empty());
 }

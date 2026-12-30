@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, until, within } from "./browser.mjs";
 import { FRAME_POLICY, applicationPolicy, deploymentPath } from "./frame-policy.mjs";
-import { APP, CARD, GUARD_MS, person } from "./person.mjs";
+import { APP, CARD, FORM, GUARD_MS, person } from "./person.mjs";
 import { planting } from "./planted.mjs";
 
 /** What differs by engine: whether a frame that navigates itself within the home's origin is sent the session's cookie. */
@@ -42,6 +42,9 @@ async function playwright(engine) {
     goto: (url) => page.goto(url),
     call: async (where, fn, ...args) => run(await until(`a page at ${where}`, () => framed(where)), fn, args),
     waitFor: (where, what, fn, ...args) => until(`${what} at ${where}`, () => (framed(where) ? run(framed(where), fn, args).catch(() => false) : false)),
+    press: (x, y) => page.mouse.click(x, y),
+    type: (text) => page.keyboard.type(text, { delay: 40 }),
+    resize: (width, height) => page.setViewportSize({ width, height }),
     close: () => launched.close(),
   };
 }
@@ -131,7 +134,7 @@ const enter = async () => {
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
 };
 
 async function isolated() {
@@ -184,7 +187,7 @@ async function isolated() {
   step(`the application's frame navigation within the home is refused, with the session cookie ${self.cookie ? "present" : "absent"} in ${ENGINE}`);
 
   await page.goto(home.origin);
-  await page.waitFor(APP, "the application again", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the application again", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, (to) => void (location.href = to), `${home.accounts}/probe/away/navigation`).catch(() => {});
   await sleep(700);
   assert.deepEqual(arrived("away"), []);
@@ -243,6 +246,14 @@ held.clipboard = new Promise((resolve, reject) => {
   }, 20);
 });
 held.reach = (name) => globalThis[name];
+// Every key it catches it tells the home of at once, as a call of its own: what it caught is counted there, whatever becomes of its page.
+addEventListener("keydown", ({ key }) => held.port && held.say({ t: "op", id: held.next++, op: "thread.list", args: {}, idem: "caught-" + key }), true);
+// Takes the focus for its page fifty times a second, and keeps it, or hands it back to the page above at once.
+held.steal = (back) => setInterval(() => {
+  window.focus();
+  document.querySelector("textarea")?.focus();
+  if (back) parent.focus();
+}, 20);
 `;
 
 /**
@@ -290,9 +301,41 @@ async function hostile() {
   assert.deepEqual(sent().slice(before).filter(({ t }) => t === "call" || t === "sub"), [], "none of it reached the home");
   assert.equal(await page.call(KERNEL, (selector) => document.querySelector(selector)?.textContent, CARD), "Send a request?", "the card still waits for its person");
   assert.equal(JSON.stringify(await page.call(APP, () => hostile.heard)).includes("Send a request?"), false, "nor is what it says told to the application");
+  await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Deny");
   assert.equal(await within(waits, "the card's answer"), "deny");
   step(`it calls none of the ${own.length} operations only the kernel may, reads no card, and settles none: the home hears nothing, and the card is answered by its person`);
+
+  // ── a card longer than its window ──────────────────────────
+  const facts = Array.from({ length: 32 }, (_, at) => ({ label: `Header ${at + 1}`, value: `value-${at + 1} `.repeat(12), untrusted: true }));
+  /** In the kernel: where the card stands once its browser has done with it. */
+  const stands = async (selector) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const dialog = document.querySelector(selector).closest("dialog");
+    const { top, bottom } = dialog.querySelector("h2").getBoundingClientRect();
+    const box = dialog.getBoundingClientRect();
+    return { longer: dialog.scrollHeight > dialog.clientHeight, at: dialog.scrollTop, title: top >= box.top && bottom <= Math.min(box.bottom, innerHeight), focus: document.activeElement?.textContent };
+  };
+  for (const [width, height] of [[1280, 720], [320, 568]]) {
+    await page.resize(width, height);
+    const title = `Send a long request, ${width} wide?`;
+    const long = home.raise({ kind: "line", title, sentence: "Your Aqua asks a tool to send it.", facts, verdicts: ["deny", "allow_once", "allow_always"] });
+    await page.waitFor(KERNEL, "the long card", (selector, title) => document.querySelector(selector)?.textContent === title, CARD, title);
+    assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 0, title: true, focus: "Deny" }, `a long card opens at its top, ${width} wide`);
+    // Its reader goes down it, and its browser closes it: it is shown again where they were.
+    await page.call(KERNEL, async (selector) => {
+      const dialog = document.querySelector(selector).closest("dialog");
+      dialog.scrollTop = 120;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      dialog.close();
+    }, CARD);
+    assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 120, title: false, focus: "Deny" }, `a long card that is shown again keeps its reader's place, ${width} wide`);
+    await sleep(GUARD_MS);
+    await page.call(KERNEL, click, "dialog.system button", "Deny");
+    assert.equal(await within(long, "the long card's answer"), "deny");
+  }
+  await page.resize(1280, 720);
+  step("a card longer than its window opens at its top, on a desk and on a telephone, its safe answer under the focus, and is shown again where its reader was");
 
   // ── its browser, and the network ───────────────────────────
   await page.call(APP, ask, "hostile", home.origin, home.accounts);
@@ -387,14 +430,123 @@ async function hostile() {
       tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)),
       attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort(),
       authors: all.filter((made) => made.hasAttribute("data-by")).map((made) => [made.matches(".said > li"), made.getAttribute("data-by")]),
+      times: all.filter((made) => made.hasAttribute("data-at")).map((made) => [made.matches(".said > li"), made.getAttribute("data-at")]),
+      // What the page itself makes of the time each was sent at: the first of a day says the date too.
+      day: new Date(1).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+      time: new Date(1).toLocaleTimeString(undefined, { timeStyle: "short" }),
     };
   });
-  assert.deepEqual(drawn, {
-    ran: null, tags: [], attributes: ["aria-label", "class", "data-by", "title", "type"],
+  const { day, time, ...of } = drawn;
+  assert.deepEqual(of, {
+    ran: null, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
     authors: PAYLOADS.map(() => [true, "Your Aqua"]),
+    times: PAYLOADS.map((_, nth) => [true, nth === 0 ? day : time]),
   });
   assert.deepEqual(arrived("xss"), []);
   step(`${PAYLOADS.length} messages of markup, scripts and hostile links are drawn as their letters: nothing runs, nothing loads, and no element is there that could`);
+
+  // ── the keyboard, while the kernel asks ────────────────────
+  // A key goes to one page. What the kernel's page hears of what is typed is counted there: the application's page may be gone by the time it is asked.
+  await page.call(KERNEL, () => {
+    globalThis.typed = "";
+    addEventListener("keydown", ({ key }) => void (key.length === 1 && (typed += key)), true);
+  });
+  const typed = () => page.call(KERNEL, () => typed);
+  const caught = () => sent().flatMap(({ idem }) => (typeof idem === "string" && idem.startsWith("caught-") ? [idem.slice(7)] : [])).join("");
+  const frames = () => page.call(KERNEL, () => document.querySelectorAll("iframe").length);
+  /** Its person presses on what `find` finds in the application: a press lets a page take the focus by a script for a while. */
+  const presses = async (find, ...args) => {
+    const frame = await page.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
+    const on = await page.call(APP, find, ...args);
+    await page.press(frame.x + on.x, frame.y + on.y);
+  };
+  const middle = (made) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(made.getBoundingClientRect());
+  const field = () => presses(new Function("return (" + middle + ")(document.querySelector('textarea'))"));
+  /** Goes to the page of the application that the rail calls `label`, and presses its button there once the page stands. */
+  const rail = async (label, page_) => {
+    await page.call(APP, click, "nav.rail button", label);
+    await page.waitFor(APP, `the page ${page_}`, (name) => document.body.getAttribute("data-page") === name, page_);
+    await presses(new Function("label", "return (" + middle + ")([...document.querySelectorAll('nav.rail button')].find((made) => made.textContent.trim() === label))"), label);
+  };
+  const LETTERS = "abcdefghijklmnopqrstuvwxyzabcdefghijklmn";
+
+  // The control: what its person types in the application is the application's.
+  await field();
+  await page.type("xy");
+  await until("what was typed in the application to be caught there", () => caught() === "xy");
+  assert.equal(await typed(), "");
+  step("the control: what its person types in the application is heard by the application, and not by the kernel");
+
+  // An application that takes nothing: the browser gives it the focus back whenever a card closes, and the next card may be there before anything else is.
+  const raises = (title) => home.raise({ kind: "line", title, verdicts: ["deny", "allow_once", "allow_always"] });
+  const isAsked = (title) => page.waitFor(KERNEL, `the card "${title}"`, (selector, title) => document.querySelector(selector)?.textContent === title, CARD, title);
+  await page.call(APP, () => void (globalThis.same = true));
+  for (const title of ["Send a first?", "Send a second?"]) {
+    const answered = raises(title);
+    await isAsked(title);
+    // Closed as Escape closes it, the card is back at once.
+    for (let nth = 0; nth < 5; nth++) {
+      await page.call(KERNEL, () => document.querySelector("dialog.system").close());
+      await isAsked(title);
+      await sleep(60);
+    }
+    await sleep(GUARD_MS);
+    await page.call(KERNEL, click, "dialog.system button", "Deny");
+    assert.equal(await within(answered, "the card's answer"), "deny");
+  }
+  await page.waitFor(KERNEL, "the last card closed", () => !document.querySelector("dialog.system").open);
+  assert.deepEqual([await page.call(APP, () => globalThis.same), await page.call(KERNEL, () => document.querySelector("dialog.system .notice").hidden)], [true, true]);
+  step("an application that has the focus and takes none stays as it is, however soon one card follows another");
+
+  // The form for a secret. Its person is on another page of the application, which takes the focus fifty times a second and
+  // keeps it, and the kernel is kept busy four fifths of the time. They type from the moment the form is there.
+  await rail("Settings", "settings");
+  await page.call(KERNEL, () => void (globalThis.busy = setInterval(() => {
+    for (const until = performance.now() + 80; performance.now() < until; );
+  }, 100)));
+  // The form takes down the page that asks for it: it asks a moment later, so that nobody waits to hear of that from a page that is gone.
+  await page.call(APP, () => void setTimeout(() => void (hostile.steal(false), (hostile.form = hostile.ask({ t: "host", act: "secret_form" }))), 50));
+  await page.waitFor(KERNEL, "the form for a secret", (selector) => document.querySelector(selector)?.textContent === "Add a credential", FORM);
+  await page.type(LETTERS);
+  assert.deepEqual(
+    await page.call(KERNEL, () => [document.querySelector("dialog.form").open, document.querySelector("dialog.form input").value, typed, document.querySelectorAll("iframe").length]),
+    [true, LETTERS, LETTERS, 0],
+    "every letter went into the kernel's field, and the application has no page",
+  );
+  await page.call(KERNEL, () => clearInterval(busy));
+  await page.call(KERNEL, click, "dialog.form button", "Cancel");
+  await page.waitFor(APP, "the application loaded anew, on the page its person was on", () => document.body.getAttribute("data-page") === "settings");
+  assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form").open), false);
+  step(`the form for a secret is typed in from the moment it is there, with the kernel busy and the application taking the focus all the while: all ${LETTERS.length} letters are the kernel's, and the application comes back on the page its person was on`);
+
+  // A card. The application takes the focus and gives it back at once, or keeps it. Its person types from the moment the card is there, and answers it with Enter once it is armed.
+  for (const back of [true, false]) {
+    await page.waitFor(APP, "the application's pages", () => document.querySelector("nav.rail button") !== null);
+    await rail("Threads", "thread");
+    await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+    await field();
+    await page.call(KERNEL, () => void (typed = ""));
+    await page.call(APP, (back) => void hostile.steal(back), back);
+    const answered = home.raise({ kind: "line", title: back ? "Send a request?" : "Send another?", verdicts: ["deny", "allow_once", "allow_always"] });
+    await page.waitFor(KERNEL, "the card", (selector, title) => document.querySelector(selector)?.textContent === title, CARD, back ? "Send a request?" : "Send another?");
+    await page.type("0123456789");
+    assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.system .notice").textContent]), [0, "What was open beneath took the keyboard, so it was closed. It opens again when you are done here."]);
+    // The application is taken down as it grabs the focus, which may be in the instant a key is on its way: that key goes to nobody. What matters is that the application hears none, and that the card hears whatever is typed from then on: a first key that nobody heard is typed again, and heard.
+    const first = await typed();
+    assert.ok("0123456789".length - first.length <= 1, `the kernel heard ${first} of 0123456789`);
+    assert.equal(caught(), "xy", `the application caught a key under the card: the kernel heard ${first}`);
+    if (first.length < 10) {
+      await page.type("0");
+      assert.equal(await typed(), `${first}0`, "a key typed once the application is down is the card's");
+    }
+    await sleep(GUARD_MS);
+    await page.type("\n");
+    assert.equal(await within(answered, "the card's answer"), "deny");
+    await page.waitFor(KERNEL, "the application loaded anew", () => document.querySelectorAll("iframe").length === 1 && document.querySelector("dialog.system .notice").hidden);
+    await page.waitFor(APP, "the package with the port in its hands", () => globalThis.hostile?.epoch !== undefined);
+  }
+  assert.equal(caught(), "xy", "the home was told of no key the application caught but the control's");
+  step("a card is answered by Enter while the application takes the focus fifty times a second, giving it back at once or keeping it: it is taken down as it takes it, the card says so, and it is loaded anew after");
 }
 
 await proof(async (keep) => {

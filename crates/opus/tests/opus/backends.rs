@@ -171,6 +171,7 @@ fn in_lines(process: Process) -> Open {
         argv: Vec::new(),
         size: None,
         packs: None,
+        apart: false,
         nonce: DrawnId::of([7; 16]),
     }
 }
@@ -219,7 +220,7 @@ async fn a_process_is_started_spoken_to_and_closed() {
     assert_eq!(sent, Ok(Written::Running));
     let reading = client.recv(&of, &session, 0, 0).await.unwrap();
     let said: Vec<&str> = reading.entries.iter().map(|it| it.of.as_str()).collect();
-    assert_eq!((said, reading.ended), (vec!["one", "two"], None));
+    assert_eq!((said, reading.ended.clone()), (vec!["one", "two"], None));
     let after = reading.past(0);
     assert_eq!(after, 2);
 
@@ -229,10 +230,14 @@ async fn a_process_is_started_spoken_to_and_closed() {
     let exited = Ended {
         exit_code: Some(0),
         ended_by: None,
+        errors: None,
     };
     for _ in 0..2 {
         let reading = client.recv(&of, &session, after, 30_000).await.unwrap();
-        assert_eq!((reading.entries.len(), reading.ended), (0, Some(exited)));
+        assert_eq!(
+            (reading.entries.len(), reading.ended.clone()),
+            (0, Some(exited.clone()))
+        );
         assert_eq!(reading.past(after), after);
     }
 

@@ -42,10 +42,12 @@ operations:
     words:
       title: Entries
 
-  # Without a version, the active one is described. With `file`, one file of
-  # the source its person writes; with `log`, what a build said; and with
-  # `functions`, what a reagent does. An answer is within one frame of the
-  # kernel's socket, so what may be longer comes in pieces.
+  # Without a version, the active one is described. With `file`, one file: of
+  # the source its person writes, or, of a scroll at its version, one that
+  # version holds. With `log`, what a build said; with `functions`, what a
+  # reagent does; and with `webhook`, whether a webhook may start that function
+  # of it, by the rule `webhook.create` holds it to. An answer is within one
+  # frame of the kernel's socket, so what may be longer comes in pieces.
   entry.inspect:
     summary: One reagent, tincture or scroll, its versions, its source and its last build.
     effect: read
@@ -66,12 +68,18 @@ operations:
         entry: { $ref: "#/$defs/Entry" }
         file: { $ref: "#/$defs/Path" }
         log: { $ref: "#/$defs/BuildId" }
-        # Where a piece of the file or the log begins: the `next` of the one
-        # before.
+        # Where a piece of the file or the log begins, or of those a webhook may
+        # start: the `next` of the one before.
         from: { type: integer, minimum: 0, maximum: 1048576 }
-        # The last file of the source's page before.
+        # The last file of the page before: of the source, or, with a scroll's
+        # version, of that version's files.
         after: { $ref: "#/$defs/Path" }
+        # With a scroll's version: the files that a page or a piece before was
+        # of, by their digest. Every one but the first names them. Where the
+        # version is another by now, nothing is read.
+        digest: { $ref: "#/$defs/Digest" }
         functions: { type: boolean }
+        webhook: { type: string, minLength: 1, maxLength: 200 }
     answers:
       entry:
         type: object
@@ -86,6 +94,11 @@ operations:
           offered: { $ref: "#/$defs/Version" }
           # What its person changed of its defaults.
           changes: { x-document: { maxBytes: 65536 } }
+          # What of that the active version makes nothing of.
+          unused:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Unused" }
           described: { $ref: "#/$defs/Described" }
           # The latest of them, the latest first.
           versions:
@@ -103,14 +116,51 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
           content: { $ref: "#/$defs/Content" }
           next: { $ref: "#/$defs/Next" }
+      # A file of a scroll's version.
+      held:
+        type: object
+        additionalProperties: false
+        required: [version, digest, path, content]
+        properties:
+          version: { $ref: "#/$defs/Version" }
+          # Of all of the version's files.
+          digest: { $ref: "#/$defs/Digest" }
+          path: { $ref: "#/$defs/Path" }
+          content: { $ref: "#/$defs/Content" }
+          next: { $ref: "#/$defs/Next" }
       functions:
         type: object
         additionalProperties: false
-        required: [version, document]
+        required: [version, digest, document]
         properties:
           version: { $ref: "#/$defs/Version" }
+          # Of all of that version, as `webhook` says it of what it looked at:
+          # two answers with the same one are of the same functions.
+          digest: { $ref: "#/$defs/Digest" }
           # `functions` of the document.
           document: { x-document: { maxBytes: 229376 } }
+      webhook:
+        type: object
+        additionalProperties: false
+        required: [is, fills, others]
+        properties:
+          # `unused` where no version of the entry is, and `unknown` where it
+          # has no function of that name to call.
+          is: { type: string, enum: [unused, unknown, takes_none, takes] }
+          # Of all that was looked at, where a version is in use: that version,
+          # what it says of itself and what it runs. A version that was removed
+          # and made again under its name is another.
+          digest: { $ref: "#/$defs/Digest" }
+          # The argument it is given the delivery in, which the webhook's own
+          # input leaves out.
+          fills: { type: string, maxLength: 200 }
+          # Those a webhook may start, by a name it can be asked for by: what a
+          # person chooses among.
+          others:
+            type: array
+            maxItems: 64
+            items: { type: string, maxLength: 200 }
+          next: { $ref: "#/$defs/Next" }
       log:
         type: object
         additionalProperties: false
@@ -126,8 +176,10 @@ operations:
         file: File
         log: Build
         from: From
+        digest: Digest
         after: After
         functions: Functions
+        webhook: Webhook
 
   # Asks a registry, with the credential its person keeps for it. Nothing is
   # stored unless everything that came is what it says it is. A turn has its
@@ -144,6 +196,26 @@ operations:
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
+    refuses:
+      - credentials_unavailable
+      - local_stays_home
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_digest_wrong
+      - registry_has_none
+      - registry_image_invalid
+      - registry_missing
+      - registry_not_chosen
+      - registry_refused
+      - registry_took_down
+      - registry_unavailable
+      - registry_unreachable
+      - signature_missing
+      - signature_refused
     args:
       type: object
       additionalProperties: false
@@ -151,7 +223,8 @@ operations:
       properties:
         # Without a version, the latest release the registry has.
         entry: { $ref: "#/$defs/Entry" }
-        # Another registry than the one its namespace comes from.
+        # Another registry than the one its namespace comes from, of those
+        # you use or this CYFR has for everyone.
         registry: { $ref: "#/$defs/Address" }
     answers:
       pulled:
@@ -173,6 +246,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
       sentence: It is stored and does not run until you choose it.
@@ -234,6 +308,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { unpublished: nothing, published: done, asked: asked }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
@@ -282,6 +357,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
@@ -324,9 +400,10 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
-      sentence: It is not used until you choose a version again. Every version stays.
+      sentence: It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.
       labels: { entry: Entry }
 
   entry.remove:
@@ -363,6 +440,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { removed: done, asked: asked }
     words:
       title: Remove this
       sentence: Its versions, its source and what it kept are gone for good.
@@ -407,6 +485,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { forked: done, asked: asked }
     words:
       title: Make your own
       labels: { entry: From, into: Yours }
@@ -442,9 +521,10 @@ $defs:
   Found:
     type: object
     additionalProperties: false
-    required: [entry, origin, description]
+    required: [entry, description]
     properties:
       entry: { $ref: "#/$defs/Entry" }
+      # None where it has a source alone, and was never built.
       origin: { $ref: "#/$defs/Origin" }
       description: { type: string, maxLength: 2048 }
       active: { $ref: "#/$defs/Version" }
@@ -458,6 +538,30 @@ $defs:
       manifest: { x-document: { maxBytes: 65536 } }
       # Of the manifest: what a consent is given to.
       digest: { $ref: "#/$defs/Digest" }
+      # A scroll's, which a program reads.
+      files: { $ref: "#/$defs/Files" }
+  Files:
+    type: object
+    additionalProperties: false
+    required: [digest, files, more]
+    properties:
+      # Of all of them.
+      digest: { $ref: "#/$defs/Digest" }
+      files:
+        type: array
+        maxItems: 64
+        items: { $ref: "#/$defs/File" }
+      more: { type: boolean }
+  Unused:
+    type: object
+    additionalProperties: false
+    required: [default, address]
+    properties:
+      default: { type: string, maxLength: 64 }
+      # Whether the version has it, and sends to an address of its own instead.
+      address: { type: boolean }
+      # The latest that uses it, if there is one.
+      version: { $ref: "#/$defs/Version" }
   Stored:
     type: object
     additionalProperties: false
@@ -485,6 +589,44 @@ $defs:
     properties:
       path: { $ref: "#/$defs/Path" }
       bytes: { type: integer, minimum: 0, maximum: 1048576 }
+  # Why a build made no version. Whoever is shown one is told what they can do
+  # about it.
+  Why:
+    type: string
+    enum:
+      # The source does not build. The log says why.
+      - failed
+      # What it made, or the source as it is, is not what an entry may be.
+      - reagent_invalid
+      - reagent_feature_refused
+      - reagent_import_refused
+      - wit_invalid
+      - wit_mismatch
+      - tincture_invalid
+      - scroll_empty
+      - scroll_path_invalid
+      - scroll_name_reserved
+      - entry_too_large
+      # Such a version is stored already, or a library is there no more.
+      - version_immutable
+      - library_invalid
+      # There is no room for what it made.
+      - storage_depleted
+      - storage_quota_reached
+      # The builder did not build it.
+      - capacity
+      - timeout
+      - memory
+      - no_memory
+      - unavailable
+      - unauthorized
+      - malformed
+      - protocol_mismatch
+      - output_invalid
+      # Whoever ordered it may not be here any more.
+      - abandoned
+      # Anything else.
+      - other
   Build:
     type: object
     additionalProperties: false
@@ -494,8 +636,8 @@ $defs:
       # The version it makes.
       entry: { $ref: "#/$defs/Entry" }
       state: { type: string, enum: [queued, running, built, refused] }
-      # Why there is no version, by its name.
-      reason: { type: string, minLength: 1, maxLength: 64 }
+      # Why there is no version.
+      reason: { $ref: "#/$defs/Why" }
   # Where the piece after this one begins, when there is one.
   Next: { type: integer, minimum: 1, maximum: 1048576 }
   # A piece of a file's, as text where the file is text.

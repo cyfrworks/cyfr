@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"os"
@@ -22,8 +24,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/cyfr/codex/internal/access"
 )
 
 // The folders programs keep (a person's disk on the Locus service's
@@ -113,31 +113,193 @@ func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 // readHomes writes the folders programs keep into the new snapshot
 // directory dir as its part homes, read through the stack: an empty
 // archive where the mount is not there yet, since a read of it would make
-// it. It refuses, before it reads them, folders holding a name no restore
-// can write back (longNames), and says how many sockets it left out,
-// which no archive holds.
-func (u *updater) readHomes(dir string) error {
+// it. It returns the exact byte size and lowercase SHA-256 digest of the
+// written archive. It refuses, before it reads them, folders holding a name
+// no restore can write back (longNames), and says how many sockets it left
+// out, which no archive holds.
+func (u *updater) readHomes(dir string) (int64, string, error) {
 	fmt.Fprintln(u.out, "Reading the folders programs keep...")
 	target := dir + string(os.PathSeparator) + "homes"
 	free := context.WithoutCancel(u.ctx)
 	if !u.keptPresent {
-		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return err
+		var empty bytes.Buffer
+		if err := tar.NewWriter(&empty).Close(); err != nil {
+			return 0, "", err
 		}
-		return errors.Join(tar.NewWriter(f).Close(), f.Sync(), f.Close())
+		data := empty.Bytes()
+		if err := writeNewFile(target, data); err != nil {
+			return 0, "", err
+		}
+		sum := sha256.Sum256(data)
+		return int64(len(data)), hex.EncodeToString(sum[:]), nil
 	}
 	var lines bytes.Buffer
+	h := sha256.New()
+	var size int64
 	err := u.runStack(free, stackCall{kept: true, stderr: &lines, consume: func(r io.Reader) error {
-		return copyTo(r, target)
+		return copyTo(&countingHashReader{r: r, hash: h, n: &size}, target)
 	}}, "tar", "--sparse", "--numeric-owner", "--format=posix", "-C", keptRoot, "-cf", "-", ".")
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	if n := bytes.Count(lines.Bytes(), []byte(": socket ignored\n")); n > 0 {
 		fmt.Fprintf(u.out, "Left out %d socket%s of the folders programs keep, which no snapshot holds.\n", n, map[bool]string{true: "", false: "s"}[n == 1])
 	}
+	return size, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// countingHashReader is r, with the digest and the count of what it gave.
+type countingHashReader struct {
+	r    io.Reader
+	hash hash.Hash
+	n    *int64
+}
+
+func (c *countingHashReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.hash.Write(p[:n])
+		*c.n += int64(n)
+	}
+	return n, err
+}
+
+// sha256Hex is a SHA-256 digest as snapshot.json records one.
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// homesFault is why the archive of the folders programs keep cannot be put
+// back. What is said of it names nothing in those folders; named is the entry
+// it is of, which the command's tool log alone keeps (keepNamed).
+type homesFault struct{ rule, named string }
+
+func (f homesFault) Error() string { return "its archive of the folders programs keep " + f.rule }
+
+// keepNamed answers err with the name a homesFault in it is of kept in the
+// command's tool log.
+func (u *updater) keepNamed(err error) error {
+	var fault homesFault
+	if !errors.As(err, &fault) || fault.named == "" {
+		return err
+	}
+	return u.keepToolLines(err, "archive of the folders programs keep "+fault.rule, []byte(strconv.Quote(fault.named)))
+}
+
+// checkHomes reads the archive of the folders programs keep whole and refuses
+// one that is not of size bytes with digest as its SHA-256, or that its
+// restore, GNU tar as root in a container that holds the kept-homes mount
+// alone, would stop in the middle of once the folders are cleared: it has to be
+// a whole archive, its end included, of entries that tar writes there
+// (keptEntries). The names in it are Linux's, whatever this machine is: any
+// byte but a slash and a zero may be in one.
+func checkHomes(f io.Reader, size int64, digest string) error {
+	var read int64
+	hashed := &countingHashReader{r: bufio.NewReaderSize(f, 1<<20), hash: sha256.New(), n: &read}
+	archive := &endReader{r: hashed}
+	entries := keptEntries{seed: maphash.MakeSeed(), kinds: map[uint64]byte{}}
+	tr := tar.NewReader(archive)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return homesFault{rule: fmt.Sprintf("is damaged (%v)", err)}
+		}
+		if err := entries.add(h); err != nil {
+			return err
+		}
+	}
+	// The end of an archive is two blocks of zeros, and zeros alone follow:
+	// a reader that met the file's own end first read no such two.
+	if archive.ended {
+		return homesFault{rule: "is cut short"}
+	}
+	rest := make([]byte, 32<<10)
+	for {
+		n, err := archive.Read(rest)
+		if len(bytes.Trim(rest[:n], "\x00")) > 0 {
+			return homesFault{rule: "goes on after its end"}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return homesFault{rule: fmt.Sprintf("does not read (%v)", err)}
+		}
+	}
+	if read != size {
+		return homesFault{rule: fmt.Sprintf("is %d bytes, and snapshot.json records %d", read, size)}
+	}
+	if hex.EncodeToString(hashed.hash.Sum(nil)) != digest {
+		return homesFault{rule: "is not the one snapshot.json records (homes_sha256)"}
+	}
 	return nil
+}
+
+// endReader is r, noting when a read met its end.
+type endReader struct {
+	r     io.Reader
+	ended bool
+}
+
+func (e *endReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	e.ended = e.ended || errors.Is(err, io.EOF)
+	return n, err
+}
+
+// keptEntries are the entries of an archive so far, each its kind (tar's type)
+// by the hash of its path: a person's folder can hold millions.
+type keptEntries struct {
+	seed  maphash.Seed
+	kinds map[uint64]byte
+}
+
+// add refuses the entry h where tar would not write it, and notes it: one
+// outside of the folder it is written in or of a longer name than it writes,
+// one in or linked to what is no folder or no file of the archive before it,
+// and one that is no file, folder, link or fifo. A character device 0:0 is
+// none of a machine's: it is how an overlay marks a name as gone, which any
+// account may make.
+func (k keptEntries) add(h *tar.Header) error {
+	if h.Typeflag == tar.TypeXGlobalHeader {
+		return nil
+	}
+	name, inside := keptName(h.Name)
+	if !inside {
+		return homesFault{"holds an entry outside of them", h.Name}
+	}
+	if len(strings.TrimSuffix(h.Name, "/")) > keptNameMax {
+		return homesFault{"holds a path too long to be written back", h.Name}
+	}
+	for at := path.Dir(name); at != "."; at = path.Dir(at) {
+		if kind, there := k.kinds[k.hash(at)]; there && kind != tar.TypeDir {
+			return homesFault{"holds an entry in what is no folder", h.Name}
+		}
+	}
+	switch h.Typeflag {
+	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink, tar.TypeFifo:
+	case tar.TypeLink:
+		target, _ := keptName(h.Linkname)
+		if kind, there := k.kinds[k.hash(target)]; !there || kind == tar.TypeDir {
+			return homesFault{"holds a second name of a file that is not in it", h.Name}
+		}
+	default:
+		if h.Typeflag != tar.TypeChar || h.Devmajor != 0 || h.Devminor != 0 {
+			return homesFault{"holds a device, or a kind of entry no restore writes", h.Name}
+		}
+	}
+	k.kinds[k.hash(name)] = h.Typeflag
+	return nil
+}
+
+func (k keptEntries) hash(name string) uint64 { return maphash.String(k.seed, name) }
+
+// keptName is the archive's name spelled one way, and whether it lies in the
+// folder the archive is of.
+func keptName(name string) (string, bool) {
+	inside := name != "" && !path.IsAbs(name) && !slices.Contains(strings.Split(name, "/"), "..")
+	return path.Clean(name), inside
 }
 
 // keptThere reports whether the kept-homes mount's volume or folder is
@@ -323,37 +485,34 @@ func (r *restorer) makeKeptSource() error {
 	return nil
 }
 
-// writeHomes puts the snapshot's folders programs keep back: the part
-// opened first, so one that does not open empties nothing; the kept-homes
+// writeHomes puts the snapshot's folders programs keep back: the archive that
+// was checked, by the same open file; the kept-homes
 // volume made where it is not there (keptPresent, read before anything
 // was replaced), as compose would make it; then
 // everything on the mount removed and the part extracted onto it, both
 // through the stack. Each is whole or fails, so a restore run again after
 // a failure puts the part back from the start.
 func (r *restorer) writeHomes() error {
-	k := r.config.kept
-	f, err := os.Open(r.snap.path("homes"))
-	if err != nil {
+	k, homes := r.config.kept, r.snap.own.homes
+	if _, err := homes.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	if k.mount.Type == "volume" && !r.keptPresent {
 		ctx, cancel := r.detached(composeRunTimeout)
-		_, err = r.dockerOutput(ctx, "volume", "create",
-			"--label", "com.docker.compose.project="+access.ProjectName("."),
+		_, err := r.dockerOutput(ctx, "volume", "create",
+			"--label", "com.docker.compose.project="+r.engine.Project(),
 			"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 		cancel()
 		if err != nil {
-			f.Close()
 			return fmt.Errorf("docker could not make the volume %s, which holds the folders programs keep (%v)", k.mount.Source, err)
 		}
 	}
 	free := context.WithoutCancel(r.ctx)
 	writable := []string{keptRoot}
 	if err := r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptClearCapabilities}, "find", keptRoot, "-mindepth", "1", "-delete"); err != nil {
-		f.Close()
 		return err
 	}
-	return r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptWriteCapabilities, stdin: f},
+	return r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptWriteCapabilities, stdin: homes},
 		"tar", "-x", "-f", "-", "-C", keptRoot, "--numeric-owner", "--same-owner", "--same-permissions")
 }
 
@@ -398,7 +557,7 @@ func (u *updater) checkRoom() error {
 		total += n.bytes
 	}
 	total += total / 20
-	where := "backups"
+	where := snapshotsFolder
 	if _, err := os.Stat(where); errors.Is(err, fs.ErrNotExist) {
 		where = "."
 	}

@@ -17,35 +17,46 @@
 mod asks;
 mod mind;
 mod rests;
+mod size;
 mod words;
 
 use std::sync::atomic::Ordering;
 
-use prima::{Class, Reason, Refusal, TurnId};
+use prima::{Class, Reason, Refusal, ScopeSet, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
-pub use rests::BrainWoke;
 pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
-use super::held::Live;
+use super::held::{Live, lock};
 use super::rows::{self, Program};
-use super::sessions::{Enter, TOO_MANY, Wants, over};
+use super::sessions::{Does, Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
-use crate::locus::brain::SIGN_IN_WORD;
 use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
-use crate::locus::brain::event::Event;
+use crate::locus::brain::event::{Ending, Event};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 
-const NO_BRAIN: Refusal = Refusal::new(
+pub(super) const NO_BRAIN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_no_brain"),
     "The program is not one Aqua can think with.",
+);
+const OUTDATED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_outdated"),
+    "The program is older than what can be used here. Update it.",
+);
+/// Its file is not there, for the most part. What else keeps it from being
+/// made is no more its person's to wait for.
+const UNRUNNABLE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_unrunnable"),
+    "The program is not installed, or cannot be started here. Install it.",
 );
 const NOT_BEGUN: Refusal = Refusal::new(
     Class::Unavailable,
@@ -59,6 +70,13 @@ const UNFIT: Refusal = invalid(
 const TOO_MANY_TOOLS: Refusal = invalid(
     "brain_tools_too_large",
     "These are more tools than the program takes.",
+);
+
+/// A turn cannot provide the input or permission its program asks for.
+pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("program_permission_denied"),
+    "The program asked for input or permission that CYFR cannot provide during a turn.",
 );
 
 /// The generation a driver is told each start is of. A process holds one
@@ -156,7 +174,7 @@ impl Programs<'_> {
                 call_key: None,
                 person,
                 standing,
-                repairs: false,
+                does: Does::Work,
             };
             match opus.opens(wants, enter.clone()).await {
                 Ok(live) => break live,
@@ -181,13 +199,6 @@ impl Programs<'_> {
         };
         opus.works(mind, turn, &enter, began).await
     }
-
-    /// The next brain that began something by itself while it rested, once
-    /// there is one. It is told of once, and holds what it began unread
-    /// until a turn goes on with it.
-    pub async fn woke(&self) -> BrainWoke {
-        self.opus.held.rests.woke().await
-    }
 }
 
 impl Opus {
@@ -201,7 +212,7 @@ impl Opus {
             program.ok_or(NO_PROGRAM)
         });
         let program = found.await?;
-        (program.way == Way::Brain)
+        (program.way == Some(Way::Brain))
             .then_some(program)
             .ok_or(NO_BRAIN)
     }
@@ -229,7 +240,14 @@ impl Opus {
     /// Starts the program, once its driver said hello: on the session it had,
     /// or on a new one where the program says that that is gone.
     async fn begins(&self, mind: &mut Mind, enter: &Enter) -> Result<BrainBegan, Refusal> {
-        let gone = |mind: &Mind| over(mind.live.over());
+        // Its driver looks at the program before anything is asked of it.
+        let [outdated, unrunnable] =
+            [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
+        let gone = |mind: &Mind| match mind.live.over() {
+            Some(ended) if *ended == outdated => OUTDATED,
+            Some(ended) if *ended == unrunnable => UNRUNNABLE,
+            ended => over(ended),
+        };
         while !mind.is_greeted() {
             if let Came::Over = mind.hears(self).await {
                 return Err(gone(mind));
@@ -311,13 +329,19 @@ impl Opus {
 }
 
 impl Brain {
-    /// The one word after its command that has such a program, at its
-    /// terminal, sign its person in by its own way.
-    pub const SIGN_IN: &'static str = SIGN_IN_WORD;
-
     /// How it began for this turn.
     pub fn began(&self) -> &BrainBegan {
         &self.began
+    }
+
+    /// What it was given that nobody told it here was written from: the scrolls
+    /// its person uses. Whoever hears it has read that.
+    pub fn drew_on(&self) -> ScopeSet {
+        let given = lock(&self.mind.live.packs);
+        given
+            .as_ref()
+            .map(|it| it.drew_on.clone())
+            .unwrap_or_default()
     }
 
     /// Says `post` to the program, and answers what became of it. Whatever
@@ -352,19 +376,35 @@ impl Brain {
         self.tells(command).await
     }
 
-    /// Tells the program what its person answered its question `question`,
-    /// once.
+    /// Tells the program the answer to its question `question`, once.
     pub async fn reply(
         &mut self,
         question: &str,
         reply: &BrainReply,
-    ) -> Result<BrainPosted, Refusal> {
+    ) -> Result<BrainReplied, Refusal> {
+        let question = words::id(question).ok_or(UNFIT)?;
+        if !self.mind.question_is_open(&question) {
+            return Ok(BrainReplied::Withdrawn);
+        }
         let command = Command::Reply(Reply {
             id: self.mind.names()?,
-            question: words::id(question).ok_or(UNFIT)?,
+            question: question.clone(),
             outcome: reply.outcome().ok_or(UNFIT)?,
         });
-        self.tells(command).await
+        match self.tells(command).await {
+            Ok(BrainPosted::Taken) => Ok(BrainReplied::Taken),
+            Ok(_) if self.mind.take_refused_question(&question) => Ok(BrainReplied::Refused),
+            Ok(_) => Ok(BrainReplied::Withdrawn),
+            Err(_) if self.mind.over().is_none() && !self.mind.question_is_open(&question) => {
+                Ok(BrainReplied::Withdrawn)
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Whether the program still waits on a question it carried.
+    pub fn question_is_open(&self, question: &str) -> bool {
+        words::id(question).is_some_and(|id| self.mind.question_is_open(&id))
     }
 
     async fn tells(&mut self, command: Command) -> Result<BrainPosted, Refusal> {

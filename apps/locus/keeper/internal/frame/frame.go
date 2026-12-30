@@ -40,6 +40,12 @@ const (
 	// zero-length frame from the relay reports that the backend's end is
 	// closed, and one from the client closes the backend's reading side.
 	StreamRelay byte = 5
+	// StreamTaken carries the relay's word, a zero-length frame, that the
+	// backend took the bytes of the client's last frame on StreamRelay: the
+	// client sends the next only then, so that what it sends on another stream
+	// never waits behind what a backend does not take. A frame without bytes is
+	// answered with none.
+	StreamTaken byte = 6
 )
 
 const (
@@ -47,6 +53,9 @@ const (
 	HeaderSize = 5
 	// MaxPayload bounds one frame's payload; writers split larger data.
 	MaxPayload = 64 << 10
+	// OwnPayload is the most the relay sends in one frame of a spawn that has a control
+	// stream, whichever of its streams it is of: what a role holds of each of its runners, twice.
+	OwnPayload = 16 << 10
 )
 
 var (
@@ -57,7 +66,7 @@ var (
 )
 
 func validStream(stream byte) bool {
-	return stream <= StreamRelay
+	return stream <= StreamTaken
 }
 
 // Append encodes one frame onto dst.
@@ -85,6 +94,18 @@ func Write(w io.Writer, stream byte, payload []byte) error {
 	return err
 }
 
+// Begins is the stream and the payload's length that a frame's header names.
+func Begins(header [HeaderSize]byte) (stream byte, n int, err error) {
+	if stream = header[0]; !validStream(stream) {
+		return 0, 0, ErrUnknownStream
+	}
+	length := binary.BigEndian.Uint32(header[1:])
+	if length > MaxPayload {
+		return 0, 0, ErrTooLarge
+	}
+	return stream, int(length), nil
+}
+
 // Read reads one frame from r into buf, which must hold MaxPayload bytes.
 // The returned payload aliases buf. A clean end of input before a header
 // is io.EOF; an end inside a frame is io.ErrUnexpectedEOF.
@@ -96,13 +117,9 @@ func Read(r io.Reader, buf []byte) (byte, []byte, error) {
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return 0, nil, err
 	}
-	stream := header[0]
-	if !validStream(stream) {
-		return 0, nil, ErrUnknownStream
-	}
-	n := binary.BigEndian.Uint32(header[1:])
-	if n > MaxPayload {
-		return 0, nil, ErrTooLarge
+	stream, n, err := Begins(header)
+	if err != nil {
+		return 0, nil, err
 	}
 	if _, err := io.ReadFull(r, buf[:n]); err != nil {
 		if err == io.EOF {

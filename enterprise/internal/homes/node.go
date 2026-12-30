@@ -15,12 +15,14 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -36,6 +38,8 @@ type Rows interface {
 	// that, and Opened of one that is open, and has run it if there was one.
 	Declared(id string) error
 	Opened(id, activation string) error
+	// LetsGo is of one that no restore waits for, and of which none is declared.
+	LetsGo(id string) error
 	// Closed is of one of which nothing runs any more, and that is in the state
 	// to by that: closed, or moving where it was to arrive.
 	Closed(id string, to store.State, said store.Said) error
@@ -75,6 +79,18 @@ type Machine interface {
 	// Stored is what object storage has of the home. It fails where there is
 	// none that a home may be kept in.
 	Stored(context.Context, store.Home) (Stored, error)
+	// Whose is what a home that was put back is by its claim in the object storage, whatever
+	// its row says of that, and unasked where this node has none to ask. It fails where that
+	// does not answer, or where there is none and the row says that the home is kept there.
+	Whose(context.Context, store.Home) (is restored.Is, unasked bool, err error)
+	// Empties takes the home's own files away, and leaves its teller's.
+	Empties(store.Home) error
+	// SetsAside has the home's file be out of the way, if one is here, and is whether one was.
+	// Returns has it be in its place again unless another is there, and Drops deletes it. Each
+	// does nothing where none is aside.
+	SetsAside(store.Home) (bool, error)
+	Returns(store.Home) error
+	Drops(store.Home) error
 	// Lacks is whether there is no file of the home's here.
 	Lacks(store.Home) bool
 	// Usage is how many bytes the home's folders have on the disk, and Part
@@ -437,18 +453,18 @@ func (n *Node) discard(ctx context.Context, home *Home, row store.Home, disks bo
 	return nil
 }
 
-// Enter is a connection to the home at host. A home that is closed is woken
-// for it, and one that drains is waited for and woken again.
+// Enter is a connection of the client's to the home at host. A home that is
+// closed is woken for it, and one that drains is waited for and woken again.
 // It is ErrUnknown where there is none, and a *Refused where it is not to be
 // reached now, which has the home's id beside it.
-func (n *Node) Enter(ctx context.Context, host string) (Visit, error) {
+func (n *Node) Enter(ctx context.Context, host string, client netip.Addr) (Visit, error) {
 	n.mu.RLock()
 	home := n.byHost[host]
 	n.mu.RUnlock()
 	if home == nil {
 		return Visit{}, ErrUnknown
 	}
-	visit, err := home.enter(ctx)
+	visit, err := home.enter(ctx, client)
 	if err != nil {
 		return Visit{Home: home.row.ID}, err
 	}

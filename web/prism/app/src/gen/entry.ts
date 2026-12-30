@@ -26,13 +26,15 @@ export type EntryForkAnswer = { asked: { card: CardId } } | { forked: { entry: E
 /** One reagent, tincture or scroll, its versions, its source and its last build. */
 export interface EntryInspectArgs {
   after?: Path;
+  digest?: Digest;
   entry: Entry;
   file?: Path;
   from?: number;
   functions?: boolean;
   log?: BuildId;
+  webhook?: string;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { log: { build: BuildId; next?: Next; text: string } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { digest: Digest; document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; next?: Next; others: Array<string> } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
@@ -50,6 +52,7 @@ export interface EntryPullArgs {
   registry?: Address;
 }
 export type EntryPullAnswer = { asked: { card: CardId } } | { pulled: { digest: Digest; entry: Entry; registry: Address; signed: boolean } };
+export type EntryPullRefusal = "credentials_unavailable" | "local_stays_home" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_digest_wrong" | "registry_has_none" | "registry_image_invalid" | "registry_missing" | "registry_not_chosen" | "registry_refused" | "registry_took_down" | "registry_unavailable" | "registry_unreachable" | "signature_missing" | "signature_refused";
 
 /** Remove a reagent, a tincture or a scroll and every version of it. */
 export interface EntryRemoveArgs {
@@ -70,7 +73,7 @@ export type Address = string;
 export interface Build {
   build: BuildId;
   entry: Entry;
-  reason?: string;
+  reason?: Why;
   state: "queued" | "running" | "built" | "refused";
 }
 
@@ -82,6 +85,7 @@ export type Content = { text: string } | { base64: string };
 
 export interface Described {
   digest: Digest;
+  files?: Files;
   manifest: Record<string, unknown>;
   version: Version;
 }
@@ -95,6 +99,12 @@ export interface File {
   path: Path;
 }
 
+export interface Files {
+  digest: Digest;
+  files: Array<File>;
+  more: boolean;
+}
+
 export type Follows = "release" | "pinned";
 
 export interface Found {
@@ -102,7 +112,7 @@ export interface Found {
   description: string;
   entry: Entry;
   follows?: Follows;
-  origin: Origin;
+  origin?: Origin;
 }
 
 export type Kind = "reagent" | "tincture" | "scroll";
@@ -128,7 +138,15 @@ export interface Stored {
   version: Version;
 }
 
+export interface Unused {
+  address: boolean;
+  default: string;
+  version?: Version;
+}
+
 export type Version = string;
+
+export type Why = "failed" | "reagent_invalid" | "reagent_feature_refused" | "reagent_import_refused" | "wit_invalid" | "wit_mismatch" | "tincture_invalid" | "scroll_empty" | "scroll_path_invalid" | "scroll_name_reserved" | "entry_too_large" | "version_immutable" | "library_invalid" | "storage_depleted" | "storage_quota_reached" | "capacity" | "timeout" | "memory" | "no_memory" | "unavailable" | "unauthorized" | "malformed" | "protocol_mismatch" | "output_invalid" | "abandoned" | "other";
 
 export interface Operations {
   "entry.activate": { args: EntryActivateArgs; answer: EntryActivateAnswer };
@@ -161,7 +179,7 @@ export const operations = {
       "labels": {
         "entry": "Entry"
       },
-      "sentence": "It is not used until you choose a version again. Every version stays.",
+      "sentence": "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
       "title": "Switch this off"
     }
   },
@@ -180,11 +198,13 @@ export const operations = {
     "words": {
       "labels": {
         "after": "After",
+        "digest": "Digest",
         "entry": "Entry",
         "file": "File",
         "from": "From",
         "functions": "Functions",
-        "log": "Build"
+        "log": "Build",
+        "webhook": "Webhook"
       },
       "title": "Entry"
     }

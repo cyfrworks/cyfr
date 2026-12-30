@@ -89,6 +89,8 @@ pub struct Start {
     /// Its terminal's size, as it was last set.
     pub size: Option<Size>,
     pub packs: Option<Digest>,
+    /// Whether it has its folder and nothing else of its person's.
+    pub apart: bool,
 }
 
 /// Which it is, and never what it was given.
@@ -114,6 +116,8 @@ pub enum Does {
     Writes(Vec<u8>),
     /// It writes to its standard error.
     Complains(Vec<u8>),
+    /// It asks for a host it is not let reach.
+    IsRefused(&'static str),
     Exits(u8),
     /// It is ended by a signal, and nobody of the service's sent it.
     Dies,
@@ -134,6 +138,7 @@ impl std::fmt::Debug for Does {
         match self {
             Self::Writes(bytes) => write!(f, "writes {} bytes", bytes.len()),
             Self::Complains(bytes) => write!(f, "complains in {} bytes", bytes.len()),
+            Self::IsRefused(host) => write!(f, "is refused {host}"),
             Self::Exits(code) => write!(f, "exits with {code}"),
             Self::Dies => f.write_str("dies"),
             Self::Starves(by) => write!(f, "is ended for memory: {}", by.name()),
@@ -477,6 +482,19 @@ impl FakeBackends {
         self.service().lets_go(operation, Ok(()));
     }
 
+    /// Holds the next `operation`, and answers what lets it go, whatever the
+    /// home is known by then.
+    pub fn holds_until(&self, operation: Operation) -> impl FnOnce() + use<> {
+        self.holds(operation);
+        let service = self.service();
+        move || service.lets_go(operation, Ok(()))
+    }
+
+    /// Answers a held operation with the named refusal.
+    pub fn refuses_held(&self, operation: Operation, code: Code) {
+        self.service().lets_go(operation, Err(code.into()));
+    }
+
     /// The next `operation` is done, and its answer never comes.
     pub fn loses(&self, operation: Operation) {
         self.service().state().loses.push(operation);
@@ -496,7 +514,17 @@ impl FakeBackends {
     /// Starts again: another boot, which knows no owner of any home's and has
     /// no process. What was asked of it and not answered yet never is.
     pub fn starts_again(&self) {
-        *lock(&self.serving.began) = Serving::starts();
+        self.begins(Serving::starts());
+    }
+
+    /// The same, and it calls its start `boot`, as another service may have by
+    /// then.
+    pub fn starts_again_as(&self, boot: String) {
+        self.begins(Arc::new(Began::new(boot)));
+    }
+
+    fn begins(&self, began: Arc<Began>) {
+        *lock(&self.serving.began) = began;
         for (_, service) in lock(&self.serving.of).values() {
             service.restart(self.serving.began());
         }

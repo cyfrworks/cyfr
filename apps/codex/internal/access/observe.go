@@ -17,6 +17,7 @@ import (
 // it puts on a join container, which compose does not start.
 const (
 	labelProject      = "com.docker.compose.project"
+	labelWorkingDir   = "com.docker.compose.project.working_dir"
 	labelService      = "com.docker.compose.service"
 	labelJoinProject  = "com.cyfr.access.project"
 	labelJoinID       = "com.cyfr.access.join-id"
@@ -57,8 +58,12 @@ func (c joinContainer) expiry() time.Time {
 	return t
 }
 
-// observe reads every container of the project by its compose label.
+// observe reads every container of the project by its compose label, none for a
+// folder that has no project yet.
 func (e *Engine) observe(ctx context.Context) ([]Container, error) {
+	if e.project == "" {
+		return nil, e.projectErr
+	}
 	res, err := e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelProject + "=" + e.project, "--format", psFormat}, Deadline: probeDeadline})
 	if err != nil {
 		return nil, errors.New(e.callFailed("docker ps", err, res.Stderr))
@@ -81,6 +86,9 @@ func (e *Engine) observe(ctx context.Context) ([]Container, error) {
 // observeJoins reads the project's join containers by the engine's
 // label.
 func (e *Engine) observeJoins(ctx context.Context) ([]joinContainer, error) {
+	if e.project == "" {
+		return nil, e.projectErr
+	}
 	res, err := e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", JoinFilter(e.project), "--format", psJoinFormat}, Deadline: probeDeadline})
 	if err != nil {
 		return nil, errors.New(e.callFailed("docker ps", err, res.Stderr))

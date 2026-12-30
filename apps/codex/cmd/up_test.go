@@ -31,11 +31,11 @@ import (
 )
 
 // bootSentence is the sentence the access settings of the .env text env are
-// refused with (access.ResolveBoot).
+// refused with (access.ReadHead).
 func bootSentence(t *testing.T, env string) string {
 	t.Helper()
 	values := envAssignments(writeTemp(t, ".env", env))
-	_, err := access.ResolveBoot(access.BootInput{File: values, Process: values, Release: true})
+	_, err := access.ReadHead(values)
 	if err == nil {
 		t.Fatalf("the boot accepts %q", env)
 	}
@@ -44,14 +44,13 @@ func bootSentence(t *testing.T, env string) string {
 
 // `cyfr up` refuses a .env whose access settings contradict each other with
 // the boot's own sentence, under the lock, before the stack is checked or
-// anything starts: a missing kind, a server with no browser address at another host, a domain
-// URL that is not the host's, and the compose file's assertion from .env.
+// anything starts: a missing kind, a server with no browser address at another host, and a
+// domain URL that is not the host's.
 func TestUpRefusesAnIncoherentEnvBeforeAnythingStarts(t *testing.T) {
 	for name, env := range map[string]string{
 		"a missing mode":                      "CYFR_HOST=localhost\nCYFR_PORT=4000\n",
 		"no browser address, at another host": "CYFR_BROWSER=none\nCYFR_HOST=cyfr.example.com\n",
 		"a public URL of another":             "CYFR_BROWSER=domain\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://other.example.com\n",
-		"the assertion from .env":             scenarioEnv + "CYFR_LOCAL_INGRESS_ASSERTED=true\n",
 		"a mode that is none":                 "CYFR_BROWSER=tls\n",
 		"an email for a local one":            "CYFR_BROWSER=none\nCADDY_ACME_EMAIL=ops@example.com\n",
 	} {
@@ -365,7 +364,7 @@ func TestEveryDockerCallRunsThroughTheEngine(t *testing.T) {
 		// The pull of the images a first run, a start of cyfr up or a
 		// change of how CYFR is reached needs and this machine lacks, said
 		// as it goes, at a terminal with docker's own progress: a pull
-		// changes nothing of the stack. initProject, upWith and
+		// changes nothing of the stack. initProject, runUp and
 		// runAccess call it.
 		"warmPull": "the pull of the images a run needs, through warmPull",
 		// Whether this account reaches Docker and where that Docker runs
@@ -772,7 +771,7 @@ func (d *tailnetDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 		status := fmt.Sprintf(`{"BackendState":"Running","Self":{"DNSName":%q,"ID":%q},"CertDomains":[%q]}`, d.node+".", d.id, d.node)
 		return access.Result{Stdout: []byte(status)}, nil
 	case c.Args[0] == "ps" && strings.Contains(line, "label=com.docker.compose.project="):
-		project := access.ProjectName(".")
+		project := projectName(".")
 		return access.Result{Stdout: []byte(`{"name":"` + project + `-cyfr-1","service":"` + access.CyfrService + `","state":"running"}` + "\n" + `{"name":"` + project + `-tailscale-1","service":"tailscale","state":"running"}` + "\n")}, nil
 	case c.Args[0] == "inspect":
 		return access.Result{Stdout: []byte(`{"Status":"running","ExitCode":0,"Health":{"Status":"healthy"}}`)}, nil
@@ -885,24 +884,21 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 
 // A start whose pull of an image this machine lacks fails cannot start:
 // it ends there, before the start, naming the image in Docker's words,
-// said once, and the next step, cyfr up's or the CYFR app's Set up and start,
-// where it went on to a start that failed with nothing to do next. An
+// said once, and the next step, where it went on to a start that failed with nothing to do next. An
 // image a service builds is warned of instead, and the start goes on to
 // build it.
 func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 	const answered = "The registry answered, so this is not the network: check the image docker-compose.yml names, then "
 	for _, c := range []struct {
 		name      string
-		withLink  bool
 		buildable bool
 		said      string
 		again     string
 	}{
-		{"cyfr up", true, false, "manifest unknown", answered + "run cyfr up again"},
-		{"the CYFR app's Set up and start", false, false, "manifest unknown", answered + "press Set up and start again"},
-		{"no such image", true, false, `failed to resolve reference "ghcr.io/x": ghcr.io/x: not found`, answered + "run cyfr up again"},
-		{"no network", true, false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer reaches the network, then run cyfr up again"},
-		{"an image a service builds", true, true, "manifest unknown", ""},
+		{"cyfr up", false, "manifest unknown", answered + "run cyfr up again"},
+		{"no such image", false, `failed to resolve reference "ghcr.io/x": ghcr.io/x: not found`, answered + "run cyfr up again"},
+		{"no network", false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer reaches the network, then run cyfr up again"},
+		{"an image a service builds", true, "manifest unknown", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -916,12 +912,8 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 			s.answer("image.absent", image+"\n")
 			s.answer("pull.err", "Error response from daemon:\n  "+c.said+"\n")
 			s.answer("pull.exit", "1")
-			e, err := openEngine(".")
-			if err != nil {
-				t.Fatal(err)
-			}
 			var out bytes.Buffer
-			err = upWith(context.Background(), e, &out, c.withLink, true)
+			err := runUp(context.Background(), &out, true)
 			log := s.log()
 			if c.buildable {
 				warned := "Warning: the image " + shortDigest(image) + " could not be pulled (Error response from daemon: manifest unknown), and this computer does not have it; the start builds it\n"
@@ -974,12 +966,8 @@ func TestAStartPullsTheImageAnOverrideNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.answer("image.absent", local+"\n"+base+"\n")
-	e, err := openEngine(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var out bytes.Buffer
-	if err := upWith(context.Background(), e, &out, true, true); err != nil {
+	if err := runUp(context.Background(), &out, true); err != nil {
 		t.Fatalf("the start answered %v:\n%s", err, out.String())
 	}
 	var pulls, looks []string

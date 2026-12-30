@@ -4,6 +4,7 @@
 //! A home's parts, each made from those before it. Nothing is made later,
 //! and a part that lacks one it needs does not compile.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use std::time::Duration;
 use aqua::Aqua;
 use aqua::seed::Shipped as OfAqua;
 use aqua_memory::AquaMemory;
-use arca::{Store, StoreError, WallTime};
+use arca::{Head, Parked, SeenTo, Store, StoreError, WallTime};
 use bridge_discord::Discord;
 use bridge_slack::Slack;
 use bridge_telegram::Telegram;
@@ -19,7 +20,7 @@ use bridge_whatsapp::WhatsApp;
 use canvas::Canvas;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, Release, ShellBundle, Site};
-use opus::ports::{BuildClient, ToolTable};
+use opus::ports::{BuildClient, DefinitionTable, ToolTable};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Exit, Tasks, Token};
@@ -110,6 +111,7 @@ impl Prepared {
             ],
             site: Site {
                 hosts: hosts.collect(),
+                of_a_peer: d.limits.of_a_peer,
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 link_secret: d.link_secret.take(),
@@ -142,6 +144,8 @@ pub(crate) struct Home {
     aqua_memory: Arc<AquaMemory>,
     emissary: Arc<Emissary>,
     scopes: Scopes,
+    /// What consumers of the home's records gave up on.
+    given_up: watch::Sender<GivenUp>,
     /// How much the domains had begun once each had started what it does by
     /// itself. All they begin after that is work.
     began: OnceLock<u64>,
@@ -207,6 +211,9 @@ pub(crate) fn home(
         fences: Arc::new(OwnersFences),
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
+        definitions: Arc::new(DefinitionTable {
+            egress: prepared.egress.clone(),
+        }),
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),
         freshness: prepared.freshness,
@@ -227,6 +234,7 @@ pub(crate) fn home(
     let compendium = Arc::new(Compendium::new(
         sanctum.clone(),
         builds,
+        prepared.outward.clone(),
         quota.clone(),
         shipped,
     ));
@@ -237,6 +245,7 @@ pub(crate) fn home(
         prepared.egress,
         prepared.outward,
         quota.clone(),
+        Arc::new(aqua::ports::Readers),
     ));
     let canvas = Arc::new(Canvas::new(
         sanctum.clone(),
@@ -285,6 +294,7 @@ pub(crate) fn home(
         aqua_memory,
         emissary,
         scopes,
+        given_up: watch::Sender::default(),
         began: OnceLock::new(),
     }
 }
@@ -349,6 +359,135 @@ async fn notes(mut notices: watch::Receiver<Option<Notice>>, token: Token) -> Ex
     }
 }
 
+/// What consumers of the home's records gave up on and nobody has seen to yet,
+/// and the last that was done about any.
+#[derive(Debug, Default)]
+pub(crate) struct GivenUp {
+    pub(crate) parked: Vec<Parked>,
+    pub(crate) seen_to: Vec<SeenTo>,
+}
+
+/// How much is told of what was done about them.
+const SEEN_TO: u32 = 20;
+
+/// How long after the home's file could not be read it is read again.
+const READ_AGAIN: Duration = Duration::from_secs(1);
+
+impl GivenUp {
+    async fn of(store: &Store) -> Result<Self, StoreError> {
+        Ok(Self {
+            parked: store.parked().await?,
+            seen_to: store.seen_to(SEEN_TO).await?,
+        })
+    }
+
+    /// A line for each consumer that gave up on any that `before` does not
+    /// have. It names no record and nobody: the command `dumps` lists them.
+    pub(crate) fn since(&self, before: &Self, dumps: Option<&str>) -> Vec<String> {
+        let named = |it: &Parked| (it.consumer.clone(), it.seq.0, it.at.0);
+        let had: BTreeSet<_> = before.parked.iter().map(named).collect();
+        let mut new = BTreeMap::<&str, Vec<&Parked>>::new();
+        for parked in self.parked.iter().filter(|it| !had.contains(&named(it))) {
+            new.entry(&parked.consumer).or_default().push(parked);
+        }
+        let lines = new.into_iter().filter_map(|(consumer, new)| {
+            let (first, last) = (new.first()?, new.last()?);
+            let records = match new.len() {
+                1 => "a record".to_owned(),
+                many => format!("{many} records"),
+            };
+            let or_not = if new.iter().all(|it| it.erases) {
+                ""
+            } else {
+                " or let go of"
+            };
+            let lists = dumps.map(|dumps| {
+                format!(" `{dumps}` lists what was given up on, to be tried again{or_not}")
+            });
+            Some(format!(
+                "{consumer} gave up on {records} at {}, for {}. {}{}",
+                opus::utc(first.at.0),
+                last.reason
+                    .as_deref()
+                    .unwrap_or("a reason nobody wrote down"),
+                last.undone,
+                lists.unwrap_or_default(),
+            ))
+        });
+        lines.collect()
+    }
+}
+
+/// What is said of the records that were let go of as the home opened, since no
+/// consumer of this release hears them.
+fn unheard(gone: BTreeMap<String, u64>) -> Vec<String> {
+    let lines = gone.into_iter().map(|(consumer, records)| {
+        let (records, any) = match records {
+            1 => ("a record".to_owned(), "it"),
+            many => (format!("{many} records"), "them"),
+        };
+        format!(
+            "this release lets go of {records} that {consumer} gave up on: nothing takes {any} \
+             any more"
+        )
+    });
+    lines.collect()
+}
+
+/// Lets go of what no consumer of this release hears, and says so. Then it says
+/// once of each record that a consumer gives up on that it did, of those from
+/// before the home opened too, and has whoever asks told what there is.
+async fn tells(
+    (store, told, dumps): (Store, watch::Sender<GivenUp>, Option<String>),
+    token: Token,
+) -> Exit {
+    loop {
+        let gone = tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            gone = store.dismiss_unheard() => gone,
+        };
+        match gone {
+            Ok(gone) => {
+                for line in unheard(gone) {
+                    eprintln!("cyfrd: {line}");
+                }
+                break;
+            }
+            Err(StoreError::NotOwner) => return Exit::Done,
+            Err(_) => tokio::select! {
+                () = token.cancelled() => return Exit::Done,
+                () = sleep(READ_AGAIN) => {}
+            },
+        }
+    }
+    let mut rises = store.signal(Head::PARKED);
+    loop {
+        rises.mark_unchanged();
+        let read = tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            read = GivenUp::of(&store) => read,
+        };
+        let is_read = match read {
+            Ok(now) => {
+                for line in now.since(&told.borrow(), dumps.as_deref()) {
+                    eprintln!("cyfrd: {line}");
+                }
+                told.send_replace(now);
+                true
+            }
+            Err(StoreError::NotOwner) => return Exit::Done,
+            Err(_) => false,
+        };
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            risen = rises.changed(), if is_read => if risen.is_err() {
+                return Exit::Done;
+            },
+            () = sleep(READ_AGAIN), if !is_read => {}
+        }
+    }
+}
+
 /// Carries what the chats say, and what is said to them.
 async fn carries(emissary: Arc<Emissary>, token: Token) -> Exit {
     tokio::select! {
@@ -403,8 +542,9 @@ impl Home {
         Ok(())
     }
 
-    /// Starts what each part does by itself, in the same order.
-    pub(crate) fn start(&self) {
+    /// Starts what each part does by itself, in the same order. `dumps` is the
+    /// command that whoever looks after the home is told of.
+    pub(crate) fn start(&self, dumps: Option<String>) {
         self.sanctum.start();
         self.compendium.start();
         self.opus.start();
@@ -416,6 +556,8 @@ impl Home {
         self.scopes.files.run("blobs", work(store, collects));
         let notices = self.sanctum.notices();
         self.scopes.files.run("notices", work(notices, notes));
+        let given_up = (self.sanctum.store().clone(), self.given_up.clone(), dumps);
+        self.scopes.files.run("given-up", work(given_up, tells));
         let emissary = self.emissary.clone();
         self.scopes.chat.run("gateway", work(emissary, carries));
     }
@@ -450,6 +592,11 @@ impl Home {
     /// What whoever looks after the home is to know of it.
     pub(crate) fn notices(&self) -> watch::Receiver<Option<Notice>> {
         self.sanctum.notices()
+    }
+
+    /// What consumers gave up on, for whoever looks after the home to see to.
+    pub(crate) fn given_up(&self) -> watch::Receiver<GivenUp> {
+        self.given_up.subscribe()
     }
 
     /// Who may reach the home through the link, and what link that is.

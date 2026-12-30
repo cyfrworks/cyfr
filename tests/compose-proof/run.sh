@@ -36,7 +36,7 @@
 #            machine alone, and the preview shows one head to the other.
 #   shutdown `docker compose stop cyfrd` ends within its grace, on its own, while
 #            it holds a /sync stream and a tool call its upstream never answers.
-#   restore  a home with the restore's bar in .env does not open, and the one-off
+#   restore  a home with the restore's record there does not open, and the one-off
 #            declaration `cyfr restore` runs lifts it.
 #   restore-person
 #            `cyfr backup` and `cyfr restore` by a person who is not root: what
@@ -54,7 +54,9 @@
 #            the new release, one refused before the stop for its schema, one
 #            whose new release does not start and is put back by the command it
 #            prints, and one interrupted while the stack is stopped and while
-#            the new release starts.
+#            the new release starts. The new release is of the very images the
+#            run was given, but for the one that does not start; the old one is
+#            of a home's image made on that.
 #
 # proof.Caddyfile is Caddyfile with its site address made plain HTTP, so that
 # Caddy needs no certificate and forwards as the shipped file has it; the run
@@ -346,7 +348,7 @@ vectors, code, path = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
 given = dict(a.split("=", 1) for a in sys.argv[4:])
 text = re.sub(r"\s+", " ", open(path, errors="replace").read())
 templates = [v["template"] for r in vectors["refusals"] if r["code"] == code for v in r["variants"]]
-templates += [v["refusal"]["sentence"] for v in vectors["boot"] if "refusal" in v and v["refusal"]["code"] == code]
+templates += [v["refusal"]["sentence"] for v in vectors["heads"] if "refusal" in v and v["refusal"]["code"] == code]
 for template in templates:
     template = re.sub(r"\s+", " ", template)
     pattern, slots = "", []
@@ -396,10 +398,10 @@ expected() {
   printf '%s\n' "$value"
 }
 
-boot_sentence() {
+head_sentence() {
   python3 -I -c '
 import json, sys
-for v in json.load(open(sys.argv[1]))["boot"]:
+for v in json.load(open(sys.argv[1]))["heads"]:
     if v["name"] == sys.argv[2]:
         print(v["refusal"]["sentence"]); break
 else:
@@ -961,7 +963,10 @@ update_releases() {
   versions="$(candidate_versions "$RUN" "$TREE_VERSION")" || exit 1
   read -r OLD_VERSION NEW_VERSION <<<"$versions"
   step "candidate releases from $TREE_VERSION: $OLD_VERSION and $NEW_VERSION"
-  release_tag "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" "$IMAGE"
+  release_build "ghcr.io/cyfrworks/cyfr:$OLD_VERSION" <<DOCKERFILE
+FROM $IMAGE
+LABEL org.opencontainers.image.version=$OLD_VERSION
+DOCKERFILE
   if [ "$CASE" = update-fail ]; then
     # cyfrd is FROM scratch: overriding CMD to a missing description lets
     # `cyfrd admin schema` succeed while `serve` immediately logs `cyfrd: ...`
@@ -971,10 +976,7 @@ FROM $IMAGE
 CMD ["serve", "--description", "/srv/cyfr/home/missing.json"]
 DOCKERFILE
   else
-    release_build "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" <<DOCKERFILE
-FROM $IMAGE
-LABEL org.opencontainers.image.version=$NEW_VERSION
-DOCKERFILE
+    release_tag "ghcr.io/cyfrworks/cyfr:$NEW_VERSION" "$IMAGE"
   fi
   for v in "$OLD_VERSION" "$NEW_VERSION"; do
     release_tag "ghcr.io/cyfrworks/cyfr-locus:$v" "$LOCUS_IMAGE"
@@ -983,6 +985,8 @@ DOCKERFILE
   NEW_DIGEST="$(store_digest "ghcr.io/cyfrworks/cyfr:$NEW_VERSION")" || exit 1
   LOCUS_DIGEST="$(store_digest "ghcr.io/cyfrworks/cyfr-locus:$NEW_VERSION")" || exit 1
   [ "$OLD_DIGEST" != "$NEW_DIGEST" ] || fail "new release image digest equals old: $OLD_DIGEST"
+  [ "$CASE" = update-fail ] || [ "$NEW_DIGEST" = "$(image_digest "$IMAGE")" ] || fail "the new release is of $NEW_DIGEST, which is not the image the run was given"
+  [ "$LOCUS_DIGEST" = "$(image_digest "$LOCUS_IMAGE")" ] || fail "the new release's Locus is $LOCUS_DIGEST, which is not the image the run was given"
 
   mkdir -p "$RELEASES/$TREE_VERSION" "$RELEASES/$NEW_VERSION"
   "$ROOT/scripts/release/scaffold.sh" "$RELEASES/$TREE_VERSION/cyfr-scaffold.tar.gz" "$OLD_VERSION" "$OLD_DIGEST" "$LOCUS_DIGEST" >"$WORK/scaffold.log" 2>&1 ||
@@ -1059,6 +1063,14 @@ project_new() {
   fi
   cli_ok init up --no-interactive --no-pull
   [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+  local named
+  named="$(env_value COMPOSE_PROJECT_NAME)"
+  [ -n "$named" ] || update_case || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
+  if [ -n "$named" ]; then
+    # The first run took the name it wrote; the project is the run's own instead.
+    docker volume rm "${named}_cyfr-folder" >/dev/null || fail "cyfr up's first run did not mark its project as the folder's"
+    env_set COMPOSE_PROJECT_NAME "$RUN"
+  fi
 
   if update_case; then
     mv "$WORK/docker-compose.yml.held" "$WORK/docker-compose.yml"
@@ -1074,7 +1086,6 @@ project_new() {
 
   env_set CYFR_PORT "$FREE_PORT"
   env_set CYFR_DIRECTORY_URL "http://dir.test:$DIR_PORT"
-  env_set CYFR_LINK
   if [ "$CASE" = shutdown ]; then
     env_set CYFR_PRIVATE_EGRESS_TARGETS "locus,shutdown-upstream"
   fi
@@ -1480,8 +1491,8 @@ modes_case() {
 
   env_set CYFR_HOST cyfr.example.com
   refused_before_start "none with another host" access_none_mismatch key=CYFR_HOST value=cyfr.example.com
-  sentence_text="$(expected "boot sentence 'none with a host'" boot_sentence 'none with a host')" || exit 1
-  grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the boot's own"
+  sentence_text="$(expected "sentence of the head 'none with a host'" head_sentence 'none with a host')" || exit 1
+  grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the refused head's own"
   env_set CYFR_HOST localhost
 
   env_set CYFR_CRYPTO_KEYRING '{"primary":"k1","keys":{"k1":"deadbeef"}}'
@@ -1933,10 +1944,10 @@ restore_case() {
   snapshot="/srv/cyfr/backups/20261018T000000Z"
   home_id="$(env_value CYFR_INSTANCE_ID)"
 
-  step "restore: stopping and removing cyfrd, setting $name in .env"
+  step "restore: stopping and removing cyfrd, writing $name in .cyfr/restore.env"
   compose stop cyfrd >"$WORK/stop.log" 2>&1 || fail "compose stop cyfrd failed"
   compose rm --force cyfrd >"$WORK/rm.log" 2>&1 || fail "compose rm cyfrd failed"
-  printf "%s='%s'\n" "$name" "$snapshot" >>"$WORK/.env"
+  printf "%s='%s'\n" "$name" "$snapshot" >"$WORK/.cyfr/restore.env"
 
   step "restore: starting barred cyfrd refuses with exit $barred_exit"
   compose up --no-start --no-deps cyfrd >"$WORK/up.log" 2>&1 || fail "compose up --no-start cyfrd failed"
@@ -2026,7 +2037,7 @@ PY
   for f in .env docker-compose.yml; do
     [ "$(stat -c %u "$WORK/$f")" = "$(id -u)" ] || fail "$f not owned by person after restore"
   done
-  [ -z "$(env_value CYFR_RESTORE_INCOMPLETE)" ] || fail "CYFR_RESTORE_INCOMPLETE left in .env"
+  [ ! -e "$WORK/.cyfr/restore.env" ] || fail "the restore's record is left"
   ok "restore-person passed: snapshot notes restored, owners 10001:10001 / 10002:10001, config owned by person"
 }
 

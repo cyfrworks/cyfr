@@ -93,8 +93,9 @@ var (
 	// ErrNoPage is of what is at a home's page and is none, or not of the node that it
 	// is to be of.
 	ErrNoPage = errors.New("what the object storage has of where the home keeps something is not the word of the node that had it last")
-	errBusy   = errors.New("where the home keeps something is written by another node at the same time")
-	errNone   = errors.New("where the home keeps something is not in the object storage")
+	// ErrNone is of a home that has no page, and that is to have come from another node.
+	ErrNone = errors.New("where the home keeps something is not in the object storage")
+	errBusy = errors.New("where the home keeps something is written by another node at the same time")
 )
 
 // attempts is how often a page is read again that another node wrote meanwhile.
@@ -311,7 +312,7 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 		case claim == nil || claim.Retired || claim.OfferedTo != b.self() && (claim.Owner != b.self() || claim.OfferedTo != ""):
 			return nil, replica.ErrElsewhere
 		case p == nil:
-			return nil, errNone
+			return nil, ErrNone
 		case p.signer() == b.self():
 			said, err := b.lists(p, b.self())
 			if err == nil && said.Came != this {
@@ -338,6 +339,44 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 	})
 }
 
+// Regains has the list be this node's word again, of a home that it has in the place of a node
+// that is gone, or has nothing of the home: by what that one said last, if it is trusted here, and
+// by what is written down here. What this node signed over is over with that.
+func (b *Book) Regains(ctx context.Context, home string) error {
+	b.forgets(home)
+	return b.turns(ctx, home, true, func(p *page, claim *replica.Claim) (*page, error) {
+		if claim == nil || claim.Retired || claim.Owner != b.self() {
+			return nil, replica.ErrElsewhere
+		}
+		if p == nil {
+			p = &page{Home: home}
+		}
+		by := p.signer()
+		is, err := b.lists(p, by)
+		switch {
+		case p.Listed == nil || errors.Is(err, ErrNoPage):
+			is = listed{}
+		case errors.Is(err, store.ErrUntrusted):
+			b.Log.Warn("a home is this node's again, and the node that had it is not trusted: where it had the home keep something is not known here", "home", home, "node", by)
+			is = listed{}
+		case err != nil:
+			return nil, err
+		}
+		if by != b.self() {
+			is.Came = came{by, is.Opening}
+		}
+		if err := b.Rows.Inherit(home, b.self(), is.Nodes); err != nil {
+			return nil, fmt.Errorf("where the home keeps something is not written down here: %w", err)
+		}
+		b.drops(p)
+		nodes, err := b.kept(home, is.Nodes...)
+		if err != nil {
+			return nil, err
+		}
+		return p, b.signs(p, listed{Nodes: nodes, Came: is.Came})
+	})
+}
+
 // Passes signs a home over that this node had, after that opening, to the node that it went
 // to by its claim: by an offer, or as that one took it over. It is there once this is nil,
 // whichever of the two writes first, whoever has the home by then, and whatever is there
@@ -345,6 +384,10 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 // taken it, which it may have before the claim names it: then the handover alone is added,
 // also where this node was ended in between and does it again. Of a home that is no more
 // nothing is signed.
+//
+// One that it signed for another node after the same opening is of an offer that was not taken,
+// if the claim offers the home to this one by now, or names it: no two nodes have the home after
+// one opening. So that goes, and this is in its place.
 func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error {
 	signed, err := b.Key.HandsOver(home, to, opening)
 	if err != nil {
@@ -369,6 +412,14 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			}
 			own = err != nil || said.Came.From != b.self() || said.Came.Opening < opening
 		}
+		// This very one stands, and the list with it: the two are written at once. So does one
+		// after a later opening: this node was put back since.
+		if p != nil {
+			was, has := b.signed(p), claim.Owner == to || mine
+			if was.Opening > opening || was.Opening == opening && (was.To == to || !has) {
+				return nil, nil
+			}
+		}
 		if p == nil {
 			p = &page{Home: home}
 		}
@@ -382,14 +433,6 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 				return nil, err
 			}
 		}
-		// What it signed after a later opening stands: this one is less than that where its
-		// hostd.db was put back since.
-		if slices.ContainsFunc(p.Handovers, func(text []byte) bool {
-			is, err := identity.Says(text)
-			return err == nil && is.From == b.self() && is.Opening > opening
-		}) {
-			return p, nil
-		}
 		b.drops(p)
 		p.Handovers = append(p.Handovers, signed)
 		for len(p.Handovers) > identity.MostHandovers {
@@ -397,6 +440,43 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 		}
 		return p, nil
 	})
+}
+
+// Stays has nothing stand there that this node signed over, of a home that is its own by its
+// claim, and that it offers to nobody any more: who was to have it did not take it, and is not
+// to be taken for the one that has it.
+func (b *Book) Stays(ctx context.Context, home string) error {
+	return b.turns(ctx, home, false, func(p *page, claim *replica.Claim) (*page, error) {
+		if p == nil || claim == nil || claim.Retired || claim.Owner != b.self() || claim.OfferedTo != "" {
+			return nil, nil
+		}
+		b.drops(p)
+		return p, nil
+	})
+}
+
+// Had are the nodes that had the home before this one, by what stands there: the one that the
+// home came here from, and each that signed it over. Whoever of them has something of it still
+// may have it back, where nothing of it is here. It is nobody's word, and is only whom to tell.
+func (b *Book) Had(ctx context.Context, home string) (nodes []string, err error) {
+	p, _, err := b.read(ctx, home)
+	if errors.Is(err, ErrNoPage) || err == nil && p == nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	nodes = append(nodes, p.signer())
+	if is, err := b.lists(p, b.self()); err == nil {
+		nodes = append(nodes, is.Came.From)
+	}
+	for _, text := range p.Handovers {
+		if one, err := identity.Says(text); err == nil {
+			nodes = append(nodes, one.From)
+		}
+	}
+	slices.Sort(nodes)
+	return slices.DeleteFunc(slices.Compact(nodes), func(id string) bool { return id == b.self() || !identity.IsID(id) }), nil
 }
 
 // shortens takes the handover away that is from longest ago.
@@ -421,4 +501,29 @@ func (b *Book) Handovers(ctx context.Context, home string) ([][]byte, error) {
 		return nil, err
 	}
 	return p.Handovers, nil
+}
+
+// Signed is what this node signed as it handed the home over last, or nothing where it did not
+// since it had the home, or where something is there that is no page. Nobody else can have it be
+// there, whoever has the storage's key: at the most one that was signed before it.
+func (b *Book) Signed(ctx context.Context, home string) (last identity.Handover, err error) {
+	p, _, err := b.read(ctx, home)
+	if errors.Is(err, ErrNoPage) || err == nil && p == nil {
+		return last, nil
+	}
+	if err != nil {
+		return last, err
+	}
+	return b.signed(p), nil
+}
+
+// signed is the last handover in the page that is this node's own, by its signature.
+func (b *Book) signed(p *page) (last identity.Handover) {
+	for _, text := range p.Handovers {
+		is, err := identity.ReadHandover(text, func(from string) (ed25519.PublicKey, bool) { return b.Key.Public(), from == b.self() })
+		if err == nil && is.Home == p.Home && is.Opening > last.Opening {
+			last = is
+		}
+	}
+	return last
 }

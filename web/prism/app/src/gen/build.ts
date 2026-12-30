@@ -10,9 +10,9 @@ export interface BuildCompileArgs {
 }
 export type BuildCompileAnswer = { asked: { card: CardId } } | { build: Build };
 
-/** What this CYFR can build with. */
+/** What this CYFR can build with, where that is known yet. A build waits for no such word. */
 export type BuildToolchainsArgs = Record<string, never>;
-export type BuildToolchainsAnswer = { toolchains: { toolchains: Array<Offered> } };
+export type BuildToolchainsAnswer = { toolchains: { toolchains: Array<Offered> } } | { unknown: Record<string, never> };
 
 /** Whether an entry's source can be built. */
 export interface BuildValidateArgs {
@@ -23,7 +23,7 @@ export type BuildValidateAnswer = { invalid: { message: string; reason: string }
 export interface Build {
   build: BuildId;
   entry: Entry;
-  reason?: string;
+  reason?: Why;
   state: "queued" | "running" | "built" | "refused";
 }
 
@@ -39,6 +39,8 @@ export interface Offered {
 }
 
 export type Toolchain = string;
+
+export type Why = "failed" | "reagent_invalid" | "reagent_feature_refused" | "reagent_import_refused" | "wit_invalid" | "wit_mismatch" | "tincture_invalid" | "scroll_empty" | "scroll_path_invalid" | "scroll_name_reserved" | "entry_too_large" | "version_immutable" | "library_invalid" | "storage_depleted" | "storage_quota_reached" | "capacity" | "timeout" | "memory" | "no_memory" | "unavailable" | "unauthorized" | "malformed" | "protocol_mismatch" | "output_invalid" | "abandoned" | "other";
 
 export interface Operations {
   "build.compile": { args: BuildCompileArgs; answer: BuildCompileAnswer };
@@ -92,7 +94,7 @@ export const turns = {
   "build.toolchains": {
     "approval": "none",
     "effect": "read",
-    "summary": "What this CYFR can build with.",
+    "summary": "What this CYFR can build with, where that is known yet. A build waits for no such word.",
     "title": "Toolchains"
   },
   "build.validate": {

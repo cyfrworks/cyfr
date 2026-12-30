@@ -9,7 +9,7 @@ use libfuzzer_sys::fuzz_target;
 use prima::{jcs, json};
 
 fuzz_target!(|bytes: &[u8]| {
-    let _ = json::read_carried(bytes);
+    let _ = json::read_carried(bytes, json::MAX_VALUES);
     let Ok(value) = json::read(bytes) else {
         return;
     };

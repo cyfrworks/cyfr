@@ -123,15 +123,19 @@ if (!RELEASE) throw new Error("Cargo.toml names no release");
 /** What every ring is bundled as. */
 const BUNDLED = { bundle: true, minify: true, target: "es2023", legalComments: "none", banner: { js: "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 CYFR Works Inc." }, metafile: true, write: false, logLevel: "silent" };
 
+/** What both rings read from. It reads from nothing itself. */
+const SHARED = "shared/src/";
+
 /**
- * What a ring holds that it may not. A ring is made of its own files, and
- * the application of npm packages beside: whatever else was bundled, by
- * whichever way it was named, is wrong. What is imported for its types
+ * What a ring holds that it may not. A ring is made of its own files and of
+ * what both share, and the application of npm packages beside: whatever else
+ * was bundled, by whichever way it was named, is wrong. What is imported for its types
  * alone is in no bundle, and is read from the source.
  */
 async function strays(root, ring, metafile) {
   const isApp = ring === "app";
-  const mayHold = (file) => file.startsWith(`${ring}/src/`) || (isApp && file.startsWith("node_modules/"));
+  const isIts = (file) => file.startsWith(`${ring}/src/`) || file.startsWith(SHARED);
+  const mayHold = (file) => isIts(file) || (isApp && file.startsWith("node_modules/"));
   const wrong = Object.keys(metafile.inputs)
     .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
     .filter((file) => !mayHold(file))
@@ -150,8 +154,11 @@ async function strays(root, ring, metafile) {
     for (const [, named] of text.matchAll(IMPORTED)) {
       const file = named.startsWith(".") ? relative(root, resolve(dirname(path), named)) : undefined;
       const tauri = TAURI_API.test(named) && from !== TAURI_ADAPTER;
-      if (tauri || (file === undefined ? !isApp && !named.startsWith("gathered:") : !file.startsWith(`${ring}/src/`))) wrong.push(`${from} imports ${named}`);
+      if (tauri || (file === undefined ? !isApp && !named.startsWith("gathered:") : !isIts(file))) wrong.push(`${from} imports ${named}`);
     }
+  }
+  for (const { path, text } of await sources(root, SHARED)) {
+    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${relative(root, path)} imports ${named}`);
   }
   return wrong;
 }
@@ -173,7 +180,7 @@ async function kernelScript(root) {
  */
 async function application(root) {
   const naming = new Map();
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: marked, plugins: [makers(root, naming)] });
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: { ...marked, CYFR_RELEASE: JSON.stringify(RELEASE) }, plugins: [makers(root, naming)] });
   const wrong = await strays(root, "app", metafile);
   const named = (path) => path.slice(path.lastIndexOf("/") + 1);
   const files = Object.fromEntries(outputFiles.map(({ path, contents }) => [named(path), contents]));

@@ -47,6 +47,18 @@ pub mod run {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
+            changes: Option<::prima::json::Document>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            input: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
             next: Option<u64>,
             #[serde(
                 default,
@@ -85,6 +97,7 @@ pub mod run {
                 kind: "run",
             }),
             labels: &[("run", "Run")],
+            as_written: &[],
             summary: "How a run stands, and what it returned.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"from\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"run\":{\"description\":\"Run\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"run\"],\"type\":\"object\"}",
@@ -114,7 +127,7 @@ pub mod run {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub entry: Option<::prima::EntryRef>,
+        pub named: Option<String>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -133,8 +146,8 @@ pub mod run {
             if let Some(value) = &self.before {
                 ::prima::op::check_written("before", value, 41, 41)?;
             }
-            if let Some(value) = &self.entry {
-                ::prima::op::check_written("entry", value, 5, 200)?;
+            if let Some(value) = &self.named {
+                ::prima::op::check_text("named", value, 1, 200)?;
             }
             Ok(())
         }
@@ -178,12 +191,13 @@ pub mod run {
             resource: None,
             labels: &[
                 ("before", "Before"),
-                ("entry", "Reagent"),
+                ("named", "Reagent"),
                 ("open", "Still going"),
             ],
+            as_written: &[],
             summary: "Your runs, the last one started first.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"open\":{\"description\":\"Still going\",\"type\":\"boolean\"}},\"required\":[],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"named\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"open\":{\"description\":\"Still going\",\"type\":\"boolean\"}},\"required\":[],\"type\":\"object\"}",
             ),
             title: "Your runs",
             sentence: None,
@@ -250,6 +264,7 @@ pub mod run {
                 kind: "entry",
             }),
             labels: &[("entry", "Reagent"), ("function", "Function"), ("input", "With")],
+            as_written: &["input"],
             summary: "Run a reagent.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}",
@@ -259,6 +274,10 @@ pub mod run {
         };
         type Args = RunStartArgs;
         type Answer = RunStartAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -287,7 +306,16 @@ pub mod run {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RunStopAnswer {
         #[serde(rename = "ended")]
-        Ended { run: ::prima::RunId, state: State },
+        Ended {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            answered: Option<Answered>,
+            run: ::prima::RunId,
+            state: State,
+        },
         #[serde(rename = "stopped")]
         Stopped { run: ::prima::RunId },
     }
@@ -318,6 +346,7 @@ pub mod run {
                 kind: "run",
             }),
             labels: &[("run", "Run")],
+            as_written: &[],
             summary: "Stop a run.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"run\":{\"description\":\"Run\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"run\"],\"type\":\"object\"}",
@@ -327,6 +356,15 @@ pub mod run {
         };
         type Args = RunStopArgs;
         type Answer = RunStopAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    RunStopAnswer::Ended { .. } => ::prima::op::CameTo::Nothing,
+                    RunStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -379,6 +417,46 @@ pub mod run {
         ::serde::Serialize
     )]
     #[serde(remote = "Self")]
+    pub enum Answered {
+        #[serde(rename = "ok")]
+        Ok,
+        #[serde(rename = "err")]
+        Err,
+    }
+    ::prima::name_only!(Answered);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum CallRefusal {
+        #[serde(rename = "call_unknown_function")]
+        CallUnknownFunction,
+        #[serde(rename = "call_missing_argument")]
+        CallMissingArgument,
+        #[serde(rename = "call_invalid_arguments")]
+        CallInvalidArguments,
+        #[serde(rename = "call_unsupported_type")]
+        CallUnsupportedType,
+        #[serde(rename = "call_arguments_too_large")]
+        CallArgumentsTooLarge,
+    }
+    ::prima::name_only!(CallRefusal);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
     pub enum RunOrigin {
         #[serde(rename = "interactive")]
         Interactive,
@@ -400,6 +478,18 @@ pub mod run {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub answered: Option<Answered>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub call_refusal: Option<CallRefusal>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub card: Option<::prima::CardId>,
         #[serde(
             default,
@@ -409,6 +499,12 @@ pub mod run {
         pub ended_at: Option<u64>,
         pub entry: ::prima::EntryRef,
         pub function: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub input: Option<String>,
         pub origin: RunOrigin,
         #[serde(
             default,
@@ -431,6 +527,12 @@ pub mod run {
         pub standing: Option<::prima::StandingId>,
         pub started_at: u64,
         pub state: State,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadId>,
     }
     ::prima::object_only!(Run);
     impl ::std::fmt::Debug for Run {
@@ -453,6 +555,9 @@ pub mod run {
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
+            if let Some(value) = &self.input {
+                ::prima::op::check_text("input", value, 0, 200)?;
+            }
             if let Some(value) = &self.parent {
                 ::prima::op::check_written("parent", value, 41, 41)?;
             }
@@ -469,6 +574,9 @@ pub mod run {
                 0,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -493,7 +601,7 @@ pub mod run {
                     ::prima::op::check_document("said", held, 65536)?;
                 }
                 Self::State(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("state", held)?;
                 }
             }
             Ok(())
@@ -502,6 +610,12 @@ pub mod run {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Stands {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub answered: Option<Answered>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",

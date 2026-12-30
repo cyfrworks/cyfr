@@ -51,25 +51,32 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")
 home=$work/$name
 tools=busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
 made=() # images named or built here
+project_of() {
+  local p
+  p=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$home/.env" 2>/dev/null || true)
+  printf '%s\n' "${p:-$name}"
+}
 cleanup() {
   status=$?
   trap - EXIT
+  local project
+  project=$(project_of)
   if [ "$status" != 0 ]; then
-    docker ps --all --filter "label=com.docker.compose.project=$name" --format '{{.Names}} {{.Status}}' >&2 || true
-    for service in cyfrd teller; do docker logs --tail 15 "$name-$service-1" >&2 2>&1 || true; done
+    docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Status}}' >&2 || true
+    for service in cyfrd teller; do docker logs --tail 15 "$project-$service-1" >&2 2>&1 || true; done
   fi
   if [ -n "${SMOKE_KEEP:-}" ]; then
-    echo "kept: $work, and the containers of the project $name" >&2
+    echo "kept: $work, and the containers of the project $project" >&2
     exit "$status"
   fi
   local ids
-  ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$name")
+  ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project")
   # shellcheck disable=SC2086 # one word each
   [ -z "$ids" ] || docker rm --force --volumes $ids >/dev/null 2>&1 || true
-  ids=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$name")
+  ids=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
   # shellcheck disable=SC2086
   [ -z "$ids" ] || docker volume rm --force $ids >/dev/null 2>&1 || true
-  ids=$(docker network ls --quiet --filter "label=com.docker.compose.project=$name")
+  ids=$(docker network ls --quiet --filter "label=com.docker.compose.project=$project")
   # shellcheck disable=SC2086
   [ -z "$ids" ] || docker network rm $ids >/dev/null 2>&1 || true
   # What the home's users made is theirs to remove, or root's.
@@ -101,16 +108,17 @@ schema=$(sed -n 's/^CYFR_SCHEMA=//p' <<<"$said") its=$(sed -n 's/^CYFR_RELEASE=/
 # home is updated to an earlier one.
 IFS=. read -r major minor patch <<<"${its%%-*}"
 old=0.0.0-smoke.$$ new=$major.$minor.$((patch + 1))-smoke.$$
-# A second image, by another digest, of the same programs.
-printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$new" | docker build --quiet --tag "$name-new" - >/dev/null
-made+=("$name-new")
+# The older one's image, by another digest, of the same programs. The later
+# one's is the image itself.
+printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$old" | docker build --quiet --tag "$name-old" - >/dev/null
+made+=("$name-old")
 digest() { docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p' | head -n 1; }
 # A port nobody has, and one of 200 networks nobody else is likely on.
 port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 net=172.16.$((RANDOM % 200 + 20))
 releases=$work/releases
 for version in "$old" "$new"; do
-  if [ "$version" = "$old" ]; then from=$image; else from=$name-new; fi
+  if [ "$version" = "$old" ]; then from=$name-old; else from=$image; fi
   for one in "$from=ghcr.io/cyfrworks/cyfr:$version" "$locus=ghcr.io/cyfrworks/cyfr-locus:$version"; do
     ! docker image inspect "${one#*=}" >/dev/null 2>&1 || fail "${one#*=} is here already, and is not this run's"
     docker tag "${one%%=*}" "${one#*=}"
@@ -182,7 +190,7 @@ does() {
 says() { grep -qF -- "$1" "$work/said" || { cat "$work/said" >&2; fail "it does not say: $1"; }; }
 answers() { curl --silent --fail --max-time 5 "http://localhost:$port/" 2>/dev/null | grep -q '/_k/[0-9a-f]*\.js'; }
 in_data() { docker run --rm --network none --volume "$home/data:/data" "$tools" sh -c "$1"; }
-of() { docker inspect --format "$2" "$name-$1-1"; }
+of() { docker inspect --format "$2" "$(project_of)-$1-1"; }
 
 # --- a first run -----------------------------------------------------------
 
@@ -205,7 +213,7 @@ ok 'cyfr up sets a CYFR up, tells its setup link, and it answers on this machine
 755 0:0 /data/locus/public
 400 0:0 /data/locus/homes/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env").json" ] || fail 'the folders are not their users alone'
 [ "$(of cyfrd '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}') $(of teller '{{.Config.User}}')" = '10001:10001 true 10002:10001' ] || fail 'the two programs are not two users'
-[ "$(of cyfrd '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^CYFR')" = 1 ] || fail 'cyfrd is told something by its environment'
+[ "$(of cyfrd '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^CYFR')" = 0 ] || fail 'cyfrd is told something by its environment'
 ! grep -q KEYRING "$home/.env" || fail 'a keyring is in .env'
 in_data 'cat /data/home/home.json' >"$work/home.json"
 python3 -I - "$work/home.json" "$home/.env" "$root/contracts/vectors/host_control.json" <<'PY'
@@ -214,15 +222,14 @@ import json, re, sys
 home, settings, vector = (open(path).read() for path in sys.argv[1:])
 home, vector = json.loads(home), json.loads(vector)
 env = dict(line.split("=", 1) for line in settings.splitlines() if re.match(r"[A-Z_]+=", line))
-tunnel = home["listeners"]["tunnel"]
-assert re.fullmatch("[0-9a-f]{64}", tunnel["secret"]) and tunnel["secret"] == env["CYFR_LINK_SECRET"], "the tunnel's secret"
+assert not env.get("CYFR_LINK") and "tunnel" not in home["listeners"], "the tunnel is on, and nobody turned it on"
 assert home["home_id"] == env["CYFR_INSTANCE_ID"], "the home's id"
 known = set().union(*(one["description"] for one in vector["descriptions"]))
 assert set(home) <= known, set(home) - known
 PY
-ok 'each program has its own folder, no key is in .env or in an environment, and home.json has the tunnel and its secret'
-running() { docker ps --filter "label=com.docker.compose.project=$name" --format '{{.Label "com.docker.compose.service"}}' | sort | paste -sd ' '; }
-[ "$(running)" = 'cyfrd link locus locus-guard teller' ] || fail "what runs is $(running)"
+ok 'each program has its own folder, no key is in .env or in an environment, and home.json opens no tunnel'
+running() { docker ps --filter "label=com.docker.compose.project=$(project_of)" --format '{{.Label "com.docker.compose.service"}}' | sort | paste -sd ' '; }
+[ "$(running)" = 'cyfrd locus locus-guard teller' ] || fail "what runs is $(running)"
 does 'how it is reached' access status
 says "http://localhost:$port"
 
@@ -240,11 +247,11 @@ keys_of() { in_data 'sha256sum /data/teller/keyring.json' | cut -d ' ' -f 1; }
 keys=$(keys_of)
 # The home's own folder there, as its Locus makes it with the first disk in it.
 kept=/var/lib/locus/kept/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env")
-docker exec "$name-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && mkdir $kept/smoke && echo kept >$kept/smoke/file"
+docker exec "$(project_of)-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && mkdir $kept/smoke && echo kept >$kept/smoke/file"
 does 'a snapshot' backup
 snapshot=$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d)
-parts=$(python3 -I -c 'import json, sys; print(*(part for part in json.load(open(sys.argv[1]))["parts"] if part != "link-region"))' "$snapshot/snapshot.json")
-[ "$parts" = 'home teller homes scaffold .env compose' ] || fail "the snapshot holds $parts"
+parts=$(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json")
+[ "$parts" = 'home teller homes scaffold .env compose Caddyfile' ] || fail "the snapshot holds $parts"
 for held in home/home.db home/home.json teller/keyring.json teller/floor teller/policy.json; do
   [ -s "$snapshot/$held" ] || fail "the snapshot lacks $held"
 done
@@ -253,22 +260,22 @@ done
 answers || fail 'the home does not answer after its snapshot'
 ok 'cyfr backup takes the home whole, its keys among it, and starts it again'
 
-docker exec "$name-locus-1" sh -c "rm -r $kept/smoke; mkdir $kept/later"
+docker exec "$(project_of)-locus-1" sh -c "rm -r $kept/smoke; mkdir $kept/later"
 does 'putting it back' restore "$snapshot"
 says 'Declared restore'
 answers || fail 'the restored home does not answer'
-[ "$(docker exec "$name-locus-1" sh -c "cat $kept/smoke/file; ls $kept")" = "kept
+[ "$(docker exec "$(project_of)-locus-1" sh -c "cat $kept/smoke/file; ls $kept")" = "kept
 smoke" ] || fail 'the folders programs keep are not the ones of the snapshot'
 [ "$(keys_of)" = "$keys" ] || fail 'the restored home has other keys'
-! grep -q CYFR_RESTORE_INCOMPLETE "$home/.env" || fail 'the bar stands after the restore'
+[ ! -e "$home/.cyfr/restore.env" ] || fail 'the bar stands after the restore'
 ok 'cyfr restore puts it back over a home that went on, declares it and opens it'
 
 # What stands in the way of one start stands in the way of every one.
-cp -p "$home/.env" "$work/env"
-echo "CYFR_RESTORE_INCOMPLETE=$snapshot" >>"$home/.env"
+echo "CYFR_RESTORE_INCOMPLETE=$snapshot" >"$home/.cyfr/restore.env"
 ! cyfr up >"$work/said" 2>&1 || fail 'a barred home starts'
 says 'has not been declared'
-cp -p "$work/env" "$home/.env"
+rm "$home/.cyfr/restore.env"
+cp -p "$home/.env" "$work/env"
 echo 'CYFR_CRYPTO_KEYRING={}' >>"$home/.env"
 for refused in up backup restore; do
   with=()
@@ -307,7 +314,7 @@ by=$new
 echo "$new" >"$releases/latest"
 does 'an update' update --yes --continue-as "$new"
 grep -q "image: ghcr.io/cyfrworks/cyfr:$new@" "$home/docker-compose.yml" || fail 'the stack does not name the new release'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$new" ] || fail 'the new release does not run'
+[ "$(of cyfrd '{{.Image}}')" = "$(docker image inspect --format '{{.Id}}' "$image")" ] || fail 'what runs is not the image of the new release'
 answers || fail 'the updated home does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the updated home has other keys'
 [ "$(find "$home/backups" -mindepth 2 -maxdepth 2 -name snapshot.json | wc -l)" = 2 ] || fail 'the update took no snapshot'
@@ -318,10 +325,10 @@ does 'the end of it' down
 # On a machine that lost it all but the snapshot.
 mv "$snapshot" "$work/snapshot"
 docker run --rm --network none --volume "$work:/work" "$tools" rm -rf "/work/$name/data"
-docker volume rm "${name}_homes" "${name}_link-state" >/dev/null
+docker volume rm "$(project_of)_homes" >/dev/null
 does 'putting it back over nothing' restore "$work/snapshot"
 answers || fail 'the home restored over nothing does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the home restored over nothing has other keys'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" != "$new" ] || fail 'the restored home runs another release than its snapshot'
+[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$old" ] || fail 'the restored home runs another release than its snapshot'
 ok 'and the first snapshot brings the release before back, over nothing'
 does 'the end of it' down

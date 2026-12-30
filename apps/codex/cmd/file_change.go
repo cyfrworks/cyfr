@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package cmd
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// A restore and an update change files of CYFR's folder that a person may save into
+// at any moment, while they work too. So they change one by replace alone: only
+// while it is what it was when they looked, and noting what was there and what they
+// made. Going back undoes those changes and nothing else, by replace again, each
+// while the file is still what was made. Whatever else is there is the person's.
+
+// fileChange is a change that was made of a file: what was there before it, and the
+// file it put there or that there is none.
+type fileChange struct{ before, left folderFile }
+
+// looking is called with the file's name right before replace looks at it a last
+// time. Tests change it, to save it then.
+var looking = func(name string) {}
+
+// errAnother is of a file that is not what it is expected to be.
+var errAnother = errors.New("is another than it was a moment ago, and is left as it is")
+
+// another is the refusal of such a file.
+func (f folderFile) another() error { return fmt.Errorf("%s %w", f.says(), errAnother) }
+
+// replace makes the file what f is, durably, where it is still held, by its bytes
+// and its permissions, and answers the change: nil where none was made, since the
+// file is so already or an error came first. One that was made is answered with the
+// error that came after it.
+//
+// Its own file is whole and on the disk before it looks a last time (lay), and it
+// takes nobody's place where held is none. Between that look and the rename or the
+// removal is an instant in which no system says that somebody saves: what is saved
+// in it is lost. What it left is the file it prepared, never what is read there
+// afterwards, which may be somebody's already.
+func (f folderFile) replace(held folderFile) (*fileChange, error) {
+	now, err := f.read()
+	if err != nil || f.is(now) {
+		return nil, err
+	}
+	if !held.same(now) {
+		return nil, f.another()
+	}
+	left := f
+	if f.gone {
+		err = f.remove(held)
+	} else {
+		left, err = f.lay(held)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &fileChange{before: now, left: left}, f.sync()
+}
+
+// undo puts back what was there before the change, and answers whether that is
+// there: not where the file is no longer what the change left, which stays.
+func (c *fileChange) undo() (bool, error) {
+	_, err := c.before.replace(c.left)
+	if errors.Is(err, errAnother) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// change makes f of a file of CYFR's folder and notes it.
+func (r *restorer) change(f folderFile) error { return r.note(f.replace(r.held[f.name])) }
+
+// note adds the change to those a refusal undoes.
+func (r *restorer) note(change *fileChange, err error) error {
+	if change != nil {
+		r.changes = append(r.changes, change)
+		r.held[change.before.name] = change.left
+	}
+	return err
+}
+
+// undoChanges undoes the changes the restore has made, the last first, and answers
+// the files that somebody changed since.
+func (r *restorer) undoChanges() (theirs []string, err error) {
+	for _, change := range slices.Backward(r.changes) {
+		undone, failed := change.undo()
+		if change.before.plain {
+			failed = r.snap.rootsQuiet(failed)
+		}
+		switch {
+		case failed != nil:
+			err = errors.Join(err, failed)
+		case !undone && !slices.Contains(theirs, change.before.says()):
+			theirs = append(theirs, change.before.says())
+		}
+	}
+	if head, headErr := r.engine.Head(); headErr == nil {
+		r.head = head
+	}
+	return theirs, err
+}
+
+// theirs are the files of CYFR's folder that are not as the restore last looked or
+// left them: somebody saved them since.
+func (r *restorer) theirs() []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(r.held)) {
+		held := r.held[name]
+		if now, err := held.read(); err != nil || !held.same(now) {
+			names = append(names, held.says())
+		}
+	}
+	return names
+}
+
+// butTheirs excepts those from what is said of the folder's files.
+func (r *restorer) butTheirs() string {
+	theirs := r.theirs()
+	if len(theirs) == 0 {
+		return ""
+	}
+	return ", but for " + strings.Join(theirs, " and ") + ", which somebody changed since and which is left so"
+}
+
+// lastLook refuses, before the first part of CYFR is replaced, where the project is
+// no longer this folder's, or this computer has another CYFR by now beside a folder
+// that held none, or somebody saved a file of the folder since, one the snapshot
+// has not among them: the parts would come under another configuration than the one
+// that was checked with them.
+func (r *restorer) lastLook() error {
+	ctx, cancel := r.detached(composeRunTimeout)
+	defer cancel()
+	if err := r.engine.CheckOwner(ctx); err != nil {
+		return engineFailure(err)
+	}
+	if r.headless || r.barredBy != "" {
+		if err := refuseBesideAnother(ctx, r.snap); err != nil {
+			return err
+		}
+	}
+	if err := refuseBeside(r.snap); err != nil {
+		return err
+	}
+	if theirs := r.theirs(); len(theirs) > 0 {
+		return fmt.Errorf("somebody saved %s while the restore worked", strings.Join(theirs, " and "))
+	}
+	return nil
+}
