@@ -71,6 +71,11 @@ impl Home {
         Ok(())
     }
 
+    /// Whether all that was said is written.
+    pub(crate) fn has_said_all(&self) -> bool {
+        self.unwritten.is_empty()
+    }
+
     /// Says as much of `left` as there is credit for and as a turn should
     /// write, a frame at a time.
     pub(crate) fn say_from(&mut self, left: &mut Vec<u8>) -> Result<(), WireRefusal> {
