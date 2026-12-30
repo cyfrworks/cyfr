@@ -53,8 +53,7 @@ const maxResultChars = 50000
 // accessChoices are the access choices the driver lists, each with the
 // permission mode a session starts and resumes in; a start naming none runs
 // in the first. In Default mode Claude Code asks before what its own rules do
-// not allow, and what it asks is the person's to answer: the driver allows
-// nothing (questions.go).
+// not allow. The driver passes the prompt to the holder (questions.go).
 var accessChoices = []brainwire.Access[string]{
 	{Choice: brainwire.Choice{ID: "default", Name: "Default mode"}, Native: "default"},
 }

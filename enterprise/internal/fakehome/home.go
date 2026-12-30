@@ -299,12 +299,11 @@ func (h *home) run() (why string, err error) {
 		}
 	}
 	h.mu.Lock()
-	h.idle = true // It says nothing more of its work.
-	due := h.due
-	h.mu.Unlock()
 	if h.contract.SaysExit(why) {
-		h.say(control.Line{Kind: control.Exited, NextWake: due, Generation: h.generation})
+		h.say(control.Line{Kind: control.Exited, NextWake: h.due, Generation: h.generation})
 	}
+	h.silent = true
+	h.mu.Unlock()
 	return why, nil
 }
 
