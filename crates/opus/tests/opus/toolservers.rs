@@ -1302,6 +1302,16 @@ async fn a_server_at_an_address_nobody_may_reach_is_asked_nothing() {
     assert_eq!(home.sent()[0].1, format!("{}:443", public()));
 }
 
+/// The credential of these tests for a server that is reached without TLS.
+fn in_the_clear() -> VaultEntry {
+    let over_http = Destination {
+        scheme: Scheme::Http,
+        port: 8_080,
+        ..only("tools.lan", None)
+    };
+    entry(1, true, over_http)
+}
+
 #[tokio::test]
 async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
     let private = "10.0.0.7".parse().unwrap();
@@ -1309,18 +1319,7 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         Hosts::default().at("tools.lan", private),
         listed(&["tools.lan"]),
     );
-    let over_http = Destination {
-        scheme: Scheme::Http,
-        port: 8_080,
-        ..only("tools.lan", None)
-    };
-    home.rights.keep(
-        home.me,
-        VaultEntry {
-            entry: home.key,
-            ..entry(1, true, over_http)
-        },
-    );
+    home.rights.keep(home.me, in_the_clear());
     home.has("github", "http://tools.lan:8080/mcp", json!([]))
         .await;
     let (url, address, _) = home.sent().remove(0);
@@ -1328,6 +1327,55 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         (url.as_str(), address.as_str()),
         ("http://tools.lan:8080/mcp", "10.0.0.7:8080")
     );
+}
+
+/// The host of a server that is reached without TLS may lead to a public
+/// address by the time it is asked, also to one that carries a private one.
+/// Nothing is sent there, with a credential or without: what is asked of it
+/// would cross the network in the clear.
+#[tokio::test]
+async fn nothing_is_sent_in_the_clear_to_a_public_address() {
+    const PLAIN: &str = "http://tools.lan:8080/mcp";
+    let private = "10.0.0.7".parse().unwrap();
+    // As they are, by ISATAP, by 6to4 and by NAT64, which https would reach, and
+    // by Teredo, which nothing does.
+    const OTHERWISE: &str = "Without https, ";
+    const NEVER: &str = "The server is at an address CYFR does not send to.";
+    for (public, why) in [
+        (public(), OTHERWISE),
+        ("2606:4700::5efe:a00:7".parse().unwrap(), OTHERWISE),
+        ("2002:a00:7::1".parse().unwrap(), OTHERWISE),
+        ("64:ff9b::a00:7".parse().unwrap(), OTHERWISE),
+        ("2001:0:a00:7::1".parse().unwrap(), NEVER),
+    ] {
+        let home = Home::on(
+            Hosts::default().at("tools.lan", public),
+            listed(&["tools.lan"]),
+        );
+        home.rights.keep(home.me, in_the_clear());
+        for (server, at) in [
+            ("signed", home.at(PLAIN)),
+            ("open", json!({ "url": { "url": PLAIN } })),
+        ] {
+            home.connects(json!({ "server": server, "at": at }))
+                .await
+                .unwrap();
+            home.round().await;
+            let stands = home.stands(home.me, server).await;
+            assert_eq!(stands["state"], "failing", "{public}");
+            let reason = stands["reason"].as_str().unwrap();
+            assert!(reason.starts_with(why), "{public}: {reason}");
+        }
+        let sent = (home.sent().len(), home.hosts.outside().sent().len());
+        assert_eq!(sent, (0, 0), "{public}");
+    }
+
+    // Of several it goes to the private one, whichever is found first.
+    let both = Hosts::default().at("tools.lan", public());
+    let home = Home::on(both.at("tools.lan", private), listed(&["tools.lan"]));
+    home.rights.keep(home.me, in_the_clear());
+    home.has("github", PLAIN, json!([])).await;
+    assert_eq!(home.sent().remove(0).1, "10.0.0.7:8080");
 }
 
 #[tokio::test]
@@ -1737,13 +1785,13 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
     let id = home.asked.load(Ordering::Relaxed);
     let wrong = json!({ "jsonrpc": "2.0", "id": id, "result": {} }).to_string();
     let huge = vec![b' '; 9 * 1024 * 1024];
-    for (n, (status, body)) in [
+    for (n, (status, body, why_not)) in [
         // The answer to the request before, one past every bound, none at
         // all, and one of a gateway that waited no longer.
-        (200, wrong.as_bytes()),
-        (200, &huge),
-        (200, b""),
-        (504, b""),
+        (200, wrong.as_bytes(), "tool_use_uncertain"),
+        (200, &huge, "tool_use_unread"),
+        (200, b"", "tool_use_uncertain"),
+        (504, b"", "tool_use_uncertain"),
     ]
     .into_iter()
     .enumerate()
@@ -1752,7 +1800,7 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
         home.asked.fetch_add(1, Ordering::Relaxed);
         home.responds(status, &[("content-type", "application/json")], body);
         let call = uses(Some(&key), "get", json!({}));
-        let lost = (Class::Uncertain, "tool_use_uncertain".to_owned());
+        let lost = (Class::Uncertain, why_not.to_owned());
         assert_eq!(why(home.call(&who, call.clone()).await), lost);
         assert_eq!(
             why(home.call(&who, call).await),

@@ -31,13 +31,18 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/drivers/keyrelay"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
 const (
 	Version      = 21
 	MaxLineBytes = 1 << 20
-	MaxIDBytes   = 256
-	MaxList      = 1000
+	// MaxLineValues is the most values of a line, however few bytes they are
+	// written in. A line nests as deep as any document of the wires
+	// (wirejson.MaxDepth).
+	MaxLineValues = 1 << 18
+	MaxIDBytes    = 256
+	MaxList       = 1000
 	// MaxDetailBytes bounds an own tool's detail (Detail).
 	MaxDetailBytes = 2048
 	// MaxQuestionBytes bounds the words of a program's question, its
@@ -308,6 +313,9 @@ var Events = map[string]Spec{
 // once it holds exactly its message's members, each of its type.
 func ReadLine(line []byte, messages map[string]Spec) (string, map[string]json.RawMessage, error) {
 	if len(line) > MaxLineBytes {
+		return "", nil, ErrTooLarge
+	}
+	if depth, values := wirejson.Measure(line); depth > wirejson.MaxDepth || values > MaxLineValues {
 		return "", nil, ErrTooLarge
 	}
 	if !utf8.Valid(line) {

@@ -133,7 +133,7 @@ export class Page implements View {
       if (done !== undefined) then();
     };
     const { sentence } = words(op);
-    const made = ENDS.test(op) ? sure(label, run, sentence ? () => this.feedback(sentence) : undefined) : button(label, run);
+    const made = ENDS.test(op) ? sure(label, run, undefined, sentence ? () => this.feedback(sentence) : undefined) : button(label, run);
     return made;
   }
 
@@ -299,6 +299,13 @@ export function bytes(count: number): string {
 /** The parts of a list a person typed: by commas, spaces or lines. */
 export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
 
+/** Writes `text` into `field`, and reads what stands there. While nobody changed it that is `text` to the letter: a field of several lines ends each its own way, and one of a single line leaves the ends out. */
+export function holds(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, text: string): () => string {
+  field.value = text;
+  const begun = field.value;
+  return () => (field.value === begun ? text : field.value);
+}
+
 function control({ kind = "text", value, options = [], like, exact, make }: Field): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
@@ -309,9 +316,9 @@ function control({ kind = "text", value, options = [], like, exact, make }: Fiel
   }
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
-  element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
+  const stands = holds(element, kind === "choice" ? first || (options[0]?.[0] ?? "") : first);
   const read = (): Value => {
-    const typed = kind === "long" || exact ? element.value : element.value.trim();
+    const typed = kind === "long" || exact ? stands() : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;

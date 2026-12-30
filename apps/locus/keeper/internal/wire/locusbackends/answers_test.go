@@ -6,6 +6,7 @@ package locusbackends
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func TestEveryControlAnswerIsWrittenAsItsBytes(t *testing.T) {
 
 func TestEverySessionAnswerIsWrittenAsItsBytes(t *testing.T) {
 	v := loadCodec(t)
-	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.Open.AnswerEnded, v.OpenTerminal.Answer, v.OpenPacks.Answer} {
+	for _, answer := range []string{v.Open.Answer, v.Open.AnswerVM, v.Open.AnswerEnded, v.OpenTerminal.Answer, v.OpenApart.Answer, v.OpenPacks.Answer} {
 		writesAs(t, answer, WriteOpen)
 	}
 	for _, answer := range []string{v.Send.Answer, v.Send.AnswerMemory, v.Input.Answer, v.Resize.Answer} {
@@ -114,6 +115,36 @@ func TestEveryAnswerThatSaysASessionEndedIsWrittenWithWhatEndedIt(t *testing.T) 
 	}
 }
 
+func TestAnAnswerSaysTheHostsItsProcessWasRefused(t *testing.T) {
+	v := loadCodec(t)
+	if len(v.RefusedHosts.Valid) == 0 || len(v.RefusedHosts.Invalid) == 0 {
+		t.Fatal("no answers")
+	}
+	for _, c := range v.RefusedHosts.Valid {
+		var hosts []protocol.RefusedHost
+		if c.Type == "recv" {
+			hosts = typedAnswer[RecvAnswer](t, c.Body).RefusedHosts
+			writesAs(t, c.Body, WriteRecv)
+		} else {
+			hosts = typedAnswer[OutputAnswer](t, c.Body).RefusedHosts
+			writesAs(t, c.Body, WriteOutput)
+		}
+		if !slices.Equal(hosts, c.Hosts) {
+			t.Errorf("%s says %v, not %v", c.Body, hosts, c.Hosts)
+		}
+	}
+	for _, c := range v.RefusedHosts.Invalid {
+		switch c.Name {
+		case "none", "null", "text", "more": // which the writer cannot write
+			continue
+		}
+		_, err := WriteRecv(RecvAnswer{Running: true, RefusedHosts: typedAnswer[RecvAnswer](t, c.Body).RefusedHosts})
+		if read := new(ReadError); !errors.As(err, &read) || read.Kind != c.Error {
+			t.Errorf("%s is written: %v", c.Name, err)
+		}
+	}
+}
+
 func TestEveryRefusalIsAnsweredAtItsStatusAsItsBody(t *testing.T) {
 	v := loadCodec(t)
 	codes := make([]string, 0, len(v.Refusals))
@@ -165,8 +196,8 @@ func TestACapacityForRoomCarriesWhatHoldsThePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":12}` ||
-		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":12}` {
+	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":14}` ||
+		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":14}` {
 		t.Errorf("written as %s and %s", none, empty)
 	}
 }

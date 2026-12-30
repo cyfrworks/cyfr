@@ -50,7 +50,7 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	if cpu := k.expect(t, "measured")["cpu_us"].(float64); cpu > float64(protocol.MaxRev) {
 		t.Errorf("person A's session measures %.0f µs of processor time, past %d", cpu, uint64(protocol.MaxRev))
 	}
-	req, perr := protocol.ParseRequest([]byte(`{"v":17,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":19,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}
@@ -102,7 +102,7 @@ func TestAVMsProcessorTimeReachesItsCounters(t *testing.T) {
 		guestCPU.Store(round * 400_000)
 		k.s.read()()
 	}
-	req, perr := protocol.ParseRequest([]byte(`{"v":17,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":19,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}
@@ -190,6 +190,41 @@ func TestAGuestsExitIsReadAsAnExitCanBe(t *testing.T) {
 	}
 }
 
+// What a guest says was refused to a session comes to its role before the exit of
+// one that has ended by the time its spawn is answered.
+func TestAQuickSessionsRefusalsComeBeforeItsExit(t *testing.T) {
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	code := 6
+	k.guest.mu.Lock()
+	k.guest.answer = func(_ *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] != protocol.TypeSpawn {
+			return nil, false
+		}
+		id, _ := req["id"].(string)
+		spawnID := fmt.Sprintf("%032x", 100)
+		k.guest.mu.Lock()
+		k.guest.spawns[spawnID] = true
+		k.guest.mu.Unlock()
+		return []any{protocol.NewSpawned(id, spawnID, 40001, 77), protocol.NewHostRefused(spawnID, notNamed("a.example.com")),
+			protocol.NewHostRefused(spawnID, protocol.RefusedHost{Host: "six.example.com", Reason: protocol.ReasonNoIPv4}),
+			protocol.NewExited(spawnID, &code, nil, nil)}, true
+	}
+	k.guest.mu.Unlock()
+	k.place(t, "p-1", "ath_a")
+	k.s.handleSpawn(k.c, k.spawnReq("s1", "p-1", "vlt_a1", nil))
+	id := k.expect(t, "spawned")["spawn_id"].(string)
+	for _, want := range []string{"host_refused a.example.com not_named", "host_refused six.example.com no_ipv4", "exited <nil> <nil>"} {
+		m := k.next(t)
+		if got := fmt.Sprint(m["type"], " ", m["host"], " ", m["reason"]); got != want || m["spawn_id"] != id {
+			t.Errorf("its role hears %q, want %q", got, want)
+		}
+	}
+	ms := int64(0)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+	k.expect(t, "released")
+}
+
 // A guest's words reach the keeper's log quoted and bounded, never raw
 // (5444's note): a refusal whose code holds a newline and a forged line
 // leaves one line of the keeper's, its code quoted in it.
@@ -273,9 +308,9 @@ func TestAnUndecodableGuestLineReachesTheLogCut(t *testing.T) {
 func TestAGuestsUnansweredLinesAreHeldToABudget(t *testing.T) {
 	at := time.Unix(0, 0)
 	healthy := &guestLink{}
-	exited := len(`{"v":17,"type":"exited","spawn_id":"0123456789abcdef0123456789abcdef","code":0,"signal":null,"memory":null}`) + 1
-	released := len(`{"v":17,"type":"released","spawn_id":"0123456789abcdef0123456789abcdef"}`) + 1
-	refused := len(`{"v":17,"type":"error","spawn_id":"0123456789abcdef0123456789abcdef","code":"unknown_spawn"}`) + 1
+	exited := len(`{"v":19,"type":"exited","spawn_id":"0123456789abcdef0123456789abcdef","code":0,"signal":null,"memory":null}`) + 1
+	released := len(`{"v":19,"type":"released","spawn_id":"0123456789abcdef0123456789abcdef"}`) + 1
+	refused := len(`{"v":19,"type":"error","spawn_id":"0123456789abcdef0123456789abcdef","code":"unknown_spawn"}`) + 1
 	for second := 0; second < 60; second++ {
 		for session := 0; session < 32; session++ {
 			for _, n := range []int{exited, released, refused} {
@@ -308,7 +343,7 @@ func TestAGuestPastItsUnansweredBudgetEndsItsVM(t *testing.T) {
 	f.mu.Lock()
 	control := f.controls[0]
 	f.mu.Unlock()
-	junk := []byte(`{"v":17,"type":"error","code":"` + strings.Repeat("x", protocol.MaxLineBytes-64) + `"}` + "\n")
+	junk := []byte(`{"v":19,"type":"error","code":"` + strings.Repeat("x", protocol.MaxLineBytes-64) + `"}` + "\n")
 	go func() {
 		for i := 0; i < 4; i++ {
 			if _, err := control.Write(junk); err != nil {

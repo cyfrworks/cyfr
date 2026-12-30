@@ -43,22 +43,37 @@ pub mod program {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
             if let Some(value) = &self.environment {
                 ::prima::op::check_len("environment", value.len(), 0, 14)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "environment",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("environment", item)?;
+                        Ok(())
+                    },
+                )?;
             }
-            ::prima::op::Bounded::check(&self.folder)?;
+            ::prima::op::check_within("folder", &self.folder)?;
             if let Some(value) = &self.hosts {
                 ::prima::op::check_len("hosts", value.len(), 1, 12)?;
-                for item in value {
-                    ::prima::op::check_text("hosts", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "hosts",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("hosts", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.keys {
                 ::prima::op::check_len("keys", value.len(), 0, 3)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "keys",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("keys", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             Ok(())
@@ -334,6 +349,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ProgramInstallArgs {
         pub program: String,
+        pub seen: u64,
     }
     ::prima::object_only!(ProgramInstallArgs);
     impl ::std::fmt::Debug for ProgramInstallArgs {
@@ -344,6 +360,12 @@ pub mod program {
     impl ::prima::op::Bounded for ProgramInstallArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("program", &self.program, 1, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -502,6 +524,69 @@ pub mod program {
             None
         }
     }
+    /// The hosts a program of yours asked for by name and did not reach.
+    pub struct ProgramRefusals;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramRefusalsArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramRefusalsArgs);
+    impl ::std::fmt::Debug for ProgramRefusalsArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramRefusalsArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramRefusalsArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramRefusalsAnswer {
+        #[serde(rename = "refusals")]
+        Refusals { refusals: Vec<Refusal> },
+    }
+    ::prima::object_only!(ProgramRefusalsAnswer);
+    impl ::std::fmt::Debug for ProgramRefusalsAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramRefusalsAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramRefusals {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.refusals");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "The hosts a program of yours asked for by name and did not reach.",
+            args_schema: None,
+            title: "What this program was refused",
+            sentence: None,
+        };
+        type Args = ProgramRefusalsArgs;
+        type Answer = ProgramRefusalsAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Open a program's terminal, type there, or end a session of the program.
     pub struct ProgramSession;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -518,7 +603,7 @@ pub mod program {
     }
     impl ::prima::op::Bounded for ProgramSessionArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.act)?;
+            ::prima::op::check_within("act", &self.act)?;
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             Ok(())
         }
@@ -609,22 +694,37 @@ pub mod program {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
             if let Some(value) = &self.environment {
                 ::prima::op::check_len("environment", value.len(), 0, 14)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "environment",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("environment", item)?;
+                        Ok(())
+                    },
+                )?;
             }
-            ::prima::op::Bounded::check(&self.folder)?;
+            ::prima::op::check_within("folder", &self.folder)?;
             if let Some(value) = &self.hosts {
                 ::prima::op::check_len("hosts", value.len(), 1, 12)?;
-                for item in value {
-                    ::prima::op::check_text("hosts", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "hosts",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("hosts", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.keys {
                 ::prima::op::check_len("keys", value.len(), 0, 3)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "keys",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("keys", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("program", &self.program, 1, 40)?;
             ::prima::op::check_integer(
@@ -754,16 +854,16 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Open(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("open", held)?;
                 }
                 Self::Write(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("write", held)?;
                 }
                 Self::Resize(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("resize", held)?;
                 }
                 Self::Close(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("close", held)?;
                 }
             }
             Ok(())
@@ -866,10 +966,10 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Scratch(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("scratch", held)?;
                 }
                 Self::Kept(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("kept", held)?;
                 }
             }
             Ok(())
@@ -924,9 +1024,14 @@ pub mod program {
             )?;
             if let Some(value) = &self.warnings {
                 ::prima::op::check_len("warnings", value.len(), 0, 65)?;
-                for item in value {
-                    ::prima::op::check_text("warnings", item, 1, 512)?;
-                }
+                ::prima::op::check_each(
+                    "warnings",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("warnings", item, 1, 512)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -942,6 +1047,12 @@ pub mod program {
         pub arguments: Option<Vec<String>>,
         pub columns: u64,
         pub rows: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub sign_in: Option<bool>,
     }
     ::prima::object_only!(Open);
     impl ::std::fmt::Debug for Open {
@@ -953,9 +1064,14 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.arguments {
                 ::prima::op::check_len("arguments", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::check_text("arguments", item, 0, 4096)?;
-                }
+                ::prima::op::check_each(
+                    "arguments",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("arguments", item, 0, 4096)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_integer("columns", i128::from(self.columns), 1, 1000)?;
             ::prima::op::check_integer("rows", i128::from(self.rows), 1, 1000)?;
@@ -996,19 +1112,34 @@ pub mod program {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("command", &self.command, 1, 512)?;
             ::prima::op::check_len("ended", self.ended.len(), 0, 4)?;
-            for item in &self.ended {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "ended",
+                &self.ended,
+                |item| {
+                    ::prima::op::check_within("ended", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_len("environment", self.environment.len(), 0, 14)?;
-            for item in &self.environment {
-                ::prima::op::check_text("environment", item, 1, 64)?;
-            }
-            ::prima::op::Bounded::check(&self.folder)?;
+            ::prima::op::check_each(
+                "environment",
+                &self.environment,
+                |item| {
+                    ::prima::op::check_text("environment", item, 1, 64)?;
+                    Ok(())
+                },
+            )?;
+            ::prima::op::check_within("folder", &self.folder)?;
             if let Some(value) = &self.hosts {
                 ::prima::op::check_len("hosts", value.len(), 1, 12)?;
-                for item in value {
-                    ::prima::op::check_text("hosts", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "hosts",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("hosts", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_len("keys", self.keys.len(), 0, 3)?;
             ::prima::op::check_text("program", &self.program, 1, 40)?;
@@ -1019,9 +1150,14 @@ pub mod program {
                 9007199254740991,
             )?;
             ::prima::op::check_len("sessions", self.sessions.len(), 0, 16)?;
-            for item in &self.sessions {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "sessions",
+                &self.sessions,
+                |item| {
+                    ::prima::op::check_within("sessions", item)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
@@ -1044,6 +1180,43 @@ pub mod program {
         Xai,
     }
     ::prima::name_only!(Provider);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Refusal {
+        pub at: u64,
+        pub host: String,
+        pub reason: RefusalReason,
+    }
+    ::prima::object_only!(Refusal);
+    impl ::std::fmt::Debug for Refusal {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Refusal")
+        }
+    }
+    impl ::prima::op::Bounded for Refusal {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            ::prima::op::check_text("host", &self.host, 1, 253)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum RefusalReason {
+        #[serde(rename = "not_named")]
+        NotNamed,
+        #[serde(rename = "no_ipv4")]
+        NoIpv4,
+    }
+    ::prima::name_only!(RefusalReason);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Resize {
@@ -1155,7 +1328,7 @@ pub mod program {
                     ::prima::op::check_text("text", held, 0, 400)?;
                 }
                 Self::Credential(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("credential", held)?;
                 }
             }
             Ok(())
@@ -1175,7 +1348,7 @@ pub mod program {
     }
     impl ::prima::op::Bounded for Variable {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.is)?;
+            ::prima::op::check_within("is", &self.is)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             Ok(())
         }
@@ -1273,7 +1446,7 @@ pub mod program {
                     )?;
                 }
                 Self::Ended(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("ended", held)?;
                 }
             }
             Ok(())
@@ -1330,6 +1503,14 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramListAnswer, ::prima::Refusal>>;
+        /// The hosts a program of yours asked for by name and did not reach.
+        fn refusals(
+            &self,
+            call: ::sanctum::Admitted<ProgramRefusals>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ProgramRefusalsAnswer, ::prima::Refusal>,
+        >;
         /// Open a program's terminal, type there, or end a session of the program.
         fn session(
             &self,
@@ -1375,6 +1556,7 @@ pub mod program {
             .with::<ProgramInspect>()
             .with::<ProgramInstall>()
             .with::<ProgramList>()
+            .with::<ProgramRefusals>()
             .with::<ProgramSession>()
             .with::<ProgramUpdate>()
             .with_stream::<ProgramOutput>()
@@ -1386,6 +1568,7 @@ pub use program::{
     ProgramErrorsArgs, ProgramHandlers, ProgramInspect, ProgramInspectAnswer,
     ProgramInspectArgs, ProgramInstall, ProgramInstallAnswer, ProgramInstallArgs,
     ProgramList, ProgramListAnswer, ProgramListArgs, ProgramOutput, ProgramOutputSubject,
-    ProgramSession, ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate,
-    ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramRefusals, ProgramRefusalsAnswer, ProgramRefusalsArgs, ProgramSession,
+    ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate, ProgramUpdateAnswer,
+    ProgramUpdateArgs,
 };

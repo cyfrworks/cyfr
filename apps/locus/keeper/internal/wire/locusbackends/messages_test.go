@@ -38,6 +38,7 @@ type codecVectors struct {
 	RemoveDisk      codecCase      `json:"remove_disk"`
 	Open            codecCase      `json:"open"`
 	OpenTerminal    codecCase      `json:"open_terminal"`
+	OpenApart       codecCase      `json:"open_apart"`
 	OpenPacks       codecCase      `json:"open_packs"`
 	Send            codecCase      `json:"send"`
 	Recv            codecCase      `json:"recv"`
@@ -60,6 +61,20 @@ type codecVectors struct {
 		Body    string          `json:"body"`
 		Invalid json.RawMessage `json:"invalid"`
 	} `json:"capacity_held"`
+	RefusedHosts struct {
+		Comment string `json:"comment"`
+		Valid   []struct {
+			Type  string                 `json:"type"`
+			Body  string                 `json:"body"`
+			Hosts []protocol.RefusedHost `json:"hosts"`
+		} `json:"valid"`
+		Invalid []struct {
+			Name  string `json:"name"`
+			Type  string `json:"type"`
+			Error string `json:"error"`
+			Body  string `json:"body"`
+		} `json:"invalid"`
+	} `json:"refused_hosts"`
 	EndedBy struct {
 		Comment json.RawMessage `json:"comment"`
 		Valid   []struct {
@@ -189,6 +204,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 		if m.Packs != "" {
 			w["packs"] = m.Packs
 		}
+		if m.Apart {
+			w["apart"] = true
+		}
 	case *Send:
 		w["owner"], w["e"], w["session"], w["lines"] = owner(m.Owner), m.E, m.Session, m.Lines
 		if m.Rests {
@@ -265,7 +283,7 @@ func TestEverySessionBodyReadsToTheMessageItSaysForTheVectorsOwner(t *testing.T)
 		body      string
 	}{
 		{"open", "open", v.Open.Body}, {"open_terminal", "open", v.OpenTerminal.Body},
-		{"open_packs", "open", v.OpenPacks.Body}, {"send", "send", v.Send.Body},
+		{"open_apart", "open", v.OpenApart.Body}, {"open_packs", "open", v.OpenPacks.Body}, {"send", "send", v.Send.Body},
 		{"recv", "recv", v.Recv.Body}, {"input", "input", v.Input.Body},
 		{"output", "output", v.Output.Body}, {"resize", "resize", v.Resize.Body},
 		{"packs_hold", "packs_hold", v.PacksHold.Body}, {"packs_put", "packs_put", v.PacksPut.Body},
@@ -387,10 +405,10 @@ func TestTheHealthBodyIsTheVersionAloneAndAnyOtherIsRefused(t *testing.T) {
 	for body, want := range map[string]ReadError{
 		`{"version":1}`:           {Kind: "version"},
 		`{}`:                      {Kind: "version"},
-		`{"version":12.0}`:        {Kind: "version"},
-		`{"version":12,"x":1}`:    {Kind: "unknown_field", Name: "x"},
+		`{"version":14.0}`:        {Kind: "version"},
+		`{"version":14,"x":1}`:    {Kind: "unknown_field", Name: "x"},
 		`[]`:                      {Kind: "not_json"},
-		`{"version":12,"version"`: {Kind: "not_json"},
+		`{"version":14,"version"`: {Kind: "not_json"},
 	} {
 		if err := ReadHealth([]byte(body)); err == nil || *err != want {
 			t.Errorf("%s: %v, not %v", body, err, &want)
@@ -433,7 +451,7 @@ func TestABodyAtAnotherVersionIsRefusedBeforeItsTypeIsRead(t *testing.T) {
 		{`{"version":1,"type":"nope"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"type":"hello"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":"9","type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
-		{`{"version":12.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
+		{`{"version":14.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":1,"type":"open"}`, func(b []byte) *ReadError { _, e := ReadSession(b); return e }},
 		{`{"version":1,"type":"close"}`, func(b []byte) *ReadError { _, e := ReadClose(b); return e }},
 	} {

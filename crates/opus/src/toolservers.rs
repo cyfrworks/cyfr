@@ -40,11 +40,12 @@ use sanctum::cards::{self, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
-use crate::card::{Listed, said, text};
+use crate::card::{Listed, Stands, said, text};
 use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
 use crate::mcp::client::{Client, Greeted, Use, Used};
+use crate::mcp::message::TOO_LONG;
 use crate::mcp::{Unanswered, marks};
 use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
 use crate::ops::{
@@ -144,6 +145,12 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("tool_use_uncertain"),
     "The server may or may not have done this: its answer was lost.",
+);
+/// It answered, with more than says anything here.
+const UNREAD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("tool_use_unread"),
+    "The server may or may not have done this: it answered more than CYFR reads.",
 );
 
 /// The most servers of one person: a list of them is one answer.
@@ -263,15 +270,22 @@ pub(crate) fn shows(
     let named = Listed {
         name: "tools",
         label: "Tool",
-        new_name: "new_tools",
-        new_label: "New tool",
+        new: ("new_tools", "New tool"),
+        again: None,
+    };
+    let tools = |patterns: &[String], let_in: &dyn Fn(&String) -> bool| -> Vec<_> {
+        let stands = |it: &String| match let_in(it) {
+            true => Stands::Before,
+            false => Stands::New,
+        };
+        let shown = named.apart(patterns, stands, |it| tools::quoted(it));
+        shown.into_iter().map(|(_, also)| also).collect()
     };
     let gives = |at: &At, first| Defining {
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
     let every = || text("tools", "Tools", "Every tool it offers");
-    let written = |pattern: &String| tools::quoted(pattern);
     // One that is written as it stands is shown so with the other arguments.
     let alone = |at: &At| {
         let (_, attached) = reached(at);
@@ -288,7 +302,7 @@ pub(crate) fn shows(
         let args: ToolserverCreateArgs = said(args)?;
         let mut shown = match &args.tools {
             None => vec![every()],
-            Some(patterns) => named.apart(patterns, |_| true, written),
+            Some(patterns) => tools(patterns, &|_| true),
         };
         shown.extend(alone(&args.at));
         return Ok(Some(gives(&args.at, shown)));
@@ -305,7 +319,7 @@ pub(crate) fn shows(
         |it: &String| tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(it)));
     let mut shown = match &args.tools {
         None => vec![every()],
-        Some(patterns) => named.apart(patterns, let_in, written),
+        Some(patterns) => tools(patterns, &let_in),
     };
     if args.tools != was.patterns {
         let was = was.patterns.as_deref();
@@ -641,9 +655,8 @@ impl ToolServers<'_> {
                 let url = tools::address(&address.url, listed)?;
                 // A name is looked up before each request. What is an
                 // address already is refused here.
-                let literal = url.literal();
-                if literal.is_some_and(|it| egress.pick(url.name(), [it]).is_none()) {
-                    return Err(reach::NOT_REACHED);
+                if let Some(literal) = url.literal() {
+                    reach::picked(egress, &url, &[literal])?;
                 }
                 let attached = address.attached.as_ref().map(|attached| {
                     let (header, _) = placed(attached)?;
@@ -819,6 +832,7 @@ impl ToolServers<'_> {
             used = client.uses(&greeted, &what, until).await;
         }
         used.map_err(|why| match why {
+            Unanswered::Lost(why) if why == TOO_LONG => UNREAD,
             Unanswered::Lost(_) => UNCERTAIN,
             why => unanswered(why),
         })

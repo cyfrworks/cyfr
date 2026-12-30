@@ -36,12 +36,19 @@ export type ProgramInspectAnswer = { program: { command: Command; environment: E
 /** Install a program your Aqua thinks with, or bring it up to date. */
 export interface ProgramInstallArgs {
   program: Name;
+  seen: Revision;
 }
 export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unchanged" | "unknown"; program: Name; version?: string } } | { not_done: { program: Name; says: string; why: "failed" | "signed_out" | "unsupported" } };
 
 /** Your programs, and the sessions they have open. */
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
+
+/** The hosts a program of yours asked for by name and did not reach. */
+export interface ProgramRefusalsArgs {
+  program: Name;
+}
+export type ProgramRefusalsAnswer = { refusals: { refusals: Array<Refusal> } };
 
 /** Open a program's terminal, type there, or end a session of the program. */
 export interface ProgramSessionArgs {
@@ -112,6 +119,7 @@ export interface Open {
   arguments?: Array<string>;
   columns: Columns;
   rows: Rows;
+  sign_in?: boolean;
 }
 
 export interface Program {
@@ -128,6 +136,14 @@ export interface Program {
 }
 
 export type Provider = "anthropic" | "openai" | "xai";
+
+export interface Refusal {
+  at: number;
+  host: string;
+  reason: RefusalReason;
+}
+
+export type RefusalReason = "not_named" | "no_ipv4";
 
 export interface Resize {
   columns: Columns;
@@ -176,6 +192,7 @@ export interface Operations {
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
+  "program.refusals": { args: ProgramRefusalsArgs; answer: ProgramRefusalsAnswer };
   "program.session": { args: ProgramSessionArgs; answer: ProgramSessionAnswer };
   "program.update": { args: ProgramUpdateArgs; answer: ProgramUpdateAnswer };
 }
@@ -243,6 +260,15 @@ export const operations = {
     "words": {
       "labels": {},
       "title": "Your programs"
+    }
+  },
+  "program.refusals": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "What this program was refused"
     }
   },
   "program.session": {

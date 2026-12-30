@@ -12,9 +12,9 @@ export class Page {
   readonly attributes = new Map<string, string>();
   readonly style: Record<string, string> = {};
   readonly #listeners = new Map<string, Listener[]>();
+  #value = "";
   children: (Page | string)[] = [];
   parentElement: Page | undefined;
-  value = "";
   disabled = false;
   inert = false;
   checked = false;
@@ -34,6 +34,14 @@ export class Page {
   }
   set innerHTML(_: string) {
     throw new Error("no HTML is written here");
+  }
+
+  /** What a browser makes of a text: a field of several lines ends each with one character, and one of a single line has none. */
+  get value(): string {
+    return this.#value;
+  }
+  set value(text: string) {
+    this.#value = this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : this.tagName === "input" ? text.replace(/[\r\n]/g, "") : text;
   }
 
   setAttribute(name: string, value: string): void {

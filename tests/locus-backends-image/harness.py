@@ -374,7 +374,7 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 12)
+    compare("version", VERSION, 14)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
     for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
         vector = WIRE[kind]
@@ -669,14 +669,14 @@ class Controller:
         return self._opened[session]["lifetime"]
 
     def open(self, owner, program, key="k", mode="run", argv=None, home_id=None, rows=None, cols=None, lifetime=None,
-             packs=None, nonce=None, **options):
+             packs=None, apart=None, nonce=None, **options):
         """Opens the session of a lifetime of `key` and `mode`, a new one unless given: (status, answer).
 
         A `terminal` open names its terminal's `rows` and `cols`; a run open names neither.
         """
         message = {"type": "open", "program": program, "key": key, "mode": mode, "argv": list(argv or [])}
         for name, value in [("home_id", home_id), ("rows", rows), ("cols", cols), ("lifetime", lifetime),
-                            ("packs", packs), ("nonce", nonce)]:
+                            ("packs", packs), ("apart", apart), ("nonce", nonce)]:
             if value is not None:
                 message[name] = value
         status, answer, _boot, _request = self.session(owner, message, **options)
