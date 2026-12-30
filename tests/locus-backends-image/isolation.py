@@ -42,7 +42,8 @@ Driven only by requests signed as CYFR signs them (harness.py):
   addresses (RFC 1918, CGNAT, benchmarking) and to the island's own
   address are refused at once, each counted on the guard's own rule; IPv6
   has no route out of a space at all; its names are answered by the guard
-  on the space's own 127.0.0.11:53, which the route's withdrawal counts;
+  on the space's own 127.0.0.11:53, which the route's withdrawal counts, and
+  what a session held to its hosts asks for reaches no resolver behind it;
   and the public registry is reached (skipped, with its reason, under
   CYFR_TEST_OFFLINE=1).
 - A backend's listener on its own loopback is its own: the container's
@@ -412,7 +413,8 @@ def test_kept_sessions(stack, c):
 
 
 def test_names(image):
-    """A session's name reaches the suites' own name listener, upstream of the guard's resolver."""
+    """A session's name reaches the suites' own name listener, upstream of the guard's resolver, and none that a session
+    held to its hosts asks for does."""
     stack = Stack("locus-backends-isolation-names", image, names=True)
     try:
         stack.up()
@@ -425,6 +427,15 @@ def test_names(image):
         expect(resolved["status"] == 0 and "192.0.2.7" in (resolved.get("stdout") or ""),
                f"a session resolves {asked}, which only the suites' name listener answers", resolved)
         expect(asked in stack.names_heard(), f"the name listener heard the session's {asked}", stack.names_heard())
+
+        held, own = owner_of("names-held"), f"own-{secrets.token_hex(4)}.l5.test"
+        expect(c.sync(held, [probe(hosts=[own])])[0] == 200, "a program that names one host is synced")
+        stray = f"{secrets.token_hex(16)}.{own}"
+        told = c.tool(held, "probe__run", {"argv": ["sh", "-c", f"getent hosts {own}; getent hosts {stray}; echo $?"]})
+        expect((told.get("stdout") or "").split() == ["192.0.2.7", own, "2"],
+               "its session has the name of its host, and no name below it", told)
+        heard = stack.names_heard()
+        expect(own in heard and stray not in heard, f"the name listener heard {own} and never {stray}", heard)
     finally:
         stack.down()
 
@@ -528,7 +539,8 @@ def test_no_homes_folder(stack, image):
     probe never calls such a container healthy."""
     name = f"{stack.project}-no-homes"
     refused = run("docker", "run", "--rm", "--name", name, "--read-only", "--ipc", "none", "--cap-drop", "ALL", "--cap-add",
-                  "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL", image, check=False, timeout=120)
+                  "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL", "--security-opt", f"apparmor={imagesuite.APPARMOR}",
+                  image, check=False, timeout=120)
     expect(refused.returncode == 78 and "refusing to start" in refused.stderr
            and imagesuite.LocusFolder.PATH in refused.stderr and "[Locus]" not in refused.stdout + refused.stderr,
            "cyfr-locus refuses its boot where the homes' folder is not there, naming it, and starts no role",

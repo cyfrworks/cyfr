@@ -108,7 +108,7 @@ A check that need not run here can run on a machine of GitHub's. `scripts/github
 scripts/github-check.sh -- cargo test --locked -p sanctum
 ```
 
-The pull requests' checks need the same machines, so from one computer 24 of these run at once, and 3 from one worktree. With `-a` a check takes an arm64 machine, of which GitHub mostly has one free, and does not count among those: use it for what does not depend on the processor. The rest wait their turn, and say on stderr which place they have. Put what belongs together into one command, which waits once. `scripts/await-task.sh` waits for one as for any other, and counts no time in either queue.
+The pull requests' checks need the same machines, so from one computer 24 of these run at once, and 3 from one worktree. With `-a` a check takes an arm64 machine, and 40 of those run at once: fewer jobs wait for that kind, but both share the 180 that GitHub runs at once for the account. Use it for what does not depend on the processor. The rest wait their turn, and say on stderr which place they have. Put what belongs together into one command, which waits once. `scripts/await-task.sh` waits for one as for any other, and counts no time in either queue.
 
 A run goes on when the script that waits for it is ended. The same command on the same commit, from the same worktree, takes it over, or its result for a day. `scripts/github-check.sh --stop` stops the runs of your worktree. Both find a run only under the `TMPDIR` it was started with. Do not stop checks by a pattern of their name: it finds everybody's.
 
@@ -127,7 +127,7 @@ Two checks are required. Both must be green on the commit that is merged:
 
 On a pull request the fortress runs `codex-ci.yml` for a change of the command line and `keeper-ci.yml` for one of Locus's keeper, and its verdict waits for them. A push to `main` starts each by itself when it changes one of the paths that workflow lists. Beside the two checks run `locus-arm64.yml` for Locus's image on arm64, `license-lint.yml`, `codeql.yml` for code scanning of the languages a change touches, `security.yml` for advisories, and `release-rehearsal.yml`, which makes a release and runs it.
 
-After a merge, `full.yml` runs all 25 suites of `suites.yml` on amd64, and the 13 that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache. `one-check.yml` runs what `scripts/github-check.sh` asks for, and nothing waits for it.
+After a merge, `full.yml` runs all 27 suites of `suites.yml` on amd64, and the 13 that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache. `one-check.yml` runs what `scripts/github-check.sh` asks for, and nothing waits for it.
 
 ## Generated files
 
@@ -147,7 +147,7 @@ They are committed. Never edit one by hand: `check` fails on it. [`architecture/
 
 `seed/entries/` holds the reagents and the scroll every athanor begins with, and tinctures. `seed/aqua/` holds what Aqua is told.
 
-**A version that shipped never changes.** An athanor holds its bytes, and other people's approvals are for exactly those. To change a reagent or the scroll, the reagent guide in it included, add a new version folder. `scripts/ci/seed-guard.sh` refuses a change inside a shipped one.
+**A version that shipped never changes.** An athanor holds its bytes, and other people's approvals are for exactly those. To change a reagent or the scroll, the reagent guide in it included, add a new version folder. `scripts/ci/seed-guard.sh` refuses a change inside a shipped one, and a release is held to every release before it: a version that was taken out comes back as it was, or not at all.
 
 A seed reagent's `reagent.wasm` is the build of the source beside it. After a change to a new version's source, run `scripts/build-seed-guest.sh <version folder>`. `scripts/seed.sh` checks all of the seed, and `scripts/test-reagents.sh` runs the reagents' own tests. Name the new version in `crates/compendium/src/seed.rs`, which lists what a release loads.
 
@@ -213,8 +213,9 @@ scripts/release.sh <version> --notes <file> --push
 
 - It runs only on `origin`'s `main` head, and only when that commit's own run on GitHub is green.
 - The note says what the release changes for a CYFR that runs, and what a person does before they update. It goes into the tag's message and is published as the release's notes. It may have 64 KiB.
-- `--push` pushes `main` and the tag together. The tag's own run (`release.yml`) checks the commit again, builds the images and `cyfr`, and publishes nothing when anything is red.
-- That workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
-- A version is the root `Cargo.toml`'s. A pre-release leaves the images' `:latest` tag where it was.
+- `--push` pushes `main` and the tag together. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red. The images' tags come last, once `release.json` is signed and published. A job of it that failed can be run again for 30 days.
+- `gh workflow run release.yml` makes a candidate of `main`: the same images and the same checks, and nothing of what publishes. Its summary names each image by its digest.
+- The workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
+- A version is the root `Cargo.toml`'s. A pre-release leaves the images' `:latest` tag where it was, and no release moves it back from a later one.
 
 Before a release that changes what a person meets, somebody who does not know the change uses the product as a stranger would, and what they find is mended first.

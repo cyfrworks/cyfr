@@ -219,8 +219,7 @@ func strictObject(data []byte, keys ...string) (map[string]json.RawMessage, erro
 // production value is the public-good instance's trusted root, fetched
 // through sigstore-go's TUF client from the TUF root embedded in this
 // binary and kept in memory alone: a verification writes nothing on the
-// machine, so `cyfr access screen on` can read a release's checksums before the
-// person is asked anything. Tests replace the variable; nothing a release
+// machine. Tests replace the variable; nothing a release
 // download carries ever becomes trust material.
 //
 // The TUF client's default fetcher uses http.DefaultClient, which has no
