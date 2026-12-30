@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import { entry } from "../src/entries.ts";
 import { Page as AppPage, type Ground } from "../src/parts.ts";
+import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -44,7 +45,7 @@ function noted(answer: () => unknown) {
   const typed = made.tagged("textarea")[0] as Page;
   made.open = true;
   typed.value = "One note.";
-  return { kernel, made, typed, done, send: made.classed("send")[0] as Page };
+  return { kernel, ground, made, typed, done, send: made.classed("send")[0] as Page };
 }
 
 test("a form that waits is not sent a second time, nor filled in meanwhile", async () => {
@@ -123,7 +124,7 @@ test("a form closed and opened again before the browser says either has ended it
 test("a form closed while it looks at what is there sends nothing", async () => {
   const looks = later();
   const { kernel, ground } = setup({ "source.write": { written: { revision: 5 } } });
-  const made = new AppPage(ground, "Example").form("source.write", [{ name: "path" }], ({ path }, at = 0) => ({ entry: ENTRY, path, at }), undefined, "Write", undefined, { there: () => looks.promise as never, looksFirst: true }) as unknown as Page;
+  const made = new AppPage(ground, "Example").form("source.write", [{ name: "path" }], ({ path }, at = 0) => ({ entry: ENTRY, path, at }), undefined, "Write", undefined, { over: { there: () => looks.promise as never, looksFirst: true } }) as unknown as Page;
   made.open = true;
   (made.tagged("input")[0] as Page).value = "a.txt";
   made.classed("send")[0]?.click();
@@ -367,19 +368,115 @@ test("a draft and what stands in its way outlast the rows around them being read
   assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
 });
 
-test("a file that is edited is saved once however often that is pressed, and one that was closed closes no other", async () => {
+test("a file that is edited is saved once, though its editor is closed and opened again meanwhile", async () => {
   const write = later();
   const { kernel, view } = await sourced({ "a.txt": "a" }, { "source.write": () => write.promise });
-  view.button("Edit").click();
-  await rest();
-  const save = view.button("Save");
-  save.click();
-  save.click();
-  assert.equal(kernel.asked("source.write").length, 1);
-  view.button("Close").click();
-  view.button("Edit").click();
-  await rest();
+  const edits = async () => {
+    view.button("Edit").click();
+    await rest();
+    return form(view, "Edit a.txt");
+  };
+  const first = await edits();
+  (first.tagged("textarea")[0] as Page).value = "mine";
+  first.button("Save").click();
+  first.button("Save").click();
+  first.button("Cancel").click();
+  const next = await edits();
+  next.button("Save").click();
+  assert.deepEqual([next === first, kernel.asked("source.write").length, next.classed("send")[0]?.disabled, next.open], [false, 1, true, true]);
+  assert.match(late(next), /not answered yet/);
   write.resolve({ written: { revision: 5 } });
   await rest();
-  assert.equal(view.classed("source")[0]?.value, "a");
+  assert.deepEqual([late(next), next.classed("send")[0]?.disabled, next.tagged("textarea")[0]?.value], ["What you sent before you closed this: It is done.", false, "a"]);
+});
+
+test("a file that was changed elsewhere while it was edited is shown before it is saved over", async () => {
+  const { held, view, elsewhere } = await sourced({ "a.txt": "a" });
+  view.button("Edit").click();
+  await rest();
+  const editor = form(view, "Edit a.txt");
+  (editor.tagged("textarea")[0] as Page).value = "";
+  elsewhere("a.txt", "theirs");
+  editor.button("Save").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], editor.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  editor.button("Write it all the same").click();
+  await rest();
+  // A file may be saved with nothing in it, and its editor goes once it is.
+  assert.deepEqual([held.files["a.txt"], form(view, "Edit a.txt")], ["", undefined]);
+});
+
+test("a build that was asked for before its form was closed is said to stand as it does", async () => {
+  for (const [build, says] of [[{ state: "queued" }, "The build is waiting for its turn."], [{ state: "refused", reason: "no room" }, "It could not be built: no room"], [{ state: "built" }, "It is built."]] as [Json, string][]) {
+    const built = later();
+    const { view } = await sourced({ "a.txt": "a" }, { "build.compile": () => built.promise });
+    const open = form(view, "Build this");
+    open.open = true;
+    (open.tagged("input")[0] as Page).value = "0.1.0";
+    open.classed("send")[0]?.click();
+    open.button("Cancel").click();
+    built.resolve({ build: { build: "b1", entry: ENTRY, ...build } });
+    await rest();
+    assert.equal(late(open), `What you sent before you closed this: ${says}`);
+  }
+});
+
+// ── what is sent belongs to what it is for ───────────────────
+
+test("a tool that is being called is not called again by whoever comes back to it, and is said to have failed where it did", async () => {
+  const returned = later();
+  const { kernel, ground } = setup({
+    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: "sha256:0", input_schema: {} } } : server ? { tools: { tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
+    "toolserver.call": () => returned.promise,
+  });
+  let view: Page;
+  const comes = async (nth: number) => {
+    const app = new AppPage(ground, "Tool servers");
+    servers(ground, app);
+    view = app.element as unknown as Page;
+    await rest();
+    view.button("Its tools").click();
+    await rest();
+    view.tagged("button").filter((button) => button.textContent === "Try it")[nth]?.click();
+    await rest();
+    return form(view, "Use this tool");
+  };
+  const first = await comes(0);
+  first.classed("send")[0]?.click();
+  // To its other tools and back, and to another page and back.
+  view!.button("All its tools").click();
+  await rest();
+  view!.button("Try it").click();
+  await rest();
+  const again = form(view!, "Use this tool");
+  const other = await comes(1);
+  const last = await comes(0);
+  for (const made of [again, last]) {
+    made.classed("send")[0]?.click();
+    assert.match(late(made), /not answered yet/);
+  }
+  assert.deepEqual([kernel.asked("toolserver.call").map(({ tool }) => tool), other.classed("send")[0]?.disabled], [["pay"], false]);
+
+  returned.resolve({ returned: { content: "no funds", cut: false, failed: true } });
+  await rest();
+  assert.deepEqual([late(last), last.classed("send")[0]?.disabled], ["What you sent before you closed this: The tool was called, and it failed.", false]);
+  // It was read: whoever comes again finds a form that says nothing of it.
+  assert.equal(late(await comes(0)), "");
+});
+
+test("how something ended is there for whoever comes back only once it has", async () => {
+  const note = later();
+  const { made, send, kernel, ground } = noted(() => note.promise);
+  await rest();
+  send.click();
+  made.button("Cancel").click();
+  note.resolve({ added: { note: "one" } });
+  await rest();
+  const next = new AppPage(ground, "Example").form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body })) as unknown as Page;
+  assert.equal(late(next), "What you sent before you closed this: It is done.");
+  next.open = true;
+  await rest();
+  assert.equal(late(next), "What you sent before you closed this: It is done.");
+  next.button("Cancel").click();
+  assert.deepEqual([late(next), kernel.asked("note.add").length], ["", 1]);
 });
