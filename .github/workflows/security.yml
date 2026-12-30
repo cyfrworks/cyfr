@@ -56,9 +56,9 @@ concurrency:
 jobs:
   go-audit:
     name: Go Vulnerability Check (${{ matrix.tree }})
-    # On arm64, as every job here that no processor matters to: a machine of
-    # that kind is mostly free at once, and one of the others is waited for.
-    runs-on: ubuntu-24.04-arm
+    # govulncheck looks at the code as it is built for the machine it runs on,
+    # and amd64 is what most people run.
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
       fail-fast: false
@@ -128,6 +128,9 @@ jobs:
 
   security-scan-harness:
     name: Security Scan Wrapper Tests
+    # On arm64, as each job below it, since no processor matters to them: a
+    # machine of that kind is mostly free at once, and one of the others is
+    # waited for.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
