@@ -2,9 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person hears of their threads and those they share: that one of the
-//! lists may be another, and nothing of what; and what of them they have not seen.
-
-use aqua::ops::thread::{Lists, Unread};
+//! lists may be another, and nothing of what; and what of them they have not
+//! seen.
 
 use std::sync::Arc;
 

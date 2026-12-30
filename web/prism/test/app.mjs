@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { GlbFile, SQUARE, facts, painted } from "../app/test/canvas.ts";
-import { FILES, ME } from "../kernel/test/stub-roster.ts";
+import { FILES, ME, OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
 import { APP, GUARD_MS, person, say } from "./person.mjs";
 
@@ -632,6 +632,28 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, chosen), undefined);
   await today_();
   step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
+
+  // ── what others do, on a page that nobody pressed ──────────
+  const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8701";
+  const saw = (thread) => home.heard.map((frame) => JSON.parse(frame)).filter(({ op, args }) => op === "thread.seen" && args.thread.startsWith(thread)).length;
+  await page.goto(`${home.origin}/`);
+  await page.waitFor(APP, "today's thread again", isHeading, "Today");
+  // What comes while its person only looks at it is before their eyes: the page has the focus once it is loaded.
+  const sawBefore = saw("thr_");
+  home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb8790", at: Date.now(), author: { aqua: ME }, body: "Good morning." } });
+  await until("that it was seen", () => saw("thr_") > sawBefore);
+  home.shares({ thread: SHARED, title: "Garden" });
+  home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb8791", at: Date.now(), author: { person: OTHER_PERSON }, body: "Shall we?" } }, SHARED);
+  await page.waitFor(APP, "the mark at the new thread", () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Garden"))?.querySelector(".news"));
+  await page.waitFor(KERNEL, "the sign in the tab's title", () => document.title === "• CYFR");
+  home.shares({ thread: SHARED, title: "Orchard" });
+  await page.waitFor(APP, "its new title", () => [...document.querySelectorAll(".thread-title")].some((title) => title.textContent === "Orchard"));
+  await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Orchard")).click());
+  await until("that it was seen as well", () => saw(SHARED) === 1);
+  await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
+  await press("Today", ".thread-link");
+  await page.waitFor(APP, "today's thread", isHeading, "Today");
+  step("what somebody else begins, writes and titles is there without a reload, marked in the list and at the tab until it is before its person's eyes, with nothing pressed");
 
   // A picture that is still being read as the session ends is refused, and the browser writes that down as an error.
   await textured("drawn once more");
