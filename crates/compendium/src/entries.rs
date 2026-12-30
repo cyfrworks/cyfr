@@ -481,8 +481,7 @@ impl Entries {
             let (core, op) = (core.clone(), op.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                let held = core.held(&rows, &from)?;
-                has_read(&op, &held.drew_on);
+                let held = core.held_for(&op, &rows, &from)?;
                 let blob = held.blob(&rows);
                 // Any other copy is of the version alone.
                 let source = match from.kind {

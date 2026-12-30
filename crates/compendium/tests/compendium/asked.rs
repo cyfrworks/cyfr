@@ -1712,6 +1712,32 @@ async fn whoever_is_told_what_a_fork_finds_under_its_name_has_read_what_that_is_
     assert!(refused.read().contains(&shared));
 }
 
+/// That an entry runs at no version says that it is there, which whoever made
+/// it wrote from what they had read. One that never was says nothing.
+#[tokio::test]
+async fn whoever_is_told_that_an_entry_is_switched_off_has_read_what_it_is_from() {
+    let home = Turned::new().await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    home.has_read(shared);
+    let made = json!({ "entry": "r:local.kept:1.0.0", "into": "r:alice.off" });
+    home.does_in_a_turn("entry.fork", &made).await;
+    for (entry, reason) in [
+        ("r:alice.off", "entry_not_active"),
+        ("r:alice.never", "entry_not_found"),
+    ] {
+        let functions = json!({ "entry": entry, "functions": true });
+        let forks = json!({ "entry": entry, "into": "r:alice.next" });
+        for (named, args) in [("entry.inspect", functions), ("entry.fork", forks)] {
+            let key = format!("{named} {entry}");
+            let refused = home.answers(&home.turn, named, args, key).await;
+            let refused = refused.map(drop).unwrap_err();
+            assert_eq!(refused.refusal().reason.as_str(), reason, "{named}");
+            let is_told = entry == "r:alice.off";
+            assert_eq!(refused.read().contains(&shared), is_told, "{named} {entry}");
+        }
+    }
+}
+
 /// A build takes a library as it was when it was ordered. One that was made
 /// anew from more, though its component is the same, is not built in.
 #[tokio::test]

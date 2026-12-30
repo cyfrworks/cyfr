@@ -15,7 +15,6 @@ use sanctum::authority::StandingKind;
 use sanctum::testing::{people, work_ended};
 
 use super::*;
-use crate::feeds::Results;
 use crate::ops::{RunGet, RunGetAnswer, RunHandlers};
 use crate::ports::RunReaders;
 use crate::runs::{CLAIM_MS, NewRun, Origin, RunState};
@@ -979,7 +978,6 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
         crate::usage::counts(&tx.home(), athanor, person)
     });
     known.await.unwrap();
-    home.delivers(Results(home.opus.clone())).await;
     while work_ended(&home.sanctum).await.unwrap() != Delivery::Idle {}
     for _ in 0..2 {
         home.opus.looks_after_runs(&mut None).await.unwrap();

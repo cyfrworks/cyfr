@@ -7,7 +7,7 @@
 use aqua::testkit::delivers;
 use arca::testkit::by_hand;
 use arca::{Delivery, LeaseKeeper};
-use prima::{Actor, Catalog, EntryRef, RunId, ThreadId, ThreadRef};
+use prima::{Actor, Catalog, EntryRef, RunId, ScopeSet, ThreadId, ThreadRef};
 use sanctum::testing::{self, Parts, person};
 use serde_json::json;
 
@@ -59,6 +59,7 @@ async fn comes(home: &Home, thread: ThreadId, what: Comes) {
                 entry: EntryRef::parse("t:local.clock:1.0.0").unwrap(),
                 by: Actor::Turn { id, person: me() },
                 built: true,
+                drew_on: ScopeSet::new(),
             });
             owes(home, compendium::BUILD_ENDED, "build-1".to_owned(), built).await;
         }

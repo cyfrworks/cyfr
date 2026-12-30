@@ -807,8 +807,7 @@ pub(crate) async fn publish(
         let (core, op, entry) = (core.clone(), op.clone(), entry.clone());
         move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let held = core.held(&rows, &entry)?;
-            has_read(&op, &held.drew_on);
+            let held = core.held_for(&op, &rows, &entry)?;
             let blob = held.blob(&rows);
             Ok::<_, Refusal>((held, blob))
         }

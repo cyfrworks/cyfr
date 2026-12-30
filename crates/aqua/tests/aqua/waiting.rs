@@ -134,7 +134,7 @@ async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
             home.opus.set(call).await.unwrap(),
             ScheduleSetAnswer::Set { schedule: current, .. } if current == schedule
         ));
-        fires(&home, schedule, thread, n).await;
+        fires(&home, schedule, n).await;
     }
     assert!(home.begun().is_none());
     keeps(&home);

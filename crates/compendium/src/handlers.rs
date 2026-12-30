@@ -323,8 +323,7 @@ async fn inspect(
         }
         if let Some(path) = &call.args().file {
             if let Some(version) = asked.version() {
-                let held = of.held(&rows, asked)?;
-                has_read(&call, &held.drew_on);
+                let held = of.held_for(&call, &rows, asked)?;
                 let goes_on = from.is_some_and(|from| from > 0);
                 let files = files_of(&held, digest, goes_on)?;
                 if !files.iter().any(|it| it.path == *path) {
@@ -338,8 +337,7 @@ async fn inspect(
             return Ok(Read::File(path.clone(), tree));
         }
         if call.args().functions == Some(true) {
-            let held = of.held(&rows, asked)?;
-            has_read(&call, &held.drew_on);
+            let held = of.held_for(&call, &rows, asked)?;
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));

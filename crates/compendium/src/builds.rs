@@ -865,8 +865,7 @@ fn libraries(
         if entry.kind != EntryKind::Reagent || entry.version().is_none() || !once {
             return Err(LIBRARY_INVALID);
         }
-        let held = core.held(rows, entry)?;
-        has_read(op, &held.drew_on);
+        let held = core.held_for(op, rows, entry)?;
         drew_on.absorb(&held.drew_on);
         found.push(Embedded {
             entry: entry.clone(),
