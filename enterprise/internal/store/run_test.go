@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -111,7 +112,12 @@ func TestWhatAHomeIsHeldIn(t *testing.T) {
 		"on its way":                 {moves(TransferDraining), Moving, true},
 		"on its way, and maybe gone": {moves(TransferShipped), Moving, true},
 		"to come":                    {moves(TransferPreparing), Moving, false},
-		"handed over":                {moves(TransferHandedOff), Moving, false},
+		"about to go": {func(s *Store) error {
+			by := transfer("t1", home(1).ID)
+			by.State = TransferPreparing
+			return errors.Join(s.AddTransfer(by), s.Move(home(1).ID, Open))
+		}, Moving, true},
+		"handed over": {moves(TransferHandedOff), Moving, false},
 	} {
 		path, puts := backup(t, func(s *Store) { must(t, one.change(s)) })
 		puts()
@@ -437,6 +443,43 @@ func TestOnlyAFileThatWasPutBackIsSaidToBe(t *testing.T) {
 	s := open(t, path)
 	if is := s.Found(); is == nil || *is != (Found{}) || !strings.Contains(is.String(), "nothing is held") {
 		t.Errorf("one with nothing in it: %v", is)
+	}
+	must(t, s.Close())
+}
+
+// What is under way as the backup was made is known to be from before, once it is put back, and
+// what is over is not. A home that was about to go is on its way by that, in the same step.
+func TestWhatIsFromBeforeIsKnownToBe(t *testing.T) {
+	under, over := transfer("t1", home(1).ID), transfer("t2", home(2).ID)
+	under.State, over.State = TransferPreparing, TransferDone
+	named, cleared := stand("s1", home(2).ID), stand("s2", home(1).ID)
+	named.State, cleared.State = StandbyNamed, StandbyCleared
+	path, puts := backup(t, func(s *Store) {
+		must(t, errors.Join(s.AddTransfer(under), s.AddTransfer(over), s.AddStand(named), s.AddStand(cleared)))
+	})
+	puts()
+	s := open(t, path)
+	under.State, under.Restored, named.Restored = TransferDraining, Before, true
+	if got := transfers(t, s); !reflect.DeepEqual(got, []Transfer{under, over}) {
+		t.Errorf("it holds %+v", got)
+	}
+	if got := stands(t, s); !reflect.DeepEqual(got, []Stand{named, cleared}) {
+		t.Errorf("it holds %+v", got)
+	}
+	// Another takes its place, in one step with the state of the home.
+	next := transfer("t3", home(1).ID)
+	next.State, next.Restored = TransferHandedOff, Known
+	ended := under
+	ended.State, ended.Restored = TransferAbandoned, Known
+	if err := s.Succeed(ended, next, Closed, Moving); err == nil || !reflect.DeepEqual(transfers(t, s), []Transfer{under, over}) {
+		t.Errorf("of a home that is in another state: %v, and it holds %+v", err, transfers(t, s))
+	}
+	must(t, s.Succeed(ended, next, Moving, Moving))
+	if got := transfers(t, s); !reflect.DeepEqual(got, []Transfer{ended, over, next}) || rows(t, s)[0].Held {
+		t.Errorf("it holds %+v, and %+v", got, rows(t, s)[0])
+	}
+	if err := s.Resume(next, "", Moving); err == nil {
+		t.Error("it is there twice")
 	}
 	must(t, s.Close())
 }

@@ -68,6 +68,8 @@ type Stand struct {
 	Pinned string
 	// Started is when it began, in Unix milliseconds.
 	Started int64
+	// Restored is as a Transfer has it.
+	Restored bool
 }
 
 // Current is whether the node has what the home's teller keeps now, as far as it
@@ -84,7 +86,7 @@ var (
 
 // Standbys are all there are, the oldest first, those that are over too.
 func (s *Store) Standbys() ([]Stand, error) {
-	rows, err := s.db.Query(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at
+	rows, err := s.db.Query(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at, restored
 		FROM standbys ORDER BY rowid`)
 	if err != nil {
 		return nil, err
@@ -93,7 +95,7 @@ func (s *Store) Standbys() ([]Stand, error) {
 	var all []Stand
 	for rows.Next() {
 		var b Stand
-		if err := rows.Scan(&b.ID, &b.Home, &b.Host, &b.Primary, &b.Node, &b.State, &b.KID, &b.Holds.Generation, &b.Holds.Revision, &b.Now.Generation, &b.Now.Revision, &b.Covers, &b.Seq, &b.WitnessSeq, &b.Pinned, &b.Started); err != nil {
+		if err := rows.Scan(&b.ID, &b.Home, &b.Host, &b.Primary, &b.Node, &b.State, &b.KID, &b.Holds.Generation, &b.Holds.Revision, &b.Now.Generation, &b.Now.Revision, &b.Covers, &b.Seq, &b.WitnessSeq, &b.Pinned, &b.Started, &b.Restored); err != nil {
 			return nil, err
 		}
 		all = append(all, b)
@@ -107,8 +109,8 @@ func (s *Store) AddStand(b Stand) error {
 }
 
 func addStand(tx *sql.Tx, b Stand) error {
-	_, err := tx.Exec(`INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.ID, b.Home, b.Host, b.Primary, b.Node, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.WitnessSeq, b.Pinned, b.Started)
+	_, err := tx.Exec(`INSERT INTO standbys (id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at, restored)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.ID, b.Home, b.Host, b.Primary, b.Node, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.WitnessSeq, b.Pinned, b.Started, b.Restored)
 	return unique(err, ErrStandby)
 }
 
@@ -122,9 +124,19 @@ func (s *Store) MoveStand(b Stand) error {
 	return s.gives(b.Home, func(tx *sql.Tx) error { return moveStand(tx, b) })
 }
 
+// ShiftStand is MoveStand in one step with the state that the home is in.
+func (s *Store) ShiftStand(b Stand, from, to State) error {
+	return s.gives(b.Home, func(tx *sql.Tx) error {
+		if err := one(tx, "home "+b.Home+" that is "+string(from), "UPDATE homes SET state = ? WHERE id = ? AND state = ?", to, b.Home, from); err != nil {
+			return err
+		}
+		return moveStand(tx, b)
+	})
+}
+
 func moveStand(tx *sql.Tx, b Stand) error {
-	return one(tx, "standby "+b.ID+" that is not over", `UPDATE standbys SET state = ?2, kid = ?3, holds_generation = ?4, holds_revision = ?5, now_generation = ?6, now_revision = ?7, covers_generation = ?8, seq = ?9, witness_seq = ?10, pinned_version = ?11
-		WHERE id = ?1 AND state NOT IN ('taken', 'cleared')`, b.ID, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.WitnessSeq, b.Pinned)
+	return one(tx, "standby "+b.ID+" that is not over", `UPDATE standbys SET state = ?2, kid = ?3, holds_generation = ?4, holds_revision = ?5, now_generation = ?6, now_revision = ?7, covers_generation = ?8, seq = ?9, witness_seq = ?10, pinned_version = ?11, restored = ?12
+		WHERE id = ?1 AND state NOT IN ('taken', 'cleared')`, b.ID, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.WitnessSeq, b.Pinned, b.Restored)
 }
 
 // Appoint writes down that the node is to stand by for a home of this node's, if

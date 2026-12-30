@@ -65,7 +65,8 @@ type Node interface {
 	// are all there are and were, and Abandon has nothing come of one.
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
 	Transfers() ([]transfer.Listed, error)
-	Abandon(ctx context.Context, id string) error
+	// Abandon is what becomes of the home by that.
+	Abandon(ctx context.Context, id string) (is string, err error)
 	// Appoint has another node stand by for a home of this one's, and Clear has none
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
 	// this node's that it stands by for.
@@ -319,13 +320,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range all {
 			if one.ID == c.Transfer {
-				came := "stays here"
-				if own, err := node.Identity(); err != nil {
-					return Refusal(err), nil
-				} else if one.To == own.ID {
-					came = "does not come here"
-				}
-				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, came), node.Abandon(ctx, one.ID))
+				is, err := node.Abandon(ctx, one.ID)
+				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, is), err)
 				answer.Err += rests(node)
 				return answer, []string{one.Home}
 			}

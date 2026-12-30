@@ -240,7 +240,7 @@ func TestTheDisksOfAHomeThatDoesNotComeStayWhereTheyAre(t *testing.T) {
 	holds(bucket, puts(bundle))
 	id := begins(t, a, b, home, true)
 	a.comes(id, store.TransferDraining)
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it is all gone there but its row", func() bool { return strings.Contains(b.why(id), "the disk says no") }, a, b)
@@ -574,7 +574,7 @@ func TestAHomeIsPlacedWhereItOnceWasToGo(t *testing.T) {
 	free := holds(bucket, puts(importKey))
 	id := begins(t, a, b, home, false)
 	b.comes(id, store.TransferPreparing)
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	free()

@@ -90,7 +90,7 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 				return nil // That node does once it has heard why.
 			}
 			if has(appoint) {
-				return e.refuses(row)
+				return e.refuses(e.ctx, row)
 			}
 		}
 	}
@@ -179,21 +179,21 @@ func (e *Standbys) declines(row store.Stand, why error) error {
 		e.mu.Unlock()
 		return err
 	}
-	return e.refuses(row)
+	return e.refuses(e.ctx, row)
 }
 
 // before is why a node does not stand by where that is not known any more.
 const before = "it was so before that node was started last: why is in its log"
 
 // refuses tells the other node that this one does not stand by, and why.
-func (e *Standbys) refuses(row store.Stand) error {
+func (e *Standbys) refuses(ctx context.Context, row store.Stand) error {
 	e.mu.Lock()
 	why := e.lately[row.ID]
 	e.mu.Unlock()
 	if why == "" {
 		why = before
 	}
-	return e.says(e.ctx, row, refused, said{Why: why})
+	return e.says(ctx, row, refused, said{Why: why})
 }
 
 // ErrNone is of a home that no node stands by for, as far as this one knows.
@@ -296,6 +296,13 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		done()
 		return ErrNone
 	}
+	if row.Restored {
+		if err := e.settles(ctx, t, row, true); err != nil || e.row(t).State.Finished() {
+			done()
+			return err
+		}
+		row = e.row(t)
+	}
 	if row.Primary == e.self {
 		row.State = store.StandbyClearing
 		err := e.is(t, row)
@@ -323,7 +330,7 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
 		return err
 	}
-	if err := e.refuses(row); err != nil {
+	if err := e.refuses(ctx, row); err != nil {
 		e.Log.Warn("the other node is told later that this one does not stand by", "standby", row.ID, "why", err)
 	}
 	return nil
@@ -331,9 +338,7 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 
 // Clears is Clear on a node where no standby goes on, since hostd.db was put back and homes are
 // held yet: one whose files are lost can be declared no more, and is not removed while a node
-// stands by for it. Whose the home is by now is the claim's to say, as ever: where the other
-// node took it over since the backup it is signed over to that one, and the standby is over by
-// that.
+// stands by for it. What the home is by now ends the standby (settles).
 func Clears(ctx context.Context, config Config, home string) error {
 	e := still(config)
 	defer e.end()
@@ -352,9 +357,7 @@ func Clears(ctx context.Context, config Config, home string) error {
 	}
 	stop := context.AfterFunc(ctx, e.end)
 	defer stop()
-	next := rows[i]
-	next.State = store.StandbyClearing
-	if err := e.is(t, next); err != nil {
+	if err := e.settles(ctx, t, rows[i], true); err != nil || e.row(t).State.Finished() {
 		return err
 	}
 	if err := e.once(t); err != nil {
@@ -381,6 +384,9 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 	row := e.row(t)
 	if row.State.Finished() {
 		return ErrNone
+	}
+	if row.Restored {
+		return e.again(ctx, t, row)
 	}
 	if row.State == store.StandbyTaking {
 		// It was begun before. Where the home is this node's by that, or opens still,

@@ -281,20 +281,20 @@ func TestAHomeThatWentIsKnownHereByTheNextNodesWord(t *testing.T) {
 	from, to := keys[0], keys[1]
 	row := home(1)
 	row.ID = other
-	must(t, errors.Join(s.Add(row), s.Follows(other, "here", to.ID(), 7)))
+	must(t, errors.Join(s.Add(row), s.Follows(other, "here", to.ID(), 7, false)))
 	if got := credentials(t, s); len(got) != 0 {
 		t.Errorf("one that was never known here by another's word: %+v", got)
 	}
 	must(t, errors.Join(s.Move(other, Removed), s.Remove(other), s.Heed(Credential{Home: other, Node: "here", By: from.ID(), Epoch: 3, Live: true}, from.Public(), false, nil), s.Add(row)))
 	for range 2 {
-		must(t, s.Follows(other, "here", to.ID(), 7))
+		must(t, s.Follows(other, "here", to.ID(), 7, false))
 		if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: to.ID(), Epoch: 4, Opening: 7}) {
 			t.Errorf("it is %+v", is)
 		}
 	}
 	must(t, errors.Join(s.Move(other, Removed), s.Remove(other)))
 	was := boundAt(t, s, other)
-	must(t, s.Follows(other, "here", from.ID(), 9))
+	must(t, s.Follows(other, "here", from.ID(), 9, false))
 	if is := boundAt(t, s, other); is != was {
 		t.Errorf("once its row is gone it is %+v", is)
 	}
@@ -349,7 +349,7 @@ func TestWhatWasHeededIsDoneWhileItCounts(t *testing.T) {
 	while("once the home is here", withdrawn, ErrOwn)
 	must(t, s.Move(other, Removed))
 	while("before all of it is gone", withdrawn, ErrOwn)
-	must(t, errors.Join(s.Follows(other, "here", one, 7), s.Remove(other)))
+	must(t, errors.Join(s.Follows(other, "here", one, 7, false), s.Remove(other)))
 	while("once it went back", withdrawn, new(*Behind))
 	if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: one, Epoch: 4, Opening: 7}) {
 		t.Errorf("it is %+v", is)

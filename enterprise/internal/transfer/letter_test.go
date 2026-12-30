@@ -328,7 +328,7 @@ func TestAKeyringThatWasPutBackDoesNotGo(t *testing.T) {
 	if state := a.transfer(id).State; state != store.TransferDraining {
 		t.Errorf("it is %s", state)
 	}
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	b.comes(id, store.TransferAbandoned)

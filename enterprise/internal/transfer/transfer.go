@@ -21,8 +21,6 @@ package transfer
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,9 +47,6 @@ const (
 	// keepsWithin is how long an operator waits for the storage to say whose the
 	// home is that is not to go after all.
 	keepsWithin = 15 * time.Second
-	// handsWithin is how long a node has to hand a home over once it has asked whether the other
-	// one still takes it. The other one waits for twice as long before it counts on that.
-	handsWithin = 10 * time.Second
 )
 
 // Homes are the homes of this node, each step of which internal/homes has.
@@ -62,9 +57,11 @@ type Homes interface {
 	Prepare(ctx context.Context, id, transfer string, anew bool) (homes.Recipient, error)
 	Export(ctx context.Context, id, transfer string, to homes.Recipient) (homes.Sealed, error)
 	Import(ctx context.Context, id, transfer string, bundle []byte) (int64, error)
-	Reclaim(ctx context.Context, id string, bars bool, written func(store.State) error) error
-	// Gone has a home be on its way that is another node's by now, whatever it was here.
+	Reclaim(ctx context.Context, id string, as homes.Stays, written func(from, to store.State) error) error
+	// Gone has a home be on its way that may be another node's by now, whatever it was here,
+	// and Rests has something be done while nobody opens it.
 	Gone(ctx context.Context, id string, written func(from store.State) error) error
+	Rests(ctx context.Context, id string, do func(context.Context) error) error
 	Arrive(ctx context.Context, id string) error
 	// Withdraw is of a home that does not come here after all, and Depart of one that has
 	// gone from here, with what its programs kept where disks says so.
@@ -76,6 +73,7 @@ type Homes interface {
 // trusted: hostd.db.
 type Rows interface {
 	Transfers() ([]store.Transfer, error)
+	Homes() ([]store.Home, error)
 	// Send and Expect are of a node that is trusted by the key as they are written.
 	Send(t store.Transfer, to ed25519.PublicKey) error
 	Expect(home store.Home, kept bool, shown [][]byte, t store.Transfer, from ed25519.PublicKey) error
@@ -83,10 +81,14 @@ type Rows interface {
 	AddTransfer(store.Transfer) error
 	MoveTransfer(store.Transfer) error
 	Shift(t store.Transfer, from, to store.State) error
+	// Succeed has another be in the place of one that says what was so before hostd.db was put
+	// back, and Resume one that is not there any more since.
+	Succeed(over, next store.Transfer, from, to store.State) error
+	Resume(t store.Transfer, from, to store.State) error
 	Trusted(node string) (ed25519.PublicKey, error)
 	// Follows says whose a home is by now that has gone from here, of one that was known
-	// here by another node's word before it came.
-	Follows(home, node, to string, last int64) error
+	// here by another node's word before it came, or, with kept, that may keep something here.
+	Follows(home, node, to string, last int64, kept bool) error
 }
 
 // Book is where the homes keep something on other nodes, and whose each is by the word of
@@ -95,8 +97,8 @@ type Book interface {
 	// Takes has it be known here of a home that came, and Passes signs one over that went.
 	Takes(ctx context.Context, home, from string, opening int64, handed bool) error
 	Passes(ctx context.Context, home, to string, opening int64) error
-	// Passed is the opening after which this node signed a home over last, or 0.
-	Passed(ctx context.Context, home string) (opening int64, err error)
+	// Signed is what this node signed as it handed a home over last, or nothing.
+	Signed(ctx context.Context, home string) (identity.Handover, error)
 	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
 
@@ -117,9 +119,8 @@ type Config struct {
 	Group   *replica.Group
 	Log     *slog.Logger
 	// Listens and Looks are how often it looks for a new transfer and at one that
-	// is under way, and Hands how long it has to hand a home over once it has asked whether
-	// the other node takes it, or nothing for the usual.
-	Listens, Looks, Hands time.Duration
+	// is under way, or nothing for the usual.
+	Listens, Looks time.Duration
 }
 
 // Transfers are those of one node: of the homes that leave it and of those that
@@ -132,6 +133,8 @@ type Transfers struct {
 	ctx  context.Context
 	end  context.CancelFunc
 	work sync.WaitGroup
+	// rests is of a node on which nothing goes on by itself.
+	rests bool
 
 	mu sync.Mutex
 	// under are those that are not over, by their ids, and lately why those that
@@ -189,9 +192,6 @@ func still(config Config) *Transfers {
 	if e.Looks == 0 {
 		e.Looks = looksEach
 	}
-	if e.Hands == 0 {
-		e.Hands = handsWithin
-	}
 	e.ctx, e.end = context.WithCancel(context.Background())
 	return e
 }
@@ -216,7 +216,7 @@ func (e *Transfers) goes(row store.Transfer) {
 	t := &under{Transfer: row, at: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.ctx.Err() != nil {
+	if e.rests || e.ctx.Err() != nil {
 		return
 	}
 	e.under[row.ID] = t
@@ -277,9 +277,12 @@ func (e *Transfers) once(t *under) error {
 	if row.State.Finished() {
 		return nil // Somebody abandoned it meanwhile.
 	}
-	if row.From == e.self {
+	switch {
+	case row.Restored == store.Before:
+		_, err = e.settles(ctx, t, row, false)
+	case row.From == e.self:
 		err = e.sends(ctx, t, row)
-	} else {
+	default:
 		err = e.takesIn(ctx, t, row)
 	}
 	if ctx.Err() != nil {
@@ -337,22 +340,32 @@ func (e *Transfers) tells(ctx context.Context, t *under, kind string, body said)
 }
 
 // errOther is of a key that is not the one that is written down of a transfer.
-var errOther = errors.New("the other node names another key than it did before")
+var errOther = errors.New("the other node names another key than it did before, as one that was put back since does: `cyfr-hostd transfer abandon` has the home stay, and it may be sent anew")
+
+// errRetake is of a home that the other node had, and has not any more.
+var errRetake = errors.New("says that it does not have the home, which was claimed there since")
 
 // errTwo is of a home that the node it leaves says two things of.
 var errTwo = errors.New("the other node says two things of how far the home had come")
 
+// errRefused is of a home that the node it is to go to does not take.
+var errRefused = errors.New("the other node does not take the home")
+
 // sends is the next step of a transfer on the node that the home leaves.
 func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) error {
 	next := row
-	if !handed(row.State) {
-		if gone, err := e.went(ctx, t, row); err != nil || gone {
+	if handed(row.State) {
+		// It may say so once the home was handed over too, and once it had the home: it was put
+		// back since, and has nothing of it. What is here is the only thing that opens it then,
+		// for as long as it is.
+		no, err := e.hears(ctx, row, refused)
+		if err != nil {
 			return err
 		}
-		// It was, or the transfer would not have begun. The operator says otherwise where
-		// hostd.db was put back.
-		if _, err := e.Rows.Trusted(row.To); err != nil {
-			return fmt.Errorf("the node %s: %w. The home goes to none that is not trusted: `cyfr-hostd transfer abandon %s` has it stay", row.To, err, row.ID)
+		if here, err := e.here(row.Home); err != nil {
+			return err
+		} else if no != nil && here != "" {
+			return e.declined(ctx, t, row, no)
 		}
 	}
 	switch row.State {
@@ -392,8 +405,10 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		}
 		return err
 	case store.TransferDraining:
-		if no, err := e.declined(ctx, t, row); err != nil || no {
+		if no, err := e.hears(ctx, row, refused); err != nil {
 			return err
+		} else if no != nil {
+			return e.declined(ctx, t, row, no)
 		}
 		key, err := e.hears(ctx, row, importKey)
 		if err != nil {
@@ -424,24 +439,43 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		next.State = store.TransferShipped
 		return e.is(t, next, e.Rows.MoveTransfer)
 	case store.TransferShipped:
-		// What the home's teller keeps was sent before this is asked. So a node that says no
-		// and does not find that sent knows that the home is not handed to it (letsGo).
-		within, over := context.WithTimeout(ctx, e.Hands)
-		defer over()
-		if no, err := e.declined(within, t, row); err != nil || no {
-			return err
+		// The last that this node does with the home, unless the other one does not take it.
+		var no *said
+		err := e.Group.Offer(ctx, row.Home, row.To, row.Predecessor, func(ctx context.Context) (err error) {
+			if no, err = e.hears(ctx, row, refused); err != nil {
+				return err
+			} else if no != nil {
+				return errRefused
+			}
+			// It was put back, and made another, where that is not the key that it has now.
+			if key, err := e.hears(ctx, row, importKey); err != nil {
+				return err
+			} else if key == nil || key.Key.KID != row.KID {
+				return errOther
+			}
+			return nil
+		})
+		if errors.Is(err, errRefused) {
+			return e.declined(ctx, t, row, no)
 		}
-		// The last that this node does with the home.
-		if err := e.Group.Offer(within, row.Home, row.To, row.Predecessor); err != nil {
+		if err != nil {
 			return err
 		}
 		next.State = store.TransferHandedOff
 		return e.is(t, next, e.Rows.MoveTransfer)
 	case store.TransferHandedOff:
-		// The home is closed since what its teller keeps was sent, and its witness has
-		// what it had then.
-		held, err := e.Witness.Kept(row.Home)
-		if err != nil {
+		if _, err := e.Rows.Trusted(row.To); errors.Is(err, store.ErrUntrusted) && row.Restored != 0 {
+			// Its operator said so while a restore was under way. Nothing that it says is heard.
+			claim, _, err := e.Group.Claim(ctx, row.Home)
+			if err != nil {
+				return err
+			}
+			if claim != nil && claim.Owner == e.self {
+				return fmt.Errorf("the home was offered to the node %s, which has not taken it and is trusted no more: `cyfr-hostd node trust` has it go there, and `cyfr-hostd transfer abandon %s` has it stay", row.To, row.ID)
+			}
+			next.State = store.TransferRouted
+			return e.is(t, next, e.Rows.MoveTransfer)
+		} else if err != nil {
 			return err
 		}
 		if !t.told {
@@ -450,21 +484,21 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 			if err := e.Book.Passes(ctx, row.Home, row.To, row.Predecessor); err != nil {
 				return fmt.Errorf("the home is not signed over: %w", err)
 			}
-		}
-		if row.KID == "" {
-			// It was handed over before hostd.db was put back (went), and the backup was made
-			// before it was known here to what key. So that was said back then.
-			return e.arrived(ctx, t, row)
-		}
-		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
-			return err
+			// How far the home had come is said as it was sent, which this node may have less of by
+			// now where hostd.db was put back.
+			sent := new(said)
+			if to, err := e.box.Said(ctx, row.ID, bundle, sent); err != nil {
+				return err
+			} else if to != row.To || sent.KID != row.KID || sent.Generation != row.Predecessor {
+				return errors.New("the home was handed over, and what its teller keeps is not there as it was sent")
+			}
+			if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: sent.AuthorityRev}); err != nil {
+				return err
+			}
 		}
 		has, err := e.hears(ctx, row, claimed)
-		if err != nil {
+		if err != nil || has == nil {
 			return err
-		}
-		if has == nil {
-			return e.arrived(ctx, t, row)
 		}
 		if has.Generation <= row.Predecessor {
 			return fmt.Errorf("the other node says that it has the home by opening %d, and the last one here was %d", has.Generation, row.Predecessor)
@@ -472,12 +506,8 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		next.State, next.Claimed = store.TransferClaimed, has.Generation
 		return e.is(t, next, e.Rows.MoveTransfer)
 	case store.TransferClaimed:
-		is, err := e.hears(ctx, row, routed)
-		if err != nil {
+		if is, err := e.hears(ctx, row, routed); err != nil || is == nil {
 			return err
-		}
-		if is == nil {
-			return e.arrived(ctx, t, row)
 		}
 		next.State = store.TransferRouted
 		return e.is(t, next, e.Rows.MoveTransfer)
@@ -493,16 +523,15 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		}
 		// Where another node had it be placed here before it came, whose it is here is that
 		// of the one it went to, once nothing is left of it. Until then it is nobody's.
-		if err := e.Rows.Follows(row.Home, e.self, row.To, row.Predecessor); err != nil {
+		//
+		// Where that one has not said which opening it has the home by, that it went is known by
+		// what this node signed. What is kept here may be what it has had the home keep since:
+		// that stays, and is that one's too.
+		unsaid := row.Claimed == 0
+		if err := e.Rows.Follows(row.Home, e.self, row.To, row.Predecessor, unsaid); err != nil {
 			return err
 		}
-		// Where the other node did not say so itself, what is kept here may be what it has had
-		// the home keep here since.
-		said, err := e.hears(ctx, row, routed)
-		if err != nil {
-			return err
-		}
-		if err := e.Homes.Depart(ctx, row.Home, said != nil); err != nil {
+		if err := e.Homes.Depart(ctx, row.Home, !unsaid); err != nil {
 			return err
 		}
 		if err := e.box.Delete(ctx, row.ID, kinds...); err != nil {
@@ -514,96 +543,59 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 	return nil
 }
 
-// went has a home be handed over that it was already, as this node says itself: hostd.db was put
-// back since, and has it be on its way, or here still. The home is another's by its claim, and
-// this node signed it over after an opening that is no earlier than the last that is known
-// here. It is signed over before the other node may have it, and by nobody else: neither what
-// the storage said of an earlier stay counts, nor who has the storage's key. Nothing of the
-// home opens here from then on.
-func (e *Transfers) went(ctx context.Context, t *under, row store.Transfer) (bool, error) {
-	opening, err := e.passed(ctx, row)
-	if err != nil || opening == 0 {
-		return false, err
-	}
-	return true, e.finds(ctx, t, row, opening)
-}
-
-// passed is the opening after which the home was handed over that is not known here to be, or 0.
-func (e *Transfers) passed(ctx context.Context, row store.Transfer) (opening int64, err error) {
-	claim, _, err := e.Group.Claim(ctx, row.Home)
-	if err != nil || claim == nil || claim.Owner == e.self && claim.OfferedTo == "" {
-		return 0, err
-	}
-	kept, err := e.Witness.Kept(row.Home)
+// declined has the home stay, which the other node says that it does not take, also after it was
+// handed over. One that is that node's by its claim stays by this one's operator's word alone
+// (retakes): it may have been open there.
+func (e *Transfers) declined(ctx context.Context, t *under, row store.Transfer, no *said) error {
+	here, err := e.here(row.Home)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	last := max(kept.Generation, row.Predecessor)
-	opening, err = e.Book.Passed(ctx, row.Home)
-	if err != nil || last == 0 || opening < last || claim.Generation < opening || claim.Generation == opening && claim.Owner != e.self {
-		return 0, err
+	if here != store.Moving && handed(row.State) {
+		return e.retakes(ctx, t, row, no) // It is open here again, and that was not written down.
 	}
-	return opening, nil
-}
-
-// finds writes down that the home was handed over after that opening.
-func (e *Transfers) finds(ctx context.Context, t *under, row store.Transfer, opening int64) error {
-	e.Log.Warn("a home was handed over before hostd.db was put back, and is another node's", "transfer", row.ID, "home", row.Home, "to", row.To, "state", row.State)
-	next := row
-	next.State, next.Predecessor = store.TransferHandedOff, opening
-	return e.gone(ctx, t, next)
-}
-
-// gone writes down that the home was handed over.
-func (e *Transfers) gone(ctx context.Context, t *under, next store.Transfer) error {
-	return e.Homes.Gone(ctx, next.Home, func(from store.State) error {
-		return e.is(t, next, func(next store.Transfer) error {
-			if from == store.Moving {
-				return e.Rows.MoveTransfer(next)
-			}
-			return e.Rows.Shift(next, from, store.Moving)
-		})
-	})
-}
-
-// declined has the home stay where the other node says that it does not take it after all,
-// unless it was handed over by then.
-func (e *Transfers) declined(ctx context.Context, t *under, row store.Transfer) (bool, error) {
-	no, err := e.hears(ctx, row, refused)
-	if err != nil || no == nil {
-		return false, err
-	}
-	if err := e.keeps(ctx, row); errors.Is(err, replica.ErrHanded) {
-		return false, nil
+	if err := e.Group.Back(ctx, row.Home, row.To); errors.Is(err, replica.ErrElsewhere) && handed(row.State) {
+		return fmt.Errorf("the node %s %w: `cyfr-hostd transfer abandon %s` has the home open here again, by what object storage has of it, if its claim names that node still, and else ends the transfer. That node says: %s", row.To, errRetake, row.ID, letters.Printed(no.Why))
 	} else if err != nil {
-		return false, err
+		return err
 	}
-	e.mu.Lock()
-	e.lately[row.ID] = "the other node does not take the home: " + letters.Printed(no.Why)
-	e.mu.Unlock()
-	return true, e.stays(ctx, t, row, false)
+	e.since(row, "the other node does not take the home: "+letters.Printed(no.Why))
+	return e.stays(ctx, t, row, homes.Closed)
 }
 
-// arrived has a home be gone from here that the other node has, where that one says nothing of
-// it and will not: it is trusted no more, or all of it was over, and hostd.db was put back
-// since. This node alone takes away what was said of a transfer, once it is over, so that is so
-// where the first thing that the other said is there no more. The home's claim says whose the
-// home is, which nobody writes but who has it.
-func (e *Transfers) arrived(ctx context.Context, t *under, row store.Transfer) error {
-	claim, _, err := e.Group.Claim(ctx, row.Home)
-	if err != nil || claim == nil || claim.Owner == e.self || claim.Generation <= row.Predecessor {
+// retakes has a home be this node's again that the other one had claimed, and says, signed, that
+// it does not have: it was put back to before that. It is offered to this node in the place of
+// the claim that is there, and opens as any home that comes: with what object storage has of it,
+// by what its teller has here still. Nobody else has that any more.
+func (e *Transfers) retakes(ctx context.Context, t *under, row store.Transfer, no *said) error {
+	here, err := e.here(row.Home)
+	if err != nil {
 		return err
 	}
-	if _, err = e.Rows.Trusted(row.To); err == nil {
-		if text, err := e.box.Kept.Read(ctx, row.ID, importKey); err != nil || text != nil {
-			return err // It has yet to say something.
+	if here == store.Moving {
+		if err := e.Group.Retake(ctx, row.Home, row.To); err != nil {
+			return err
 		}
-	} else if !errors.Is(err, store.ErrUntrusted) {
+		if err := e.Homes.Arrive(ctx, row.Home); err != nil {
+			return err
+		}
+	}
+	if err := e.Book.Takes(ctx, row.Home, row.To, row.Predecessor, false); err != nil {
+		return fmt.Errorf("the home is open here, and where it keeps something on other nodes is not known yet: %w", err)
+	}
+	e.since(row, "the other node does not have the home any more: "+letters.Printed(no.Why))
+	row.State = store.TransferAbandoned
+	if err := e.is(t, row, e.Rows.MoveTransfer); err != nil {
 		return err
 	}
-	e.Log.Warn("a home is gone from here by its claim, and the node that it went to says nothing of it any more", "transfer", row.ID, "home", row.Home, "to", row.To)
-	row.State, row.Claimed = store.TransferRouted, claim.Generation
-	return e.is(t, row, e.Rows.MoveTransfer)
+	return e.says(ctx, row, abandon, said{})
+}
+
+// since has it be known why a transfer is given up that is about to be.
+func (e *Transfers) since(row store.Transfer, why string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.lately[row.ID] = why
 }
 
 // gives has nothing come of a transfer that is preparing: the home is this
@@ -613,9 +605,7 @@ func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool)
 	next.State = store.TransferAbandoned
 	// Whoever reads that it is over reads why: this is there first, and is of no
 	// transfer that is not.
-	e.mu.Lock()
-	e.lately[next.ID] = why
-	e.mu.Unlock()
+	e.since(next, why)
 	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
 		e.mu.Lock()
 		delete(e.lately, next.ID)
@@ -634,9 +624,6 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 	next := row
 	switch row.State {
 	case store.TransferPreparing:
-		if _, err := e.Rows.Trusted(row.From); err != nil {
-			return fmt.Errorf("the node %s, which the home comes from: %w. `cyfr-hostd transfer abandon %s` has it not come", row.From, err, row.ID)
-		}
 		if handed, err := e.hears(ctx, row, handedOff); err != nil {
 			return err
 		} else if handed != nil {
@@ -666,7 +653,12 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 	case store.TransferHandedOff:
 		claim, err := e.claim(ctx, row, row.Predecessor)
 		if err != nil {
-			return err
+			// This node said that it does not take the home, was ended as it did, and the other
+			// had it stay.
+			if over, failed := e.hears(ctx, row, abandon); failed != nil || over == nil {
+				return errors.Join(err, failed)
+			}
+			return e.leaves(ctx, t, row)
 		}
 		if claim.Owner != e.self {
 			// It claims the home before it opens.
@@ -725,7 +717,7 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 		return errors.New("the home was handed over, and what its teller keeps is not there")
 	}
 	if sealed.KID != row.KID || handed.KID != row.KID {
-		return errOther
+		return fmt.Errorf("what the other node sent is sealed to another key than this one has, which was put back since: `cyfr-hostd transfer abandon %s` gives the home back to it", row.ID)
 	}
 	if sealed.mark() != handed.mark() {
 		return errTwo
@@ -752,30 +744,24 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	return e.is(t, next, e.Rows.MoveTransfer)
 }
 
-// leaves takes away what was made here of a home that does not come after all.
-// Nothing is where the home's claim says that it was handed over: the teller's
-// key is here alone then.
+// leaves takes away what was made here of a home that does not come after all, as the other
+// node says, which has seen to it that none of its offers can be done any more. Nothing is
+// where the home's claim says that it was handed over: the teller's key is here alone then.
 func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer) error {
-	if err := e.stops(ctx, t, row); errors.Is(err, errComes) {
-		return errors.New("the other node says that the home does not come, and the home's claim that it does")
-	} else if err != nil {
-		return err
-	}
-	return e.box.Delete(ctx, row.ID, kinds...)
-}
-
-// errComes is of a home that was handed to this node by its claim.
-var errComes = errors.New("the home was handed to this node by its claim, and what its teller made here is the only key to what was sent")
-
-// stops is leaves of what is here, and errComes where nothing of it is taken away.
-func (e *Transfers) stops(ctx context.Context, t *under, row store.Transfer) error {
 	claim, _, err := e.Group.Claim(ctx, row.Home)
 	if err != nil {
 		return err
 	}
 	if claim != nil && (claim.Owner == e.self || claim.OfferedTo == e.self) {
-		return errComes
+		return errors.New("the other node says that the home does not come, and the home's claim that it does")
 	}
+	if err := e.withdraws(ctx, t, row); err != nil {
+		return err
+	}
+	return e.box.Delete(ctx, row.ID, kinds...)
+}
+
+func (e *Transfers) withdraws(ctx context.Context, t *under, row store.Transfer) error {
 	if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
 		return err
 	}
@@ -784,39 +770,35 @@ func (e *Transfers) stops(ctx context.Context, t *under, row store.Transfer) err
 	return e.is(t, next, e.Rows.MoveTransfer)
 }
 
-// letsGo has a home not come to this node, by its operator's word, where the node that it comes
-// from is trusted here no more: nothing that one says is heard, also that it gave the transfer
-// up. It may go on with it still. So it is told no first. Where it has sent what the home's
-// teller keeps it may have read what it was told before that, and be handing the home over: it
-// has Hands for that, and no longer. Only then is the claim asked, and the key that was made
-// here deleted. What it was told stays, for that node to take away.
-func (e *Transfers) letsGo(ctx context.Context, t *under, row store.Transfer) error {
-	if row.State != store.TransferPreparing {
-		return errComes
+// stops has a home not come to this node, whatever the other one does. That one may be handing
+// it over at this moment. So it is told no, and then the home's claim is moved, by which
+// whatever it began before is not done any more: it asks what it was told before it begins
+// again. Only once that is there is the key deleted that was made here, which is the only one
+// to what was sent. back is whether a home that is offered here already is given back by that.
+// What the other node was told stays, for that one to take away.
+//
+// One that has claimed the home by then has it, and is told nothing.
+func (e *Transfers) stops(ctx context.Context, t *under, row store.Transfer, back bool, why string) error {
+	if claim, _, err := e.Group.Claim(ctx, row.Home); err != nil {
+		return err
+	} else if claim != nil && claim.Owner == e.self && !claim.Retired {
+		return replica.ErrHere
 	}
-	e.mu.Lock()
-	e.lately[row.ID] = "its operator has it not come"
-	e.mu.Unlock()
-	if err := e.refuses(row); err != nil {
+	e.since(row, why)
+	if err := e.refuses(ctx, row); err != nil {
 		return err
 	}
-	sent, err := e.box.Kept.Read(ctx, row.ID, bundle)
+	within, done := context.WithTimeout(ctx, keepsWithin)
+	defer done()
+	err := e.asks(within, func() error { return e.Group.Decline(within, row.Home, row.From, back) })
+	if errors.Is(err, replica.ErrHere) || errors.Is(err, replica.ErrComes) {
+		// It was claimed, or offered, as this was said.
+		return errors.Join(err, e.box.Delete(ctx, row.ID, refused))
+	}
 	if err != nil {
 		return err
 	}
-	if sent != nil {
-		select {
-		case <-time.After(2 * e.Hands):
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		}
-	}
-	if err := e.stops(ctx, t, row); errors.Is(err, errComes) {
-		return fmt.Errorf("%w: `cyfr-hostd node trust` has the node %s be heard again, and the home come", err, row.From)
-	} else if err != nil {
-		return err
-	}
-	return nil
+	return e.withdraws(ctx, t, row)
 }
 
 // listens looks for homes that are to come to this node, now and then.
@@ -872,26 +854,34 @@ func (e *Transfers) looks() error {
 	return failed
 }
 
-// clears is of a transfer that is over here, and of which something is there
-// still: this node ended before it was taken away, or before the other one was
-// told, or somebody has put it there again. No transfer begins by it.
+// clears is of a transfer that is over here, and of which something is there still, or again:
+// this node ended before it was taken away, or the other one has yet to hear that it is over,
+// however long that is by now, as where it was put back. It is told so. No transfer begins by
+// it.
 func (e *Transfers) clears(row store.Transfer, there []string) error {
-	sent := row.From == e.self
+	has := func(kind string) bool { return slices.Contains(there, kind) }
+	sent, over := row.From == e.self, row.State == store.TransferDone
 	switch {
-	case !sent && row.State == store.TransferDone:
+	case sent && over:
+	case over:
+		if has(refused) {
+			return e.box.Delete(e.ctx, row.ID, refused) // It was put back once, and has the home again.
+		}
+		if has(handedOff) && !has(routed) && row.Claimed > 0 {
+			return e.says(e.ctx, row, routed, said{Generation: row.Claimed})
+		}
 		return nil // The node the home left takes it away once it has heard.
-	case sent && row.State == store.TransferDone:
-	case slices.Contains(there, abandon):
+	case has(abandon):
 		if sent {
 			return nil // The other node does once it has heard.
 		}
-	case sent && slices.Contains(there, prepare):
+	case sent && !has(refused) && (has(prepare) || has(importKey)):
 		return e.says(e.ctx, row, abandon, said{})
-	case !sent && slices.Contains(there, refused):
+	case !sent && has(refused):
 		return nil // That node does once it has heard why.
-	case !sent && slices.Contains(there, prepare):
+	case !sent && (has(prepare) || has(bundle) || has(handedOff)):
 		// It asks still: it was not told, or that did not arrive, or it asks late.
-		return e.refuses(row)
+		return e.refuses(e.ctx, row)
 	}
 	return e.box.Delete(e.ctx, row.ID, kinds...)
 }
@@ -899,6 +889,15 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 // begins is of a transfer that this node knows nothing of: a home is to come to
 // it, or to another node of the group.
 func (e *Transfers) begins(id string, there []string) error {
+	if e.box.Elsewhere(id) {
+		return nil
+	}
+	if slices.Contains(there, prepare) && !slices.Contains(there, abandon) {
+		own := new(said)
+		if to, err := e.box.Said(e.ctx, id, prepare, own); err != nil || to != "" {
+			return errors.Join(err, e.lost(id, to, own))
+		}
+	}
 	if slices.Contains(there, abandon) {
 		// Nothing was made here by it, and nothing will be: that it is over is written
 		// down before it is taken away, since what asks for a place may come later.
@@ -906,7 +905,7 @@ func (e *Transfers) begins(id string, there []string) error {
 		if err != nil || over == nil {
 			return err
 		}
-		if err := e.ends(store.Transfer{ID: id, Home: over.Home, Host: over.Host, From: from, To: e.self}); err != nil {
+		if err := e.ended(store.Transfer{ID: id, Home: over.Home, Host: over.Host, From: from, To: e.self}); err != nil {
 			return err
 		}
 		return e.box.Delete(e.ctx, id, kinds...)
@@ -961,35 +960,33 @@ func (e *Transfers) declines(row store.Transfer, why error) error {
 	// It is written down first, and by that for good: the other node may hear of it
 	// whenever, and no place is given after. What it is told is told again (clears)
 	// until it has heard.
-	e.mu.Lock()
-	e.lately[row.ID] = letters.Printed(why.Error())
-	e.mu.Unlock()
-	if err := e.ends(row); err != nil {
+	e.since(row, letters.Printed(why.Error()))
+	if err := e.ended(row); err != nil {
 		e.mu.Lock()
 		delete(e.lately, row.ID)
 		e.mu.Unlock()
 		return err
 	}
-	return e.refuses(row)
+	return e.refuses(e.ctx, row)
 }
 
 // before is why a home is not taken where that is not known any more.
 const before = "it was refused before that node was started last, or its transfer is over there: why is in its log"
 
 // refuses tells the other node that the home is not taken, and why.
-func (e *Transfers) refuses(row store.Transfer) error {
+func (e *Transfers) refuses(ctx context.Context, row store.Transfer) error {
 	e.mu.Lock()
 	why := e.lately[row.ID]
 	e.mu.Unlock()
 	if why == "" {
 		why = before
 	}
-	return e.says(e.ctx, row, refused, said{Why: why})
+	return e.says(ctx, row, refused, said{Why: why})
 }
 
-// ends writes down that a transfer is over by which no home came, so that none
+// ended writes down that a transfer is over by which no home came, so that none
 // comes by it later, whatever is said again.
-func (e *Transfers) ends(row store.Transfer) error {
+func (e *Transfers) ended(row store.Transfer) error {
 	row.State, row.Started = store.TransferAbandoned, time.Now().UnixMilli()
 	return e.Rows.AddTransfer(row)
 }
@@ -1021,10 +1018,8 @@ func (e *Transfers) Begin(ctx context.Context, home, to string, without bool) (i
 	if e.ctx.Err() != nil {
 		return "", errStopping
 	}
-	var random [16]byte
-	_, _ = rand.Read(random[:]) // It never fails.
 	row := store.Transfer{
-		ID: hex.EncodeToString(random[:]), Home: is.ID, Host: is.Host, From: e.self, To: to,
+		ID: newID(), Home: is.ID, Host: is.Host, From: e.self, To: to,
 		State: store.TransferPreparing, Without: without, Started: time.Now().UnixMilli(),
 	}
 	if err := e.Rows.Send(row, key); err != nil {
@@ -1042,39 +1037,33 @@ var (
 	errOthers = errors.New("the transfer is of two other nodes, and stays as it is here: hostd.db is another node's")
 )
 
-// Abandon has nothing come of a transfer that was begun here, and the home be this node's as it
-// was, closed. It is replica.ErrHanded from the moment that the home was handed over: the
-// transfer goes on then. One that a home comes here by is abandoned where the home is, but for
-// one from a node that is trusted here no more (letsGo).
-func (e *Transfers) Abandon(ctx context.Context, id string) error {
+// What an operator is told of the home of a transfer that they abandoned.
+const (
+	Stays    = "stays here"
+	NotHere  = "does not come here"
+	IsBarred = "is this node's, and is barred until `cyfr-hostd node unbar` declares its restore"
+	NotOurs  = "is not this node's by its claim, and does not open here: `cyfr-hostd home remove` takes away what is here of it"
+)
+
+// Abandon has nothing come of a transfer, by either node's operator, and is what becomes of the
+// home. On the node that it was to leave the home is that one's as it was, closed. It is
+// replica.ErrHanded from the moment that the home was handed over: the transfer goes on then,
+// unless the other node says that it does not take the home. On the node that it was to come to
+// it does not come (stops), until that node has claimed it.
+func (e *Transfers) Abandon(ctx context.Context, id string) (is string, err error) {
 	e.mu.Lock()
 	t := e.under[id]
-	var row store.Transfer
-	if t != nil {
-		row = t.Transfer
-	}
-	e.mu.Unlock()
-	if t == nil {
-		return e.over(id)
-	}
-	if row.From != e.self {
-		if _, err := e.Rows.Trusted(row.From); err == nil {
-			return fmt.Errorf("the home comes from the node %s, and the transfer is abandoned there", row.From)
-		} else if !errors.Is(err, store.ErrUntrusted) {
-			return err
-		}
-	} else if handed(row.State) {
-		return replica.ErrHanded
-	}
 	// What is being done of it is done again if it comes to that.
-	e.mu.Lock()
-	if t.ends != nil {
+	if t != nil && t.ends != nil && (t.From != e.self || !handed(t.State)) {
 		t.ends()
 	}
 	e.mu.Unlock()
+	if t == nil {
+		return "", e.over(id)
+	}
 	done, err := e.takes(ctx, t)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		done()
@@ -1083,70 +1072,108 @@ func (e *Transfers) Abandon(ctx context.Context, id string) error {
 		default:
 		}
 	}()
-	next := e.row(t)
+	row := e.row(t)
 	switch {
-	case next.State.Finished():
-		return e.over(id)
-	case next.From != e.self:
-		return e.letsGo(ctx, t, next)
-	case handed(next.State):
-		return replica.ErrHanded
-	}
-	within, over := context.WithTimeout(ctx, keepsWithin)
-	defer over()
-	opening := int64(0)
-	if err := e.settles(within, func() (err error) { opening, err = e.passed(within, next); return err }); err != nil {
-		return fmt.Errorf("whose the home is by now is not known, and the transfer goes on: %w", err)
-	}
-	if opening > 0 {
-		if err := e.finds(ctx, t, next, opening); err != nil {
-			return err
+	case row.State.Finished():
+		return "", e.over(id)
+	case row.Restored == store.Before:
+		return e.settles(ctx, t, row, true)
+	case row.From != e.self:
+		if err := e.stops(ctx, t, row, true, "its operator has it not come"); err != nil {
+			return "", err
 		}
-		return replica.ErrHanded
+		return NotHere, nil
+	case row.State == store.TransferPreparing:
+		return Stays, e.stays(ctx, t, row, homes.Closed)
 	}
-	bars := false
-	if next.State != store.TransferPreparing {
-		// Whether it was handed over is the claim's to say: this process may have
-		// ended before it wrote down that it was.
-		err := e.keeps(within, next)
-		switch {
-		case errors.Is(err, replica.ErrHanded) && next.State == store.TransferShipped:
-			next.State = store.TransferHandedOff
-			if err := e.gone(ctx, t, next); err != nil {
-				return err
+	if handed(row.State) {
+		no, err := e.hears(ctx, row, refused)
+		if err != nil {
+			return "", err
+		}
+		if no != nil {
+			if err := e.declined(ctx, t, row, no); err == nil || !errors.Is(err, errRetake) {
+				return Stays, err
 			}
-			return err
-		case errors.Is(err, replica.ErrHanded):
+			if err := e.retakes(ctx, t, row, no); !errors.Is(err, replica.ErrElsewhere) {
+				return Stays, err
+			}
+			// It is removed by now, or went on from there: it is nothing of either node's.
+			e.since(row, "the other node does not have the home any more, and its claim does not name that node: "+letters.Printed(no.Why))
+			return NotOurs, e.stays(ctx, t, row, homes.Barred)
+		}
+	}
+	if row.State == store.TransferHandedOff && row.Restored != 0 {
+		// It was offered to a node that is trusted no more, and that has not claimed it.
+		if _, err := e.Rows.Trusted(row.To); errors.Is(err, store.ErrUntrusted) && !errors.Is(err, store.ErrHeld) {
+			if err := e.asks(ctx, func() error { return e.Group.Back(ctx, row.Home, row.To) }); errors.Is(err, replica.ErrElsewhere) {
+				return "", replica.ErrHanded
+			} else if err != nil {
+				return "", err
+			}
+			here, err := e.here(row.Home)
+			if err != nil {
+				return "", err
+			}
+			return e.ends(ctx, t, row, here, homes.Closed)
+		}
+	}
+	as := homes.Closed
+	if handed(row.State) && row.State != store.TransferHandedOff {
+		return "", replica.ErrHanded
+	}
+	// Whether it was handed over is the claim's to say: this process may have
+	// ended before it wrote down that it was.
+	switch err := e.keeps(ctx, row); {
+	case err == nil:
+	case errors.Is(err, replica.ErrHanded) && row.State == store.TransferShipped:
+		row.State = store.TransferHandedOff
+		if err := e.is(t, row, e.Rows.MoveTransfer); err != nil {
+			return "", err
+		}
+		return "", replica.ErrHanded
+	case errors.Is(err, replica.ErrHanded) && row.State != store.TransferDraining:
+		return "", replica.ErrHanded
+	default:
+		if errors.Is(err, replica.ErrHanded) {
 			// This transfer has handed nothing over before it has shipped: what says
 			// so is of an earlier one, however little is known here of the last opening.
 			err = replica.ErrPutBack
-		case errors.Is(err, replica.ErrElsewhere):
+		}
+		if errors.Is(err, replica.ErrElsewhere) {
 			// Of a home that was removed since there is no claim, or one that says so. It is
 			// nobody's, and opens here by its operator's word alone.
-			claim, _, failed := e.Group.Claim(ctx, next.Home)
+			claim, _, failed := e.Group.Claim(ctx, row.Home)
 			if failed != nil {
 				err = failed
-			} else if bars = claim == nil || claim.Retired; bars {
-				err = nil
+			} else if claim == nil || claim.Retired {
+				as, err = homes.Barred, nil
 			}
 		}
 		if err != nil {
-			return fmt.Errorf("whose the home is by now is not known, and the transfer goes on: %w", err)
+			return "", fmt.Errorf("whose the home is by now is not known, and the transfer goes on: %w", err)
 		}
 	}
-	return e.stays(ctx, t, next, bars)
+	if as == homes.Barred {
+		return NotOurs, e.stays(ctx, t, row, as)
+	}
+	return Stays, e.stays(ctx, t, row, as)
 }
 
 // stays has nothing come of the transfer, and the home be this node's again if it was on its
-// way: barred where bars says so.
-func (e *Transfers) stays(ctx context.Context, t *under, next store.Transfer, bars bool) (err error) {
+// way. The other node is told, which has something of the home deleted by that: the caller has
+// seen to it that nothing that this node wrote to hand the home over is done any more.
+func (e *Transfers) stays(ctx context.Context, t *under, next store.Transfer, as homes.Stays) (err error) {
 	was := next.State
 	next.State = store.TransferAbandoned
+	if next.Restored != 0 && as == homes.Closed {
+		as = homes.PutBack // What is here of it is from before.
+	}
 	if was == store.TransferPreparing {
 		err = e.is(t, next, e.Rows.MoveTransfer)
 	} else {
-		err = e.Homes.Reclaim(ctx, next.Home, bars, func(to store.State) error {
-			return e.is(t, next, func(next store.Transfer) error { return e.Rows.Shift(next, store.Moving, to) })
+		err = e.Homes.Reclaim(ctx, next.Home, as, func(from, to store.State) error {
+			return e.is(t, next, func(next store.Transfer) error { return e.Rows.Shift(next, from, to) })
 		})
 	}
 	if err != nil {
@@ -1156,28 +1183,6 @@ func (e *Transfers) stays(ctx context.Context, t *under, next store.Transfer, ba
 		e.Log.Warn("the other node is told later that a home does not come", "transfer", next.ID, "why", err)
 	}
 	return nil
-}
-
-// Abandons is Abandon on a node where no transfer goes on, since hostd.db was put back and
-// homes are held yet: one whose files are lost can be declared no more, and is not removed
-// while it is on its way. A home that stays is held as before. One that was handed over since
-// is held no more, and that is replica.ErrHanded still.
-func Abandons(ctx context.Context, config Config, id string) error {
-	e := still(config)
-	defer e.end()
-	rows, err := e.Rows.Transfers()
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(rows, func(row store.Transfer) bool { return row.ID == id })
-	if i < 0 || rows[i].State.Finished() || !e.own(rows[i]) {
-		return e.over(id)
-	}
-	e.under[id] = &under{Transfer: rows[i], at: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
-	if err = e.Abandon(ctx, id); errors.Is(err, replica.ErrHanded) {
-		err = fmt.Errorf("%w. No restore waits for it any more", err)
-	}
-	return err
 }
 
 // handed is whether the home was handed over in the state.
@@ -1193,6 +1198,9 @@ func (e *Transfers) over(id string) error {
 	}
 	for _, row := range rows {
 		if row.ID == id && !row.State.Finished() {
+			if e.own(row) {
+				return errors.New("the transfer begins at this moment, or the node is stopping: ask again")
+			}
 			return errOthers
 		}
 		if row.ID == id {
@@ -1213,16 +1221,17 @@ func (e *Transfers) keeps(ctx context.Context, row store.Transfer) error {
 	}
 	ctx, done := context.WithTimeout(ctx, keepsWithin)
 	defer done()
-	return e.settles(ctx, func() error {
+	return e.asks(ctx, func() error {
 		return e.Group.Keep(ctx, row.Home, row.To, max(held.Generation, row.Predecessor))
 	})
 }
 
-// settles asks the storage whose a home is, and again until ctx ends where it does not say.
-func (e *Transfers) settles(ctx context.Context, asks func() error) error {
+// asks has the storage say whose a home is, or that it is as it is to be, and asks again until
+// ctx ends where it does not say.
+func (e *Transfers) asks(ctx context.Context, does func() error) error {
 	for {
-		err := asks()
-		if err == nil || errors.Is(err, replica.ErrHanded) || errors.Is(err, replica.ErrElsewhere) || errors.Is(err, replica.ErrPutBack) {
+		err := does()
+		if err == nil || !errors.Is(err, replica.ErrSilent) {
 			return err
 		}
 		select {
