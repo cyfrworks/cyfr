@@ -143,7 +143,7 @@ They are committed. Never edit one by hand: `check` fails on it. [`architecture/
 
 `seed/entries/` holds the reagents and the scroll every athanor begins with, and tinctures. `seed/aqua/` holds what Aqua is told.
 
-**A version that shipped never changes.** An athanor holds its bytes, and other people's approvals are for exactly those. To change a reagent or the scroll, the reagent guide in it included, add a new version folder. `scripts/ci/seed-guard.sh` refuses a change inside a shipped one.
+**A version that shipped never changes.** An athanor holds its bytes, and other people's approvals are for exactly those. To change a reagent or the scroll, the reagent guide in it included, add a new version folder. `scripts/ci/seed-guard.sh` refuses a change inside a shipped one, and a release is held to every release before it: a version that was taken out comes back as it was, or not at all.
 
 A seed reagent's `reagent.wasm` is the build of the source beside it. After a change to a new version's source, run `scripts/build-seed-guest.sh <version folder>`. `scripts/seed.sh` checks all of the seed, and `scripts/test-reagents.sh` runs the reagents' own tests. Name the new version in `crates/compendium/src/seed.rs`, which lists what a release loads.
 

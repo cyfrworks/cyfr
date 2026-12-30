@@ -1916,14 +1916,19 @@ check not_proved "completed failure Fuzz"
 
 release_commit="$root/scripts/ci/release-commit.sh"
 # A stand-in gh answers the runs of full.yml at one commit from $GH_RUNS
-# (number, status, conclusion, event, branch), through the script's own -q
-# expression, and which releases are published from $GH_PUBLISHED, latest
-# first. It fails where there is no such file.
+# (number, status, conclusion, event, branch), and the pages of the releases
+# from $GH_PUBLISHED, each through the script's own expression. It fails where
+# there is no such file, and after the last page there is where the next one is
+# not to be had ($GH_PUBLISHED.cut).
 mkdir -p "$scratch/commit-bin"
 cat > "$scratch/commit-bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-[ "$1 $2" != "release list" ] || exec cat "$GH_PUBLISHED"
+if [ "$1 $2 $3 $4" = "api --paginate repos/cyfrworks/cyfr/releases?per_page=100 --jq" ]; then
+  jq -r "$5" "$GH_PUBLISHED"
+  [ ! -e "$GH_PUBLISHED.cut" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+  exit 0
+fi
 [ "$1 $2 $3" = "api repos/{owner}/{repo}/actions/workflows/full.yml/runs?event=push&branch=main&head_sha=$(git rev-parse "$GH_COMMIT^{commit}")&per_page=100 -q" ] ||
   { echo "gh: stand-in does not answer $*" >&2; exit 1; }
 jq -Rn '{workflow_runs: [inputs | split(" ") | {run_number: (.[0] | tonumber), status: .[1],
@@ -1931,6 +1936,13 @@ jq -Rn '{workflow_runs: [inputs | split(" ") | {run_number: (.[0] | tonumber), s
 GH
 chmod +x "$scratch/commit-bin/gh"
 
+# published [VERSION...]: these are published, one after the other, each on a
+# page of its own beside a draft that is not.
+published() {
+  jq -cn '[{draft: true, published_at: null, tag_name: "9.9.9"}],
+    ($ARGS.positional | to_entries[] | [{draft: false, published_at: "2026-12-\(10 + .key)T00:00:00Z", tag_name: .value}])' \
+    --args "$@" > "$repo.published"
+}
 # A repository whose first commit was released as 0.1.0, with one commit on it
 # that ships a new version of a reagent, on main at an origin of its own.
 commit_repo() {
@@ -1942,7 +1954,7 @@ commit_repo() {
   git init -q --bare "$repo.origin"
   git remote add origin "$repo.origin"
   git push -q origin main
-  echo 0.1.0 > "$repo.published"
+  published 0.1.0
 }
 # may_release COMMIT RUN...: asks for COMMIT, where full.yml has these runs.
 may_release() {
@@ -1956,20 +1968,26 @@ unproved() { [ "$code" -eq 1 ] && has_err "::error::" && has_err "$1"; }
 label="release-commit: a commit of main's that full.yml proved may be released"
 commit_repo
 may_release HEAD '7 completed success push main'
-if [ "$code" -eq 0 ] && grep -qF 'is on main, and proved by https://example.invalid/7; no version of the seed that 0.1.0 shipped is changed' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && grep -qF 'is on main, and proved by https://example.invalid/7; published releases its seed is held to: 1' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-label="release-commit: main may have moved on since, and the release's own tag is not the one before it"
+label="release-commit: main may have moved on since, and the release itself be published"
 git tag 0.1.1
-printf '%s\n' 0.1.1 0.1.0 > "$repo.published"
+published 0.1.0 0.1.1
 git commit -q --allow-empty -m later
 git push -q origin main
+git checkout -q 0.1.1
 may_release 0.1.1 '7 completed success push main'
-if [ "$code" -eq 0 ] && grep -qF 'that 0.1.0 shipped' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && grep -qF 'held to: 2' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a commit that is not checked out is refused, for its seed is not what is compared"
+git checkout -q main
+may_release 0.1.1 '7 completed success push main'
+check unproved "is not what is checked out"
 
 label="release-commit: the first release has none before it, whatever tags there are"
-: > "$repo.published"
+published
 may_release HEAD '7 completed success push main'
-if [ "$code" -eq 0 ] && ! grep -qF 'shipped' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && grep -qF 'held to: 0' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
 label="release-commit: a push's later green run is the verdict, and an earlier one is not"
 commit_repo
@@ -1977,6 +1995,18 @@ may_release HEAD '8 completed success push main' '7 completed failure push main'
 first=$code
 may_release HEAD '8 completed failure push main' '7 completed success push main'
 if [ "$first" -eq 0 ] && unproved "is completed failure https://example.invalid/8, not completed success"; then pass "$label"; else fail "$label"; fi
+
+# As a release does that failed before it was published, and is tried again:
+# its first try found the run green, and that run has gone again since.
+label="release-commit: a run that has gone again since it was green has the verdict of its last attempt"
+commit_repo
+may_release HEAD '7 completed success push main'
+first=$code
+may_release HEAD '7 in_progress - push main'
+unproved "is in_progress - https://example.invalid/7, not completed success"
+second=$?
+may_release HEAD '7 completed failure push main'
+if [ "$first $second" = "0 0" ] && unproved "is completed failure https://example.invalid/7"; then pass "$label"; else fail "$label"; fi
 
 while IFS='|' read -r kind runs want; do
   label="release-commit: $kind proves nothing"
@@ -2011,23 +2041,46 @@ git push -q origin main
 may_release HEAD '7 completed success push main'
 if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$v1/a.txt"; then pass "$label"; else fail "$label"; fi
 
-label="release-commit: the release before is a published one, and not a tag that is nearer"
+# Three releases: 0.1.0 shipped a version, 0.2.0 was without it, and the third
+# has it again. A home that 0.1.0 opened keeps that release's bytes.
 seed_repo
 git tag 0.1.0
 git rm -q -r "$v1"
-commit "retire a version"
-git tag nearer
-mkdir -p "$v1"
-printf 'other bytes\n' > "$v1/a.txt"
-commit "bring it back changed"
+commit "take a version out"
+git tag 0.2.0
 git init -q --bare "$repo.origin"
 git remote add origin "$repo.origin"
-git push -q origin main
-echo 0.1.0 > "$repo.published"
-may_release HEAD '7 completed success push main'
-if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$v1/a.txt"; then pass "$label"; else fail "$label"; fi
+published 0.1.0 0.2.0
 
-label="release-commit: a published release whose tag is not here is no first release"
+label="release-commit: a version that was taken out for a release comes back as it was"
+git checkout -q 0.1.0 -- "$v1"
+commit "bring it back"
+git push -q origin main
+may_release HEAD '7 completed success push main'
+if [ "$code" -eq 0 ] && grep -qF 'held to: 2' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+while IFS='|' read -r kind change path; do
+  label="release-commit: a version that was taken out for a release does not come back with $kind"
+  git reset -q --hard 0.2.0
+  git checkout -q 0.1.0 -- "$v1"
+  eval "$change"
+  commit "bring it back otherwise"
+  git push -q -f origin main
+  may_release HEAD '7 completed success push main'
+  if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$path"; then pass "$label"; else fail "$label"; fi
+done <<CASES
+other bytes|printf 'other bytes\n' > "$v1/a.txt"|$v1/a.txt
+a file less|rm "$v1/b.txt"|$v1/b.txt
+a file more|printf 'more\n' > "$v1/c.txt"|$v1/c.txt
+CASES
+
+label="release-commit: a release that was never published holds the seed to nothing"
+published 0.2.0
+may_release HEAD '7 completed success push main'
+if [ "$code" -eq 0 ]; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a published release whose tag is not here is refused, and not passed over"
+published 0.1.0 0.2.0
 git tag -d 0.1.0 > /dev/null
 may_release HEAD '7 completed success push main'
 check unproved "release 0.1.0 is published, and its tag is not in this checkout"
@@ -2037,8 +2090,21 @@ rm "$repo.published"
 may_release HEAD '7 completed success push main'
 check unproved "the published releases could not be read"
 
-label="release-commit: a checkout that lacks the history is refused, where the release before is not seen"
-echo 0.1.0 > "$repo.published"
+label="release-commit: releases that cannot be read to the last page are not taken for all there are"
+published 0.2.0
+: > "$repo.published.cut"
+may_release HEAD '7 completed success push main'
+check unproved "the published releases could not be read"
+rm "$repo.published.cut"
+
+label="published-releases: every page is read, and what is printed is latest first and no draft"
+printf '%s\n' '[{"draft":false,"published_at":"2026-12-02T00:00:00Z","tag_name":"0.1.1"},{"draft":true,"published_at":null,"tag_name":"0.3.0"}]' \
+  '[{"draft":false,"published_at":"2026-12-03T00:00:00Z","tag_name":"0.2.0-rc.1"},{"draft":false,"published_at":"2026-12-01T00:00:00Z","tag_name":"0.1.0"}]' > "$repo.pages"
+PATH="$scratch/commit-bin:$PATH" GH_PUBLISHED="$repo.pages" run "$root/scripts/ci/published-releases.sh"
+if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = "0.2.0-rc.1 0.1.1 0.1.0 " ]; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a checkout that lacks the history is refused, where the releases before are not seen"
+published 0.2.0
 git clone -q --depth 1 --branch main "file://$repo.origin" "$repo.shallow"
 cd "$repo.shallow" || exit 1
 may_release HEAD '7 completed success push main'

@@ -18,7 +18,8 @@
 #              them the checks that have workflows of their own
 #   merge      each image's two digests made one manifest, by its digest alone
 #   release    release.json, which names each image by its digest, checked and
-#              signed, and the CLI
+#              signed, and the CLI; right before it signs, it asks again what
+#              `version` asked of the commit
 #   provenance  of the CLI
 #   tags       each image's version, and :latest: the last there is, so that
 #              no name leads to an image of a release that was not made
@@ -115,7 +116,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      # The whole history, for the release before this one.
+      # The whole history, for the releases before this one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -444,12 +445,15 @@ jobs:
   # workflow's identity at the tag. The order avoids a digest cycle: the
   # images' digests go into the scaffold's stack, the scaffold is packed
   # and hashed, and only then is the manifest written, checked and signed.
+  # The signature is the first of it that is public, and the last thing asked
+  # before it is whether the commit may still be released.
   release:
     needs: [version, merge, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     # It pulls two images and compiles cyfr for five systems.
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -525,6 +529,16 @@ jobs:
       # scaffold's stack against its image digests.
       - name: Validate the release manifest
         run: python3 -I tests/ci-release-graph.py --manifest "$RUNNER_TEMP/release/release.json" --version "$GITHUB_REF_NAME" --scaffold apps/codex/cyfr-scaffold.tar.gz
+
+      # The version job's answer may be old. GitHub keeps it when only the
+      # failed jobs of a run are run again, up to 30 days later, and the run of
+      # full.yml may have gone again and be red by then, or another release be
+      # published. After this job nothing asks: what `provenance` and `tags`
+      # add is of a release that is out.
+      - name: The commit may still be released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/release-commit.sh "$GITHUB_SHA"
 
       # A keyless signing is safe to repeat: each run signs with a new key
       # and certificate, so it writes a new log entry and a bundle that

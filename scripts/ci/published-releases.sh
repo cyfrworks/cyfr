@@ -6,10 +6,13 @@
 # among them and drafts not, a line each, the latest published first:
 #   scripts/ci/published-releases.sh
 #
-# A tag is no release: its run may have published nothing. Exit 0, with no line
-# where none is published, or gh's status when GitHub could not be asked.
+# A tag is no release: its run may have published nothing. Every page of
+# GitHub's list is read. Exit 0, with no line where none is published, or gh's
+# status when GitHub could not be asked for each: what is printed then is not
+# the list.
 set -euo pipefail
+export LC_ALL=C
 
 [ "$#" -eq 0 ] || { echo "usage: $0" >&2; exit 64; }
-exec gh release list --repo cyfrworks/cyfr --exclude-drafts --limit 1000 --json tagName,publishedAt \
-  -q 'sort_by(.publishedAt) | reverse | .[].tagName'
+gh api --paginate 'repos/cyfrworks/cyfr/releases?per_page=100' \
+  --jq '.[] | select(.draft | not) | "\(.published_at) \(.tag_name)"' | sort -r | cut -d ' ' -f 2
