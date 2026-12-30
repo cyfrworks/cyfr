@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A secret taken out of what is shown: the forms it is looked for in, and
-//! the two ways a text is searched for them.
+//! the three ways a text is searched for them.
 //!
 //! There are two rules for what is looked for, and a caller names which:
 //!
@@ -13,7 +13,8 @@
 //!   wire masks it (`locus_backends.json`): each value and its last word,
 //!   as they are.
 //!
-//! How a text is searched depends on whether all of it is there:
+//! How a text is searched depends on whether all of it is there, and on
+//! whether whoever reads what comes out was given what is looked for:
 //!
 //! - `Forms::whole` has the whole text. It takes the forms one at a time,
 //!   the longest first by its bytes and those of one length in the order
@@ -25,13 +26,28 @@
 //!   out no byte that could still begin one, so what it lets out does not
 //!   depend on where the pieces were cut. This is the carried maskers' rule
 //!   for an output that is still being written (`locusbackends.Masker`).
+//!   How much it lets out of a piece says whether the text ends in the
+//!   beginning of a form. So it is for a text whose writer has the forms: a
+//!   writer that has none reads one out of it, a byte at a time.
+//! - `Forms::lagging` has the text piece by piece too, and masks what a
+//!   stream masks. It lets out each byte only once a set number came behind
+//!   it, whatever they are, and the rest at the end. That number is set by
+//!   how long the longest form is: the credential's own length, times up to
+//!   six by which of its characters an encoding spells longer. Where no
+//!   form holds a line feed, none runs over a line's end, and a line is let
+//!   out as it ends. So how much comes out of a piece tells whoever chose
+//!   the text which power of two the longest form is within and whether a
+//!   form holds a line feed, and nothing of what a form begins with. It is
+//!   for what an upstream answers to a request a credential was attached
+//!   to, and what a platform says on a socket a token was sent on.
 //!
-//! Either way a form that is in the text is not in what comes out, and a
-//! form that holds another is masked whole. The two part only where two
-//! forms overlap without one holding the other. Of `cdefgh1234` and
-//! `abcdefgh12`, given in that order, `abcdefgh1234` holds both: `whole`
-//! masks the one given first and leaves `ab[REDACTED]`, and a stream masks
-//! the one that begins first and leaves `[REDACTED]34`.
+//! By each a form that is in the text is not in what comes out, and a form
+//! that holds another is masked whole. `whole` parts from the other two only
+//! where two forms overlap without one holding the other. Of `cdefgh1234`
+//! and `abcdefgh12`, given in that order, `abcdefgh1234` holds both: `whole`
+//! masks the one given first and leaves `ab[REDACTED]`, and a text that is
+//! gone through once masks the one that begins first and leaves
+//! `[REDACTED]34`.
 //!
 //! Masking keeps an accident from being shown. It is no boundary: code that
 //! means to pass a secret on encodes it some other way.
@@ -59,6 +75,13 @@ pub const MIN_ENCODED_CHARS: usize = 4;
 
 /// A session's value shorter than this is not looked for at all.
 pub const MIN_SESSION_VALUE_BYTES: usize = 8;
+
+/// The fewest bytes `Forms::lagging` keeps a text back by, however short
+/// what is looked for. It holds every form of a credential of up to 85
+/// bytes, and of one of up to 256 that no encoding spells longer than
+/// hexadecimal does: of those, how much is kept back does not say how long
+/// one is either.
+pub const MIN_LAG_BYTES: usize = 512;
 
 const LOWER: &[u8; 16] = b"0123456789abcdef";
 const UPPER: &[u8; 16] = b"0123456789ABCDEF";
@@ -158,7 +181,7 @@ const JSON: [Json; 6] = [
 ];
 
 /// The most bytes one byte of a credential takes in any form: `\u0000`.
-const LONGEST_ENCODING: usize = 6;
+pub(crate) const LONGEST_ENCODING: usize = 6;
 
 /// A form written byte by byte into one buffer that never moves: a form is
 /// as secret as what it spells.
@@ -331,6 +354,29 @@ impl Forms {
     /// `bytes` with every form masked, one form after another: each is
     /// masked everywhere it is found before the next is looked for.
     pub fn whole(&self, bytes: &[u8]) -> Vec<u8> {
+        self.whole_before(bytes, bytes.len())
+    }
+
+    /// The whole-mask rule with an unfinished value at the end held back.
+    /// Find that end in the raw bytes, before replacing any complete value.
+    pub fn whole_before_unfinished(&self, bytes: &[u8]) -> Vec<u8> {
+        let held = self
+            .forms()
+            .iter()
+            .map(|form| {
+                let mut begun = Begun::default();
+                let start = bytes.len().saturating_sub(form.len() - 1);
+                for byte in &bytes[start..] {
+                    begun.take(form, *byte);
+                }
+                begun.bytes
+            })
+            .max()
+            .unwrap_or_default();
+        self.whole_before(bytes, bytes.len() - held)
+    }
+
+    fn whole_before(&self, bytes: &[u8], mut end: usize) -> Vec<u8> {
         let mut text = Zeroizing::new(bytes.to_vec());
         for form in self.forms() {
             let places = places(&text, form);
@@ -340,6 +386,23 @@ impl Forms {
             // Of the size it ends at: a text that is not masked yet is in
             // no buffer that was let go of unzeroed.
             let size = text.len() - places.len() * form.len() + places.len() * MASK.len();
+            let visible = if end == text.len() {
+                size
+            } else {
+                let mut visible = end;
+                for &at in &places {
+                    if at >= end {
+                        break;
+                    }
+                    if at + form.len() > end {
+                        // Leave a replacement across the cut out whole.
+                        visible -= end - at;
+                        break;
+                    }
+                    visible = visible - form.len() + MASK.len();
+                }
+                visible
+            };
             let mut masked = Zeroizing::new(Vec::with_capacity(size));
             let mut from = 0;
             for at in places {
@@ -349,7 +412,10 @@ impl Forms {
             }
             masked.extend(&text[from..]);
             text = masked;
+            end = visible;
         }
+        text[end..].zeroize();
+        text.truncate(end);
         std::mem::take(&mut *text)
     }
 
@@ -364,6 +430,33 @@ impl Forms {
             whole: BTreeMap::new(),
             found: false,
         }
+    }
+
+    /// Masks a text as it comes, in one pass, for whoever chose what it says
+    /// and was not given what is looked for.
+    pub fn lagging(&self) -> Lagging<'_> {
+        let lag = self.lag();
+        Lagging {
+            forms: self,
+            begun: self.forms().iter().map(|_| Begun::default()).collect(),
+            is_begun: false,
+            lag,
+            is_in_lines: !self.forms().iter().any(|form| form.contains(&b'\n')),
+            came: 0,
+            settled: 0,
+            kept: Zeroizing::new(vec![0; (lag + 1).next_power_of_two()]),
+            whole: BTreeMap::new(),
+            found: false,
+        }
+    }
+
+    /// How many bytes come behind one before `lagging` lets it out: the
+    /// least power of two that the longest form is within, and
+    /// `MIN_LAG_BYTES` at the least. Nothing is looked for in a text that is
+    /// kept back by nothing.
+    fn lag(&self) -> usize {
+        let longest = self.forms().first();
+        longest.map_or(0, |form| form.len().next_power_of_two().max(MIN_LAG_BYTES))
     }
 
     /// Whether a header's name holds a form, whatever case either is in. A
@@ -536,6 +629,115 @@ impl<'a> Stream<'a> {
             self.whole = self.whole.split_off(&self.settled);
             let left = self.came - self.settled;
             self.begun.iter_mut().for_each(|begun| begun.keep(left));
+        }
+    }
+}
+
+/// One text, masked piece by piece as a `Stream` masks it: at each byte the
+/// longest form that begins there. Each byte is let out once `lag` more came
+/// behind it, by when every form that begins at it has come whole, and what
+/// is left is let out at the end.
+///
+/// A line feed lets out all that came up to it at once, where no form holds
+/// one: a form that begins before it does not go on behind it. So whoever
+/// reads a text line by line, as the events of a stream are read, has each
+/// line as it ends, and waits for the end of the text only for its last
+/// line.
+///
+/// So what a piece lets out is as long whatever a line of the text ends in,
+/// and where the text has no form whole it is the text itself, as far as it
+/// goes. Only a form that is there whole changes that, by the mask in its
+/// place.
+pub struct Lagging<'a> {
+    forms: &'a Forms,
+    /// Of each form, in their order, and whether the text ends in the
+    /// beginning of any.
+    begun: Vec<Begun>,
+    is_begun: bool,
+    lag: usize,
+    /// Whether the text is one of lines that no form runs over.
+    is_in_lines: bool,
+    /// How many bytes came, and how many of them were let out or masked.
+    came: usize,
+    settled: usize,
+    /// The bytes between the two, each at its place in the text as it falls
+    /// within this room: a power of two, and more than is ever kept back.
+    kept: Zeroizing<Vec<u8>>,
+    /// Where among them a form came whole, and the longest that did there.
+    whole: BTreeMap<usize, usize>,
+    found: bool,
+}
+
+impl Lagging<'_> {
+    /// The next piece: what of the text so far is `lag` bytes before its
+    /// end or in a line that ended, masked. It may let out nothing.
+    pub fn push(&mut self, piece: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(piece.len());
+        for byte in piece {
+            self.take(*byte);
+            let ends_a_line = self.is_in_lines && *byte == b'\n';
+            let kept_back = if ends_a_line { 0 } else { self.lag };
+            self.settle(self.came.saturating_sub(kept_back), &mut out);
+        }
+        out
+    }
+
+    /// What was kept back, masked, now that the text is over: what began a
+    /// form there is none. What comes after it is another text.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.came - self.settled);
+        self.settle(self.came, &mut out);
+        self.begun.iter_mut().for_each(|begun| begun.bytes = 0);
+        self.is_begun = false;
+        out
+    }
+
+    /// Whether anything was masked. While nothing was, what was let out is
+    /// the text itself, as far as it goes.
+    pub fn has_found(&self) -> bool {
+        self.found
+    }
+
+    /// Where in its room the byte at `place` of the text is kept.
+    fn room_of(&self, place: usize) -> usize {
+        place & (self.kept.len() - 1)
+    }
+
+    /// Keeps the text's next byte, and notes each form it ends.
+    fn take(&mut self, byte: u8) {
+        let room = self.room_of(self.came);
+        self.kept[room] = byte;
+        self.came += 1;
+        // Most bytes are nobody's: the text ends in the beginning of no
+        // form, and this begins none.
+        if !self.is_begun && !self.forms.begin_with(byte) {
+            return;
+        }
+        self.is_begun = false;
+        for (form, begun) in self.forms.forms().iter().zip(&mut self.begun) {
+            let is_whole = begun.take(form, byte);
+            // What was masked begins nothing.
+            if is_whole && self.came - form.len() >= self.settled {
+                let longest = self.whole.entry(self.came - form.len()).or_default();
+                *longest = form.len().max(*longest);
+            }
+            self.is_begun |= begun.bytes > 0;
+        }
+    }
+
+    /// Lets out or masks every byte before `clear`: no form that begins at
+    /// one of those is still to come whole.
+    fn settle(&mut self, clear: usize, out: &mut Vec<u8>) {
+        while self.settled < clear {
+            if let Some(form) = self.whole.remove(&self.settled) {
+                out.extend(MASK.as_bytes());
+                self.found = true;
+                self.settled += form;
+                self.whole = self.whole.split_off(&self.settled);
+            } else {
+                out.push(self.kept[self.room_of(self.settled)]);
+                self.settled += 1;
+            }
         }
     }
 }
@@ -784,6 +986,243 @@ mod tests {
             prop_assert!(whole.starts_with(&out));
             out.extend(stream.finish());
             prop_assert_eq!(out, whole);
+        }
+    }
+
+    /// A value of up to three words, of letters and of what an encoding
+    /// spells longer: one in four has a line feed.
+    fn value() -> impl Strategy<Value = String> {
+        let words = prop_oneof![
+            3 => vec("[a-z_<&\"\\\\é\u{1}-]{4,120}", 1..=3),
+            1 => vec("[a-z_<&\"\\\\é\u{1}\n-]{4,120}", 1..=3),
+        ];
+        words.prop_map(|words| words.join(" "))
+    }
+
+    /// What is looked for of a value as it is kept: the value, and the last
+    /// word of one that has several.
+    fn as_kept(value: &str) -> Forms {
+        let last = value.rsplit(' ').next().unwrap_or_default();
+        if last.len() < value.len() && last.len() >= MIN_SESSION_VALUE_BYTES {
+            Forms::of_credentials(&[value, last])
+        } else {
+            Forms::of_credentials(&[value])
+        }
+    }
+
+    /// What a text that is kept back lets out of each of `pieces`, and at
+    /// its end.
+    fn lagged<'p>(forms: &Forms, pieces: impl Iterator<Item = &'p [u8]>) -> Vec<Vec<u8>> {
+        let mut lagging = forms.lagging();
+        let mut out: Vec<Vec<u8>> = pieces.map(|piece| lagging.push(piece)).collect();
+        out.push(lagging.finish());
+        out
+    }
+
+    /// What the rule says is let out of `text` while it is kept back by
+    /// `lag`: at each byte that more than `lag` came behind, or a line feed
+    /// that no form holds, the longest form that begins there is masked.
+    fn by_the_rule_behind(forms: &[Vec<u8>], text: &[u8], lag: usize) -> Vec<u8> {
+        let is_in_lines = !forms.iter().any(|form| form.contains(&b'\n'));
+        let ended = text.iter().rposition(|byte| *byte == b'\n');
+        let in_a_line = ended.filter(|_| is_in_lines).map_or(0, |at| at + 1);
+        let kept_back = lag.min(text.len() - in_a_line);
+        let (mut out, mut rest) = (Vec::new(), text);
+        while rest.len() > kept_back {
+            let begins = forms.iter().filter(|form| rest.starts_with(form));
+            let masked = begins.map(Vec::len).max();
+            out.extend(masked.map_or(&rest[..1], |_| MASK.as_bytes()));
+            rest = &rest[masked.unwrap_or(1)..];
+        }
+        out
+    }
+
+    /// Whoever has an upstream answer what they choose guesses at a
+    /// credential's next byte, and learns nothing by how much of the answer
+    /// comes through before its end: a right guess and a wrong one let out
+    /// pieces as long, and so does any other credential.
+    #[test]
+    fn how_much_a_piece_lets_out_says_nothing_of_a_credential() {
+        let key = "sk-canary-0123456789";
+        let before = "x".repeat(2 * MIN_LAG_BYTES);
+        let guessed = |known: usize, guess: u8| {
+            [before.as_bytes(), &key.as_bytes()[..known], &[guess]].concat()
+        };
+        // Every beginning of the key but the whole of it, with the byte that
+        // follows and with one that does not.
+        let answers: Vec<Vec<u8>> = (1..key.len() - 1)
+            .flat_map(|known| [guessed(known, key.as_bytes()[known]), guessed(known, b'?')])
+            .collect();
+        for credential in [key, "tok_ZYXWV-98765", "a pässword that is longer"] {
+            let forms = Forms::of_credentials(&[credential]);
+            for answer in &answers {
+                // In pieces of that length, and its end by itself.
+                let out = lagged(&forms, answer.chunks(MIN_LAG_BYTES));
+                let lengths: Vec<usize> = out.iter().map(Vec::len).collect();
+                let end = answer.len() - 2 * MIN_LAG_BYTES;
+                assert_eq!(
+                    lengths,
+                    [0, MIN_LAG_BYTES, end, MIN_LAG_BYTES],
+                    "{credential}"
+                );
+                assert_eq!(out.concat(), *answer, "{credential}");
+            }
+        }
+        // A stream lets out less of the answer whose guess is right.
+        let forms = Forms::of_credentials(&[key]);
+        let out_of = |answer: &str| forms.stream().push(answer.as_bytes()).len();
+        assert_eq!((out_of("and sk-c"), out_of("and sk-?")), (4, 8));
+    }
+
+    /// A line is let out as it ends, with all before it and whatever it
+    /// says, and what is behind it waits as ever.
+    #[test]
+    fn a_line_is_let_out_as_it_ends_where_no_form_holds_a_line_feed() {
+        let key = "sk-canary-0123456789";
+        let forms = Forms::of_credentials(&[key]);
+        let mut lagging = forms.lagging();
+        for (line, out) in [
+            ("data: sk-canary-01\n", "data: sk-canary-01\n"),
+            ("data: sk-canary-0?\r\n", "data: sk-canary-0?\r\n"),
+            ("\n", "\n"),
+            ("sk-canary-0123456789\n", "[REDACTED]\n"),
+            ("and sk-c", ""),
+            ("anary-0123456789, so\nsk-c", "and [REDACTED], so\n"),
+        ] {
+            let let_out = String::from_utf8(lagging.push(line.as_bytes())).unwrap();
+            assert_eq!(let_out, out, "{line:?}");
+        }
+        assert_eq!(lagging.finish(), b"sk-c");
+
+        // A credential of two lines is masked over its line feed, and
+        // nothing of a text is let out for a line's end.
+        let forms = Forms::of_credentials(&["first line\nsecond"]);
+        let mut lagging = forms.lagging();
+        assert!(lagging.push(b"x\nfirst line\n").is_empty());
+        assert!(lagging.push(b"second\n").is_empty());
+        assert_eq!(lagging.finish(), b"x\n[REDACTED]\n");
+    }
+
+    #[test]
+    fn a_text_is_kept_back_by_a_power_of_two_that_its_longest_form_is_within() {
+        // Hexadecimal is the longest form of these: two bytes for each.
+        for (bytes, lag) in [(1, MIN_LAG_BYTES), (256, 512), (257, 1024), (4096, 8192)] {
+            let forms = Forms::of_credentials(&[&"k".repeat(bytes)]);
+            assert_eq!(forms.lag(), lag, "{bytes}");
+            let text = vec![b'x'; lag + 3];
+            let out = lagged(&forms, [&text[..]].into_iter());
+            assert_eq!(out, [&text[..3], &text[3..]]);
+        }
+        // A control character is six bytes as JSON spells it.
+        assert_eq!(Forms::of_credentials(&[&"\u{1}".repeat(100)]).lag(), 1024);
+        // Nothing is looked for, and nothing kept back.
+        let nothing = Forms::of_credentials(&[""]);
+        let out = lagged(&nothing, [&b"as it is"[..]].into_iter());
+        assert_eq!(out, [&b"as it is"[..], &b""[..]]);
+    }
+
+    /// A form that is whole is masked once the longest one that could begin
+    /// where it does would be whole too, wherever the text is cut, and one
+    /// that begins within what was masked is none.
+    #[test]
+    fn a_text_that_is_kept_back_is_masked_as_a_stream_masks_it() {
+        for credential in [KEY, "aab", "aaaa", "abababac", "ab\nab"] {
+            let forms = Forms::of_credentials(&[credential]);
+            let encoded = b64::encode(credential.as_bytes());
+            let filler = "y aaab\nabab".repeat(MIN_LAG_BYTES / 8);
+            let body = format!(
+                "x{credential}{credential}{filler}{credential}= {encoded}={} {}",
+                &encoded[..3],
+                &credential[..2]
+            );
+            let body = body.as_bytes();
+            let in_one = streamed(&forms, [body].into_iter());
+            assert!(!String::from_utf8_lossy(&in_one).contains(credential));
+            for size in [1, 2, 7, MIN_LAG_BYTES - 1, MIN_LAG_BYTES, body.len()] {
+                let out = lagged(&forms, body.chunks(size)).concat();
+                assert_eq!(out, in_one, "{credential} in pieces of {size}");
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// Of forms that begin, hold and overlap one another and
+        /// themselves, whatever the pieces: each lets out what the rule says
+        /// of the text so far, and the end what a stream lets out of all of
+        /// it.
+        #[test]
+        fn each_piece_lets_out_what_the_rule_says_of_the_text_kept_back(
+            credentials in vec("[ab]{1,3}|[ab]{4,12}|[ab]\n[ab]{2}", 0..4),
+            pieces in vec("[ab6172 \n]{0,9}|[ab]{0,300}", 0..10),
+        ) {
+            let credentials: Vec<_> = credentials.iter().map(String::as_str).collect();
+            let forms = Forms::of_credentials(&credentials);
+            let (mut lagging, mut text, mut out) = (forms.lagging(), String::new(), Vec::new());
+            for piece in &pieces {
+                text.push_str(piece);
+                out.extend(lagging.push(piece.as_bytes()));
+                let rule = by_the_rule_behind(forms.forms(), text.as_bytes(), forms.lag());
+                prop_assert_eq!(&out, &rule, "after {} bytes", text.len());
+            }
+            out.extend(lagging.finish());
+            prop_assert_eq!(out, by_the_rule(forms.forms(), text.as_bytes(), true));
+        }
+
+        /// Of an answer that holds no form of it, what a credential lets
+        /// out of each piece follows from the answer, from which power of
+        /// two its longest form is within and from whether it holds a line
+        /// feed. So two credentials that are alike in those let out pieces
+        /// as long, whatever beginnings of either the pieces end in.
+        #[test]
+        fn what_a_piece_lets_out_follows_from_the_answer_and_two_facts_of_a_credential(
+            values in vec(value(), 2),
+            pieces in vec(
+                ("[a-z <&\"é\n]{0,300}", any::<bool>(), any::<prop::sample::Index>()),
+                1..8,
+            ),
+        ) {
+            let pieces: Vec<String> = pieces
+                .iter()
+                .map(|(before, is_first, cut)| {
+                    let guessed = &values[usize::from(!*is_first)];
+                    let known = cut.index(guessed.chars().count());
+                    let begins: String = guessed.chars().take(known).collect();
+                    format!("{before}{begins}")
+                })
+                .collect();
+            let answer = pieces.concat().into_bytes();
+            let mut let_out = Vec::new();
+            for value in &values {
+                let forms = as_kept(value);
+                let out = lagged(&forms, pieces.iter().map(String::as_bytes));
+                prop_assume!(out.concat() == answer);
+                let (lag, is_in_lines) = (forms.lag(), !value.contains('\n'));
+                // Hexadecimal is two bytes for each, and no form more than six.
+                prop_assert!(lag.is_power_of_two() && lag >= 2 * value.len());
+                prop_assert!(lag <= (2 * LONGEST_ENCODING * value.len()).max(MIN_LAG_BYTES));
+                // What the answer, and those two, say of each piece.
+                let (mut came, mut clear, mut said) = (0, 0, Vec::new());
+                for piece in &pieces {
+                    let ended = piece.rfind('\n').filter(|_| is_in_lines);
+                    let in_a_line = ended.map_or(clear, |at| came + at + 1);
+                    came += piece.len();
+                    let before = clear;
+                    clear = in_a_line.max(came.saturating_sub(lag)).max(clear);
+                    said.push(clear - before);
+                }
+                said.push(came - clear);
+                let lengths: Vec<usize> = out.iter().map(Vec::len).collect();
+                prop_assert_eq!(&lengths, &said, "of {:?}", value);
+                let_out.push((lag, is_in_lines, lengths));
+            }
+            let [(lag, is_in_lines, one), (other_lag, other_is, other)] = &let_out[..] else {
+                unreachable!("two values")
+            };
+            if (lag, is_in_lines) == (other_lag, other_is) {
+                prop_assert_eq!(one, other);
+            }
         }
     }
 

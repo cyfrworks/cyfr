@@ -19,10 +19,7 @@ use super::question::{FieldType, Format, Offered, OutcomeKind, QuestionKind, Too
 use super::reason::reason;
 use super::value::{Id, MAX_VERSION_BYTES, program_version};
 use super::*;
-use crate::locus::members::Typed;
-
-/// The most entries of one list.
-const MAX_LIST: usize = <Id as Typed>::LISTED;
+use crate::locus::members::{LISTED, Typed};
 
 fn wire() -> Vectors {
     vectors("brain_wire")
@@ -49,6 +46,7 @@ fn every_section_is_read() {
     let read = [
         "version",
         "max_line_bytes",
+        "max_line_values",
         "max_id_bytes",
         "max_list",
         "max_detail_bytes",
@@ -70,6 +68,7 @@ fn every_section_is_read() {
         "stops",
         "phases",
         "accounts",
+        "asks",
         "programs",
         "changes",
         "offers",
@@ -107,8 +106,9 @@ fn the_bounds_are_the_vectors() {
     let bytes = |name: &str| usize::try_from(bound(name)).unwrap();
     assert_eq!(bound("version"), VERSION);
     assert_eq!(bytes("max_line_bytes"), MAX_LINE_BYTES);
+    assert_eq!(bytes("max_line_values"), MAX_LINE_VALUES);
     assert_eq!(bytes("max_id_bytes"), MAX_ID_BYTES);
-    assert_eq!(bytes("max_list"), MAX_LIST);
+    assert_eq!(bytes("max_list"), LISTED);
     assert_eq!(bytes("max_detail_bytes"), MAX_DETAIL_BYTES);
     assert_eq!(bytes("max_question_bytes"), MAX_QUESTION_BYTES);
     assert_eq!(bytes("max_options"), MAX_OPTIONS);
@@ -225,8 +225,8 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
             ],
         ),
         "ids" => (
-            list(id(1), MAX_LIST),
-            vec![json!(vec!["a"; MAX_LIST + 1]), json!([""]), json!("a")],
+            list(id(1), LISTED),
+            vec![json!(vec!["a"; LISTED + 1]), json!([""]), json!("a")],
         ),
         "detail" => (
             vec![id(0), id(MAX_DETAIL_BYTES)],
@@ -276,19 +276,15 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
         "content" => {
             let block = json!({"type": "text", "text": "a"});
             let more = json!({"type": "text", "text": "a", "id": "b"});
-            let bad = vec![
-                json!([more]),
-                json!(["a"]),
-                json!(vec![&block; MAX_LIST + 1]),
-            ];
-            (list(block, MAX_LIST), bad)
+            let bad = vec![json!([more]), json!(["a"]), json!(vec![&block; LISTED + 1])];
+            (list(block, LISTED), bad)
         }
         "tools" => {
             let tool =
                 |name: usize| json!({"name": long(name), "description": "", "parameters": {}});
             let more = json!({"name": "a", "description": "", "parameters": {}, "strict": true});
             let bad = [json!([tool(0)]), json!([tool(129)]), json!([more])];
-            (list(tool(128), MAX_LIST), bad.to_vec())
+            (list(tool(128), LISTED), bad.to_vec())
         }
         "models" => {
             let model = json!({"id": "m", "name": "", "efforts": [""]});
@@ -297,14 +293,14 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
                 json!([{"id": "", "name": "", "efforts": []}]),
                 json!([{"id": "m", "name": "", "efforts": [1]}]),
             ];
-            (list(model, MAX_LIST), bad)
+            (list(model, LISTED), bad)
         }
         "choices" => {
             let bad = vec![
                 json!([{"id": "m"}]),
                 json!([{"id": "m", "name": "", "is": 1}]),
             ];
-            (list(json!({"id": "m", "name": ""}), MAX_LIST), bad)
+            (list(json!({"id": "m", "name": ""}), LISTED), bad)
         }
         "model_counts" => {
             let counts: Map<_, _> = counted(wire)
@@ -531,6 +527,28 @@ fn every_line_the_vectors_refuse_is_refused_for_its_reason() {
     }
     // One of the most bytes reads.
     assert!(read("driver", &long_line(MAX_LINE_BYTES)).is_ok());
+}
+
+/// A call is read with as much as its driver writes of one, and past that it
+/// is known for what it is.
+#[test]
+fn every_ask_the_vectors_say_reads_does() {
+    for case in wire().cases("asks") {
+        let of = |name: &str| case.get(name).map(|it| integer(it) as usize);
+        let much = match (of("values"), of("depth")) {
+            // The line, its five members and the arguments' one.
+            (Some(values), _) => format!("[{}]", vec!["0"; values - 7].join(",")),
+            (_, depth) => {
+                let within = depth.unwrap() - 2;
+                format!("{}{}", "[".repeat(within), "]".repeat(within))
+            }
+        };
+        let ask = r#"{"t":"ask","gen":1,"ask":"a","name":"run_start","arguments":{"a":"#;
+        let read = read("driver", &format!("{ask}{much}}}}}")).map(drop);
+        let reads = case["reads"].as_bool().unwrap();
+        let expected = if reads { Ok(()) } else { Err(Unread::TooLarge) };
+        assert_eq!(read, expected, "{}", case["name"]);
+    }
 }
 
 /// A line of `bytes` that says something.

@@ -8,7 +8,7 @@
 import { button, el, floating } from "./dom.ts";
 import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
-import type { Choice, Ground } from "./parts.ts";
+import { type Choice, type Ground, asRead } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
 
@@ -43,7 +43,7 @@ const briefly = (account: string) => {
 
 /** Adds what `more` says to each of `these` that reads as another does. */
 async function told<One extends { words: string }>(these: One[], more: (one: One) => string | Promise<string>): Promise<void> {
-  const alike = these.filter(({ words }) => these.filter((other) => other.words === words).length > 1);
+  const alike = these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1);
   await Promise.all((await Promise.all(alike.map(more))).map((said, at) => void ((alike[at] as One).words += said)));
 }
 

@@ -18,6 +18,8 @@ pub enum StoreError {
     /// The disk is nearly full, and what is left is for taking authority
     /// away (`Lane::Control`).
     Depleted,
+    /// A person's stored bytes would pass their storage allowance.
+    StorageQuota,
     /// A row of the same key is there, or one it refers to is not.
     Constraint { statement: &'static str },
     /// The file is not what this release wrote.
@@ -33,6 +35,7 @@ impl fmt::Display for StoreError {
             Self::Timeout => f.write_str("the transaction ran past its time"),
             Self::Unavailable => f.write_str("the store could not be written"),
             Self::Depleted => f.write_str("the disk has no room to take on more"),
+            Self::StorageQuota => f.write_str("the person's storage allowance is spent"),
             Self::Constraint { statement } => write!(f, "{statement} met a constraint"),
             Self::Corrupt { statement } => write!(f, "{statement} read what no release wrote"),
             Self::Internal => f.write_str("the transaction failed"),
@@ -61,6 +64,7 @@ impl From<StoreError> for Refusal {
                 "storage_depleted",
                 "This home is almost out of disk space.",
             ),
+            StoreError::StorageQuota => return crate::blob::OVER_QUOTA,
             StoreError::Constraint { .. } => (
                 Class::Conflict,
                 "store_conflict",

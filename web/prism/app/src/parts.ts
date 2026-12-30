@@ -52,6 +52,16 @@ export interface Field {
   names?: true;
   /** What such a thing looks like. */
   like?: string;
+  /** Its text is read to the letter: the spaces at its ends are its own. */
+  exact?: boolean;
+  /** A control of its own, of several parts, in the place of one of `kind`. */
+  make?(): Control;
+}
+/** What a person fills in, how it is read, and how it is as it was at first again. */
+export interface Control {
+  element: HTMLElement;
+  read(): unknown;
+  clear(): void;
 }
 type Filled = Record<string, any>;
 
@@ -60,10 +70,11 @@ export type Choice = [value: string, words: string];
 
 /** What a picker says of itself where a choice stands: none of its choices reads as one of these. */
 const SAYS = { none: "None", choose: "Choose one", unfound: "None is called that", gone: "Not in this list any more" };
+/** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
+export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
 /** `choices` as they are shown, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
 function apart(choices: readonly Choice[]): readonly Choice[] {
-  // A browser shows any space in an option as one.
-  const read = choices.map(([of, words]): Choice => [of, words.trim().replace(/\s+/g, " ")]);
+  const read = choices.map(([of, words]): Choice => [of, asRead(words)]);
   const alike = new Map<string, string[]>();
   for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
   const own = new Set<string>(Object.values(SAYS));
@@ -134,7 +145,7 @@ export interface Over {
 }
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
-  /** What it does it to, as the home names that, where there may be such a form for each of several: of what is filled in, where that says it. */
+  /** What it does it to, as the home names that, where there may be such a form for each of several: of the fields that name it, where they do. */
   of?(filled: Filled): string;
   /** What sending is called, where that is not the form's title. */
   send?: string;
@@ -274,8 +285,8 @@ export class Page implements View {
     const sent: Sent = sends.get(kernel) ?? { waiting: new Map(), ended: new Map() };
     sends.set(kernel, sent);
     const keyOf = (filled: Filled) => `${op} ${of(filled)}`;
-    /** What is filled in by now, with what is missing left out. */
-    const now = (): Filled => Object.fromEntries(made.map(({ field, read }) => [field.name, read()]).filter(([, value]) => value !== undefined));
+    /** What names the thing by now, as far as it is filled in. */
+    const now = (): Filled => Object.fromEntries(made.filter(({ field }) => field.names).map(({ field, read }) => [field.name, read()]).filter(([, value]) => value !== undefined));
     let attempt = 0;
     /** An attempt of this form's own is going on, and it was not closed since. */
     let isLive = false;
@@ -383,7 +394,8 @@ export class Page implements View {
       summary.focus();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ label, element }) => el("label", {}, el("span", {}, label), element)));
+    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) =>
+      field.make ? el("fieldset", {}, el("legend", {}, label), element) : el("label", {}, el("span", {}, label), element)));
     const folded = el(
       "details",
       { class: "form" },
@@ -534,12 +546,6 @@ export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter
 /** How many are looked through by eye. Where there are more, some of what one is called finds it. */
 const MANY = 12;
 
-interface Control {
-  element: HTMLElement;
-  read(): Value;
-  clear(): void;
-}
-
 /** A choice of one among `choices`, by what they are called: no person types what stands for one. */
 export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
   let value = first;
@@ -549,7 +555,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   const show = () => {
     const { now, says, known } = choices;
     const isListed = now.some(([of]) => of === value);
-    const asked = now.length > MANY ? find.value.trim().toLowerCase() : "";
+    const asked = now.length > MANY ? asRead(find.value).toLowerCase() : "";
     const found = now.filter(([of, words]) => of === value || words.toLowerCase().includes(asked));
     const nothing = says || (found.length === 0 ? SAYS.unfound : optional ? SAYS.none : SAYS.choose);
     const began: Choice[] = value !== "" && !isListed ? [[value, known ? SAYS.gone : says]] : [];
@@ -584,7 +590,8 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   };
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, optional, like, exact, make }: Field, label: string): Control {
+  if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
   if (kind === "check") {
@@ -596,7 +603,7 @@ function control({ kind = "text", value, options = [], choices, optional, like }
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
   const read = (): Value => {
-    const typed = kind === "long" || kind === "source" ? element.value : element.value.trim();
+    const typed = kind === "long" || exact ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;

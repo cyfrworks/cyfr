@@ -503,7 +503,7 @@ func ReadClose(body []byte) (Close, *ReadError) {
 }
 
 // ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 12}. Its size is its caller's bound.
+// read_health/1: exactly {"version": 13}. Its size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {
@@ -516,7 +516,7 @@ func ReadHealth(body []byte) *ReadError {
 }
 
 // readObject is Prima's object/1. A document nested deeper than
-// wirejson.MaxDepth, which Jason would read on, is not_json here.
+// wirejson.MaxDepth is not_json.
 func readObject(body []byte) (map[string]any, *ReadError) {
 	wire, err := wirejson.Object(body)
 	if err != nil {

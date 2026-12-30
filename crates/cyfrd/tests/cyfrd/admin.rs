@@ -185,7 +185,12 @@ fn a_home_that_is_open_is_told_of_and_nothing_else_is_done_to_it() {
         assert_eq!(dump["scopes"][scope], count, "{dump}");
     }
     let queues: Vec<_> = dump["queues"].as_object().unwrap().keys().collect();
-    assert_eq!(queues, ["audit", "blobs", "control", "normal", "reads"]);
+    assert_eq!(
+        queues,
+        [
+            "audit", "blobs", "control", "lease", "normal", "reads", "ships"
+        ]
+    );
     // A home that opened may still be at what its own parts asked first, and
     // says how much of that waits until it is done.
     let until = Instant::now() + WITHIN;
@@ -297,8 +302,11 @@ fn a_restore_is_declared_as_its_readers_read_it_and_the_next_opening_has_it() {
     assert_eq!(meta("restore_marker"), *restore);
     let started = Started::open(&place, &description);
     started.tells(Signal::TERM);
-    let exit = json!({ "t": "exit", "generation": 10 });
-    assert_eq!(started.line(), Some(exit));
+    let exit = started.line().unwrap();
+    // The restore's authority-reduction record may still be owed to the
+    // witness consumer. The exit can ask for a wake to pass that record.
+    assert_eq!(exit["t"], "exit");
+    assert_eq!(exit["generation"], 10);
     assert_eq!(started.ended().0, 0);
     assert_eq!(meta("restore_marker"), "NULL");
     assert_eq!(meta("last_restore_id"), *restore);

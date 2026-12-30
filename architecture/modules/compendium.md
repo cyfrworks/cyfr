@@ -102,6 +102,7 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
 | `compendium_sources` | An editable source tree: files as blobs, revision, and the version it was forked from |
+| `compendium_source_revisions` | The last revision the athanor gave a source. It gives none twice, so a source that was removed and made again is at none the one before it was |
 | `compendium_registries` | The registry hosts one athanor uses and its namespace choices; stores no tokens |
 | `compendium_registry_defaults` (`Home`) | The home's default registry hosts and namespace policy, set by the home administrator; stores no tokens |
 | `compendium_outbox_cursors`, `compendium_parked` (`Home`) | Cursors and parked records for Compendium's two consumers ([arca.md](arca.md) §4.4) |
@@ -180,6 +181,8 @@ Every incoming reagent passes through a strict validation pipeline before storag
 - every path stays below the root, spans at most 255 bytes and 8 names, and no file is also a folder (a link refuses the archive);
 - it has no `.cyfr-pack.json` at its top, a name the keeper keeps;
 - it is a pack: a `SKILL.md`, a `skills/<scroll>/SKILL.md`, or a plugin manifest (`.claude-plugin/`, `.codex-plugin/`, or `.cursor-plugin/plugin.json`).
+
+Every file of a stored scroll version can be read before the version is used: `entry.inspect` at a version lists that version's files, and with `file` answers one of them, a piece at a time. Each page and piece says by the digest of the version's files which they are of, and each one after the first has to be asked for by it: a version that was removed and made again meanwhile is refused (`version_replaced`), so nobody reads a mix of the two. Without a version, `file` reads the entry's source.
 
 A scroll mounts at `<name>` in the `local` namespace and at `<namespace>.<name>` in any other. A name holds no `.`, so no two scrolls share a folder, and nothing in a pack chooses one.
 

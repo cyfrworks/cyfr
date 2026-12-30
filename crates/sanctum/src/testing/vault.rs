@@ -62,6 +62,7 @@ impl Keeping for Allow {
         &self,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
+        _session: SessionId,
         _brought: &Digest,
         _now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
@@ -100,6 +101,7 @@ impl Keeping for Refuse {
         &self,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
+        _session: SessionId,
         _brought: &Digest,
         _now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {

@@ -268,7 +268,7 @@ fn unread(why: Unread, body: &[u8]) -> (BuildRefusal, Value) {
         return (refused, "the request does not read".into());
     }
     // The version it was written at, where that is one.
-    let read = json::read_carried(body).ok();
+    let read = json::read_carried(body, json::MAX_VALUES).ok();
     let client = read.as_ref().and_then(|it| it.get("version"));
     let client = client.filter(|it| positive(it).is_some());
     let client = client.cloned().unwrap_or(Value::Null);

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { entry } from "../src/entries.ts";
+import { files } from "../src/files.ts";
 import { Page as AppPage, type Ground } from "../src/parts.ts";
 import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
@@ -446,6 +447,36 @@ test("a file has one write under way, by whichever way its entry was come to and
   assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [false, ""]);
 });
 
+test("a source file that begins with a byte order mark has it still once it was saved", async () => {
+  const text = "\uFEFF<b>é</b>";
+  const { held, view } = await sourced({ "a.html": text });
+  view.button("Edit").click();
+  await rest();
+  form(view, "Edit a.html").button("Save").click();
+  await rest();
+  assert.equal(held.files["a.html"], text);
+});
+
+test("how a file of one's own was written is said of that file, and not of another name", async () => {
+  const written = later();
+  const { ground } = setup({ "file.list": { files: { files: [] } }, "file.write": () => written.promise });
+  const view = files(ground).element as unknown as Page;
+  await rest();
+  const open = form(view, "New text file");
+  const [path, content] = [open.tagged("input")[0], open.tagged("textarea")[0]] as [Page, Page];
+  open.open = true;
+  [path.value, content.value] = ["first.txt", "One"];
+  open.button("New text file").click();
+  open.button("Cancel").click();
+  open.open = true;
+  written.resolve({ written: { revision: 4, size: 3 } });
+  await rest();
+  assert.equal(late(open), "What was sent for this before: It is done.");
+  path.value = "second.txt";
+  path.dispatch("input");
+  assert.equal(late(open), "");
+});
+
 test("what is kept of what ended unread is how, and of the last ones alone", async () => {
   const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { member: member(1, "", name) } }) });
   const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
@@ -487,7 +518,43 @@ test("a file is edited as it stood at one revision, and only the last that was a
   view.button("Edit").click();
   await rest();
   assert.equal(form(view, "Edit a.txt"), undefined);
-  assert.match(said(view), /could not be read whole/);
+  assert.match(said(view), /changed while it was read/);
+});
+
+for (const [what, answer] of [
+  ["the pieces that are left", { file: { path: "a.txt", revision: 4, content: { text: "one" }, next: 3 } }],
+  ["a refusal", refusal("file_not_found", "There is no such file.", "not_found")],
+] as [string, unknown][]) {
+  test(`of a file that is asked for no more, ${what} is neither fetched nor said over the next one`, async () => {
+    const old = later();
+    const { kernel, view } = await sourced({ "a.txt": "a", "b.txt": "b" });
+    const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+    kernel.answers["entry.inspect"] = (args: Json) => (args.file === "a.txt" ? old.promise : reads(args));
+    view.button("More").click();
+    await rest();
+    const edits = (path: string) => view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path)?.button("Edit").click();
+    edits("a.txt");
+    edits("b.txt");
+    await rest();
+    old.resolve(answer);
+    await rest();
+    assert.deepEqual([form(view, "Edit b.txt").tagged("textarea")[0]?.value, form(view, "Edit a.txt"), said(view)], ["b", undefined, ""]);
+    assert.equal(kernel.asked("entry.inspect").filter(({ file }) => file === "a.txt").length, 1);
+  });
+}
+
+test("a file that became shorter between two pieces of it is read again from its beginning", async () => {
+  const { kernel, held, view } = await sourced({ "a.txt": "0123456789".repeat(5) });
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    if (args.from !== PIECE) return reads(args);
+    held.files["a.txt"] = "short";
+    held.revision++;
+    return refusal("piece_invalid", "Nothing is read from there.", "invalid_argument");
+  };
+  view.button("Edit").click();
+  await rest();
+  assert.equal(form(view, "Edit a.txt").tagged("textarea")[0]?.value, "short");
 });
 
 test("a file that was changed elsewhere while it was edited is shown before it is saved over", async () => {

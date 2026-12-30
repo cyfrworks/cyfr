@@ -77,7 +77,7 @@ fn nearly_a_document() -> impl Strategy<Value = Vec<u8>> {
 /// value or a refusal: reaching the end is the property.
 fn read_by_every_parser(bytes: &[u8]) {
     let _ = json::read(bytes);
-    let _ = json::read_carried(bytes);
+    let _ = json::read_carried(bytes, json::MAX_VALUES);
     let _ = Control::decode(bytes);
     let _ = Frame::read(FrameKind::Control, bytes.to_vec());
     let _ = Frame::read(FrameKind::Data, bytes.to_vec());
@@ -1268,7 +1268,7 @@ fn credentials_in_a_text() -> impl Strategy<Value = (Vec<String>, String)> {
             .collect();
         let piece = prop_oneof![
             3 => select(forms),
-            2 => "[a-c0-2 /+_.\"=-]{0,6}",
+            2 => "[a-c0-2 /+_.\"=\n-]{0,6}",
             // The beginning of a form, which is none.
             1 => (select(credentials.clone()), any::<prop::sample::Index>())
                 .prop_map(|(credential, cut)| credential[..cut.index(credential.len())].to_owned()),
@@ -1330,6 +1330,16 @@ proptest! {
         }
         let in_pieces = streamed(&forms, &cut_up(text.as_bytes(), &cuts), Some(&in_one));
         prop_assert_eq!(&in_pieces, &in_one);
+
+        // Kept back behind its end, it comes to the same once it is over.
+        let mut lagging = forms.lagging();
+        let mut kept_back = Vec::new();
+        for piece in cut_up(text.as_bytes(), &cuts) {
+            kept_back.extend(lagging.push(piece));
+            prop_assert!(in_one.starts_with(&kept_back));
+        }
+        kept_back.extend(lagging.finish());
+        prop_assert_eq!(&kept_back, &in_one);
 
         // Stopped short, what is held is masked and never let out.
         let mut stream = forms.stream();

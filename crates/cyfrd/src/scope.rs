@@ -340,6 +340,7 @@ async fn keeps(
             return Ok(());
         };
         if token.is_cancelled() {
+            eprintln!("cyfrd: {name} did not end well: {why}");
             return Ok(());
         }
         let now = Instant::now();

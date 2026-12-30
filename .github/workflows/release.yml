@@ -5,14 +5,32 @@
 # Its file name is part of the identity that every `cyfr` and
 # scripts/install.sh verify a release by, so it is never another.
 #
-# It verifies the tagged commit once, with what a merge to main is held to on
-# both architectures (suites.yml, in full.yml's words) and the checks that
-# have workflows of their own, and builds beside that: the home's and the
-# Locus image (cyfr, cyfr-locus), and then the hosting machine's on the home's
-# (cyfr-enterprise), each on its architecture's own runner and pushed by
-# digest alone. Each job that publishes, the images' merge, the CLI release
-# and the provenance, needs every check itself, so a red or cancelled check
-# publishes nothing.
+# A release is made in this order, and each part of it needs the one before:
+#
+#   version    the commit is on main, the run of full.yml that its push there
+#              started is green, and the tag is the version it declares
+#   images     the home's and the Locus image (cyfr, cyfr-locus), and then the
+#   hosting    hosting machine's on the home's (cyfr-enterprise), each built
+#              once for each architecture on that architecture's own runner,
+#              pushed by its digest alone, and scanned and started as it was
+#              pushed
+#   suites     what a merge to main is held to (suites.yml, in full.yml's
+#              words), on those very images, by those digests; and beside
+#              them the checks that have workflows of their own
+#   merge      each image's two digests made one manifest, by its digest alone
+#   release    release.json, which names each image by its digest, checked and
+#              signed, and the CLI; right before it signs, it asks again what
+#              `version` asked of the commit
+#   provenance  of the CLI
+#   tags       each image's version, and :latest: the last there is, so that
+#              no name leads to an image of a release that was not made
+#
+# Each job that publishes needs every check itself, so a red or cancelled
+# check publishes nothing. Until `tags`, what was pushed is reached by its
+# digest alone.
+#
+# Started by hand it makes a candidate of main's: all of the above up to the
+# checks, and none of what publishes. The run's summary names its images.
 #
 # A release has no desktop app and no installer of one: it is the images,
 # `cyfr` for five systems, what `cyfr up` lays down, install.sh, and
@@ -22,20 +40,22 @@ name: Release
 # pre-release (0.6.0-alpha.1). GitHub's filter patterns admit more than
 # that; the version job is the exact check. A pre-release publishes as a
 # GitHub pre-release (.goreleaser.yml) and leaves the images' :latest where
-# it was (scripts/ci/merge-image.sh).
+# it was (scripts/ci/tag-image.sh).
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+-*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A second run of one tag waits for the first instead of cancelling it, so
-# a publication is never cut off between its pushes and its manifest.
-# GitHub keeps one pending run per group: a pending run is cancelled when a
-# newer one queues behind it.
+# One publication runs at a time, whatever its version, so that what one
+# reads of the releases before it holds until it ends, and none is cut off
+# between its pushes and its manifest. GitHub keeps one run that waits per
+# group: a second one takes its place, and the first is run again by hand. A
+# candidate publishes nothing and keeps nobody waiting.
 concurrency:
-  group: publish-${{ github.ref }}
+  group: ${{ github.event_name == 'push' && 'publish' || format('candidate-{0}', github.ref) }}
   cancel-in-progress: false
 
 env:
@@ -43,9 +63,11 @@ env:
 
 jobs:
   # The verification: each called workflow bounds its own jobs. The suites are
-  # full.yml's, word for word and machine for machine.
+  # full.yml's, word for word and machine for machine, and run on the images
+  # this run pushed.
   suites:
     name: ${{ matrix.name }}
+    needs: [images, hosting]
     if: github.repository == 'cyfrworks/cyfr'
     strategy:
       fail-fast: false
@@ -53,7 +75,7 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
+            suites: workspace parts prism-native enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
           - name: arm64
             runner: ubuntu-24.04-arm
             suites: workspace enterprise keeper runner codex hostd harness stack prism-rings teller shared-thread chat card
@@ -61,6 +83,7 @@ jobs:
     with:
       suites: ${{ matrix.suites }}
       runner: ${{ matrix.runner }}
+      candidate: true
 
   codex-ci:
     if: github.repository == 'cyfrworks/cyfr'
@@ -78,49 +101,63 @@ jobs:
     if: github.repository == 'cyfrworks/cyfr'
     uses: ./.github/workflows/security.yml
 
-  # The tag names the release the tree declares, which is the version the
-  # root Cargo.toml gives every crate of the workspace. That is a release
-  # version by the one rule contracts/vectors/release_manifest.json's
-  # versions hold, and the tag is exactly it, pre-release included. Every
-  # build and the CLI release need this job, so a tag that names another
-  # version builds and publishes nothing. It publishes nothing itself and
-  # runs beside the checks.
+  # Whether a release may be made of this commit at all, before anything is
+  # built. The tag names the release the tree declares, which is the version
+  # the root Cargo.toml gives every crate of the workspace: a release version
+  # by the one rule contracts/vectors/release_manifest.json's versions hold,
+  # and exactly it, pre-release included. Everything that is built or published
+  # needs this job. It publishes nothing itself.
   version:
     if: github.repository == 'cyfrworks/cyfr'
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      # The whole history, for the releases before this one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
-      - name: The tag is the version Cargo.toml declares
+      - name: The commit is on main, and proved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/release-commit.sh "$GITHUB_SHA"
+
+      - name: The version Cargo.toml declares, which the tag is
+        id: version
         run: |
           set -euo pipefail
           declared=$(scripts/release/version.sh) || {
             echo "::error::Cargo.toml declares no release's version for the workspace"
             exit 1
           }
-          if [ "$GITHUB_REF_NAME" != "$declared" ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "$declared" ]; then
             echo "::error::the tag $GITHUB_REF_NAME is not the version $declared that Cargo.toml declares"
             exit 1
           fi
-          echo "The tag $GITHUB_REF_NAME is the version Cargo.toml declares."
+          echo "This is release $declared, by Cargo.toml."
+          echo "version=$declared" >> "$GITHUB_OUTPUT"
 
       # The release's written note, which GoReleaser publishes as its notes:
       # a tag that carries none publishes nothing.
       - name: The tag carries its release note
+        if: github.event_name == 'push'
         run: scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"
 
   # The home's image, which every CYFR runs, and the Locus image, which
   # serves its runtime, its builds and its programs: every deploy pulls both,
   # and a folder `cyfr up` lays down carries no sources to build them from.
   #
-  # One build per image and platform. It loads the image for the scan and
-  # the boot and pushes the same result by digest alone: no tag names it,
-  # so a digest whose scan or boot fails, or whose run's checks go red,
-  # stays where no version or `latest` reaches it, and a concurrent run
-  # cannot move what this run merges. It runs beside the checks.
+  # One build per image and platform, and no other in the run. It is pushed by
+  # its digest alone: no tag names it, so a digest whose scan or boot fails, or
+  # whose run's checks go red, stays where no version or `latest` reaches it,
+  # and a concurrent run cannot move what this run proves and merges. The scan
+  # and the boot are of what that digest then pulls, its entrypoint, its user
+  # and all else that is no file of it included.
   images:
     needs: [version]
     if: github.repository == 'cyfrworks/cyfr'
@@ -153,15 +190,17 @@ jobs:
       - name: Load the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
-      # The loaded image carries its attestation, which the runner's classic
-      # image store cannot hold. The switch restarts the daemon, so it comes
-      # before buildx creates its builder.
-      - &image-store
-        name: Use the containerd image store
-        run: sudo scripts/ci/containerd-image-store.sh
+      - &image-buildkit
+        name: The BuildKit that builds it
+        id: buildkit
+        run: |
+          buildkit=$(scripts/ci/buildkit.sh)
+          echo "image=$buildkit" >> "$GITHUB_OUTPUT"
 
       - &image-buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ steps.buildkit.outputs.image }}
 
       - &image-login
         name: Log in to GHCR
@@ -193,18 +232,24 @@ jobs:
           file: ${{ matrix.file }}
           platforms: linux/${{ matrix.arch }}
           build-args: ${{ matrix.image == 'cyfr-locus' && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}
-          # The action drops its max-mode default when an output loads the
-          # image; the published attestation keeps the build's config,
-          # builder id and sources.
+          # The published attestation has the build's config, its builder's id
+          # and its sources.
           provenance: mode=max
-          outputs: |
-            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-            type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+
+      - &image-set-out
+        name: Set the image out as it was pushed
+        env:
+          PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
+        run: scripts/ci/candidate-image.sh "$PUSHED" "$DIGEST" "$SET_OUT"
 
       # A fixable HIGH or CRITICAL finding fails the release. What
-      # .trivyignore.yaml lists it says why of. The scan reads the loaded
-      # image alone: a name missing from the daemon fails instead of being
-      # fetched from a registry.
+      # .trivyignore.yaml lists it says why of. The scan reads what was set
+      # out alone: a name missing from the daemon fails instead of being
+      # fetched from a registry. The scanner is one of those programs that no
+      # other job's cache may give, since this one may write to the registry.
       - &image-scan
         name: Scan the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -212,45 +257,43 @@ jobs:
           TRIVY_IMAGE_SRC: docker
         with:
           version: v0.77.0
-          image-ref: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
+          cache: false
+          image-ref: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
 
-      - &image-pushed
-        name: The scanned image is the pushed one
-        env:
-          SCANNED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-          PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"
-          mkdir -p digest
-          echo "$DIGEST" > "digest/$ARCH"
-
       # On the platform's own runner, so the arm64 image is started on
       # arm64: a digest whose image does not start and answer is never
-      # uploaded, so no merge reaches it.
+      # uploaded, so no suite and no merge reaches it.
       - &image-boots
         name: The image boots
         env:
           IMAGE: ${{ matrix.image }}
-          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-        run: scripts/ci/image-boots.sh "$IMAGE" "$LOADED"
+          SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
+        run: scripts/ci/image-boots.sh "$IMAGE" "$SET_OUT"
 
-      # Aqua's browser on arm64: the image's Chromium is built for arm64 and
-      # starts with no public host, a person's tools never run in CYFR's
-      # place, and at the browser's first start its page shows on a person's
-      # screen and a public page loads. The suites prove the rest on amd64.
-      - name: Aqua's browser is in the image and loads a page
-        if: matrix.image == 'cyfr-locus' && matrix.arch == 'arm64'
+      - name: A person's own node runs in Locus, and never a cyfr-stub of theirs
+        if: matrix.image == 'cyfr-locus'
         env:
-          LOADED: cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-        run: python3 tests/locus-backends-image/browser.py --first-start "$LOADED"
+          SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
+        run: python3 tests/locus-backends-image/kept_home.py --namesakes "$SET_OUT"
 
+      - &image-proved
+        name: Record the digest
+        env:
+          PUSHED: ${{ env.REGISTRY }}/${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p digest
+          echo "$DIGEST" > "digest/$ARCH"
+          echo "- $ARCH: \`$PUSHED@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Kept for as long as GitHub lets a run's failed jobs be run again, as is
+      # each artifact of this run that a later job reads.
       - &image-digest
         name: Upload the digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -258,14 +301,14 @@ jobs:
           name: digest-${{ matrix.image }}-${{ matrix.arch }}
           path: digest/${{ matrix.arch }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
 
   # The hosting machine's image, which such a machine pulls in the home's
   # place: the home's image of the same architecture, by the digest this run
   # pushed, given the program that runs many homes (enterprise/, Fair Source)
   # and both licences. That folder is its build context `hosting`, which no
-  # build of the home's image is given. In all else it is built, scanned,
-  # started and pushed as the two before it are.
+  # build of the home's image is given. In all else it is built, pushed,
+  # scanned and started as the two before it are.
   hosting:
     needs: [version, images]
     if: github.repository == 'cyfrworks/cyfr'
@@ -286,7 +329,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - *image-checkout
-      - *image-store
+      - *image-buildkit
       - *image-buildx
       - *image-login
 
@@ -316,24 +359,23 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           build-args: |
             CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ needs.version.outputs.version }}
           provenance: mode=max
-          outputs: |
-            type=docker,name=cyfr-scan/${{ matrix.image }}:${{ matrix.arch }}
-            type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
+      - *image-set-out
       - *image-scan
-      - *image-pushed
       - *image-boots
+      - *image-proved
       - *image-digest
 
-  # Each image's multi-arch manifest, made from this run's scanned digests
-  # alone, and attested by the digest of the manifest the version tag names.
-  # A release that is not a pre-release also moves :latest to it. The first
-  # job that publishes: it needs every check itself.
+  # Each image's multi-arch manifest, made from this run's proved digests
+  # alone, pushed by its own digest and attested by it. No name leads to it
+  # yet. The first job that publishes: it needs every check itself, and that a
+  # tag started the run, as each one after it does.
   merge:
     needs: [images, hosting, suites, codex-ci, keeper-ci, license-lint, security]
-    if: github.repository == 'cyfrworks/cyfr'
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     timeout-minutes: 5
     permissions:
       contents: read
@@ -372,7 +414,7 @@ jobs:
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
         run: |
-          digest=$(scripts/ci/merge-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat digests/amd64)" "$(cat digests/arm64)")
+          digest=$(scripts/ci/merge-image.sh "$IMAGE" "$(cat digests/amd64)" "$(cat digests/arm64)")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance
@@ -382,9 +424,9 @@ jobs:
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
 
-      # The digest merge-image.sh verified and printed, for release.json and
-      # the scaffold's stack: the release job reads it from this artifact
-      # alone, never from a tag another run can move.
+      # The digest merge-image.sh verified and printed, for release.json, the
+      # scaffold's stack and the tags: the jobs after this one read it from
+      # this artifact alone, never from a tag another run can move.
       - name: Record the merged digest
         env:
           DIGEST: ${{ steps.manifest.outputs.digest }}
@@ -398,7 +440,7 @@ jobs:
           name: merged-${{ matrix.image }}
           path: merged/digest
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
 
   # The CLI's release and its provenance, and the release's signed manifest:
   # release.json names the three merged images, the Caddy and Tailscale images
@@ -407,12 +449,15 @@ jobs:
   # workflow's identity at the tag. The order avoids a digest cycle: the
   # images' digests go into the scaffold's stack, the scaffold is packed
   # and hashed, and only then is the manifest written, checked and signed.
+  # The signature is the first of it that is public, and the last thing asked
+  # before it is whether the commit may still be released.
   release:
     needs: [version, merge, suites, codex-ci, keeper-ci, license-lint, security]
-    if: github.repository == 'cyfrworks/cyfr'
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     # It pulls two images and compiles cyfr for five systems.
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -424,10 +469,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # No cache: what a run of a tag restores may be what a job of main's
+      # wrote, which runs others' programs, and this is compiled and signed.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/codex/go.mod
-          cache-dependency-path: apps/codex/go.sum
+          cache: false
 
       # The cosign is named, since the installer's own default is older. Since
       # v3.1.5 cosign reads the log entry back when Rekor answers 409 to the
@@ -489,6 +536,16 @@ jobs:
       - name: Validate the release manifest
         run: python3 -I tests/ci-release-graph.py --manifest "$RUNNER_TEMP/release/release.json" --version "$GITHUB_REF_NAME" --scaffold apps/codex/cyfr-scaffold.tar.gz
 
+      # The version job's answer may be old. GitHub keeps it when only the
+      # failed jobs of a run are run again, up to 30 days later, and the run of
+      # full.yml may have gone again and be red by then, or another release be
+      # published. After this job nothing asks: what `provenance` and `tags`
+      # add is of a release that is out.
+      - name: The commit may still be released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/release-commit.sh "$GITHUB_SHA"
+
       # A keyless signing is safe to repeat: each run signs with a new key
       # and certificate, so it writes a new log entry and a bundle that
       # verifies without the others. A transparency log too slow to answer
@@ -500,6 +557,9 @@ jobs:
       # a list of commits: GoReleaser's changelog step reads --release-notes.
       - name: Write the release note
         run: scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"
+
+      - name: Set out the browser kernel from the release image
+        run: python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" "$RUNNER_TEMP/release/prism-kernel.js"
 
       - name: Run GoReleaser
         id: goreleaser
@@ -528,7 +588,7 @@ jobs:
           echo "hashes=$(cat "apps/codex/$checksum_file" | base64 -w0)" >> "$GITHUB_OUTPUT"
 
   provenance:
-    if: github.repository == 'cyfrworks/cyfr'
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     needs: [release, suites, codex-ci, keeper-ci, license-lint, security]
     permissions:
       actions: read
@@ -541,3 +601,43 @@ jobs:
     with:
       base64-subjects: "${{ needs.release.outputs.hashes }}"
       upload-assets: true
+
+  # Each image's version, and :latest where the release is not a pre-release:
+  # the last job, once release.json is signed and published with the CLI. A
+  # `cyfr` pulls by the digests release.json names, so nothing it does waits
+  # for this. It names what is there and makes nothing, so where it fails,
+  # the run's failed jobs are run again, also once a later release is out:
+  # :latest goes forward only.
+  tags:
+    needs: [merge, release, provenance, suites, codex-ci, keeper-ci, license-lint, security]
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [cyfr, cyfr-enterprise, cyfr-locus]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the merged digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merged-${{ matrix.image }}
+          path: merged
+
+      - name: Name the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ env.REGISTRY }}/${{ matrix.image }}
+        run: scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/digest)"
