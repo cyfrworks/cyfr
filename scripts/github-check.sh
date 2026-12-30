@@ -14,10 +14,16 @@
 #
 # The repository is public, and so are the command and all that it says.
 #
-# It takes no place in this machine's queue (scripts/heavy-check.sh), and any
-# number of them run at once, from one worktree too. Each pushes a commit of its
-# own to a branch of its own, try/<name>, and takes the branch away when it
-# ends. That commit has REF's files and REF's parents: what a run says is
+# It takes no place in this machine's queue (scripts/heavy-check.sh). GitHub's
+# machines are few beside what is asked of them, and the pull requests' own
+# checks wait for the same ones, so these keep an order of their own: 24 of
+# them run at once from this machine, and 3 from one worktree. The rest wait
+# here, first come, first served, but one whose worktree has its 3 holds back
+# none of another. A place is given back however its holder ends. Put what
+# belongs together into one command: it waits once.
+#
+# Each pushes a commit of its own to a branch of its own, try/<name>, and takes
+# the branch away when it ends. That commit has REF's files and REF's parents: what a run says is
 # written on its commit, and there it is on none that a pull request or a
 # release is judged by.
 #
@@ -25,15 +31,29 @@
 #
 # What the command said is printed when it has ended, on stdout, between
 # `_START=<pid>` and `_EXIT=<pid> <status>`, as scripts/await-task.sh reads
-# them. How the run goes is told on stderr. Exit statuses:
+# them. How the run goes is told on stderr, and its place while it waits here.
+# It needs flock(1) (util-linux; on macOS: brew install flock) and Bash 4.1.
+# Exit statuses:
 #   the command's own   once it ended
 #   125                 it did not run, or did not end: the run could not be
 #                       started or followed, was stopped, or took over 45
 #                       minutes. What there is of the log is printed.
 #   129, 130, 143       on HUP, INT and TERM, which stop the run
 #   64                  usage
+#   69                  a program it needs is not here
 # Killed outright it leaves its branch, and the run goes on.
 set -uo pipefail
+
+# How many run at once from this machine. In a busy quarter of an hour
+# (2026-12-30) GitHub ran between 80 and 187 of the repository's jobs on
+# standard machines at a time, with over 500 waiting: this is under a third of
+# the fewest, so that the pull requests keep more than half on a worse day too.
+MACHINE_RUNS=24
+# And from one worktree: a mend, the same without it, and one thing more. With
+# all it may have, a worktree leaves room for seven others.
+WORKTREE_RUNS=3
+# Where the places are kept.
+LOCK=${GITHUB_CHECK_LOCK:-/tmp/cyfr-github-check.lock}
 
 usage() {
   echo "usage: $0 [-r REF] [--] command [args]" >&2
@@ -56,13 +76,19 @@ commit=$(git rev-parse --verify --quiet "$ref^{commit}") || { echo "$ref is no c
 git cat-file -e "$commit:.github/workflows/$workflow" 2>/dev/null ||
   { echo "$ref has no .github/workflows/$workflow: merge main into it first" >&2; exit 64; }
 
+if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" = 4 ] && [ "${BASH_VERSINFO[1]}" -lt 1 ]; }; then
+  echo "github-check needs Bash 4.1 or later, this is $BASH_VERSION (on macOS: brew install bash)" >&2
+  exit 69
+fi
+command -v flock >/dev/null 2>&1 || { echo 'flock is required (util-linux; on macOS: brew install flock)' >&2; exit 69; }
+
 command=$(printf '%q ' "$@")
 command=${command% }
 branch=try/$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:10}-$$-$RANDOM
 actions='repos/{owner}/{repo}/actions'
 export GIT_TERMINAL_PROMPT=0
 work=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-github-check.XXXXXX") || exit 1
-pushed=false run='' ended=false
+pushed=false run='' ended=false ticket=''
 
 finish() {
   local status=$?
@@ -77,6 +103,7 @@ finish() {
       tell "the branch $branch is still there: $(cat "$work/said")"
   fi
   rm -rf "$work"
+  rm -f "$ticket" "$LOCK.new.$$"
   printf '_EXIT=%s %s\n' "$$" "$status"
 }
 trap finish EXIT
@@ -92,6 +119,63 @@ give_up() { tell "$*"; exit 125; }
 
 [ "$commit" != "$(git rev-parse HEAD)" ] || [ -z "$(git status --porcelain)" ] ||
   tell 'what is not committed here is not in it'
+
+# The order. A check that comes publishes a ticket, $LOCK.<time>.<pid>.<tree>,
+# and holds its lock until it ends, waiting or running. The turn is read from
+# the tickets' names alone: in the order they came, each has a place while
+# there is one for this machine and one for its worktree. One that ends makes
+# room for one more, and takes nobody's place away. Two that come in the same
+# instant may each miss the other, and one more than there are places runs for
+# as long as they do.
+tree=$(git rev-parse --absolute-git-dir | cksum) || give_up 'the worktree could not be read'
+tree=${tree%% *}
+exec {held}>"$LOCK.new.$$" && flock -n -x "$held" && printf '%s from %s\n' "$commit" "$PWD" >&"$held" ||
+  give_up "no ticket could be written beside $LOCK"
+now=${EPOCHREALTIME:-$(date +%s).000000}
+ticket=$LOCK.${now/[.,]/}.$$.$tree
+mv -f "$LOCK.new.$$" "$ticket" || give_up "no ticket could be written beside $LOCK"
+
+# Whether it is this check's turn; and how many run ($running, and $ours of
+# this worktree), how many wait ($waiting), and which of those this one is
+# ($place). A ticket whose owner is gone is removed. Whether an owner's number
+# is by now another process's is asked of the ticket's lock, once in every
+# minute's `closely`: it takes a process for each.
+turn() {
+  local file key pid of closely=$1
+  local -A has=()
+  running=0 waiting=0 place=0
+  for file in "$LOCK".[0-9]*.*.*; do
+    key=${file#"$LOCK".} pid=${key#*.} of=${key##*.} pid=${pid%.*}
+    if [ "$file" != "$ticket" ]; then
+      if ! kill -0 "$pid" 2>/dev/null || { $closely && flock -n -s "$file" true 2>/dev/null; }; then
+        rm -f "$file"
+        continue
+      fi
+    fi
+    if [ "$running" -lt "$MACHINE_RUNS" ] && [ "${has[$of]:-0}" -lt "$WORKTREE_RUNS" ]; then
+      running=$((running + 1)) has[$of]=$((${has[$of]:-0} + 1))
+      [ "$file" != "$ticket" ] || return 0
+    else
+      waiting=$((waiting + 1))
+      [ "$file" != "$ticket" ] || place=$waiting
+    fi
+  done
+  ours=${has[$tree]:-0}
+  return 1
+}
+said_at=''
+while :; do
+  closely=false
+  [ -n "$said_at" ] && [ $((SECONDS - said_at)) -lt 60 ] || closely=true
+  ! turn "$closely" || break
+  if $closely; then
+    said_at=$SECONDS
+    tell "queued here, $place of $waiting waiting: $running of $MACHINE_RUNS run, $ours of $WORKTREE_RUNS from this worktree"
+  fi
+  # Two hundred that ask every ten seconds take a third of one processor.
+  pause 10
+done
+
 parents=()
 for parent in $(git rev-parse "$commit^@"); do parents+=(-p "$parent"); done
 own=$(git commit-tree "$commit^{tree}" ${parents[@]+"${parents[@]}"} -m "Try $commit as $branch") ||
@@ -126,7 +210,11 @@ while :; do
       unread=0
       etag=$(sed -n 's/^[Ee][Tt]ag: //p' "$work/answer" | tr -d '\r')
       read -r _ now conclusion < <(grep '^run ' "$work/answer")
-      [ "$now" = "$last" ] || tell "$now"
+      [ "$now" = "$last" ] || case $now in
+        in_progress) tell running ;;
+        completed) ;;
+        *) tell 'queued at GitHub' ;;
+      esac
       last=$now
       [ "$now" != completed ] || break
       ;;

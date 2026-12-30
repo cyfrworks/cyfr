@@ -102,11 +102,13 @@ scripts/heavy-check.sh -- cargo test --locked -p sanctum
 
 The two stages queue their own checks, so do not put them behind it. Wait for one in the background with `scripts/await-task.sh <its output file>`.
 
-A check that need not run here can run on a machine of GitHub's, where none waits for another. `scripts/github-check.sh` runs one command on a commit of yours, as you have it, and brings back what it said and how it ended. The commit needs no pull request and gets no mark from it. The command and its output are public:
+A check that need not run here can run on a machine of GitHub's. `scripts/github-check.sh` runs one command on a commit of yours, as you have it, and brings back what it said and how it ended. The commit needs no pull request and gets no mark from it. The command and its output are public:
 
 ```bash
 scripts/github-check.sh -- cargo test --locked -p sanctum
 ```
+
+The pull requests' checks need the same machines, so from one computer 24 of these run at once, and 3 from one worktree. The rest wait their turn, and say on stderr which place they have. Put what belongs together into one command, which waits once. `scripts/await-task.sh` waits for one as for any other, and counts no time in either queue.
 
 Do not run the whole suite on your machine: GitHub does. Logs and scratch files live in `/var/tmp/cyfr`, on disk.
 
