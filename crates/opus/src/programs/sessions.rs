@@ -440,13 +440,13 @@ impl Opus {
                 // Another start of the service never heard of it, and it was
                 // asked of no earlier one: it is made ready anew.
                 Err(Undone::Refused(refused)) if is_first && refused.code == Code::StaleBoot => {
-                    self.restarted(&asked.owner.of.boot);
+                    self.restarted(&locus, &asked.owner.of.boot);
                     *lock(&live.asked) = None;
                 }
                 Err(Undone::Refused(refused)) => {
                     let ended = over_by(refused.code);
                     if refused.code == Code::StaleBoot {
-                        self.restarted(&asked.owner.of.boot);
+                        self.restarted(&locus, &asked.owner.of.boot);
                     }
                     let refusal = ended.as_ref().map(|ended| over(Some(ended)));
                     let ended = ended.unwrap_or_else(|| Over::refused(refused.code.name()));
@@ -464,7 +464,7 @@ impl Opus {
         for _ in 0..TRIES {
             let locus = self.programs_at(live.athanor).await?;
             let greeting = self.greeted(&locus).await?;
-            let Some(owner) = self.synced(live, &greeting).await? else {
+            let Some(owner) = self.synced(live, &locus, &greeting).await? else {
                 continue;
             };
             let lifetime = Lifetime::new(&greeting.boot, random()?);
@@ -543,8 +543,9 @@ impl Opus {
         };
         if refused.code == Code::StaleBoot
             && let Some(asked) = live.asked()
+            && let Ok(locus) = self.loci.programs_now(live.athanor)
         {
-            self.restarted(&asked.owner.of.boot);
+            self.restarted(&locus, &asked.owner.of.boot);
         }
         self.ends(live, ended).await;
         over(live.over())
