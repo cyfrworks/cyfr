@@ -166,10 +166,6 @@ fn offering<'h>(
     all
 }
 
-/// What a call that waits for its person is refused with: its class, its
-/// step and its reason.
-const WAITS: [&str; 3] = ["confirmation_required", "fresh", "confirmation_required"];
-
 /// Whether `came` is a refusal of one class, at one stage and for one reason.
 fn is_refused_with(came: &Came, with: [&str; 3]) -> bool {
     came.as_ref()
