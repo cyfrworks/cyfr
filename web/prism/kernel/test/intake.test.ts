@@ -289,6 +289,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
+  (dialog.querySelectorAll("input")[1] as FakeElement).value = SECRET;
   dialog.querySelectorAll("form")[0]?.dispatch("submit");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR cannot keep secrets right now.", stage: "handler" } });
   await settle();
