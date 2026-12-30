@@ -147,16 +147,16 @@ interface Shown {
   reading?: AbortSignal;
   retry: boolean;
   models: Map<Blob, { model: Model; file: Inspected }>;
-  /** Each picture of its materials, and what it takes each time it is on the graphics card. */
-  textures: Map<AssetId, { laid: Laid; charge: number }>;
+  /** Each picture of its materials, by its file, and what it takes each time it is on the graphics card. */
+  textures: Map<Blob, { laid: Laid; charge: number }>;
   /** What it holds in the ledger, by what each charge is for. */
   charges: Map<string, number>;
   /** Charges taken for what is still being made, each with the making that took it: it alone gives it back, or the making after it does. */
   pending: Map<string, number>;
   /** What its drawing on the screen was made of: the revision of the document, and which node of its name each one in it was. A making that is under way changes none of it until it is drawn. */
   drawn?: { revision: number; mades: Map<NodeId, number> };
-  /** Pictures of materials whose own first bytes refused them, each by its name, and why. */
-  refused: Map<AssetId, string>;
+  /** Pictures of materials that are not drawn, each by its file, and why: nothing where it could not be read. */
+  refused: Map<Blob, string | undefined>;
   /** It was let go of to make room, and is drawn again when its person asks. */
   evicted: boolean;
 }
@@ -567,12 +567,12 @@ export class Viewports {
 
     const wanted = new Set(models.map((node) => blobOf(node.node) as Blob));
     /** Pictures there turned out to be no room for. */
-    const full = new Set<AssetId>();
+    const full = new Set<Blob>();
     /** How many times the graphics card comes to hold a picture of the scene's materials. */
-    const uploads = (id: AssetId) => (full.has(id) ? 0 : (fit.textures.get(id)?.uploads ?? 0));
+    const uploads = (blob: Blob) => (full.has(blob) ? 0 : (fit.textures.get(blob)?.ways.size ?? 0));
     const held = (what: string) => shown.charges.get(what) ?? 0;
     /** Whether the drawing there is has anything this one will not. */
-    const leaves = () => held("declared") > fit.declared_bytes || [...shown.models.keys()].some((blob) => !wanted.has(blob)) || [...shown.textures].some(([id, { charge }]) => held(`texture:${id}`) > charge * uploads(id));
+    const leaves = () => held("declared") > fit.declared_bytes || [...shown.models.keys()].some((blob) => !wanted.has(blob)) || [...shown.textures].some(([blob, { charge }]) => held(`texture:${blob}`) > charge * uploads(blob));
     /** Lets go of all that this drawing does not have, with its charge. The one before it is gone by now. */
     const settles = () => {
       this.#charge(scene, shown, "declared", Math.min(held("declared"), fit.declared_bytes));
@@ -582,12 +582,12 @@ export class Viewports {
         shown.models.delete(blob);
         this.#uncharge(scene, shown, `model:${blob}`);
       }
-      for (const [id, { laid, charge }] of shown.textures) {
-        this.#charge(scene, shown, `texture:${id}`, Math.min(held(`texture:${id}`), charge * uploads(id)));
-        if (uploads(id) > 0) continue;
+      for (const [blob, { laid, charge }] of shown.textures) {
+        this.#charge(scene, shown, `texture:${blob}`, Math.min(held(`texture:${blob}`), charge * uploads(blob)));
+        if (uploads(blob) > 0) continue;
         laid.dispose();
-        shown.textures.delete(id);
-        this.#uncharge(scene, shown, `texture:${id}`);
+        shown.textures.delete(blob);
+        this.#uncharge(scene, shown, `texture:${blob}`);
       }
     };
     /** Takes a charge beside what the last drawing has, or in its place where there is no room for both. */
@@ -603,7 +603,7 @@ export class Viewports {
       }
       return this.#charge(scene, shown, what, bytes);
     };
-    for (const id of [...shown.refused.keys()]) if (!fit.textures.has(id)) shown.refused.delete(id);
+    for (const blob of [...shown.refused.keys()]) if (!fit.textures.has(blob)) shown.refused.delete(blob);
 
     // Each file that is new to the scene is asked for and held to its own first bytes. Nothing is made of any yet.
     const files = new Map<Blob, Inspected>();
@@ -622,25 +622,23 @@ export class Viewports {
         for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file could not be read from your CYFR.");
       }
     }
-    const pictures = new Map<AssetId, Picture>();
-    const interrupted: string[] = [];
-    for (const id of fit.textures.keys()) {
-      const asset = store.asset(id);
-      if (shown.textures.has(id) || shown.refused.has(id) || !asset) continue;
+    const pictures = new Map<Blob, Picture>();
+    const interrupted = new Set<Blob>();
+    for (const blob of fit.textures.keys()) {
+      if (shown.textures.has(blob) || shown.refused.has(blob)) continue;
       try {
-        const { bytes } = await readAsset(asset.blob);
+        const { bytes } = await readAsset(blob);
         if (stale()) return;
         // Its own first bytes say what it is and how large, whatever its facts said.
         const read = checked(() => picture(new Uint8Array(bytes), budget, block));
-        if ("refused" in read) shown.refused.set(id, read.refused);
-        else pictures.set(id, read.ok);
+        if ("refused" in read) shown.refused.set(blob, read.refused);
+        else pictures.set(blob, read.ok);
       } catch (error) {
         if (stale()) return;
-        const why = `${id} could not be read.`;
         if (assetInterrupted(error)) {
           shown.retry = true;
-          interrupted.push(why);
-        } else shown.refused.set(id, why);
+          interrupted.add(blob);
+        } else shown.refused.set(blob, undefined);
       }
     }
 
@@ -652,7 +650,7 @@ export class Viewports {
     const sum = checked(() => ({
       // Of each file, what this screen makes of it or what its home counts, whichever is more.
       geometry: plus(fit.declared_bytes, ...used.map((file) => Math.max(file.geometry_bytes, file.upload_bytes))),
-      texture: plus(...blobs.map((blob) => shown.models.get(blob)?.model.texture_bytes ?? files.get(blob)?.texture_upload_bytes ?? 0), ...[...shown.textures, ...pictures].map(([id, { charge }]) => times(charge, uploads(id)))),
+      texture: plus(...blobs.map((blob) => shown.models.get(blob)?.model.texture_bytes ?? files.get(blob)?.texture_upload_bytes ?? 0), ...[...shown.textures, ...pictures].map(([blob, { charge }]) => times(charge, uploads(blob)))),
       // Every use of a file counts, and so does what the scene draws without one.
       drawn: plus(fit.drawn, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.drawn ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.drawn ?? 0)))),
     }));
@@ -664,10 +662,10 @@ export class Viewports {
     // Now it is made. A charge is taken before each thing is, and given back where the thing is never finished.
     if (!takes("declared", fit.declared_bytes)) return refuse("there is no room left for it on this screen.");
     // A picture that is kept is held as often as the scene now has it: read blocky as well as smooth, or one of them no more.
-    for (const [id, { charge }] of shown.textures) {
-      if (takes(`texture:${id}`, charge * uploads(id))) continue;
-      full.add(id);
-      shown.refused.set(id, "there is no room left for it on this screen.");
+    for (const [blob, { charge }] of shown.textures) {
+      if (takes(`texture:${blob}`, charge * uploads(blob))) continue;
+      full.add(blob);
+      shown.refused.set(blob, "there is no room left for it on this screen.");
     }
     /** Takes a charge, makes the thing, and keeps the charge only if the thing was made for this making. */
     const made = async <Is extends { dispose(): void }>(what: string, bytes: number, makes: () => Promise<Is>, keep: (is: Is) => void): Promise<"kept" | "full" | "failed" | "stale"> => {
@@ -706,10 +704,10 @@ export class Viewports {
       if (came === "stale" || stale()) return;
       if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
     }
-    for (const [id, read] of pictures) {
-      const came = await made(`texture:${id}`, read.charge * uploads(id), () => stage.picture(read, calls.signal), (laid) => void shown.textures.set(id, { laid, charge: read.charge }));
+    for (const [blob, read] of pictures) {
+      const came = await made(`texture:${blob}`, read.charge * uploads(blob), () => stage.picture(read, calls.signal), (laid) => void shown.textures.set(blob, { laid, charge: read.charge }));
       if (came === "stale" || stale()) return;
-      if (came !== "kept") shown.refused.set(id, came === "full" ? "there is no room left for it on this screen." : `${id} could not be read.`);
+      if (came !== "kept") shown.refused.set(blob, came === "full" ? "there is no room left for it on this screen." : undefined);
     }
 
     try {
@@ -724,7 +722,7 @@ export class Viewports {
           const ready = blob === undefined ? undefined : shown.models.get(blob);
           return ready && blob !== undefined ? { model: ready.model, file: ready.file, blob, tags: this.#whole(blob) ? ready.file.tags : undefined } : undefined;
         },
-        pictures: new Map([...shown.textures].flatMap(([id, { laid }]) => (uploads(id) > 0 ? [[id, laid] as const] : []))),
+        pictures: new Map([...shown.textures].flatMap(([blob, { laid }]) => (uploads(blob) > 0 ? (fit.textures.get(blob)?.assets ?? []).map((asset) => [asset, laid] as const) : []))),
         ...(extensions.avatar ? { avatar: extensions.avatar } : {}),
       });
     } catch {
@@ -739,7 +737,8 @@ export class Viewports {
     shown.poster.hidden = true;
 
     // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
-    const notes = [...fit.notes, ...[...shown.refused.values(), ...interrupted].map((why) => `A material's picture is not drawn: ${why}`)];
+    const missing = [...fit.textures].filter(([blob]) => shown.refused.has(blob) || interrupted.has(blob));
+    const notes = [...fit.notes, ...missing.flatMap(([blob, { assets }]) => assets.map((asset) => `A material's picture is not drawn: ${shown.refused.get(blob) ?? `${asset} could not be read.`}`))];
     for (const node of drawn) {
       const ready = shown.models.get(blobOf(node.node) as Blob);
       if (!ready || skipped.has(node.node)) continue;

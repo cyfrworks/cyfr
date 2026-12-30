@@ -8,9 +8,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use prima::identity::grammar::{Address, Home};
-use prima::identity::sign_in::{
-    DeviceAnswer, NewPasskey, PageAnswer, PasskeyAnswer, Request, parse_fragment,
-};
+use prima::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Request, parse_fragment};
 use prima::identity::{Entry, Identifier, Key, State, Verifier};
 use prima::json;
 
@@ -51,8 +49,6 @@ fuzz_target!(|bytes: &[u8]| {
     let _ = Request::read(&document);
     let _ = PasskeyAnswer::read(&document);
     let _ = DeviceAnswer::read(&document);
-    let _ = NewPasskey::read(&document);
-    let _ = PageAnswer::read(&document);
     // The document as a log, or as its one entry.
     let log = document
         .as_list()

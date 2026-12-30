@@ -6,17 +6,17 @@
 //! `read` refuses what two readers could take two ways: bytes that are no
 //! UTF-8, half a surrogate pair, a raw control character in a string, a
 //! number past a double's range, an integer longer than
-//! `MAX_INTEGER_CHARS`, nesting past `MAX_DEPTH`, anything after the one
-//! value, and a member given twice. `read_carried` is the same but for the
-//! last: the carried Locus wires read a member given twice as its first
+//! `MAX_INTEGER_CHARS`, nesting past `MAX_DEPTH`, more values than
+//! `MAX_VALUES`, anything after the one value, and a member given twice.
+//! `read_within` is the same to a smaller number of values, for what a
+//! stranger wrote. `read_carried` is `read_within` but for the last: the
+//! carried Locus wires read a member given twice as its first
 //! (`wire_json.json`), and nothing else reads so.
 //!
 //! `write` is how every wire writes a document, a float as a float:
 //! `100.0`. The bytes a digest or a signature covers are `jcs::canonical`'s,
 //! which spells the same number `100`.
 
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::fmt;
 
 use serde::de::{DeserializeSeed, EnumAccess, IntoDeserializer as _, VariantAccess, Visitor};
@@ -27,15 +27,23 @@ use zeroize::Zeroize;
 /// The most characters an integer is written in, its sign among them.
 pub const MAX_INTEGER_CHARS: usize = 1_024;
 
-/// The most lists and objects nested in one another that are read. Letting
+/// The most lists and objects nested in one another that are read, by every
+/// reader of the Locus wires, in whichever language (`wire_json.json`). Letting
 /// a value go, copying it, comparing it and writing it each take a call a
 /// level, so the bound is what keeps a document from taking more stack than
 /// the thread it is on has. What puts a document read into one of its own
 /// adds the few levels it is written with.
-///
-/// It is this reader's own: the carried wires' other readers take a document
-/// 4,096 deep, and what one of them writes past this bound is refused here.
 pub const MAX_DEPTH: usize = 128;
+
+/// The most values of a document that are read: itself, and each item and
+/// member at any depth of it. A value is written in as little as two bytes
+/// and held in up to about a hundred beside its text, so what a document is
+/// written in does not say what it takes.
+///
+/// This many are more than the largest document the home itself writes has,
+/// a canvas's. Who reads what a program, a guest or a tool server wrote names
+/// a smaller number of their own.
+pub const MAX_VALUES: usize = 1 << 20;
 
 /// The greatest integer every reader holds exactly: 2^53 − 1.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -45,14 +53,41 @@ pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 /// in any order.
 #[derive(Clone, Default)]
 pub struct Members {
-    by_name: BTreeMap<String, (usize, Value)>,
+    /// In the order of their names' bytes, and no name twice.
+    by_name: Vec<Member>,
     /// Past every place taken.
     next: usize,
+}
+
+#[derive(Clone)]
+struct Member {
+    name: String,
+    place: usize,
+    value: Value,
 }
 
 impl Members {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Of `given`, each at its place. None where a name is given twice,
+    /// unless its `first` is the one that counts.
+    fn gathered(mut given: Vec<Member>, first: bool) -> Option<Self> {
+        let next = given.len();
+        // The first of a name stays the first.
+        given.sort_by(|one, other| one.name.cmp(&other.name));
+        given.dedup_by(|later, earlier| later.name == earlier.name);
+        given.shrink_to_fit();
+        (first || given.len() == next).then_some(Self {
+            by_name: given,
+            next,
+        })
+    }
+
+    fn find(&self, name: &str) -> Result<usize, usize> {
+        self.by_name
+            .binary_search_by(|it| it.name.as_str().cmp(name))
     }
 
     pub fn len(&self) -> usize {
@@ -64,50 +99,66 @@ impl Members {
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.by_name.get(name).map(|(_, value)| value)
+        self.find(name).ok().map(|at| &self.by_name[at].value)
     }
 
     pub fn contains_key(&self, name: &str) -> bool {
-        self.by_name.contains_key(name)
+        self.find(name).is_ok()
     }
 
     /// Puts `value` last under `name`, or in the place of the value already
     /// there, which is answered.
     pub fn insert(&mut self, name: String, value: Value) -> Option<Value> {
-        match self.by_name.entry(name) {
-            Entry::Vacant(entry) => {
-                entry.insert((self.next, value));
+        match self.find(&name) {
+            Ok(at) => Some(std::mem::replace(&mut self.by_name[at].value, value)),
+            Err(at) => {
+                let place = self.next;
                 self.next += 1;
+                self.by_name.insert(at, Member { name, place, value });
                 None
             }
-            Entry::Occupied(mut entry) => Some(std::mem::replace(&mut entry.get_mut().1, value)),
         }
     }
 
     pub fn remove(&mut self, name: &str) -> Option<Value> {
-        self.by_name.remove(name).map(|(_, value)| value)
+        let at = self.find(name).ok()?;
+        Some(self.by_name.remove(at).value)
     }
 
     /// The names, in the order of their bytes.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.by_name.keys().map(String::as_str)
+        self.by_name.iter().map(|it| it.name.as_str())
     }
 
     /// The members, in the order of their names' bytes.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
-        self.by_name
-            .iter()
-            .map(|(name, (_, value))| (name.as_str(), value))
+        self.by_name.iter().map(|it| (it.name.as_str(), &it.value))
     }
 
     /// The members in the order they were given.
     fn as_given(&self) -> Vec<(&str, &Value)> {
         let mut placed: Vec<_> = self.by_name.iter().collect();
-        placed.sort_unstable_by_key(|(_, (place, _))| *place);
+        placed.sort_unstable_by_key(|it| it.place);
         placed
             .into_iter()
-            .map(|(name, (_, value))| (name.as_str(), value))
+            .map(|it| (it.name.as_str(), &it.value))
             .collect()
+    }
+
+    /// About how many bytes they are held in.
+    pub fn held_bytes(&self) -> usize {
+        let of = |it: &Member| piece(it.name.capacity()) + it.value.held_bytes();
+        let places = self.by_name.capacity() * size_of::<Member>();
+        piece(places) + self.by_name.iter().map(of).sum::<usize>()
+    }
+}
+
+/// What a piece of memory of `bytes` takes, with what keeping it does.
+const fn piece(bytes: usize) -> usize {
+    match bytes {
+        0 => 0,
+        1..16 => 32,
+        _ => bytes + 16,
     }
 }
 
@@ -127,11 +178,18 @@ impl fmt::Debug for Members {
 
 impl FromIterator<(String, Value)> for Members {
     fn from_iter<I: IntoIterator<Item = (String, Value)>>(members: I) -> Self {
-        let mut all = Self::new();
-        for (name, value) in members {
-            all.insert(name, value);
-        }
-        all
+        let member = |(place, (name, value))| Member { name, place, value };
+        let mut by_name: Vec<_> = members.into_iter().enumerate().map(member).collect();
+        let next = by_name.len();
+        by_name.sort_by(|one, other| one.name.cmp(&other.name));
+        by_name.dedup_by(|later, earlier| {
+            let is_again = later.name == earlier.name;
+            if is_again {
+                std::mem::swap(&mut later.value, &mut earlier.value);
+            }
+            is_again
+        });
+        Self { by_name, next }
     }
 }
 
@@ -274,6 +332,32 @@ impl Value {
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.as_object()?.get(name)
     }
+
+    /// The most lists and objects nested in one another, itself among them.
+    pub fn depth(&self) -> usize {
+        let deepest = match self {
+            Self::List(items) => items.iter().map(Self::depth).max(),
+            Self::Object(members) => members.iter().map(|(_, value)| value.depth()).max(),
+            Self::Null | Self::Bool(_) | Self::Integer(_) | Self::Float(_) | Self::Text(_) => {
+                return 0;
+            }
+        };
+        1 + deepest.unwrap_or_default()
+    }
+
+    /// About how many bytes it is held in, beside the value itself.
+    pub fn held_bytes(&self) -> usize {
+        match self {
+            Self::Null | Self::Bool(_) | Self::Float(_) => 0,
+            Self::Integer(value) => piece(value.0.capacity()),
+            Self::Text(text) => piece(text.capacity()),
+            Self::List(items) => {
+                let held = items.iter().map(Self::held_bytes).sum::<usize>();
+                piece(items.capacity() * size_of::<Self>()) + held
+            }
+            Self::Object(members) => members.held_bytes(),
+        }
+    }
 }
 
 /// Clears every text of a document that holds what must not be left in
@@ -287,9 +371,9 @@ impl Zeroize for Value {
             Self::Text(text) => text.zeroize(),
             Self::List(items) => items.iter_mut().for_each(Self::zeroize),
             Self::Object(members) => {
-                for (mut name, (_, mut value)) in std::mem::take(&mut members.by_name) {
-                    name.zeroize();
-                    value.zeroize();
+                for member in &mut members.by_name {
+                    member.name.zeroize();
+                    member.value.zeroize();
                 }
             }
         }
@@ -327,6 +411,8 @@ pub enum Unreadable {
     Syntax(usize),
     /// Lists and objects past `MAX_DEPTH`.
     TooDeep,
+    /// More values than its reader takes.
+    TooMany,
     /// An integer past `MAX_INTEGER_CHARS`, or a number past a double's
     /// range.
     Number,
@@ -340,6 +426,7 @@ impl fmt::Display for Unreadable {
             Self::NotUtf8 => f.write_str("the document is not UTF-8"),
             Self::Syntax(at) => write!(f, "the document is not JSON at byte {at}"),
             Self::TooDeep => write!(f, "the document is nested deeper than {MAX_DEPTH}"),
+            Self::TooMany => f.write_str("the document holds more values than are read"),
             Self::Number => f.write_str("the document holds a number out of range"),
             Self::Duplicate => f.write_str("the document gives one member twice"),
         }
@@ -350,18 +437,25 @@ impl std::error::Error for Unreadable {}
 
 /// The one value `bytes` spell.
 pub fn read(bytes: &[u8]) -> Result<Value, Unreadable> {
-    Reader::new(bytes, false)?.document()
+    read_within(bytes, MAX_VALUES)
 }
 
-/// The one value `bytes` spell as the carried Locus wires read it: a
-/// member given twice is its first.
-pub fn read_carried(bytes: &[u8]) -> Result<Value, Unreadable> {
-    Reader::new(bytes, true)?.document()
+/// The one value `bytes` spell, of at most so many `values` in all.
+pub fn read_within(bytes: &[u8], values: usize) -> Result<Value, Unreadable> {
+    Reader::new(bytes, values, false)?.document()
+}
+
+/// The one value `bytes` spell, of at most so many `values` in all, as the
+/// carried Locus wires read it: a member given twice is its first.
+pub fn read_carried(bytes: &[u8], values: usize) -> Result<Value, Unreadable> {
+    Reader::new(bytes, values, true)?.document()
 }
 
 struct Reader<'a> {
     text: &'a str,
     at: usize,
+    /// How many more values are read.
+    left: usize,
     first_wins: bool,
 }
 
@@ -369,15 +463,16 @@ struct Reader<'a> {
 enum Open {
     List(Vec<Value>),
     /// Its members, and the name whose value is next.
-    Object(Members, String),
+    Object(Vec<Member>, String),
 }
 
 impl<'a> Reader<'a> {
-    fn new(bytes: &'a [u8], first_wins: bool) -> Result<Self, Unreadable> {
+    fn new(bytes: &'a [u8], values: usize, first_wins: bool) -> Result<Self, Unreadable> {
         let text = std::str::from_utf8(bytes).map_err(|_| Unreadable::NotUtf8)?;
         Ok(Self {
             text,
             at: 0,
+            left: values,
             first_wins,
         })
     }
@@ -417,6 +512,7 @@ impl<'a> Reader<'a> {
         let mut open: Vec<Open> = Vec::new();
         loop {
             self.space();
+            self.left = self.left.checked_sub(1).ok_or(Unreadable::TooMany)?;
             let mut value = match self.peek() {
                 Some(b'{') => {
                     self.deepen(&open)?;
@@ -424,7 +520,7 @@ impl<'a> Reader<'a> {
                         Value::Object(Members::new())
                     } else {
                         let name = self.name()?;
-                        open.push(Open::Object(Members::new(), name));
+                        open.push(Open::Object(Vec::new(), name));
                         continue;
                     }
                 }
@@ -464,14 +560,12 @@ impl<'a> Reader<'a> {
                         if !self.take(b']') {
                             return self.syntax();
                         }
+                        items.shrink_to_fit();
                         value = Value::List(items);
                     }
                     Some(Open::Object(mut members, name)) => {
-                        if !members.contains_key(&name) {
-                            members.insert(name, value);
-                        } else if !self.first_wins {
-                            return Err(Unreadable::Duplicate);
-                        }
+                        let place = members.len();
+                        members.push(Member { name, place, value });
                         if self.take(b',') {
                             let name = self.name()?;
                             open.push(Open::Object(members, name));
@@ -480,7 +574,8 @@ impl<'a> Reader<'a> {
                         if !self.take(b'}') {
                             return self.syntax();
                         }
-                        value = Value::Object(members);
+                        let members = Members::gathered(members, self.first_wins);
+                        value = Value::Object(members.ok_or(Unreadable::Duplicate)?);
                     }
                 }
             }
@@ -522,6 +617,7 @@ impl<'a> Reader<'a> {
             match self.peek() {
                 Some(b'"') => {
                     self.at += 1;
+                    out.shrink_to_fit();
                     return Ok(out);
                 }
                 Some(b'\\') => {
@@ -1083,6 +1179,8 @@ impl Serialize for Document {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::testkit::{case_bytes, integer, vectors};
 
@@ -1228,10 +1326,14 @@ mod tests {
             &[
                 "version",
                 "max_integer_chars",
+                "max_depth",
+                "max_values",
                 "base64url",
                 "base64",
                 "reads",
                 "refused",
+                "too_deep",
+                "values",
                 "writes",
             ],
             &[],
@@ -1241,6 +1343,19 @@ mod tests {
             integer(vectors.section("max_integer_chars")),
             MAX_INTEGER_CHARS as u64
         );
+        assert_eq!(integer(vectors.section("max_depth")), MAX_DEPTH as u64);
+        assert_eq!(integer(vectors.section("max_values")), MAX_VALUES as u64);
+    }
+
+    #[test]
+    fn wire_json_values() {
+        for case in vectors("wire_json").cases("values") {
+            let (why, bytes) = (&case["why"], case_bytes(case, "doc_b64"));
+            let values = usize::try_from(integer(&case["values"])).unwrap();
+            assert!(read_carried(&bytes, values).is_ok(), "{why}");
+            let past = read_carried(&bytes, values - 1);
+            assert_eq!(past, Err(Unreadable::TooMany), "{why}");
+        }
     }
 
     #[test]
@@ -1248,11 +1363,7 @@ mod tests {
         for case in vectors("wire_json").raw_cases("reads") {
             let why = case["why"].get();
             let doc: String = serde_json::from_str(case["doc_b64"].get()).unwrap();
-            let read = read_carried(&crate::b64::decode(&doc).unwrap());
-            if case.get("go").is_some_and(|go| go.get() == "\"too_deep\"") {
-                assert_eq!(read, Err(Unreadable::TooDeep), "{why}");
-                continue;
-            }
+            let read = read_carried(&crate::b64::decode(&doc).unwrap(), MAX_VALUES);
             let read = read.unwrap_or_else(|refused| panic!("{why}: {refused}"));
             assert!(same(&read, &case["value"]), "{why}");
         }
@@ -1262,8 +1373,14 @@ mod tests {
     fn wire_json_refused() {
         for case in vectors("wire_json").cases("refused") {
             let bytes = case_bytes(case, "doc_b64");
-            assert!(read_carried(&bytes).is_err(), "{}", case["why"]);
+            assert!(read_carried(&bytes, MAX_VALUES).is_err(), "{}", case["why"]);
             assert!(read(&bytes).is_err(), "{}", case["why"]);
+        }
+        for case in vectors("wire_json").cases("too_deep") {
+            let bytes = case_bytes(case, "doc_b64");
+            for read in [read(&bytes), read_carried(&bytes, MAX_VALUES)] {
+                assert_eq!(read, Err(Unreadable::TooDeep), "{}", case["why"]);
+            }
         }
     }
 
@@ -1271,7 +1388,7 @@ mod tests {
     fn wire_json_writes() {
         for case in vectors("wire_json").cases("writes") {
             let json = case["value_json"].as_str().unwrap();
-            let value = read_carried(json.as_bytes()).unwrap();
+            let value = read_carried(json.as_bytes(), MAX_VALUES).unwrap();
             assert_eq!(
                 write(&value).as_bytes(),
                 case_bytes(case, "bytes_b64"),
@@ -1310,7 +1427,7 @@ mod tests {
     fn a_document_carried_on_keeps_what_it_says() {
         // A float stays a float to its next reader, and is one number to a
         // digest.
-        let read_back = |text: &str| write(&read_carried(text.as_bytes()).unwrap());
+        let read_back = |text: &str| write(&read_carried(text.as_bytes(), MAX_VALUES).unwrap());
         assert_eq!(
             read_back(r#"{"temperature":1.0}"#),
             r#"{"temperature":1.0}"#
@@ -1350,7 +1467,10 @@ mod tests {
     fn only_the_carried_wires_take_a_member_twice() {
         let twice = br#"{"a":1,"a":2}"#;
         assert_eq!(read(twice), Err(Unreadable::Duplicate));
-        assert_eq!(read_carried(twice).unwrap(), object([("a", 1u64.into())]));
+        assert_eq!(
+            read_carried(twice, MAX_VALUES).unwrap(),
+            object([("a", 1u64.into())])
+        );
         assert_eq!(read(br#"{"a":{"b":1,"b":1}}"#), Err(Unreadable::Duplicate));
     }
 
@@ -1375,6 +1495,79 @@ mod tests {
         assert_eq!(read(&nested(MAX_DEPTH + 1)), Err(Unreadable::TooDeep));
     }
 
+    #[test]
+    fn a_member_given_twice_is_refused_by_one_reader_and_too_many_by_both() {
+        let twice = br#"{"a": 1, "a": 2}"#;
+        assert_eq!(read_within(twice, 3), Err(Unreadable::Duplicate));
+        assert_eq!(read_within(twice, 2), Err(Unreadable::TooMany));
+    }
+
+    #[test]
+    fn a_value_is_held_in_about_a_hundred_bytes_whatever_it_is_written_in() {
+        let list = |of: &str| format!("[{}]", vec![of; 1_000].join(","));
+        for of in [
+            "0",
+            "0.5",
+            "[]",
+            "{}",
+            r#""""#,
+            "[0]",
+            r#"{"":0}"#,
+            r#"{"a":{}}"#,
+        ] {
+            let text = list(of);
+            let of_each = 1 + of.matches(['0', '{', '[']).count().max(1);
+            let held = read(text.as_bytes()).unwrap().held_bytes();
+            assert!(held <= of_each * 1_000 * 112, "{of} is held in {held}");
+        }
+        // And what is long is held in as much, and not in the room a text
+        // that is written escaped was put together in.
+        for piece in ["x".repeat(64), "x".repeat(62) + r"\n"] {
+            let long = format!(r#""{}""#, piece.repeat(200));
+            let held = read(long.as_bytes()).unwrap().held_bytes();
+            let bytes = 200 * piece.replace(r"\n", "\n").len();
+            assert!((bytes..bytes + 100).contains(&held), "{held} for {bytes}");
+        }
+    }
+
+    #[test]
+    fn members_are_found_by_name_and_keep_their_places() {
+        let named = |of: &Members| of.names().map(str::to_owned).collect::<Vec<_>>();
+        let given = |of: &Members| {
+            let given = of.as_given().into_iter();
+            given.map(|(name, _)| name.to_owned()).collect::<Vec<_>>()
+        };
+        let one = |name: &str, value: u64| (name.to_owned(), Value::from(value));
+        // The last of a name counts, in the place of the first.
+        let gathered = Members::from([one("b", 1), one("a", 2), one("b", 3), one("c", 4)]);
+        let mut put = Members::new();
+        for (name, value) in [one("b", 1), one("a", 2), one("b", 3), one("c", 4)] {
+            put.insert(name, value);
+        }
+        for mut members in [gathered, put] {
+            assert_eq!(named(&members), ["a", "b", "c"]);
+            assert_eq!(given(&members), ["b", "a", "c"]);
+            assert_eq!(members.get("b"), Some(&3.into()));
+            assert_eq!(members.remove("b"), Some(3.into()));
+            assert_eq!(members.remove("b"), None);
+            assert_eq!(members.insert("b".to_owned(), 5.into()), None);
+            assert_eq!(given(&members), ["a", "c", "b"]);
+            assert_eq!(members.len(), 3);
+        }
+    }
+
+    #[test]
+    fn a_value_is_as_deep_as_it_is_written() {
+        for (text, depth) in [
+            ("7", 0),
+            ("[]", 1),
+            (r#"{"a":[],"b":1}"#, 2),
+            (r#"[{"a":[0]},[]]"#, 3),
+        ] {
+            assert_eq!(read(text.as_bytes()).unwrap().depth(), depth, "{text}");
+        }
+    }
+
     /// The stack of a runtime's worker thread, where none is asked for.
     const WORKER_STACK_BYTES: usize = 2 * 1024 * 1024;
 
@@ -1395,7 +1588,10 @@ mod tests {
                     depth *= 2;
                 }
                 let text = nested(depth);
-                for value in [read(text.as_bytes()), read_carried(text.as_bytes())] {
+                for value in [
+                    read(text.as_bytes()),
+                    read_carried(text.as_bytes(), MAX_VALUES),
+                ] {
                     let value = value.unwrap();
                     let copy = value.clone();
                     assert!(copy == value);

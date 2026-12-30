@@ -71,6 +71,7 @@ impl Consumer for Work {
                 surface,
                 key: &key,
                 read: &ordered.state.read_scopes,
+                asked: Some(ordered.record),
             };
             let came = if built {
                 "is built"

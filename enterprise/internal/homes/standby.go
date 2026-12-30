@@ -143,7 +143,7 @@ func (n *Node) onStandby(ctx context.Context, id string, do func(context.Context
 func (n *Node) Await(ctx context.Context, id, standby string, first, anew bool) (to Recipient, err error) {
 	err = n.onStandby(ctx, id, func(ctx context.Context, home *Home) error {
 		if first {
-			if err := n.Machine.Unmake(ctx, home.here()); err != nil {
+			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}
 			if err := n.Machine.Make(ctx, home.row); err != nil {
