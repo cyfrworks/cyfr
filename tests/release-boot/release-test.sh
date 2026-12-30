@@ -257,13 +257,20 @@ mkdir -p "$scratch/closed/cell/home"
 touch "$scratch/closed/cell/home/home.db" "$scratch/closed/cell/boot.log" "$scratch/closed/cell/locus.log"
 printf '{"probe":"synthetic-custody-control"}\n' >"$scratch/closed/canaries"
 for pass in first second; do
-  printf '{"t":"ready","activation":"test"}\n{"t":"exit","generation":1}\n' >"$scratch/closed/cell/boot-$pass.log"
+  printf '{"t":"ready","activation":"test-%s"}\n{"t":"exit","generation":1}\n' "$pass" >"$scratch/closed/cell/boot-$pass.log"
   printf 'custody %s teller start\ncustody %s teller stop\n' "$pass" "$pass" >"$scratch/closed/cell/teller-$pass.log"
   printf 'custody %s locus start\n[Locus] runtime ready on 127.0.0.1:1\ncustody %s locus stop\n' \
     "$pass" "$pass" >"$scratch/closed/cell/locus-$pass.log"
 done
 closed() { node "$root/tests/teller-proof/closed.mjs" "$scratch/closed" >"$scratch/closed.said" 2>&1; }
 closed || wrong "complete custody logs were refused: $(cat "$scratch/closed.said")"
+cp "$scratch/closed/cell/boot-second.log" "$scratch/boot-second.log"
+cp "$scratch/closed/cell/boot-first.log" "$scratch/closed/cell/boot-second.log"
+if closed || ! grep -qF 'boot-second.log repeats the first activation' "$scratch/closed.said"; then
+  wrong "the closed custody proof did not refuse a replayed home log"
+fi
+mv "$scratch/boot-second.log" "$scratch/closed/cell/boot-second.log"
+
 sed -i '$d' "$scratch/closed/cell/locus-first.log"
 if closed || ! grep -qF 'locus-first.log lacks its stop line' "$scratch/closed.said"; then
   wrong "the closed custody proof did not refuse a cut-off Locus log"

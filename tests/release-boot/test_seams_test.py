@@ -8,11 +8,13 @@
 # Usage: python3 -I tests/release-boot/test_seams_test.py
 
 import importlib.util
+import io
 import os
 import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -125,23 +127,48 @@ class Release(unittest.TestCase):
         (self.rel / "bin/cyfrd").write_bytes(b"\x7fELF\0" + seams.PROGRAMS["cyfrd"][1])
         self.refused("cyfrd has no symbols")
 
-    def test_image_program_scan_checks_locus_identity_and_test_code(self):
+    def audit_image(self, kind, *, replace=None, extra=None):
         fake = self.rel / "bin" / "docker"
         fake.write_text("""#!/bin/sh
 case "$1" in
     create) echo fixture ;;
-    cp) cp "$PROGRAM_FIXTURE" "$3" ;;
+    cp) tar -xOf "$IMAGE_FIXTURE" "${2#fixture:/}" >"$3" ;;
+    export) cat "$IMAGE_FIXTURE" ;;
+    rm) ;;
+    *) exit 64 ;;
 esac
 """)
         fake.chmod(0o755)
-        binary = self.rel / "keeper"
-        env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}", PROGRAM_FIXTURE=str(binary))
-        binary.write_bytes(b"\x7fELF\0\xff Go buildinf:\tpath\tgithub.com/cyfr/locus/keeper\nbuild\t-tags=directlaunch\n")
-        ran = subprocess.run([sys.executable, "-I", str(SCRIPT), "--image-programs", "cyfr-locus", "fixture"],
-                             env=env, capture_output=True, text=True)
+        archive = self.rel / "image.tar"
+        programs = {name: b"\x7fELF\0" + marker + b"\0" + usage
+                    for name, (marker, usage) in seams.IMAGE_PROGRAMS[kind].items()}
+        programs.update(replace or {})
+        programs.update(extra or {})
+        with tarfile.open(archive, "w") as image:
+            for path, data in programs.items():
+                member = tarfile.TarInfo(path)
+                member.mode = 0o755
+                member.size = len(data)
+                image.addfile(member, io.BytesIO(data))
+        env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}", IMAGE_FIXTURE=str(archive))
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--image-programs", kind, "fixture"],
+                              env=env, capture_output=True, text=True)
+
+    def test_image_program_scan_checks_locus_identity_and_test_code(self):
+        keeper = b"\x7fELF\0\xff Go buildinf:\tpath\tgithub.com/cyfr/locus/keeper\nbuild\t-tags=directlaunch\n"
+        ran = self.audit_image("cyfr-locus", replace={"usr/local/bin/cyfr-locus": keeper, "usr/local/bin/cyfr-runner": keeper})
         self.assertEqual(ran.returncode, 1, ran.stderr)
         self.assertIn("cyfr-locus was built with directlaunch", ran.stderr)
         self.assertIn("cyfr-runner has no symbols, or is not that program", ran.stderr)
+
+    def test_image_program_scan_refuses_unlisted_programs(self):
+        control = self.audit_image("cyfr-enterprise")
+        self.assertEqual((control.returncode, control.stdout, control.stderr), (0, "CYFR_TEST_SEAMS=ok\n", ""))
+        extras = {"usr/local/bin/extra": b"\x7fELF", "usr/bin/cyfr-surprise": b"\x7fELF"}
+        ran = self.audit_image("cyfr-enterprise", extra=extras)
+        self.assertEqual((ran.returncode, ran.stdout), (1, ""), ran.stderr)
+        for path in extras:
+            self.assertIn(f"it has an unlisted program: {path}", ran.stderr)
 
 
 if __name__ == "__main__":
