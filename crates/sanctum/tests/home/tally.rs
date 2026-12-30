@@ -17,7 +17,7 @@ use sanctum::ops::{
     ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers, PairingHandlers,
     PairingSettle, SystemCard,
 };
-use sanctum::testing::{Decision, decisions, sweeps_and_closes, tallied};
+use sanctum::testing::{Decision, decisions, tallied};
 
 use super::restore::closed;
 use super::*;
@@ -626,7 +626,7 @@ async fn a_home_that_closes_with_no_room_says_what_it_counted_in_the_next_openin
         assert!(home.revokes(&me, nobodys()).await.is_err());
     }
     assert_eq!(home.told(&me, Some("channel.revoke")).await.len(), 0);
-    assert_eq!(sweeps_and_closes(&home.sanctum).await, Exit::Done);
+    assert_eq!(testing::closes(&home.sanctum).await, Exit::Done);
 
     let home = home_of(Some(closed(home).await));
     let people = home.sanctum.people();
@@ -655,7 +655,7 @@ async fn a_home_that_closes_tries_again_to_say_what_it_counted() {
     let before = home.last().await;
     home.writes_decisions(false);
     let sanctum = home.sanctum.clone();
-    let mut closing = Box::pin(sweeps_and_closes(&sanctum));
+    let mut closing = Box::pin(testing::closes(&sanctum));
     let tried = tokio::time::timeout(Duration::from_millis(250), &mut closing).await;
     assert_eq!(tried.ok(), None);
     home.writes_decisions(true);
@@ -678,7 +678,7 @@ async fn a_home_that_closes_tries_again_to_say_what_it_counted() {
     // It waits between two tries only, and nobody waits for that here.
     tokio::time::pause();
     let lost = Exit::Fault(Reason::new("decision_count_lost"));
-    assert_eq!(sweeps_and_closes(&home.sanctum).await, lost);
+    assert_eq!(testing::closes(&home.sanctum).await, lost);
 }
 
 /// A home that closes while a refusal waits to be written down waits for that:
@@ -697,7 +697,7 @@ async fn a_home_that_closes_waits_for_what_is_to_be_written_down() {
             false => Some(home.fills_up().await),
         };
         let sanctum = home.sanctum.clone();
-        let mut closing = Box::pin(sweeps_and_closes(&sanctum));
+        let mut closing = Box::pin(testing::closes(&sanctum));
         let waits = tokio::time::timeout(Duration::from_millis(250), &mut closing).await;
         assert_eq!(waits.ok(), None, "room: {room}");
         release.send(()).unwrap();
@@ -716,6 +716,50 @@ async fn a_home_that_closes_waits_for_what_is_to_be_written_down() {
         let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
         let told = home.told(&me.unwrap().into(), Some("test.probe")).await;
         assert_eq!(told.len(), 1, "room: {room}");
+    }
+}
+
+/// So does one that is at writing the hour's own rows as it is told to close: it
+/// has no longer for those than for any. Where the writer is not free in time it
+/// says that they may be lost.
+#[tokio::test]
+async fn a_home_that_closes_has_no_longer_for_what_it_was_at() {
+    for in_time in [true, false] {
+        let home = home_in_a_file();
+        let me = home.alice().await;
+        for _ in 0..=ROWS {
+            assert!(home.probe(&me, raw(json!(7))).await.is_err());
+        }
+        let before = home.last().await;
+        let (release, busy) = home.has_the_writer().await;
+        let (closes, token) = Token::new();
+        let mut swept = Box::pin(testing::sweeps_until(&home.sanctum, token));
+        let comes_to_wait = async {
+            while home.waits_in("audit") == 0 {
+                assert!(ready(swept.as_mut()).is_none());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
+        waits.await.expect("the hour's rows come to wait");
+        closes.cancel();
+        if in_time {
+            assert!(ready(swept.as_mut()).is_none());
+            release.send(()).unwrap();
+            busy.await.unwrap();
+            assert_eq!(swept.await, Exit::Done);
+            let once = [("test.probe", false, MALFORMED, 0)];
+            assert_eq!(said(&home.since(before).await), once);
+        } else {
+            // Nobody waits for the clock here, and the writer is not free.
+            tokio::time::pause();
+            let ended = tokio::time::timeout(Duration::from_secs(60), swept).await;
+            let lost = Exit::Fault(Reason::new("decision_count_lost"));
+            assert_eq!(ended, Ok(lost));
+            tokio::time::resume();
+            release.send(()).unwrap();
+            busy.await.unwrap();
+        }
     }
 }
 
