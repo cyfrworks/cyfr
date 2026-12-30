@@ -454,12 +454,8 @@ impl Kept for KeptRows {
         }))
     }
 
-    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| {
-            let row = rows.entry(of)?;
-            let row = row.filter(|row| row.live() && row.kind == CredentialKind::Oauth);
-            held(rows, &row.ok_or(NO_ENTRY)?)
-        })
+    fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
+        self.read(move |rows| held(rows, &same(rows, of, revision)?))
     }
 }
 
@@ -753,7 +749,7 @@ impl Vault {
         let (due, mut current) = look().await?;
         if let Some(oauth) = due {
             let address = dial(&oauth, addresses).await?;
-            let step = || GrantStep::Refresh { address };
+            let step = || GrantStep::Refresh { revision, address };
             let came_to = match core.custody.exchange(entry, step()).await {
                 // The teller remembers what it came to, and says it again.
                 Err(why) if why.class == Class::Uncertain => {
