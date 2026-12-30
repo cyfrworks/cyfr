@@ -442,8 +442,8 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 
 | Bound | Value |
 |---|---|
-| Nodes; canonical bytes of the document | 5,000; 4 MiB |
-| One node as it is read, with the facts of every asset it names; one batch | 24 KiB (§3.7); 256 operations, 64 `bring`s, 20,000 changes, and 128 KiB |
+| Nodes; canonical bytes of the document, with the marks of what was taken out of its nodes | 5,000; 4 MiB |
+| One node as it is read, with the facts of every asset it names and the marks of what was taken out of it; one batch | 24 KiB (§3.7); 256 operations, 64 `bring`s, 20,000 changes, and 128 KiB |
 | Depth of containers; children of one | 8; 500 |
 | `markdown` text; other text | 16 KiB; 4 KiB |
 | Rows and columns of a table; points of a stroke | 200 and 24; 1,000 |
@@ -451,22 +451,26 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 | People whose acts one node keeps | 1,000, the newest |
 | Scenes; nodes in one; lights in one | 8; 1,000; 8 |
 | `voxels`: fills; edge length in blocks; blocks left standing | 300; 256; 262,144 |
+| Rows of blocks that all fills of one batch go over, with those there are at the end | 20,000,000 |
 | Copies made by one `again`; by one scene | 10,000; 50,000 |
 | Assets of a canvas; their bytes together | 64; 200 MB |
+| Files looked into and batches' fills worked out at once, in the home; for one person | 2; 1 |
 | One asset; one picture's edge | 20 MB; 4,096 pixels |
 | Rendering cost and vertices of one asset; rendering cost in one scene | 1,000,000 and 1,000,000; 3,000,000 |
 | Texture memory once decoded, of one asset; of one scene | 192 MiB; 256 MiB |
 | Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (morph shapes counted per primitive; other attributes once per accessor) |
 | glTF nodes; joints of a skin; movements; morph targets of a mesh; part names total | 4,096; 256; 64; 128; 256 KiB |
 
+**What was taken out is remembered for 1,000 revisions**, so that whoever writes it from an older reading is told that it went. Its mark counts as part of its node until then. Taking out what is not there leaves no mark. A batch that only takes out, or takes back what was put in, is never refused for the marks of that: past the bound, nothing more is put in.
+
 A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
 
 ### 4.5 One batch
 
 ```text
- decode ─► check ─► read and inspect each `bring`, stage its copy ─► one write transaction ─► signal
+ decode ─► check ─► fills ─► read, inspect and stage each `bring` ─► one write transaction ─► signal
  closed     scene::check,        outside any transaction;               │
- schema     no row read          bytes hashed and copied                │
+ schema     no row read          fills worked out, bytes copied         │
                                                                         ├ enter: live right, live fence, this thread (below)
                                                                         ├ each brought file still that revision and hash
                                                                         ├ everything the batch touches, against `base` and locks

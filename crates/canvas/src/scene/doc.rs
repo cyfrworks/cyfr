@@ -98,6 +98,15 @@ pub(crate) struct Held {
     pub(crate) marks: BTreeMap<String, Mark>,
 }
 
+impl Held {
+    /// The marks of what was taken out and is not there since.
+    pub(crate) fn gone(&self) -> impl Iterator<Item = (&String, &Mark)> {
+        let there: BTreeSet<String> = kinds::each(&self.props).map(|(it, _)| it).collect();
+        let marks = self.marks.iter();
+        marks.filter(move |(what, _)| *what != "place" && !there.contains(*what))
+    }
+}
+
 mod shared {
     use super::*;
 
@@ -272,8 +281,9 @@ impl Node {
     }
 
     /// Has it hold `value` as `what`, or nothing, written at `mark`. An entry
-    /// that is new to its list comes at `place` in it, or last. Answers the
-    /// node it no longer holds on to for that.
+    /// that is new to its list comes at `place` in it, or last. What was not
+    /// there is not taken out, and has no mark of that. Answers the node it no
+    /// longer holds on to for that.
     pub(crate) fn writes(
         &mut self,
         what: &str,
@@ -285,8 +295,11 @@ impl Node {
         let now = value.as_ref().and_then(|it| held_by(what, it));
         let assets = value.iter().flat_map(|it| kinds::assets(what, it));
         self.assets.extend(assets.map(str::to_owned));
+        let is_there = value.is_some();
         let was = write(Arc::make_mut(&mut held.props), what, value, place);
-        held.marks.insert(what.to_owned(), mark);
+        if is_there || was.is_some() {
+            held.marks.insert(what.to_owned(), mark);
+        }
         for asset in was.iter().flat_map(|it| kinds::assets(what, it)) {
             let mut values = kinds::values(&held.props);
             if !values.any(|(what, value)| kinds::assets(what, value).contains(&asset)) {
@@ -317,10 +330,11 @@ impl Node {
         if held.marks.values().all(|mark| mark.at > through) {
             return;
         }
-        let there: BTreeSet<String> = kinds::each(&held.props).map(|(it, _)| it).collect();
-        let stays = |what: &String| what == "place" || there.contains(what);
-        held.marks
-            .retain(|what, mark| mark.at > through || stays(what));
+        let old = held.gone().filter(|(_, mark)| mark.at <= through);
+        let old: Vec<String> = old.map(|(what, _)| what.clone()).collect();
+        for what in &old {
+            held.marks.remove(what);
+        }
     }
 
     /// Has it be in its container from `mark` on.

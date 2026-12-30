@@ -3,6 +3,7 @@
 //! What a canvas holds a copy of, and who may read a piece of it.
 
 use std::collections::VecDeque;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -506,7 +507,7 @@ impl Tasks for Held {
     }
 
     fn computes(&self, name: &'static str, work: Computing) {
-        assert_eq!(name, "canvas.inspects");
+        assert!(["canvas.inspects", "canvas.fills"].contains(&name));
         self.1.lock().unwrap().push_back(work);
     }
 
@@ -527,44 +528,144 @@ impl Held {
     }
 }
 
+/// What a call comes to, once somebody waits for it.
+type Asked<'h> = Pin<Box<dyn Future<Output = Came> + 'h>>;
+
+fn asks<'h>(home: &'h Home, caller: &'h Caller, args: Json) -> Asked<'h> {
+    Box::pin(home.apply(caller, args))
+}
+
+/// Has `one` go on until `count` are held, which it does not end before.
+async fn comes_to(held: &Held, count: usize, one: &mut Asked<'_>) {
+    let comes = async {
+        while held.count() != count {
+            assert!(timeout(Duration::from_millis(5), &mut *one).await.is_err());
+        }
+    };
+    let came = timeout(Duration::from_secs(10), comes).await;
+    came.unwrap_or_else(|_| panic!("{} are held, and not {count}", held.count()));
+}
+
+/// Has `one` go on for a moment, which holds no more than there are.
+async fn waits(held: &Held, one: &mut Asked<'_>) {
+    let count = held.count();
+    assert!(timeout(Duration::from_millis(50), one).await.is_err());
+    assert_eq!(held.count(), count);
+}
+
 /// Looking into a file takes a processor for long, so it is done where nobody
-/// else waits. Two are done at once, and one whose asker is gone is one of
-/// them until it is done.
+/// else waits. Two are done at once and one of them for one person, and one
+/// whose asker is gone is one of them until it is done.
 #[tokio::test]
 async fn a_file_is_looked_into_beside_everything_else() {
     let held = Arc::new(Held::default());
     let home = Home::started_by(held.clone()).await;
-    let seen = home.writes(&home.alice, "data/p.png", png(8, 8)).await;
-    let brings = |node: &'static str| {
-        let ops = json!([bring(node, "data/p.png", seen.0), image(node, node)]);
-        Box::pin(home.apply(&home.alice, batch(home.own, 0, ops)))
-    };
-    let mut asked = ["a", "b", "c"].map(brings);
-    for one in &mut asked {
-        assert!(timeout(Duration::from_millis(20), one).await.is_err());
+    for caller in [&home.alice, &home.bob, &home.carol] {
+        home.writes(caller, "data/p.png", png(8, 8)).await;
     }
-    assert_eq!(held.count(), 2);
+    let ops = |thread, node: &str| {
+        let ops = json!([bring(node, "data/p.png", 1), image(node, node)]);
+        batch(thread, 0, ops)
+    };
+    let mut gone = asks(&home, &home.alice, ops(home.own, "a"));
+    let mut hers = asks(&home, &home.alice, ops(home.own, "b"));
+    comes_to(&held, 1, &mut gone).await;
+    // Whatever else is hers waits for that, and nobody else does.
+    waits(&held, &mut hers).await;
+    let mut his = asks(&home, &home.bob, ops(home.shared, "c"));
+    comes_to(&held, 2, &mut his).await;
+    let mut third = asks(&home, &home.carol, ops(home.shared, "d"));
+    waits(&held, &mut third).await;
     assert_eq!(home.revision(&home.alice, home.own).await, 0);
-    let [gone, second, mut third] = asked;
     drop(gone);
-    assert!(
-        timeout(Duration::from_millis(20), &mut third)
-            .await
-            .is_err()
-    );
-    assert_eq!(held.count(), 2);
+    waits(&held, &mut hers).await;
+    // The place that is given back is for who has waited longest for it.
     held.next();
-    assert!(
-        timeout(Duration::from_millis(20), &mut third)
-            .await
-            .is_err()
-    );
-    assert_eq!(held.count(), 2);
+    waits(&held, &mut hers).await;
+    comes_to(&held, 2, &mut third).await;
     held.next();
-    second.await.is("applied");
+    his.await.is("applied");
+    comes_to(&held, 2, &mut hers).await;
     held.next();
     third.await.is("applied");
+    held.next();
+    hers.await.is("applied");
+    assert_eq!(home.revision(&home.alice, home.own).await, 1);
+}
+
+/// A file that a batch says over and over is read and looked into once, and
+/// each name it comes in under is an asset of its own.
+#[tokio::test]
+async fn a_file_of_many_names_is_looked_into_once() {
+    let held = Arc::new(Held::default());
+    let home = Home::started_by(held.clone()).await;
+    for path in ["data/p.png", "data/copy.png"] {
+        home.writes(&home.alice, path, png(8, 8)).await;
+    }
+    let ops = json!([
+        bring("a", "data/p.png", 1),
+        bring("a", "data/p.png", 1),
+        bring("b", "data/p.png", 1),
+        bring("c", "data/copy.png", 1),
+        image("a", "a"),
+        image("b", "b"),
+        image("c", "c"),
+    ]);
+    let mut asked = asks(&home, &home.alice, batch(home.own, 0, ops));
+    comes_to(&held, 1, &mut asked).await;
+    held.next();
+    let came = timeout(Duration::from_secs(10), asked).await;
+    came.expect("nothing else is looked into").is("applied");
+    // What one of them is let go of is there for the others.
+    let gone = json!([{ "remove": "a" }, { "remove": "b" }]);
+    home.draws(&home.alice, home.own, gone).await;
+    home.forgets(&home.alice, home.own).await;
+    home.draws(&home.alice, home.own, json!([note("n", "x")]))
+        .await;
     let read = home.read(&home.alice, json!({ "thread": home.own })).await;
-    let nodes = read.is("canvas")["nodes"].as_array().unwrap().len();
-    assert_eq!(nodes, 2);
+    let assets = read.is("canvas")["assets"].clone();
+    assert_eq!(assets.as_array().unwrap().len(), 1);
+    piece(&home, &home.alice, home.own, &assets[0]["blob"], None)
+        .await
+        .is("piece");
+}
+
+/// How large they are is known before any is read, so whatever is more than a
+/// canvas holds costs nobody the reading of it.
+#[tokio::test]
+async fn files_that_are_too_much_together_are_refused_before_one_is_read() {
+    let held = Arc::new(Held::default());
+    let home = Home::started_by(held.clone()).await;
+    home.writes(&home.alice, "data/p.png", long_png(20_000_000))
+        .await;
+    let brings = |count: usize| {
+        let bring = |nth: usize| bring(&format!("p{nth}"), "data/p.png", 1);
+        let ops = (0..count).map(bring).collect();
+        asks(&home, &home.alice, batch(home.own, 0, ops))
+    };
+    let came = timeout(Duration::from_secs(10), brings(11)).await;
+    let came = came.expect("nothing is looked into");
+    assert_eq!(came.refused(), "assets_too_large");
+    assert_eq!(held.count(), 0);
+    comes_to(&held, 1, &mut brings(10)).await;
+}
+
+/// What the fills of a batch leave standing is worked out there too, and a
+/// batch of none has nothing worked out.
+#[tokio::test]
+async fn blocks_are_worked_out_beside_everything_else() {
+    let held = Arc::new(Held::default());
+    let home = Home::started_by(held.clone()).await;
+    let yard = json!({ "add": { "node": "yard", "is": { "scene": {} } } });
+    home.draws(&home.alice, home.own, json!([yard])).await;
+    let at = |at: u64| json!({ "x": at, "y": at, "z": at });
+    let fill = json!({ "from": at(0), "to": at(1), "block": "a" });
+    let is = json!({ "edge": 1_000, "blocks": [{ "key": "a" }], "fills": [fill] });
+    let shape =
+        json!({ "add": { "node": "v", "at": { "inside": "yard" }, "is": { "voxels": is } } });
+    let args = batch(home.own, 1, json!([shape]));
+    let mut asked = asks(&home, &home.alice, args);
+    comes_to(&held, 1, &mut asked).await;
+    held.next();
+    asked.await.is("applied");
 }

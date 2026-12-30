@@ -366,3 +366,123 @@ fn a_batch_changes_no_more_than_the_home_waits_for() {
     // Whatever was done is undone.
     assert_eq!(board.hand(json!([{ "undo": 102 }])).applied(), []);
 }
+
+/// How many marks `node` has of what is not there.
+fn remembers(board: &Board, node: &str) -> usize {
+    let held = board.doc.get(&id(node)).unwrap().bag.held();
+    held.gone().count()
+}
+
+fn table(node: &str, keys: &str, count: usize) -> Json {
+    let rows: Vec<Json> = (0..count)
+        .map(|nth| json!({ "key": format!("{keys}{nth}") }))
+        .collect();
+    json!({ "add": { "node": node, "is": { "table": { "columns": [{ "key": "c" }], "rows": rows } } } })
+}
+
+#[test]
+fn what_was_never_there_leaves_no_mark_when_it_is_taken_out() {
+    let mut board = Board::default();
+    board.hand(json!([table("t", "r", 2)])).applied();
+    let before = board.doc.get(&id("t")).unwrap().weight;
+    let keys: Vec<String> = (0..32).map(|nth| format!("rows.none{nth}")).collect();
+    let without = |what: Json| json!([{ "set": { "node": "t", "without": what } }]);
+    board.hand(without(json!(keys))).applied();
+    board
+        .hand(without(json!(["sort_by", "name", "rect"])))
+        .applied();
+    assert_eq!(remembers(&board, "t"), 0);
+    assert_eq!(board.doc.get(&id("t")).unwrap().weight, before);
+    // What was there does, and goes on doing so when it is taken out again.
+    board.hand(without(json!(["rows.r0"]))).applied();
+    let at = board.revision();
+    board.hand(without(json!(["rows.r0"]))).applied();
+    let mark = *board.doc.get(&id("t")).unwrap().mark("rows.r0").unwrap();
+    assert_eq!((remembers(&board, "t"), mark.at), (1, at));
+}
+
+#[test]
+fn a_node_is_as_long_as_it_is_with_what_is_remembered_of_it() {
+    let mut board = Board::default();
+    board
+        .hand(json!([table("t", "a", 100), note("n")]))
+        .applied();
+    let clear = || json!([{ "set": { "node": "t", "without": ["rows"] } }]);
+    let rows = |keys: &str| {
+        let rows = table("t", keys, 100)["add"]["is"].clone();
+        json!([{ "set": { "node": "t", "to": rows } }])
+    };
+    // Other rows in the place of those there were, until there is no room.
+    let mut turns = ["b", "c", "d", "e", "f", "g", "h"].into_iter();
+    let refused = turns.find_map(|keys| {
+        board.hand(clear()).applied();
+        match board.hand(rows(keys)) {
+            Came::Refused(why) => Some(why),
+            came => {
+                came.applied();
+                None
+            }
+        }
+    });
+    assert_eq!(refused.as_deref(), Some("node_too_large"));
+    // Those that were taken out last may come back, which is less to remember.
+    let (kept, at) = (remembers(&board, "t"), board.revision());
+    board.hand(json!([{ "undo": at }])).applied();
+    assert_eq!(remembers(&board, "t"), kept - 100);
+    // It is forgotten in the end, and there is room again.
+    for nth in 0..1_000 {
+        let text = json!({ "note": { "text": nth.to_string() } });
+        board
+            .hand(json!([{ "set": { "node": "n", "to": text } }]))
+            .applied();
+    }
+    board.hand(clear()).applied();
+    board.hand(rows("i")).applied();
+    assert_eq!(remembers(&board, "t"), 100);
+}
+
+/// A node that is past its size only for what is remembered of it is one that
+/// more is taken out of, and that is put back as it was, and no more is put in.
+#[test]
+fn nobody_is_kept_from_taking_out_what_is_there() {
+    let mut board = Board::default();
+    let long = "k".repeat(60);
+    let mut all = table("t", &long, 200);
+    all["add"]["is"]["table"]["sort_by"] = json!("c");
+    let rows = all["add"]["is"]["table"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rows");
+    let rows = json!([{ "set": { "node": "t", "to": { "table": { "rows": rows } } } }]);
+    board.hand(json!([all])).applied();
+    board.hand(rows).applied();
+    board.hand(json!([{ "undo": 2 }])).applied();
+    assert_eq!(remembers(&board, "t"), 200);
+    let named = json!([{ "set": { "node": "t", "name": "Rows" } }]);
+    assert_eq!(board.hand(named).refused(), "node_too_large");
+    let more = json!([{ "set": { "node": "t", "without": ["sort_by"] } }]);
+    board.hand(more).applied();
+    assert_eq!(remembers(&board, "t"), 201);
+    board.hand(json!([{ "remove": "t" }])).applied();
+    board.hand(json!([table("t", &long, 200)])).applied();
+    assert_eq!(remembers(&board, "t"), 0);
+}
+
+#[test]
+fn a_canvas_is_as_long_as_it_is_with_what_is_remembered_of_its_nodes() {
+    let mut board = Board::default();
+    let names: Vec<String> = (0..320).map(|nth| format!("t{nth}")).collect();
+    for names in names.chunks(16) {
+        let tables = names.iter().map(|it| table(it, "r", 200));
+        board.hand(tables.collect()).applied();
+    }
+    for names in names.chunks(80) {
+        let clear = |node| json!({ "set": { "node": node, "without": ["rows"] } });
+        board.hand(names.iter().map(clear).collect()).applied();
+    }
+    let more = || json!([note("more")]);
+    assert_eq!(board.hand(more()).refused(), "canvas_too_large");
+    let away = names[..80].iter().map(|node| json!({ "remove": node }));
+    board.hand(away.collect()).applied();
+    board.hand(more()).applied();
+}

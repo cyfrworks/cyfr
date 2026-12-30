@@ -351,9 +351,8 @@ fn save_history(
     Ok(stays)
 }
 
-/// Keeps each file that was brought in, once however often the batch brought
-/// it, and lets go of every one that no node names and nothing that is `kept`
-/// could bring back.
+/// Keeps each file that was brought in, and lets go of every one that no node
+/// names and nothing that is `kept` could bring back.
 fn save_assets(
     rows: &impl ScopedTx,
     thread: &str,
@@ -370,10 +369,8 @@ fn save_assets(
         there.iter().map(|it| (it.asset.id.as_str(), it)).collect();
     let named: BTreeSet<&String> = done.doc.nodes().flat_map(|node| &node.assets).collect();
     let stays = |id: &String| named.contains(id) || kept.contains(id);
-    let mut once = BTreeSet::new();
     for file in brought {
-        let asset = done.doc.assets.get(&file.asset);
-        let Some(asset) = asset.filter(|it| once.insert(it.id.as_str())) else {
+        let Some(asset) = done.doc.assets.get(&file.asset) else {
             continue;
         };
         if there.contains_key(asset.id.as_str()) {

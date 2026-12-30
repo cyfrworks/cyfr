@@ -264,9 +264,9 @@ async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
         let shape = json!({ "add": { "node": format!("v{nth}"), "is": { "voxels": is } } });
         within("yard", shape)
     };
-    let all: Vec<Json> = (0..shapes).map(shape).collect();
-    for ops in all.chunks(5) {
-        home.draws(caller, home.other, json!(ops)).await;
+    // Each is as much as one batch fills.
+    for nth in 0..shapes {
+        home.draws(caller, home.other, json!([shape(nth)])).await;
     }
     let bytes = done_and_undone(&home, home.other, json!([{ "remove": "yard" }])).await;
     let clears = |nth: usize| json!({ "set": { "node": format!("v{nth}"), "without": ["fills"] } });

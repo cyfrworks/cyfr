@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::*;
-use crate::scene::doc::GONE_OVER;
+use crate::scene::doc::{GONE_OVER, Node, Weight};
 use crate::scene::voxels::WORKED_OUT;
 
 const GROUPS: usize = 10;
@@ -159,8 +159,13 @@ fn annotated() -> Board {
 #[test]
 fn a_shape_is_worked_out_once_and_never_to_undo_anything() {
     let mut board = voxels(2);
+    // What is remembered of what was undone is no part of any shape.
+    let shape = |node: &Node| Weight {
+        bytes: 0,
+        ..node.weight
+    };
     let weighs = |board: &Board| {
-        let weights = ["v0", "v1"].map(|it| board.doc.get(&id(it)).unwrap().weight);
+        let weights = ["v0", "v1"].map(|it| shape(board.doc.get(&id(it)).unwrap()));
         assert!(weights.iter().all(|it| it.memory > 0));
         weights
     };
@@ -187,17 +192,35 @@ fn a_shape_is_worked_out_once_and_never_to_undo_anything() {
         assert_eq!(weighs(&board), before, "{ops}");
         // And so is what undoes that, and what undoes it once more.
         board.hand(undo(at + 2)).applied();
-        assert!(
-            board
-                .doc
-                .nodes()
-                .map(|it| it.weight)
-                .eq(after.nodes().map(|it| it.weight))
-        );
+        assert!(board.doc.nodes().map(shape).eq(after.nodes().map(shape)));
         board.hand(undo(at + 3)).applied();
         assert_eq!(WORKED_OUT.get(), 0, "{ops}");
         assert_eq!(weighs(&board), before, "{ops}");
     }
+}
+
+/// How much there is to work out is told before any of it is: as much as the
+/// largest shape of one takes, however many shapes it is of.
+#[test]
+fn a_batch_fills_no_more_than_one_shape_ever_does() {
+    let mut board = Board::default();
+    board.hand(json!([scene("yard")])).applied();
+    let two = ["a", "b"].map(|node| inside("yard", dense(node)));
+    WORKED_OUT.set(0);
+    assert_eq!(board.hand(json!(two)).refused(), "fills_too_much");
+    assert_eq!(WORKED_OUT.get(), 0);
+    for shape in two {
+        board.hand(json!([shape])).applied();
+    }
+    assert_eq!(WORKED_OUT.get(), 2);
+    let far = json!({ "x": 15, "y": 15, "z": 15 });
+    let fill = json!({ "from": { "x": 0, "y": 0, "z": 0 }, "to": far, "block": "a" });
+    let small = |nth: usize| {
+        let shape = json!({ "edge": 1_000, "blocks": [{ "key": "a" }], "fills": [fill] });
+        let add = json!({ "add": { "node": format!("s{nth}"), "is": { "voxels": shape } } });
+        inside("yard", add)
+    };
+    board.hand((0..200).map(small).collect()).applied();
 }
 
 /// However many nodes and however many properties a batch is of, or an undo,

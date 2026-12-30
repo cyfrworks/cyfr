@@ -12,9 +12,8 @@ use prima::canvas::NodeId;
 
 use crate::ops::canvas::{Kind, OutlinedKind, SolidForm};
 use crate::scene::doc::{Asset, Doc, Node, Weight};
-use crate::scene::refusals as no;
-use crate::scene::view;
 use crate::scene::voxels::{self, Standing};
+use crate::scene::{kinds, refusals as no, view};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -24,7 +23,8 @@ pub(crate) const MAX_NODES: usize = 5_000;
 /// that follows from that. Whoever else writes in the home waits for it.
 pub(crate) const MAX_WRITES: usize = 20_000;
 pub(crate) const MAX_BYTES: u64 = 4 * MIB;
-/// One node as it is read, with the facts of every asset it names.
+/// One node as it is read, with the facts of every asset it names and the
+/// marks of what was taken out of it.
 pub(crate) const MAX_NODE: usize = 24 * 1024;
 pub(crate) const MAX_DEPTH: usize = 8;
 pub(crate) const MAX_CHILDREN: usize = 500;
@@ -32,6 +32,9 @@ const MAX_SCENES: usize = 8;
 const MAX_SCENE_NODES: usize = 1_000;
 const MAX_LIGHTS: usize = 8;
 const MAX_BLOCKS: u64 = 262_144;
+/// How many rows of blocks all the fills of one batch go over, with those
+/// there are at the end: as many as one shape of 300 fills ever does.
+pub(crate) const MAX_FILL_ROWS: u64 = 20_000_000;
 const MAX_COPIES: u64 = 10_000;
 const MAX_SCENE_COPIES: u64 = 50_000;
 pub(crate) const MAX_ASSETS: usize = 64;
@@ -95,7 +98,8 @@ pub(crate) fn weigh(
     known: impl Fn(&Node) -> Option<Standing>,
 ) -> Result<Weight, Refusal> {
     let inside = node.inside.as_ref().map_or(0, |it| it.as_str().len());
-    let bytes = (view::bytes(node.props()) + node.id.as_str().len() + inside) as u64;
+    let bytes = view::bytes(node.props()) + node.id.as_str().len() + inside;
+    let bytes = (bytes + remembered(node)) as u64;
     let own = Weight {
         bytes,
         ..Weight::default()
@@ -153,18 +157,41 @@ fn blocks(
 /// out of it.
 pub(crate) const TOLD_BESIDE: usize = 2 * 1024;
 
-/// Fails if a node is more than whoever reads one is ever told at once: with
-/// what the home works out of it at its longest, so that nothing that changes
-/// around it makes it so.
-pub(crate) fn fits(doc: &Doc, node: &Node) -> Result<(), Refusal> {
+/// How long the marks are of what was taken out of `node`, as they are stored.
+fn remembered(node: &Node) -> usize {
+    let gone = node.bag.held().gone();
+    // Each with what stands between the two, and before the next.
+    gone.map(|(what, mark)| view::bytes(what) + view::bytes(mark) + 2)
+        .sum()
+}
+
+/// Whether anything of `node` is there that was not when it was `was`, or is
+/// longer. Whoever only takes out, or takes back what they wrote, is not
+/// stopped by what is remembered of that.
+fn says_more(was: Option<&Node>, node: &Node) -> bool {
+    let Some(was) = was.filter(|was| was.made == node.made) else {
+        return true;
+    };
+    kinds::each(node.props()).any(|(what, value)| {
+        let before = was.value(&what);
+        before != Some(value) && view::bytes(value) > before.map_or(0, view::bytes)
+    })
+}
+
+/// Fails if a node, which was `was` before the batch, is more than whoever
+/// reads one is ever told at once: with what the home works out of it at its
+/// longest, so that nothing that changes around it makes it so.
+pub(crate) fn fits(doc: &Doc, was: Option<&Node>, node: &Node) -> Result<(), Refusal> {
     // Most are far from it, and need no telling.
     if node.assets.is_empty() && node.weight.bytes as usize + TOLD_BESIDE <= MAX_NODE {
         return Ok(());
     }
-    if view::longest(doc, node) > MAX_NODE {
-        return Err(no::NODE);
-    }
-    Ok(())
+    let told = view::longest(doc, node);
+    let is_past = told.saturating_add(remembered(node)) > MAX_NODE;
+    within(
+        told <= MAX_NODE && !(is_past && says_more(was, node)),
+        no::NODE,
+    )
 }
 
 fn within(all: bool, why: Refusal) -> Result<(), Refusal> {
@@ -176,7 +203,11 @@ fn within(all: bool, why: Refusal) -> Result<(), Refusal> {
 pub(crate) fn hold(doc: &Doc, brought: &BTreeSet<String>) -> Result<(), Refusal> {
     within(doc.len() <= MAX_NODES, no::NODES)?;
     let bytes: u64 = doc.nodes().map(|node| node.weight.bytes).sum();
-    within(bytes <= MAX_BYTES, no::BYTES)?;
+    if bytes > MAX_BYTES {
+        let before = doc.before().into_iter();
+        let mut now = before.filter_map(|(id, was)| Some((was, doc.get(id)?)));
+        within(!now.any(|(was, node)| says_more(was, node)), no::BYTES)?;
+    }
     within(doc.count_within(None) <= MAX_CHILDREN, no::CHILDREN)?;
     let mut scenes: BTreeMap<&NodeId, Scene<'_>> = BTreeMap::new();
     let mut named: BTreeSet<&str> = brought.iter().map(String::as_str).collect();
