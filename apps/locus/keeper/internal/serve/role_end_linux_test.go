@@ -6,10 +6,15 @@
 package serve
 
 import (
+	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/cgroup"
+	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
@@ -104,6 +109,102 @@ func TestARolesEndWaitsForNoVM(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Nor for a person's packs on their way into their VM: whether another start
+// puts them, and this one waits to try again, or it puts them itself, part
+// after part. The start is refused, and its place in the guest, its place here
+// and its hold of the packs are each given back once, while the other roles go
+// on.
+func TestARolesEndWaitsForNoPacks(t *testing.T) {
+	long := map[string]string{}
+	for i := range 6 {
+		long["p/"+strconv.Itoa(i)] = strings.Repeat(strconv.Itoa(i), protocol.MaxPackPartBytes)
+	}
+	for name, c := range map[string]struct {
+		files map[string]string
+		// answer is the guest's to a part.
+		answer func(id string) any
+	}{
+		"another start puts them": {map[string]string{"p/a": "a"}, func(id string) any { return protocol.NewError(id, "", protocol.CodePacksBusy) }},
+		"it puts them itself":     {long, func(id string) any { return protocol.NewPacksReply(id, protocol.PacksTaken) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bound := startsTimeout
+			startsTimeout = 5 * time.Second
+			t.Cleanup(func() { startsTimeout = bound })
+			k := newVMKeeper(t)
+			k.disk(t, "ath_a", "vlt_a1")
+			digest := putPacks(t, k, "ath_a", c.files)
+			first, more := make(chan struct{}), 0
+			k.guest.mu.Lock()
+			k.guest.answer = func(_ *fakeVM, q map[string]any) ([]any, bool) {
+				if q["type"] != protocol.TypePacksPut {
+					return nil, false
+				}
+				if more++; more == 1 {
+					// The role ends once the guest has the first part, before it answers.
+					k.s.mu.Lock()
+					k.c.endBegins()
+					k.s.mu.Unlock()
+					close(first)
+				}
+				return []any{c.answer(q["id"].(string))}, true
+			}
+			k.guest.mu.Unlock()
+			k.place(t, "p-s1", "ath_a")
+			req := k.spawnReq("s1", "p-s1", "vlt_a1", nil)
+			req.Packs = &protocol.SpawnPacks{Athanor: "ath_a", Digest: digest}
+			go k.s.handleSpawn(k.c, req)
+			<-first
+			if !k.s.awaitStarts(k.c) {
+				t.Fatal("the role's end waited past its bound for the start: the keeper would end")
+			}
+			vmEventually(t, "the guest to have its place back", func() bool { return slices.Contains(k.guest.requests(), protocol.TypeDrop) })
+			var parts, drops, spawns int
+			for _, r := range k.guest.requests() {
+				switch r {
+				case protocol.TypePacksPut:
+					parts++
+				case protocol.TypeDrop:
+					drops++
+				case protocol.TypeSpawn:
+					spawns++
+				}
+			}
+			if parts != 1 || drops != 1 || spawns != 0 {
+				t.Errorf("after the role's end the guest was sent %d parts, its place back %d times and %d spawns, want the one part and the place once", parts, drops, spawns)
+			}
+			k.s.mu.Lock()
+			places := len(k.c.places)
+			k.s.mu.Unlock()
+			if places != 0 {
+				t.Errorf("the keeper still holds %d places of the role", places)
+			}
+			if err := k.s.packs.Remove("ath_a"); err != nil {
+				t.Errorf("the start still holds the packs: %v", err)
+			}
+			builds := testClient(discard(t), pool.Spec{Name: "build", Reach: pool.ReachRouted}, Account{UID: os.Getuid(), GID: os.Getgid()})
+			k.s.handle(builds, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "b", Kind: protocol.KindBuild, Athanor: "ath_b", Subject: "bld_b"})
+			k.s.mu.Lock()
+			p := builds.places["b"]
+			k.s.mu.Unlock()
+			if p == nil || !p.entry.Admitted() {
+				t.Error("another role is given no place")
+			}
+		})
+	}
+}
+
+// discard is a channel nobody reads.
+func discard(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
 }
 
 // The same of a VM that sleeps: a role's end leaves its waking.

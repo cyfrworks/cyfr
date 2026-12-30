@@ -1118,7 +1118,9 @@ func (e egress) reachName() string {
 // guestStart makes sp in the guest over l: its place, its home, its packs
 // and its spawn, then its standard streams joined. A refusal of the guest
 // is answered as its code; an answer that does not come, or a line the
-// guest should not send, ends the VM.
+// guest should not send, ends the VM. Once sp's role's end has begun it asks
+// the guest nothing more that the session would need, and gives its place there
+// back, so the end waits for one answer at most and not for all of them.
 func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at keptAt) string {
 	s.mu.Lock()
 	p := sp.client.places[req.Place]
@@ -1155,7 +1157,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		}
 	}
 	var packs *protocol.SpawnPacks
-	if req.Packs != nil {
+	if req.Packs != nil && !sp.client.ended() {
 		path, empty, release, err := s.packs.Acquire(req.Packs.Athanor, req.Packs.Digest)
 		if err != nil {
 			drop()
@@ -1177,6 +1179,10 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		}
 	}
 	s.awaitShown(l.m)
+	if sp.client.ended() {
+		drop()
+		return protocol.CodeUnavailable
+	}
 	token := randomHex(32)
 	spawnReq := protocol.Request{V: protocol.Version, Type: protocol.TypeSpawn, ID: randomHex(16), Place: place,
 		Pool: vm.GuestPool, Argv: req.Argv, Env: req.Env, Rlimits: req.Rlimits, Control: req.Control,
@@ -1474,7 +1480,9 @@ func (s *server) guestLost(l *guestLink, sp *spawn, what string, err error) stri
 // guestPacks has the guest hold the generation sp's start names, putting
 // the host's own copy, at path, over the control connection where it holds
 // none: the host never reads the guest's copy back nor trusts it beyond
-// "held".
+// "held". It is refused as sp's role's end begins, between two tries and
+// between two parts, and what the guest has of an unfinished put goes there
+// as any abandoned one does (packview.IdleFor).
 func (s *server) guestPacks(l *guestLink, sp *spawn, packs *protocol.SpawnPacks, path string) string {
 	lifetime := "vm-" + sp.id
 	deadline := time.Now().Add(packview.HoldFor)
@@ -1497,7 +1505,11 @@ func (s *server) guestPacks(l *guestLink, sp *spawn, packs *protocol.SpawnPacks,
 		}
 		// Another start of the person's puts the same generation: it is
 		// held again once that put has ended.
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-time.After(500 * time.Millisecond):
+		case <-sp.client.gone:
+			return protocol.CodeUnavailable
+		}
 	}
 }
 
@@ -1525,6 +1537,9 @@ func (s *server) putGuestPacks(l *guestLink, sp *spawn, packs *protocol.SpawnPac
 			next = next[:cap(next)]
 			nn, nerr = io.ReadFull(pr, next)
 			last = nn == 0 && nerr != nil
+		}
+		if sp.client.ended() {
+			return protocol.CodeUnavailable, false
 		}
 		data := base64.StdEncoding.EncodeToString(part)
 		answer, aerr := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypePacksPut, ID: randomHex(16),
