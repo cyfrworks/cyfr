@@ -1234,6 +1234,15 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
+test("no entry offers to be published", async () => {
+  const { ground: on } = await ground();
+  for (const named of ["t:local.weather-lookup", "r:alice.weather"]) {
+    const made = await shown(entry(on, named));
+    assert.ok(made.textContent.includes("Versions"), named);
+    assert.equal(/publish/i.test(made.textContent), false, named);
+  }
+});
+
 const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 /** What a home answers of registries, whatever each change of them asks for. */
 const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = []) => {
@@ -1365,24 +1374,14 @@ test("every reason a registry is refused for is told with what to do, and in the
   assert.ok(made.textContent.includes("The disk is full."));
 });
 
-test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
-  const { ground: on, kernel } = await ground({
-    "entry.publish": {},
-    "file.offer": {},
-  });
-  const published = await shown(entry(on, "t:local.weather-lookup"));
-  published.button("Publish this").click();
-  await settle();
-
+test("offering files is acknowledged in the quiet status area", async () => {
+  const { ground: on, kernel } = await ground({ "file.offer": {} });
   const offered = await shown(files(on));
   await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
-  assert.deepEqual(kernel.asked("entry.publish"), [{ entry: "t:local.weather-lookup:0.5.0" }]);
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
-  for (const [made, words] of [[published, "Published."], [offered, "Offered."]] as const) {
-    const feedback = made.classed("feedback")[0];
-    assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
-    assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
-  }
+  const feedback = offered.classed("feedback")[0];
+  assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", "Offered."]);
+  assert.ok(offered.classed("trouble").every((alert) => alert.textContent === ""));
 });
 
 test("the appearance is chosen from a card for each theme, drawn in that theme, and from one for each way to walk a thread", async () => {

@@ -136,6 +136,11 @@ impl Address {
     pub(crate) fn port(&self) -> u16 {
         self.port
     }
+
+    /// Whether CYFR's own registry answers there.
+    pub(crate) fn is_cyfrs_own(&self) -> bool {
+        matches!(self.host(), "registry.cyfr.run" | "cyfr.run")
+    }
 }
 
 impl std::fmt::Display for Address {

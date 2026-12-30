@@ -45,6 +45,11 @@ const NEVER_LOCAL: Refusal = Refusal::new(
     Reason::new("local_stays_home"),
     "What is called local never leaves this home and never comes from a registry.",
 );
+const TAKES_NONE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("registry_takes_none"),
+    "CYFR's registry does not take entries yet. Nothing was published.",
+);
 const NOT_YOURS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_yours_to_publish"),
@@ -725,6 +730,11 @@ pub(crate) async fn publish(
         return Err(NOT_YOURS);
     }
     let place = place(core, &op, &entry, op.args().registry.clone()).await?;
+    // It takes no manifest that signs another, so what a namespace signs would
+    // be public there before its signature was refused.
+    if place.address.is_cyfrs_own() {
+        return Err(TAKES_NONE);
+    }
     // Nobody publishes without saying who they are.
     if place.credential.is_none() {
         return Err(NO_CREDENTIAL);

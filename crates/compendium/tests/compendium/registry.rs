@@ -930,6 +930,25 @@ async fn nothing_is_published_without_a_credential() {
     assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
 }
 
+/// CYFR's own registry takes none, whatever its person keeps for it, and says
+/// so before there is a release to agree to.
+#[tokio::test]
+async fn nothing_is_published_to_cyfrs_own_registry() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    for address in ["https://registry.cyfr.run", "https://cyfr.run"] {
+        let chosen = vec![Registry {
+            address: address.to_owned(),
+            credential: Some(credential()),
+        }];
+        compendium::testkit::chooses(&home.compendium, athanor_of(me()), chosen).await;
+        let refused = publish(&home, "r:alice.weather:1.0.0", false, None).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), "registry_takes_none", "{address}");
+    }
+    assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
+}
+
 #[tokio::test]
 async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
     let (shelf, _) = published().await;

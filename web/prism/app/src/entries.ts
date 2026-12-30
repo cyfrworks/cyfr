@@ -108,7 +108,6 @@ export function entry(ground: Ground, named: string): View {
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
-      page.act("entry.publish", { entry: at(entry, version) }, () => page.feedback("Published.")),
     ));
     const parts = [
       part(
