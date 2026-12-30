@@ -2461,6 +2461,14 @@ impl RowsMut<'_, '_> {
         self.run(ADD_DECISION, decision(row))
     }
 
+    /// Gives a decision's number to none. It changes a row, and says nothing of
+    /// anyone.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn skip_decision(&self) -> Kept<()> {
+        let next = self.last_decision()? + 1;
+        self.run(SET_LAST_DECISION, Binds(vec![("last", number(next))]))
+    }
+
     pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {
         let names = [
             "decision_id",
