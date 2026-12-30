@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Asking somebody outside something over HTTP, once: the account directory,
-//! and the servers of its people's tools that take no credential. One that
-//! takes one is asked by the teller. Nobody is followed to where they say.
+//! and the registries and the servers of its people's tools that are asked
+//! without a credential. One that is asked with one is asked by the teller.
+//! Nobody is followed to where they say.
 
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
@@ -17,7 +18,7 @@ use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::client::conn::http1;
 use hyper::header::{ACCEPT_ENCODING, CONNECTION, HOST, HeaderName, HeaderValue};
 use hyper::{HeaderMap, Method, Request, StatusCode, Uri};
-use opus::{EgressPolicy, OutwardHttp, Unattached};
+use opus::EgressPolicy;
 use prima::dest;
 use prima::net::FRAMING_HEADERS;
 use prima::task::BoxFuture;
@@ -25,7 +26,8 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::{ANSWER_TOO_LARGE, Addresses, Attached, Items, Source};
+use sanctum::outward::{CUT, ELSEWHERE};
+use sanctum::{ANSWER_TOO_LARGE, Addresses, Attached, Items, OutwardHttp, Source, Unattached};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
@@ -39,11 +41,6 @@ const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// longer.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 
-const ELSEWHERE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("outward_address_refused"),
-    "The server is at an address CYFR does not send to.",
-);
 const UNSENT: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("outward_unreachable"),
@@ -53,11 +50,6 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("outward_uncertain"),
     "The request may or may not have been sent.",
-);
-const CUT: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_cut"),
-    "The server's answer broke off.",
 );
 
 /// Who is taken for who they say they are: whoever the public authorities
@@ -233,14 +225,15 @@ const fn method(method: dest::Method) -> Method {
 }
 
 /// The name whoever is at `address` has to show, if `egress` lets `host` be
-/// there.
+/// there, reached over TLS or not.
 fn may_be_at(
     egress: &EgressPolicy,
+    is_over_tls: bool,
     host: &str,
     address: IpAddr,
 ) -> Result<ServerName<'static>, Refusal> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let may = egress.pick(host, [address]) == Some(address);
+    let may = egress.pick_server(is_over_tls, host, [address]) == Some(address);
     let name = ServerName::try_from(host.to_owned()).ok();
     name.filter(|_| may).ok_or(ELSEWHERE)
 }
@@ -263,6 +256,7 @@ impl Outward {
     fn reaches(&self, url: &Uri, request: &Unattached) -> Result<ServerName<'static>, Refusal> {
         may_be_at(
             &self.egress,
+            url.scheme_str() == Some("https"),
             url.host().unwrap_or_default(),
             request.address.ip(),
         )
@@ -357,7 +351,7 @@ impl Sockets {
         if !takes_sockets(host, address.port()) {
             return Err(ELSEWHERE);
         }
-        may_be_at(&self.egress, host, address.ip())
+        may_be_at(&self.egress, true, host, address.ip())
     }
 
     /// A connection to `address`, once whoever is there showed that they are

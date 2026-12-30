@@ -103,6 +103,36 @@ pub(crate) fn are_offered(patterns: Option<&[String]>, were: Option<&[String]>) 
     })
 }
 
+/// The most one line of a card holds.
+const MAX_LINE_CHARS: usize = 512;
+
+/// `pattern` as a card shows it: between quotes, so that a space at an end of
+/// it is seen. It is as it was written there: whoever writes the card down
+/// spells it as text needs once.
+pub(crate) fn quoted(pattern: &str) -> String {
+    format!("“{pattern}”")
+}
+
+/// What `patterns` were on one line, as many of them as it has room for and
+/// how many more there were.
+pub(crate) fn shortened(patterns: &[String]) -> String {
+    const MORE: usize = " and 24 more".len();
+    let whole = patterns.iter().map(|it| quoted(it)).collect::<Vec<_>>();
+    let mut line = String::new();
+    for (at, pattern) in whole.iter().enumerate() {
+        let between = if at == 0 { "" } else { ", " };
+        let last = at + 1 == whole.len();
+        let room = MAX_LINE_CHARS - if last { 0 } else { MORE };
+        // By what it takes written down, where a character may take several.
+        if json::write(&Value::Text(format!("{line}{between}{pattern}"))).len() > room {
+            return format!("{line} and {} more", whole.len() - at);
+        }
+        line.push_str(between);
+        line.push_str(pattern);
+    }
+    line
+}
+
 /// A character nobody sees where it stands: it controls something, turns
 /// what is around it about, or hides in it.
 fn is_unseen(c: char) -> bool {

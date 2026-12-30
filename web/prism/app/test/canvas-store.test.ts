@@ -8,8 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DESK, preflightCanvas } from "../src/canvas/preflight.ts";
 import { CanvasStore, type Notice, type Told, whyNot } from "../src/canvas/store.ts";
-import type { FormField, NodeView } from "../src/canvas/types.ts";
+import type { Asset, FormField, NodeView } from "../src/canvas/types.ts";
 import { FakeHome, THREAD, batch, later, page, settle, view } from "./canvas.ts";
 
 const note = (node: string, text: string, changed = 1, more: Partial<NodeView> = {}) => view(node, { note: { text } }, { changed, rect: { x: 0, y: 0, w: 200, h: 200 }, ...more });
@@ -96,7 +97,7 @@ test("a reading starts over with nothing kept on reread, on a gap and on another
   }
   // Any other end is the end: it says so, and reads nothing by itself.
   home.ends("canvas.changes", "revoked");
-  assert.deepEqual([store.standing, store.trouble], ["over", "You are in this thread no more."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
 });
 
 test("a page that brings no node and no end is a fault that is shown, and is not asked for again in a loop", async () => {
@@ -160,6 +161,38 @@ test("out of reach nothing is written: the edit is refused here and nothing is k
   assert.equal(await store.act("a", { made: 1, face: undefined }, { pressed: {} }), "changed");
   await settle();
   assert.deepEqual([home.asked("canvas.apply"), store.view("a")?.rect, notices.length], [[], { x: 0, y: 0, w: 200, h: 200 }, 1]);
+});
+
+test("a writing says how it ended once its own batch is answered, or as soon as any of it will not be written", async () => {
+  const answers = [later<unknown>(), later<unknown>(), later<unknown>()];
+  let applies = 0;
+  const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4), note("b", "b", 4)]), "canvas.apply": () => answers[applies++]?.promise });
+  await settle();
+  const ends = new Map<string, string | undefined>();
+  const writes = (what: string, node: string, made?: number) => void store.write([{ set: { node, name: what } }], made === undefined ? undefined : new Map([[node, made]])).then((unkept) => ends.set(what, unkept));
+  writes("first", "a");
+  writes("second", "a");
+  writes("of b", "b");
+  writes("of another b", "b", 9);
+  await settle();
+  assert.deepEqual([...ends], [["of another b", "Your change was not kept: it became something else."]]);
+  // The node it waited to change is removed: it will not be written, and the one beside it still will.
+  home.says("canvas.changes", batch(5, [], [{ node: "b", at: 5 }]));
+  await settle();
+  assert.deepEqual([...ends].slice(1), [["of b", "Your change was not kept: it was removed."]]);
+  answers[0]?.resolve({ applied: { revision: 6, replaced: [], more: 0 } });
+  await settle();
+  assert.deepEqual([[...ends].slice(2), home.asked("canvas.apply").length], [[["first", undefined]], 2]);
+  answers[1]?.resolve({ changed: { revision: 6, newer: [], more: 0 } });
+  await settle();
+  assert.deepEqual([...ends].slice(3), [["second", "This canvas changed meanwhile, and your change was not made. Make it again."]]);
+  // A reading that ends leaves nobody waiting: neither for what is on its way, nor for what never went.
+  writes("on its way", "a");
+  writes("waiting", "a");
+  store.open();
+  await settle();
+  const unknown = "Your CYFR did not say whether your change was made. Look whether it is there.";
+  assert.deepEqual([[...ends].slice(4), home.asked("canvas.apply").length], [[["on its way", unknown], ["waiting", unknown]], 3]);
 });
 
 test("a form is private until it is sent: typing calls nothing, and sending is one act with every field and the face that was on the screen", async () => {
@@ -311,7 +344,7 @@ test("a reading that is over stays over, whatever of it comes late, until it is 
   home.ends("canvas.changes", "revoked");
   second.resolve(page(3, [note("b", "b", 3)]));
   await settle();
-  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You are in this thread no more.", undefined]);
+  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You may read this canvas no more. Ask someone who can to let you in again.", undefined]);
   store.open();
   await settle();
   assert.deepEqual([store.standing, store.size, textOf(store, "z")], ["live", 1, "z"]);
@@ -427,7 +460,7 @@ test("a reading that ends while its last page is on its way back is over, and st
   // The seat is lost in the very moment the last page is merged.
   store.watch((told) => told.nodes.has("b") && home.ends("canvas.changes", "revoked"));
   await settle();
-  assert.deepEqual([store.standing, store.trouble], ["over", "You are in this thread no more."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
 });
 
 test("an answer to something said in a reading that is over says nothing of the reading there is", async () => {
@@ -526,15 +559,87 @@ test("two edits of a node's rectangle that wait together are laid one on the oth
 
 test("a change is taken only with assets that are assets: one that is empty, or says a hash or a size that is none, ends the reading with nothing of it taken", async () => {
   const good = { asset: "plate", blob: `sha256:${"ab".repeat(32)}`, media: "png", size: 64, texture_bytes: 256, width: 8, height: 8 };
-  const facts = { triangles: 2, vertices: 4, geometry_bytes: 108, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 0 } };
-  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, width: 0 }, { ...good, height: 0 }, { ...good, width: 4097 }, { ...good, media: "glb", model: { ...facts, max_texture_edge: 4097 } }, { ...good, media: "glb", model: { ...facts, triangles: 1_000_001 } }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
+  const facts = { drawn: 4, vertices: 4, geometry_bytes: 108, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 0 } };
+  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, width: 0 }, { ...good, height: 0 }, { ...good, width: 4097 }, { ...good, media: "glb", model: { ...facts, max_texture_edge: 4097 } }, { ...good, media: "glb", model: { ...facts, drawn: 1_000_001 } }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
   for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
     const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
     await settle();
-    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [note("a", "changed", 5)], gone: [], assets: [asset] } });
+    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [{ ...note("a", "changed", 5), is: { image: { asset: "plate" } } }], gone: [], assets: [asset] } });
     const taken = !wrong.includes(asset);
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
+});
+
+test("a canvas at its most files that names another in place of one counts what it names now, as a fresh reading does", async () => {
+  const file = (nth: number): Asset => ({ asset: `pic_${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}`, media: "png", size: 33, texture_bytes: 64, width: 4, height: 4 });
+  const shows = (nth: number, asset: string, more: Partial<NodeView> = {}) => view(`n${nth}`, nth === 0 ? { solid: { form: "cuboid", material: { texture: asset } } } : { image: { asset } }, more);
+  const first = Array.from({ length: DESK.assets }, (_, nth) => shows(nth, file(nth).asset));
+  const { home, store } = opened({ "canvas.read": page(4, first, { assets: first.map((_, nth) => file(nth)) }) });
+  await settle();
+  // A material's picture is a file of the canvas as an image is.
+  assert.deepEqual([store.assets().length, store.assets()[0]?.asset, preflightCanvas(store.assets(), [], DESK).assets.size], [64, "pic_00", 0]);
+  // Two nodes come to name files the canvas did not have, in place of two it had.
+  home.says("canvas.changes", batch(5, [shows(0, "pic_64", { changed: 5 }), shows(63, "pic_65", { changed: 5 })], [], [file(64), file(65)]));
+  const after = store.assets().map(({ asset }) => asset);
+  assert.deepEqual([after.length, after.includes("pic_00"), after.includes("pic_63"), after.slice(-2), preflightCanvas(store.assets(), [], DESK).assets.size], [64, false, false, ["pic_64", "pic_65"], 0]);
+  // A reading begun anew holds the same.
+  const fresh = opened({ "canvas.read": page(5, [shows(0, "pic_64"), ...first.slice(1, 63), shows(63, "pic_65")], { assets: [...first.slice(1, 63).map((_, nth) => file(nth + 1)), file(64), file(65)] }) });
+  await settle();
+  assert.deepEqual(fresh.store.assets(), store.assets());
+});
+
+const photo = (asset: string, digit: string, size: number): Asset => ({ asset, blob: `sha256:${digit.repeat(64)}`, media: "png", size, texture_bytes: size * 2, width: 4, height: 4 });
+const image = (node: string, asset: string, changed: number) => view(node, { image: { asset } }, { changed });
+
+test("a page that comes late brings no facts of a file its node names no more: a name used again stands for its new file, as a fresh reading has it", async () => {
+  const late = later<unknown>();
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => (after === undefined ? page(4, [note("a", "a")], { next: "a" }) : late.promise) });
+  await settle();
+  home.says("canvas.changes", batch(5, [image("pic", "y", 5)], [], [photo("y", "2", 20)]));
+  home.says("canvas.changes", batch(6, [image("pic", "x", 6)], [], [photo("x", "3", 30)]));
+  late.resolve(page(4, [image("pic", "x", 4)], { assets: [photo("x", "1", 10)] }));
+  await settle();
+  const fresh = opened({ "canvas.read": page(6, [note("a", "a"), image("pic", "x", 6)], { assets: [photo("x", "3", 30)] }) });
+  await settle();
+  assert.deepEqual([store.standing, store.asset("x"), store.assets()], ["live", photo("x", "3", 30), fresh.store.assets()]);
+});
+
+test("of two nodes that name one file, the one that changed last says what the name stands for, whichever is told first", async () => {
+  const late = later<unknown>();
+  const { home, store } = opened({ "canvas.read": ({ after }: { after?: string }) => (after === undefined ? page(4, [image("a", "y", 1)], { assets: [photo("y", "2", 20)], next: "a" }) : late.promise) });
+  await settle();
+  // An item tells a node as it is now: this one has the new file already, and the other node's leaving the old one is told next.
+  home.says("canvas.changes", batch(5, [image("a", "x", 7)], [], [photo("x", "3", 30)]));
+  late.resolve(page(4, [image("b", "x", 4)], { assets: [photo("x", "1", 10)] }));
+  await settle();
+  assert.deepEqual(store.assets(), [photo("x", "3", 30)]);
+  home.says("canvas.changes", batch(6, [], [{ node: "b", at: 6 }]));
+  assert.deepEqual(store.assets(), [photo("x", "3", 30)]);
+});
+
+test("a file is known for as long as a node names it, as its own or as a material's picture, and no longer", async () => {
+  const box = (texture: string | undefined, changed: number) => view("box", { solid: { form: "cuboid", material: texture === undefined ? {} : { texture } } }, { changed });
+  const { home, store } = opened({ "canvas.read": page(4, [image("pic", "f0", 1), box("f0", 1)], { assets: [photo("f0", "1", 10)] }) });
+  await settle();
+  const known = (names: string[]) => names.filter((name) => store.asset(name) !== undefined);
+  // One of the two that name it comes to name another, over and over: the first file stays for the other.
+  const names = Array.from({ length: 200 }, (_, nth) => `f${nth}`);
+  for (const [nth, name] of names.entries()) if (nth > 0) home.says("canvas.changes", batch(4 + nth, [image("pic", name, 4 + nth)], [], [photo(name, "2", 20)]));
+  assert.deepEqual([known(names), store.assets().map(({ asset }) => asset)], [["f0", "f199"], ["f0", "f199"]]);
+  home.says("canvas.changes", batch(300, [box(undefined, 300)]));
+  assert.deepEqual([known(names), store.assets().length], [["f199"], 1]);
+  home.says("canvas.changes", batch(301, [], [{ node: "pic", at: 301 }]));
+  assert.deepEqual([known(names), store.assets()], [[], []]);
+});
+
+test("two choices that say the same stay apart by their place when another question of the form changes", async () => {
+  const fields = (label: string): FormField[] => [{ key: "seat", label: "Seat", asks: "many", choices: ["Window", "Window", "Aisle"] }, { key: "note", label, asks: "words" }];
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields("Note"))]) });
+  await settle();
+  store.fill("signup", seen(store, "signup"), "seat", { picked: [1, 2] });
+  // Another question is worded anew: the second window is still the second window, and nothing that was picked is lost.
+  home.says("canvas.changes", batch(5, [form("face-2", fields("Anything else"), { changed: 5 })]));
+  assert.deepEqual([store.draft("signup")?.values.get("seat"), store.draft("signup")?.unsent], [{ picked: [1, 2] }, []]);
 });
 
 test("a question keyed by a name every object has is a question like any other: blank it is still needed, and what was cleared is not sent", async () => {

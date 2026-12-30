@@ -14,12 +14,13 @@ export function people(ground: Ground, page: Page): void {
       if (!("people" in answer)) return { items: [] };
       return { items: answer.people.people, next: answer.people.more ? answer.people.people.at(-1)?.account : undefined };
     },
-    ({ account, administrator, state, bytes: kept }, again) =>
+    ({ account, admitted, administrator, state, bytes: kept }, again) =>
       row(
         account,
         el("span", { class: "setting-meta" }, administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
-        administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again),
-        state === "live" ? page.act("door.deny", { account }, again) : page.act("athanor.erase", { account }, again),
+        admitted && (administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again)),
+        admitted && page.act("door.deny", { account }, again),
+        state === "archived" && page.act("athanor.erase", { account }, again),
       ),
     "No people here yet.",
   );

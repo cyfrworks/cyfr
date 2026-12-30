@@ -6,7 +6,6 @@
 package guard
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
@@ -30,6 +29,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/logx"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // The real-kernel proof of a route held to its hosts by name: a stand-in
@@ -416,15 +417,23 @@ func standInAsker() int {
 				return said(err)
 			}
 			defer c.Close()
-			_ = c.SetDeadline(time.Now().Add(patience))
-			if _, err := c.Write([]byte("q")); err != nil {
-				return said(err)
+			// Asked again each second, as a resolver does: past the first few
+			// refusals the kernel sends one a second, where it keeps the test
+			// from lifting that limit.
+			for until := time.Now().Add(patience); ; {
+				if _, err := c.Write([]byte("q")); err != nil {
+					return said(err)
+				}
+				_ = c.SetReadDeadline(time.Now().Add(time.Second))
+				answer := make([]byte, 1)
+				_, err := c.Read(answer)
+				if err == nil {
+					return string(answer)
+				}
+				if !errors.Is(err, os.ErrDeadlineExceeded) || time.Now().After(until) {
+					return said(err)
+				}
 			}
-			line, err := bufio.NewReader(c).ReadByte()
-			if err != nil {
-				return said(err)
-			}
-			return string(line)
 		}
 		return "unknown"
 	}, ownNetns(), udp, tcp)
@@ -633,7 +642,10 @@ func (p *spliceProof) space() error {
 			srv.serve(conn)
 		}
 	}()
-	client := NewClient(sock, "net:[test]", nil)
+	unreached := make(chan string, MaxUnreached)
+	client := NewClient(sock, "net:[test]", nil, func(spawnID string, refused protocol.RefusedHost) {
+		unreached <- spawnID + " " + refused.Host + " " + refused.Reason
+	})
 	space, files, err := startPeer(spliceSpaceMode)
 	if err != nil {
 		return err
@@ -641,7 +653,7 @@ func (p *spliceProof) space() error {
 	defer space.end()
 	space.tell(ask{Op: "trust", Trust: p.leaf})
 	hosts := []Host{{"allowed.test", []string{sharedAddress, "2001:db8::50"}}, {"elsewhere.test", []string{targetAddress, "10.1.2.3", "198.51.100.254"}}}
-	route, err := client.Admit(testSpawn, ReachHosts, hosts, files[0], files[1], files[2])
+	route, err := client.Admit(testSpawn, "", ReachHosts, hosts, files[0], files[1], files[2])
 	if err != nil {
 		return err
 	}
@@ -653,6 +665,12 @@ func (p *spliceProof) space() error {
 	p.says("the allowed name is served under the server's own certificate", space, ask{Op: "tls", Name: "allowed.test", To: https}, p.served())
 	p.says("the server was reached for it alone", p.outside, ask{Op: "reached"}, "1[allowed.test]")
 	p.says("another name at the same address is refused", space, ask{Op: "tls", Name: "other.test", To: https}, "remote error: tls: unrecognized name")
+	client.Heard()
+	told := ""
+	if len(unreached) == 1 {
+		told = <-unreached
+	}
+	p.holds("the keeper is told that name of that spawn", told == testSpawn+" other.test not_named", told)
 	p.says("HTTP on port 443 is reset", space, ask{Op: "plain", To: https}, "ECONNRESET")
 	p.says("a hello that names no host is reset", space, ask{Op: "nameless", To: https}, "ECONNRESET")
 	p.says("the server was reached for none of them", p.outside, ask{Op: "reached"}, "0[]")
@@ -740,7 +758,7 @@ func (p *spliceProof) space() error {
 	again.tell(ask{Op: "trust", Trust: p.leaf})
 	// What the space handed up is held apart from what the guard makes.
 	before := sockets()
-	if _, err := client.Admit(testSpawn, ReachHosts, hosts, files[0], files[1], files[2]); err != nil {
+	if _, err := client.Admit(testSpawn, "", ReachHosts, hosts, files[0], files[1], files[2]); err != nil {
 		return err
 	}
 	if err := forwards(0); err != nil {
@@ -778,7 +796,7 @@ func (p *spliceProof) machine() error {
 		return err
 	}
 	r.machine, r.uid = true, vmmUID
-	if r.splice, err = spliceRoute(r, hostSetOf(r, p.st), p.k.guarded); err != nil {
+	if r.splice, err = spliceRoute(r, hostSetOf(r, p.st), p.k.guarded, func(string, string) {}); err != nil {
 		return err
 	}
 	r.listenPort = r.splice.port()
@@ -859,7 +877,7 @@ func (p *spliceProof) machine() error {
 	if err := p.k.unrules(r); err != nil {
 		return err
 	}
-	p.holds("every place of the guard's connections is free again", len(p.k.guarded) == 0, len(p.k.guarded))
+	p.holds("every place of the guard's connections is free again", p.k.guarded.count() == 0, p.k.guarded.count())
 	p.holds("the check passes with the machine's route gone", check(p.log, p.at) == nil)
 	return nil
 }

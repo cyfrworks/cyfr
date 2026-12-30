@@ -277,6 +277,7 @@ Prima implements RFC 8785 (JCS) everywhere bytes are signed, hashed, or bound: c
 - A host pattern is either an exact lowercase hostname or `*.` followed by a name of two or more DNS labels. Bare `*` is refused.
 - Path prefixes match whole path segments. Paths containing encoded dots, separators, percent-escapes, or parameter delimiters are refused rather than normalized so upstream servers observe the exact validated path.
 - `covers(request)` checks whether a request matches a destination. `is_within(other)` checks whether one destination is no wider than another; Teller's destination-narrowing rule is `is_within` and nothing else.
+- `Destination::nowhere()` names no host and no method and covers nothing. A credential that is sent nowhere is bound to it.
 
 ### 4.5 Wire versions
 

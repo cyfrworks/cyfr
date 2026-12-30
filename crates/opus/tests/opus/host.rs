@@ -22,6 +22,8 @@ mod events;
 mod places;
 #[path = "host/questions.rs"]
 mod questions;
+#[path = "host/returned.rs"]
+mod returned;
 #[path = "host/secrets.rs"]
 mod secrets;
 #[path = "host/shares.rs"]
@@ -832,6 +834,32 @@ async fn nothing_is_kept_of_the_calls_of_a_run_that_ended() {
         assert_eq!(again.await.ok(), output);
     }
     assert_eq!(runner.calls_kept(), kept);
+}
+
+/// A run whose runner the keeper refused, or that ended for memory, ends at once and
+/// says so to whoever looks at it.
+#[tokio::test]
+async fn a_run_whose_runner_is_gone_says_why_its_service_says_it_is() {
+    for (said, reason) in [
+        (r#""refusal":"capacity","#, "locus_refused"),
+        (r#""refusal":"memory_unavailable","#, "locus_refused"),
+        (r#""memory":"cap","#, "run_memory_exceeded"),
+        (r#""memory":"machine","#, "memory_ran_out"),
+        (r#""memory":"either","#, "memory_limit_met"),
+    ] {
+        let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+        let (run, _, runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+        let exited = format!(
+            r#"{{"attempts":["{}"],{said}"member":"{}","runner":"run_one"}}"#,
+            runner.attempt.attempt, runner.member
+        );
+        let answered = report(&home.opus, Callback::RunnerExited, &exited).await;
+        assert_eq!(answered, (200, r#"{"v":5,"ok":true}"#.to_owned()), "{said}");
+        let RunState::Ended(RunEnd::Failed(why)) = home.run(run).await.unwrap().state else {
+            panic!("{said}: the run goes on")
+        };
+        assert_eq!(why.reason.as_str(), reason, "{said}");
+    }
 }
 
 #[tokio::test]

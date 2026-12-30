@@ -147,7 +147,7 @@ TOKEN = "0123456789abcdef" * 4
 # The place every spawn of the keeper steps but `measure` names.
 PLACE = "p1"
 # The keeper's protocol: every line carries its version.
-V = 17
+V = 18
 BOOT_S = 90
 NO_CAPS = "0000000000000000"
 
@@ -331,9 +331,12 @@ def after_placed(ran, step):
 def test_refusals(image):
     # Under Docker's default AppArmor profile, on a host that enforces
     # AppArmor, the keeper refuses before anything else of a space is tried,
-    # naming this release's profile.
-    with open("/sys/module/apparmor/parameters/enabled") as enabled:
-        apparmor_on = enabled.read().strip() == "Y"
+    # naming this release's profile. A kernel without AppArmor has no such file.
+    try:
+        with open("/sys/module/apparmor/parameters/enabled") as enabled:
+            apparmor_on = enabled.read().strip() == "Y"
+    except FileNotFoundError:
+        apparmor_on = False
     if apparmor_on:
         defaulted = keeper_run(image, "exec sleep 5", apparmor=None, timeout=60)
         expect(defaulted.returncode == 78 and "docker-default (enforce)" in defaulted.stderr

@@ -49,6 +49,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { set: done, asked: asked }
     words:
       title: Schedule this
       sentence: It goes on under your name until you end it, whether you are here or not.
@@ -120,6 +121,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deleted: done, asked: asked }
     words:
       title: End this schedule
       sentence: It starts nothing more, and what it started that still runs is stopped.

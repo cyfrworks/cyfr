@@ -171,7 +171,7 @@ func TestTheProtocolsDataAndBoundsAreTheVectors(t *testing.T) {
 		"line_charge_bytes": LineChargeBytes, "max_session_bytes": MaxSessionBytes, "max_recv_wait_ms": MaxRecvWaitMs,
 		"close_wait_ms": CloseWaitMs, "stop_grace_ms": StopGraceMs, "remove_disk_wait_ms": RemoveDiskWaitMs, "max_status_owners": MaxStatusOwners,
 		"max_status_answer_bytes": MaxStatusAnswerBytes, "max_pack_part_bytes": MaxPackPartBytes, "max_programs": MaxPrograms,
-		"max_sessions": MaxSessions, "max_argv": MaxArgv, "max_key_bytes": MaxKeyBytes, "max_command_bytes": MaxCommandBytes,
+		"max_sessions": MaxSessions, "max_argv": MaxArgv, "max_refused_hosts": MaxRefusedHosts, "max_key_bytes": MaxKeyBytes, "max_command_bytes": MaxCommandBytes,
 		"max_nonces": MaxNonces, "nonce_window_ms": NonceWindowMs, "stderr_tail_bytes": StderrTailBytes,
 		"stderr_tail_slack_bytes": StderrTailSlackBytes, "crash_window_ms": CrashWindowMs, "max_crashes": MaxCrashes,
 		"max_lease_ms": MaxLeaseMs, "max_idle_ms": MaxIdleMs,

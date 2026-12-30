@@ -19,7 +19,7 @@ use bridge_whatsapp::WhatsApp;
 use canvas::Canvas;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, Release, ShellBundle, Site};
-use opus::ports::{BuildClient, ToolTable};
+use opus::ports::{BuildClient, DefinitionTable, ToolTable};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Exit, Tasks, Token};
@@ -110,6 +110,7 @@ impl Prepared {
             ],
             site: Site {
                 hosts: hosts.collect(),
+                of_a_peer: d.limits.of_a_peer,
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
                 link_secret: d.link_secret.take(),
@@ -207,6 +208,7 @@ pub(crate) fn home(
         fences: Arc::new(OwnersFences),
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
+        definitions: Arc::new(DefinitionTable),
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),
         freshness: prepared.freshness,
@@ -227,6 +229,7 @@ pub(crate) fn home(
     let compendium = Arc::new(Compendium::new(
         sanctum.clone(),
         builds,
+        prepared.outward.clone(),
         quota.clone(),
         shipped,
     ));

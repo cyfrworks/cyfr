@@ -22,7 +22,7 @@ use compendium::{
 };
 use prima::task::BoxFuture;
 use prima::{Class, Refusal, RunId};
-use sanctum::testing::{FakeCustody, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{FakeCustody, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
 use tokio::sync::Notify;
 
@@ -81,6 +81,7 @@ async fn stands(home: &Home, named: &str) -> (Option<(BuildState, Option<String>
     let args = EntryInspectArgs {
         entry: entry(named),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,
@@ -113,6 +114,7 @@ async fn log(home: &Home, build: RunId) -> String {
     let args = EntryInspectArgs {
         entry: entry("r:local.made"),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,
@@ -201,6 +203,7 @@ async fn two_athanors_build_the_same_version_with_other_bytes() {
     let whole = |named: &str| EntryInspectArgs {
         entry: entry(named),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,
@@ -454,7 +457,13 @@ impl BuildRunner for Ends {
 
 /// Another Compendium over the same rows, as the next opening has it.
 fn next(sanctum: &Arc<Sanctum>, builds: Arc<dyn BuildRunner>) -> Compendium {
-    Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new())
+    Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        Vec::new(),
+    )
 }
 
 /// Says so of what it builds with, and builds nothing.

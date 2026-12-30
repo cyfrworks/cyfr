@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -352,19 +353,37 @@ func TestWhatWasAskedBeforeADrainIsAnswered(t *testing.T) {
 
 // socket is a WebSocket to a home, upgraded.
 func (n node) socket(host string) (*net.TCPConn, *bufio.Reader, error) {
+	return n.socketOf("192.0.2.1", host)
+}
+
+// refusal is what a request is answered that is not to be had.
+type refusal struct {
+	status int
+	after  string
+}
+
+func (r refusal) Error() string {
+	return fmt.Sprintf("it answered %d, to come back after %q", r.status, r.after)
+}
+
+// full is what whoever is one too many is answered.
+var full = refusal{http.StatusServiceUnavailable, "1"}
+
+// socketOf is socket, of whom the proxy says is that client.
+func (n node) socketOf(client, host string) (*net.TCPConn, *bufio.Reader, error) {
 	conn, err := net.Dial("tcp", n.Address)
 	if err != nil {
 		return nil, nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	_, err = fmt.Fprintf(conn, "GET /sync HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", host)
+	_, err = fmt.Fprintf(conn, "GET /sync HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", host, client)
 	if err != nil {
 		return nil, nil, errors.Join(err, conn.Close())
 	}
 	from := bufio.NewReader(conn)
 	answer, err := http.ReadResponse(from, nil)
 	if err == nil && answer.StatusCode != http.StatusSwitchingProtocols {
-		err = fmt.Errorf("it answered %d", answer.StatusCode)
+		err = refusal{answer.StatusCode, answer.Header.Get("Retry-After")}
 	}
 	if err != nil {
 		return nil, nil, errors.Join(err, conn.Close())
@@ -871,7 +890,7 @@ func TestAHomeThatRefusedIsItsOperatorsForTheNextNodeToo(t *testing.T) {
 	for _, home := range n.Homes {
 		n.unplant(home)
 		var refused *homes.Refused
-		if _, err := next.Enter(t.Context(), home.Host); !errors.As(err, &refused) || refused.After != time.Minute {
+		if _, err := next.Enter(t.Context(), home.Host, netip.IPv6Loopback()); !errors.As(err, &refused) || refused.After != time.Minute {
 			t.Errorf("%s: whoever asks is told %v", home.Host, err)
 		}
 		if err := next.Open(t.Context(), home.ID); err != nil {
@@ -1069,39 +1088,139 @@ func TestAHomeMayBeClosedAtAnyMoment(t *testing.T) {
 	}
 }
 
+// uploads begins a request of the client's to the home, and does not end it. It
+// is what comes back, once something does.
+func (n node) uploads(client, host string) (conn net.Conn, answered <-chan error) {
+	n.T.Helper()
+	conn, err := net.Dial("tcp", n.Address)
+	if err != nil {
+		n.T.Fatal(err)
+	}
+	n.T.Cleanup(func() { conn.Close() })
+	// It is longer than what anybody reads of a request that is refused.
+	_, err = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: %s\r\nContent-Length: %d\r\n\r\nx", host, client, 1<<20)
+	if err != nil {
+		n.T.Fatal(err)
+	}
+	said := make(chan error, 1)
+	go func() {
+		answer, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err == nil {
+			err = refusal{answer.StatusCode, answer.Header.Get("Retry-After")}
+		}
+		said <- err
+	}()
+	return conn, said
+}
+
+// fills has so many uploads be under way of each client's in turn, until as many
+// are refused as are to be, and none of the others comes to an end.
+func (n node) fills(host string, many, refused int, client func(int) string) (all []net.Conn) {
+	n.T.Helper()
+	var said []<-chan error
+	for i := range many {
+		conn, answered := n.uploads(client(i), host)
+		all, said = append(all, conn), append(said, answered)
+	}
+	over := 0
+	looks := func() {
+		for _, answered := range said {
+			select {
+			case err := <-answered:
+				if err != full {
+					n.T.Fatalf("an upload is over: %v", err)
+				}
+				over++
+			default:
+			}
+		}
+	}
+	n.Eventually("whoever is one too many is refused", func() bool { looks(); return over >= refused })
+	time.Sleep(100 * time.Millisecond)
+	if looks(); over != refused {
+		n.T.Errorf("%d of %d are refused", over, many)
+	}
+	return all
+}
+
+func (n node) answers(client, host string) error {
+	request, err := http.NewRequest(http.MethodGet, "http://"+n.Address+"/", nil)
+	if err != nil {
+		return err
+	}
+	request.Host, request.Close = host, true
+	request.Header.Set("X-Forwarded-For", client)
+	answer, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer answer.Body.Close()
+	if answer.StatusCode != http.StatusOK {
+		return refusal{answer.StatusCode, answer.Header.Get("Retry-After")}
+	}
+	return nil
+}
+
 // The home closes any connection past those one peer may have, unanswered.
 func TestAHomeIsNeverGivenAConnectionItCloses(t *testing.T) {
 	n := start(t, 1, nil)
 	home := n.Homes[0]
-	const many = control.MaxPeerConnections + 50
-	answered, refused := make(chan struct{}, many), make(chan struct{}, many)
-	hold := make(chan struct{})
-	var all sync.WaitGroup
-	for range many {
-		all.Go(func() {
-			conn, _, err := n.socket(home.Host)
-			if err != nil {
-				if !strings.Contains(err.Error(), "it answered 503") {
-					t.Error(err)
-				}
-				refused <- struct{}{}
-				return
-			}
-			answered <- struct{}{}
-			<-hold
-			conn.Close()
-		})
+	const room = control.MaxPeerConnections - 16
+	n.ask(home.Host, "/")
+	all := n.fills(home.Host, room+50, 50, func(i int) string { return fmt.Sprintf("198.51.100.%d", i%100) })
+	if err := n.answers("192.0.2.1", home.Host); err != full {
+		t.Errorf("one more: %v", err)
 	}
-	n.Eventually("everybody is answered", func() bool { return len(answered)+len(refused) == many || t.Failed() })
-	if len(answered) < control.MaxPeerConnections-32 || len(refused) == 0 {
-		t.Errorf("%d are connected, and %d are refused", len(answered), len(refused))
+	for _, conn := range all {
+		conn.Close()
 	}
-	close(hold)
-	all.Wait()
-	n.Eventually("there is room again", func() bool {
-		got, _, err := n.Ask(http.MethodGet, home.Host, "/", nil)
-		return err == nil && got.StatusCode == http.StatusOK
-	})
+	n.Eventually("there is room again", func() bool { return n.answers("192.0.2.1", home.Host) == nil })
+}
+
+// Whoever begins all the uploads one client may keeps nobody else out of the
+// home, nor themselves out of any other.
+func TestOneClientLeavesAHomeToEverybodyElse(t *testing.T) {
+	n := start(t, 2, nil)
+	n.ask(n.Homes[0].Host, "/")
+	n.fills(n.Homes[0].Host, 150, 26, func(int) string { return "192.0.2.1" })
+	if err := n.answers("192.0.2.1", n.Homes[0].Host); err != full {
+		t.Errorf("one more of the client's: %v", err)
+	}
+	for _, one := range []struct{ client, host string }{
+		{"192.0.2.2", n.Homes[0].Host}, {"192.0.2.2", n.Homes[1].Host}, {"192.0.2.1", n.Homes[1].Host},
+	} {
+		if err := n.answers(one.client, one.host); err != nil {
+			t.Errorf("%s at %s: %v", one.client, one.host, err)
+		}
+	}
+}
+
+// An office is at one address, and has the home open before each of its people.
+// They may ask it for things still, and so may anybody.
+func TestAnOfficeWithAHomeOpenBeforeItMayAskItForThings(t *testing.T) {
+	n := start(t, 1, nil)
+	home := n.Homes[0]
+	const office, sockets = "192.0.2.1", 310
+	for i := range sockets {
+		conn, _, err := n.socketOf(office, home.Host)
+		if err != nil {
+			t.Fatalf("the WebSocket %d: %v", i+1, err)
+		}
+		defer conn.Close()
+	}
+	if _, _, err := n.socketOf(office, home.Host); !errors.Is(err, full) {
+		t.Errorf("one WebSocket more: %v", err)
+	}
+	for _, client := range []string{office, "192.0.2.2"} {
+		if err := n.answers(client, home.Host); err != nil {
+			t.Errorf("%s: %v", client, err)
+		}
+	}
+	// Even while the office asks for all that it may.
+	n.fills(home.Host, 125, 1, func(int) string { return office })
+	if err := n.answers("192.0.2.2", home.Host); err != nil {
+		t.Errorf("another client: %v", err)
+	}
 }
 
 func TestANodeThatStopsLeavesNothing(t *testing.T) {

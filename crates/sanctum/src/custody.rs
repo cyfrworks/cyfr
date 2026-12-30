@@ -928,11 +928,6 @@ pub(crate) trait Kept: Send + Sync {
     /// The client `of`, as which a grant is begun.
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
 
-    /// Spends the attempt at authorizing `of` that was begun with `state`,
-    /// and answers it. One that was spent before, or is past its time, is
-    /// none.
-    fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
-
     /// What the account `of` is renewed with, as all of it stands at one
     /// moment, for whoever has leave to use its `revision`. One that is
     /// another account since is refused.
@@ -946,7 +941,8 @@ pub(crate) struct Renewal {
     pub(crate) account: Held,
 }
 
-/// An attempt at an account's grant, as it was begun.
+/// An attempt at an account's grant, as it was begun. Whoever holds it spent
+/// it.
 pub(crate) struct Attempt {
     /// The client it was begun as.
     pub(crate) client: Held,
@@ -965,6 +961,20 @@ pub(crate) enum Exchanged {
     Begun(Begun),
     /// The account's tokens, to be kept before anything is done with them.
     Granted(Granted),
+}
+
+impl Tokens {
+    /// The same, as those of the account they are sealed for.
+    fn of(self, binding: Box<Binding>) -> Granted {
+        Granted {
+            account: Held {
+                binding,
+                envelope: self.envelope,
+            },
+            expires_at: self.expires_at,
+            scopes: self.scopes,
+        }
+    }
 }
 
 /// An account's new tokens and what they are sealed for.
@@ -1117,18 +1127,12 @@ impl Verified {
 pub enum GrantStep {
     /// What its person is sent to the provider's page with.
     Begin,
-    /// What they came back with.
-    Code {
-        code: GrantCode,
-        state: String,
-        /// The address the caller pinned for the host of the provider's
-        /// token endpoint.
-        address: SocketAddr,
-    },
+    /// New tokens for the ones the account has.
     Refresh {
         /// The revision that whoever asks has leave to use.
         revision: u64,
-        /// As for a code.
+        /// The address the caller pinned for the host of the provider's
+        /// token endpoint.
         address: SocketAddr,
     },
 }
@@ -1138,7 +1142,6 @@ impl std::fmt::Debug for GrantStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Begin => "begin",
-            Self::Code { .. } => "code",
             Self::Refresh { .. } => "refresh",
         })
     }
@@ -1323,12 +1326,27 @@ impl Custody {
         }
     }
 
-    /// Takes one step of an account's grant at its provider: begins it as
-    /// the client `entry`, trades the code the person of the account `entry`
-    /// came back with, or renews what that account holds.
+    /// Trades the code a person came back with for the tokens of the account
+    /// that `attempt`, which is spent, was for. The provider's token endpoint
+    /// is dialed at `address`, which the caller pinned.
     /// The tokens stay with the teller, which answers their envelope, when
     /// they end and what they were granted. Nothing of it is kept here:
     /// whoever asks writes it down before it is used.
+    pub(crate) async fn trade(
+        &self,
+        attempt: Attempt,
+        code: GrantCode,
+        address: SocketAddr,
+    ) -> Result<Granted, Refusal> {
+        let generation = self.kept()?.generation();
+        let binding = attempt.account.clone();
+        let tokens = self.courier.code(generation, attempt, code, address);
+        Ok(tokens.await?.of(binding))
+    }
+
+    /// Takes one step of an account's grant at its provider: begins it as
+    /// the client `entry`, or renews what the account `entry` holds. What
+    /// comes of that is as `trade` has it.
     pub(crate) async fn exchange(
         &self,
         entry: EntryId,
@@ -1336,38 +1354,20 @@ impl Custody {
     ) -> Result<Exchanged, Refusal> {
         let kept = self.kept()?;
         let generation = kept.generation();
-        let (tokens, binding) = match step {
+        match step {
             GrantStep::Begin => {
                 let client = kept.client(entry).await?;
                 let begun = self.courier.begin(generation, client).await?;
-                return Ok(Exchanged::Begun(begun));
-            }
-            GrantStep::Code {
-                code,
-                state,
-                address,
-            } => {
-                let attempt = kept.attempt(entry, state).await?;
-                let binding = attempt.account.clone();
-                let tokens = self.courier.code(generation, attempt, code, address);
-                (tokens.await?, binding)
+                Ok(Exchanged::Begun(begun))
             }
             GrantStep::Refresh { revision, address } => {
                 let Renewal { client, account } = kept.renewal(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);
-                (tokens.await?, binding)
+                Ok(Exchanged::Granted(tokens.await?.of(binding)))
             }
-        };
-        Ok(Exchanged::Granted(Granted {
-            account: Held {
-                binding,
-                envelope: tokens.envelope,
-            },
-            expires_at: tokens.expires_at,
-            scopes: tokens.scopes,
-        }))
+        }
     }
 
     /// Opens a connection a chat platform keeps open, with the bot's token
@@ -1425,7 +1425,7 @@ pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
 );
 /// The teller is not at its socket, or went away in the middle of a job
 /// that does nothing outside it.
-const UNAVAILABLE: Refusal = Refusal::new(
+pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
     "Credentials cannot be used just now.",
