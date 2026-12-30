@@ -79,6 +79,37 @@ async fn a_full_canvas_is_drawn_on_and_read_whole() {
     assert!(pages.len() > 10);
 }
 
+/// Up to when anything may have been taken out of a node is kept with it.
+#[tokio::test]
+async fn what_nobody_remembers_is_told_as_that() {
+    let home = Home::new().await;
+    let rows = |keys: &str| -> Json {
+        let keys = (0..100).map(|nth| json!({ "key": format!("{keys}{nth}") }));
+        keys.collect()
+    };
+    let is = |keys: &str| json!({ "table": { "columns": [{ "key": "c" }], "rows": rows(keys) } });
+    let add = json!({ "add": { "node": "t", "is": is("a") } });
+    let read = home.draws(&home.alice, home.own, json!([add])).await;
+    let anew = json!([
+        { "set": { "node": "t", "without": ["rows"] } },
+        { "set": { "node": "t", "to": is("b") } },
+    ]);
+    home.draws(&home.alice, home.own, anew).await;
+    // Something else is written, which reads its marks and keeps them.
+    let name = json!([{ "set": { "node": "t", "name": "Today" } }]);
+    home.draws(&home.alice, home.own, name).await;
+    let late = json!([{ "set": { "node": "t", "to": { "table": { "rows": rows("a") } } } }]);
+    let came = home
+        .apply(&home.alice, batch(home.own, read, late))
+        .await
+        .is("applied");
+    // All but those that are remembered are told at revision 0.
+    let told = came["replaced"].as_array().unwrap();
+    let unknown = told.iter().filter(|it| it["revision"] == 0).count();
+    assert!(unknown > 0, "{came}");
+    assert_eq!(told.len() as u64 + came["more"].as_u64().unwrap(), 100);
+}
+
 /// It says nothing of a build that is not optimised, or of a machine that is
 /// busy, so it runs when asked: `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p
 /// canvas --test canvas bounds -- --ignored --nocapture`.
@@ -268,7 +299,7 @@ async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
     // minute.
     for nth in 0..shapes {
         if nth % 50 == 0 {
-            home.clock.pass_ms(60_000);
+            home.clock.advance_ms(60_000);
         }
         home.draws(caller, home.other, json!([shape(nth)])).await;
     }

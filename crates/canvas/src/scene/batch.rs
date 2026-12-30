@@ -4,7 +4,7 @@
 //! One batch, from what was checked of it to the canvas it leaves: done as a
 //! whole, or not at all.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use prima::canvas::NodeId;
 use prima::digest::Digest;
@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::ops::canvas::{Add, Kind, Op, OutlinedKind, Place, Set};
 use crate::scene::check::Checked;
 use crate::scene::doc::{Asset, By, Doc, Node, Used, Weight};
-use crate::scene::draft::{Draft, MARKS_KEPT, News, Since, Step, Stop};
+use crate::scene::draft::{Draft, News, Since, Step, Stop};
 use crate::scene::refusals::{self as no, at};
 use crate::scene::undo::{self, Piece, Put};
 use crate::scene::{bounds, digests, kinds, layout, needs};
@@ -702,10 +702,6 @@ impl Draft {
     /// standing takes long to work out, and never is here where anybody knew
     /// it before.
     fn weighs(&mut self) -> Result<(), Refusal> {
-        let forgotten = self.revision.saturating_sub(MARKS_KEPT);
-        for id in &self.touched {
-            self.doc.change(id, |node| node.forgets(forgotten));
-        }
         let before = self.doc.before();
         let nodes = self.touched.iter().filter_map(|id| self.doc.get(id));
         let weighed = nodes.map(|node| {
@@ -715,7 +711,10 @@ impl Draft {
         });
         let weighed: Vec<(NodeId, Weight)> = weighed.collect::<Result<_, Refusal>>()?;
         for (id, weight) in weighed {
-            self.doc.change(&id, |node| node.weight = weight);
+            self.doc.change(&id, |node| {
+                node.weight = weight;
+                node.folds(bounds::MAX_REMEMBERED);
+            });
         }
         Ok(())
     }
@@ -738,13 +737,12 @@ impl Draft {
         // What came and went within the batch was never there to anyone.
         let touched = self.doc.before().into_iter();
         let touched = touched.filter(|(id, was)| was.is_some() || self.doc.has(id));
-        let touched: BTreeMap<&NodeId, Option<&Node>> = touched.collect();
-        for (id, was) in &touched {
+        let touched: BTreeSet<NodeId> = touched.map(|(id, _)| id.clone()).collect();
+        for id in &touched {
             if let Some(node) = self.doc.get(id) {
-                bounds::fits(&self.doc, *was, node)?;
+                bounds::fits(&self.doc, node)?;
             }
         }
-        let touched = touched.into_keys().cloned().collect();
         Ok(Outcome::Done(Box::new(Done {
             revision: self.revision,
             by: self.by,

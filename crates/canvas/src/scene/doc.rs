@@ -9,6 +9,7 @@
 //! back (`Doc::back_to`), and what a batch touched is what the log names.
 
 use std::cell::OnceCell;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
@@ -21,6 +22,7 @@ use serde_json::{Map, Value as Json};
 use crate::inspect::Model;
 use crate::ops::canvas::{self as wire, ByThrough, Kind, ModelFacts, OutlinedKind, Part, Placed};
 use crate::scene::kinds;
+use crate::scene::view::bytes;
 
 /// Whose hand, or whose Aqua, wrote something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,8 +59,8 @@ impl By {
 }
 
 /// When one property was written last, and by whom. One that was taken out
-/// keeps its mark for a while: whoever writes it from an older reading is
-/// told that it went.
+/// keeps its mark while there is room for it (`Held::folded`): whoever writes
+/// it from an older reading is told that it went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "MarkRow", into = "MarkRow")]
 pub(crate) struct Mark {
@@ -96,10 +98,15 @@ pub(crate) struct Held {
     #[serde(with = "shared")]
     pub(crate) props: Arc<Map<String, Json>>,
     pub(crate) marks: BTreeMap<String, Mark>,
+    /// Up to which revision anything may have been taken out that has no mark
+    /// of it any more. A mark of what was taken out later than any of that is
+    /// always there.
+    #[serde(default)]
+    pub(crate) folded: u64,
 }
 
 impl Held {
-    /// The marks of what was taken out and is not there since.
+    /// The marks there are of what was taken out and is not there since.
     pub(crate) fn gone(&self) -> impl Iterator<Item = (&String, &Mark)> {
         let there: BTreeSet<String> = kinds::each(&self.props).map(|(it, _)| it).collect();
         let marks = self.marks.iter();
@@ -129,24 +136,25 @@ mod shared {
 #[derive(Debug, Clone)]
 pub(crate) struct Bag {
     text: (String, String),
+    folded: u64,
     /// None inside for what was stored and does not read.
     read: OnceCell<Option<Held>>,
 }
 
 impl Bag {
-    pub(crate) fn stored(props: String, marks: String) -> Self {
+    pub(crate) fn stored(props: String, marks: String, folded: u64) -> Self {
         Self {
             text: (props, marks),
+            folded,
             read: OnceCell::new(),
         }
     }
 
     pub(crate) fn of(held: Held) -> Self {
-        let read = OnceCell::new();
-        let _ = read.set(Some(held));
         Self {
             text: (String::new(), String::new()),
-            read,
+            folded: 0,
+            read: OnceCell::from(Some(held)),
         }
     }
 
@@ -156,6 +164,7 @@ impl Bag {
             Some(Held {
                 props: serde_json::from_str(props).ok().map(Arc::new)?,
                 marks: serde_json::from_str(marks).ok()?,
+                folded: self.folded,
             })
         })
     }
@@ -177,13 +186,14 @@ impl Bag {
         self.read.get_mut()?.as_mut()
     }
 
-    /// The two as they are stored.
-    pub(crate) fn written(&self) -> Result<(String, String), serde_json::Error> {
+    /// The three as they are stored.
+    pub(crate) fn written(&self) -> Result<(String, String, u64), serde_json::Error> {
         let Some(Some(held)) = self.read.get() else {
-            return Ok(self.text.clone());
+            let (props, marks) = self.text.clone();
+            return Ok((props, marks, self.folded));
         };
         let props = serde_json::to_string(held.props.as_ref())?;
-        Ok((props, serde_json::to_string(&held.marks)?))
+        Ok((props, serde_json::to_string(&held.marks)?, held.folded))
     }
 }
 
@@ -321,18 +331,28 @@ impl Node {
         let_go
     }
 
-    /// Forgets when a property was taken out that is not there since
-    /// `through` or before.
-    pub(crate) fn forgets(&mut self, through: u64) {
+    /// Keeps as many marks of what was taken out as are no longer than `room`
+    /// together, the newest, and of the others only up to when they were.
+    pub(crate) fn folds(&mut self, room: usize) {
         let Some(held) = self.bag.held_mut() else {
             return;
         };
-        if held.marks.values().all(|mark| mark.at > through) {
-            return;
+        let gone = held.gone().map(|(what, mark)| {
+            // Each with what stands between the two, and before the next.
+            (mark.at, bytes(what) + bytes(mark) + 2, what.clone())
+        });
+        let mut gone: Vec<(u64, usize, String)> = gone.collect();
+        gone.sort_by_key(|(at, ..)| Reverse(*at));
+        let mut long = 0;
+        let stays = gone.iter().take_while(|(_, each, _)| {
+            long += each;
+            long <= room
+        });
+        let old = gone.split_off(stays.count());
+        if let Some((last, ..)) = old.first() {
+            held.folded = held.folded.max(*last);
         }
-        let old = held.gone().filter(|(_, mark)| mark.at <= through);
-        let old: Vec<String> = old.map(|(what, _)| what.clone()).collect();
-        for what in &old {
+        for (.., what) in &old {
             held.marks.remove(what);
         }
     }

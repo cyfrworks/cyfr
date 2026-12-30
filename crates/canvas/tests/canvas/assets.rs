@@ -228,8 +228,10 @@ async fn a_model_is_told_by_its_facts_its_parts_and_its_movements() {
 async fn an_existing_models_facts_are_read_after_opening() {
     let folder = Folder::new();
     let clock = arca::testkit::clock();
+    // What is asked of the tables now is asked of them as they are now.
     let old_canvas = DomainSpec {
         migrations: &canvas::DOMAIN.migrations[..1],
+        statements: &[],
         ..canvas::DOMAIN
     };
     opening_in(&folder.0, None, &[sanctum::DOMAIN, old_canvas], &clock)

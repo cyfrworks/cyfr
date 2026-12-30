@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::*;
-use crate::scene::doc::{GONE_OVER, Node, Weight};
+use crate::scene::doc::GONE_OVER;
 use crate::scene::voxels::WORKED_OUT;
 
 const GROUPS: usize = 10;
@@ -159,13 +159,8 @@ fn annotated() -> Board {
 #[test]
 fn a_shape_is_worked_out_once_and_never_to_undo_anything() {
     let mut board = voxels(2);
-    // What is remembered of what was undone is no part of any shape.
-    let shape = |node: &Node| Weight {
-        bytes: 0,
-        ..node.weight
-    };
     let weighs = |board: &Board| {
-        let weights = ["v0", "v1"].map(|it| shape(board.doc.get(&id(it)).unwrap()));
+        let weights = ["v0", "v1"].map(|it| board.doc.get(&id(it)).unwrap().weight);
         assert!(weights.iter().all(|it| it.memory > 0));
         weights
     };
@@ -192,7 +187,13 @@ fn a_shape_is_worked_out_once_and_never_to_undo_anything() {
         assert_eq!(weighs(&board), before, "{ops}");
         // And so is what undoes that, and what undoes it once more.
         board.hand(undo(at + 2)).applied();
-        assert!(board.doc.nodes().map(shape).eq(after.nodes().map(shape)));
+        assert!(
+            board
+                .doc
+                .nodes()
+                .map(|it| it.weight)
+                .eq(after.nodes().map(|it| it.weight))
+        );
         board.hand(undo(at + 3)).applied();
         assert_eq!(WORKED_OUT.get(), 0, "{ops}");
         assert_eq!(weighs(&board), before, "{ops}");

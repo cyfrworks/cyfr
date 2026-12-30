@@ -120,7 +120,7 @@ fn put_node(
     node: &Node,
     is_new: bool,
 ) -> Result<(), StoreError> {
-    let (props, marks) = node.bag.written().map_err(|_| StoreError::Internal)?;
+    let (props, marks, folded) = node.bag.written().map_err(|_| StoreError::Internal)?;
     let (holds, assets) = (written(&node.holds)?, written(&node.assets)?);
     let (person, sources) = (node.by.person.to_string(), written(&node.sources)?);
     let used_by = node.used.map(|it| it.by.to_string());
@@ -141,6 +141,7 @@ fn put_node(
         ("place", Value::Integer(node.order)),
         ("props", Value::Text(&props)),
         ("marks", Value::Text(&marks)),
+        ("folded", integer(folded)),
         ("holds", Value::Text(&holds)),
         ("assets", Value::Text(&assets)),
         ("x", edge(|it| it.x)),

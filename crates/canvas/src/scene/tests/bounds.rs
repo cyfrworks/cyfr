@@ -401,88 +401,159 @@ fn what_was_never_there_leaves_no_mark_when_it_is_taken_out() {
     assert_eq!((remembers(&board, "t"), mark.at), (1, at));
 }
 
+fn rows(node: &str, keys: &str, count: usize) -> Json {
+    let is = table(node, keys, count)["add"]["is"].clone();
+    json!({ "set": { "node": node, "to": is } })
+}
+
+fn cleared(node: &str) -> Json {
+    json!({ "set": { "node": node, "without": ["rows"] } })
+}
+
+/// How long the marks of what is not there are, as they are stored.
+fn remembered(board: &Board, node: &str) -> usize {
+    let held = board.doc.get(&id(node)).unwrap().bag.held();
+    let long = |text: String| text.len() + 1;
+    held.gone()
+        .map(|(what, mark)| {
+            long(serde_json::to_string(what).unwrap()) + long(serde_json::to_string(mark).unwrap())
+        })
+        .sum()
+}
+
+/// A table that an Aqua fills with other rows every morning is one it still
+/// fills after any number of them, and it is as large as what is in it.
 #[test]
-fn a_node_is_as_long_as_it_is_with_what_is_remembered_of_it() {
+fn a_table_is_filled_anew_as_often_as_anyone_likes() {
+    let mut board = Board::default();
+    board.hand(json!([table("t", "day0_", 190)])).applied();
+    let first = board.revision();
+    for day in 1..=100 {
+        let anew = json!([cleared("t"), rows("t", &format!("day{day}_"), 190)]);
+        assert_eq!(board.aqua(board.revision(), anew).applied(), []);
+        assert!(remembered(&board, "t") <= 2 * 1024);
+        assert!(remembers(&board, "t") > 0);
+    }
+    let last = board.doc.get(&id("t")).unwrap();
+    assert_eq!(last.value("rows").unwrap().as_array().unwrap().len(), 190);
+    assert_eq!(last.weight.bytes, view::bytes(last.props()) as u64 + 1);
+    // Whoever read it on the first of them is told of a row that is there no
+    // more, though nobody knows since when, and does nothing to it.
+    let late = json!([{ "set": { "node": "t", "to": { "table": {
+        "rows": [{ "key": "day0_7" }] } } } }]);
+    let Came::Changed(newer) = board.aqua(first, late.clone()) else {
+        panic!("it was written");
+    };
+    assert_eq!((newer[0].what.as_str(), newer[0].at), ("rows.day0_7", 0));
+    // A hand writes it all the same, and is told so.
+    let hand = board.does(By::hand(person(1)), first, late.clone());
+    assert_eq!(hand.applied(), told(&[("t", "rows.day0_7")]));
+    let now = board.revision();
+    board.aqua(now, json!([rows("t", "new", 1)])).applied();
+}
+
+#[test]
+fn what_was_undone_across_a_fold_is_whole_or_told() {
     let mut board = Board::default();
     board
-        .hand(json!([table("t", "a", 100), note("n")]))
+        .hand(json!([table("t", "a", 190), note("n"), note("o")]))
         .applied();
-    let clear = || json!([{ "set": { "node": "t", "without": ["rows"] } }]);
-    let rows = |keys: &str| {
-        let rows = table("t", keys, 100)["add"]["is"].clone();
-        json!([{ "set": { "node": "t", "to": rows } }])
-    };
-    // Other rows in the place of those there were, until there is no room.
-    let mut turns = ["b", "c", "d", "e", "f", "g", "h"].into_iter();
-    let refused = turns.find_map(|keys| {
-        board.hand(clear()).applied();
-        match board.hand(rows(keys)) {
-            Came::Refused(why) => Some(why),
-            came => {
-                came.applied();
-                None
-            }
-        }
-    });
-    assert_eq!(refused.as_deref(), Some("node_too_large"));
-    // Those that were taken out last may come back, which is less to remember.
-    let (kept, at) = (remembers(&board, "t"), board.revision());
-    board.hand(json!([{ "undo": at }])).applied();
-    assert_eq!(remembers(&board, "t"), kept - 100);
-    // It is forgotten in the end, and there is room again.
-    for nth in 0..1_000 {
-        let text = json!({ "note": { "text": nth.to_string() } });
-        board
-            .hand(json!([{ "set": { "node": "n", "to": text } }]))
-            .applied();
+    // What the batch itself took out comes back, however little is known of
+    // it, and goes again.
+    let before = board.timeless();
+    board
+        .hand(json!([cleared("t"), rows("t", "b", 190)]))
+        .applied();
+    let (at, after) = (board.revision(), board.timeless());
+    assert!(remembers(&board, "t") < 190);
+    for (undone, stands) in [(at, &before), (at + 1, &after), (at + 2, &before)] {
+        assert_eq!(board.hand(json!([{ "undo": undone }])).applied(), []);
+        assert_eq!(&board.timeless(), stands);
     }
-    board.hand(clear()).applied();
-    board.hand(rows("i")).applied();
-    assert_eq!(remembers(&board, "t"), 100);
+    // What somebody may have taken out since is told, and stays; the rest of
+    // the batch is undone.
+    let name = |node: &str| json!({ "set": { "node": node, "name": "Mine" } });
+    board
+        .hand(json!([rows("t", "mine", 1), name("n")]))
+        .applied();
+    let added = board.revision();
+    let less = json!({ "set": { "node": "t", "without": ["rows.a0"] } });
+    board.hand(json!([less, name("o")])).applied();
+    let taken = board.revision();
+    board
+        .does(By::hand(person(2)), taken, json!([cleared("t")]))
+        .applied();
+    assert!(
+        board
+            .doc
+            .get(&id("t"))
+            .unwrap()
+            .mark("rows.mine0")
+            .is_none()
+    );
+    let undoes = |board: &mut Board, at: u64| board.hand(json!([{ "undo": at }])).applied();
+    assert_eq!(undoes(&mut board, taken), told(&[("t", "rows.a0")]));
+    assert_eq!(undoes(&mut board, added), told(&[("t", "rows.mine0")]));
+    assert!(["n", "o"].iter().all(|it| board.view(it).name.is_none()));
+    assert!(board.doc.get(&id("t")).unwrap().value("rows").is_none());
 }
 
-/// A node that is past its size only for what is remembered of it is one that
-/// more is taken out of, and that is put back as it was, and no more is put in.
+/// What is said of the parts of a file goes before another takes its place,
+/// and so does what may have been.
 #[test]
-fn nobody_is_kept_from_taking_out_what_is_there() {
+fn a_file_is_not_put_back_where_parts_may_have_been_taken_out_since() {
     let mut board = Board::default();
-    let long = "k".repeat(60);
-    let mut all = table("t", &long, 200);
-    all["add"]["is"]["table"]["sort_by"] = json!("c");
-    let rows = all["add"]["is"]["table"]
-        .as_object_mut()
-        .unwrap()
-        .remove("rows");
-    let rows = json!([{ "set": { "node": "t", "to": { "table": { "rows": rows } } } }]);
-    board.hand(json!([all])).applied();
-    board.hand(rows).applied();
-    board.hand(json!([{ "undo": 2 }])).applied();
-    assert_eq!(remembers(&board, "t"), 200);
-    let named = json!([{ "set": { "node": "t", "name": "Rows" } }]);
-    assert_eq!(board.hand(named).refused(), "node_too_large");
-    let more = json!([{ "set": { "node": "t", "without": ["sort_by"] } }]);
-    board.hand(more).applied();
-    assert_eq!(remembers(&board, "t"), 201);
-    board.hand(json!([{ "remove": "t" }])).applied();
-    board.hand(json!([table("t", &long, 200)])).applied();
-    assert_eq!(remembers(&board, "t"), 0);
+    board.has_model("data/1.glb", &[(0, Some("lid"))]);
+    board.has_model("data/2.glb", &[(0, Some("lid"))]);
+    let bring =
+        |asset: &str, file: &str| json!({ "bring": { "asset": asset, "file": file, "seen": 1 } });
+    let model = json!({ "add": { "node": "m", "is": { "model": { "asset": "one" } } } });
+    let first = json!([
+        bring("one", "data/1.glb"),
+        bring("two", "data/2.glb"),
+        scene("yard"),
+        inside("yard", model)
+    ]);
+    board.hand(first).applied();
+    let two = json!({ "set": { "node": "m", "to": { "model": { "asset": "two" } } } });
+    board.hand(json!([two])).applied();
+    let at = board.revision();
+    let hidden = json!({ "node_index": 0, "hidden": true });
+    let part = json!({ "set": { "node": "m", "to": { "model": { "parts": [hidden] } } } });
+    board.hand(json!([part])).applied();
+    let away = json!({ "set": { "node": "m", "without": ["parts.0"] } });
+    board.hand(json!([away])).applied();
+    let undo = || json!([{ "undo": at }]);
+    let mut folded = board.clone();
+    assert_eq!(board.hand(undo()).changed(), told(&[("m", "parts.0")]));
+    folded.doc.change(&id("m"), |node| node.folds(0));
+    assert_eq!(folded.hand(undo()).changed(), told(&[("m", "parts")]));
 }
 
+/// The most that one batch takes out is taken out, is remembered no longer
+/// than there is room for, and is put back.
 #[test]
-fn a_canvas_is_as_long_as_it_is_with_what_is_remembered_of_its_nodes() {
+fn as_much_as_a_batch_takes_out_fills_nothing() {
     let mut board = Board::default();
-    let names: Vec<String> = (0..320).map(|nth| format!("t{nth}")).collect();
+    let names: Vec<String> = (0..100).map(|nth| format!("t{nth}")).collect();
     for names in names.chunks(16) {
         let tables = names.iter().map(|it| table(it, "r", 200));
         board.hand(tables.collect()).applied();
     }
-    for names in names.chunks(80) {
-        let clear = |node| json!({ "set": { "node": node, "without": ["rows"] } });
-        board.hand(names.iter().map(clear).collect()).applied();
+    let before = board.timeless();
+    let long = |board: &Board| -> u64 { board.doc.nodes().map(|it| it.weight.bytes).sum() };
+    let full = long(&board);
+    // 100 lists of 200 entries are 20,000 changes.
+    let clear: Json = names.iter().map(|it| cleared(it)).collect();
+    for _ in 0..3 {
+        board.hand(clear.clone()).applied();
+        let at = board.revision();
+        assert!(names.iter().all(|it| remembered(&board, it) <= 2 * 1024));
+        assert!(long(&board) < full / 10);
+        board.hand(json!([note("more")])).applied();
+        board.hand(json!([{ "remove": "more" }])).applied();
+        assert_eq!(board.hand(json!([{ "undo": at }])).applied(), []);
+        assert_eq!(board.timeless(), before);
+        assert_eq!(long(&board), full);
     }
-    let more = || json!([note("more")]);
-    assert_eq!(board.hand(more()).refused(), "canvas_too_large");
-    let away = names[..80].iter().map(|node| json!({ "remove": node }));
-    board.hand(away.collect()).applied();
-    board.hand(more()).applied();
 }

@@ -120,8 +120,8 @@ bounds! {
     WRITES, "batch_does_too_much", "One batch changes at most 20,000 nodes, properties and entries of lists.";
     FILLS, "fills_too_much", "The fills of one batch go over at most 20,000,000 rows of blocks together. Draw fewer or smaller ones at a time.";
     NODES, "too_many_nodes", "A canvas holds at most 5,000 nodes.";
-    BYTES, "canvas_too_large", "A canvas holds at most 4 MiB, with what is remembered of what was taken out of its nodes.";
-    NODE, "node_too_large", "A node is at most 24 KiB, with the facts of every asset it names and what is remembered of what was taken out of it.";
+    BYTES, "canvas_too_large", "A canvas holds at most 4 MiB.";
+    NODE, "node_too_large", "A node, with the facts of every asset it names, is at most 24 KiB.";
     DEPTH, "too_deep", "Containers are at most 8 deep.";
     CHILDREN, "too_many_inside", "A container holds at most 500 nodes.";
     ENTRIES, "too_many_entries", "This list holds no more entries.";
