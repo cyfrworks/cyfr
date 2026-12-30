@@ -66,7 +66,7 @@ const NO_INVITATION: Refusal = Refusal::new(
 );
 
 /// The account `text` names, in its one spelling.
-fn account(text: &str) -> Result<String, Refusal> {
+pub(crate) fn account(text: &str) -> Result<String, Refusal> {
     let identifier = Identifier::parse(text).ok_or(NOT_AN_ACCOUNT)?;
     Ok(identifier.to_string())
 }

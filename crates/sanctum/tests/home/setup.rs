@@ -225,7 +225,8 @@ async fn a_home_that_was_given_a_setup_token_makes_its_first_person_by_it_alone(
     let her = caller_of(&home, opened).await;
     assert!(home.administers(&her).await);
     // The door lets her account in from now on.
-    let allowed = json!([{ "account": alice().identifier, "rule": "allow" }]);
+    let allowed =
+        json!([{ "account": alice().identifier, "person": person_of(&her), "rule": "allow" }]);
     assert_eq!(door(&home, &her, "rules").await, allowed);
     assert!(people.sign_in(signed(&home, &alice()).await).await.is_ok());
 

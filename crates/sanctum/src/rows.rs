@@ -264,7 +264,7 @@ pub(crate) struct SetupRow {
     pub(crate) at: u64,
 }
 
-/// Someone who may be seated, with what the home last read of their name.
+/// Someone the home knows, with what it last read of their name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedRow {
     pub(crate) person: PersonId,

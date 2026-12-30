@@ -91,7 +91,7 @@ Homes have only two membership tiers—members and administrators—and zero rol
 | Anyone admitted, toward everyone else admitted | Reading each one's id and the name their account holds (`shared_thread.everyone`), to write to them or seat them | Learning from the home anyone's account identifier, whether they administer the home, or anything they keep. A name leads to its account at the registry, which answers anyone who asks by name |
 | Seated member in a shared thread | Read, write, add/remove members, rename, draw on the canvas (all seats equal) | Closing the thread for remaining members |
 | Anyone unseated (including administrators) | Nothing—receives `not_found`, identical to a missing thread | Reading, writing, or listing membership |
-| Home administrator | Door policy, invitations, caps, home settings, denying members, viewing content-free usage totals (by person, kind, and day) | Opening any athanor, reading unseated shared threads, settling another user's cards |
+| Home administrator | Door policy, invitations, caps, home settings, denying members, viewing content-free usage totals (by person, kind, and day), reading the account of everyone the home knows and the name last read of them, those who were removed too (`door.list`) | Opening any athanor, reading unseated shared threads, settling another user's cards |
 
 An administrator may archive a denied person's athanor, view its byte size, and erase it unread. No operation exposes athanor contents to administrators, and none may be added without amending this section.
 

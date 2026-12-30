@@ -43,9 +43,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "athanor.get":
       return { athanor: { administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", bytes: 123_456, person: ME, state: "live" } };
     case "door.list":
-      if (args.show === "rules") return { rules: { more: false, rules: [{ account: "eve@example.com", rule: "deny" }] } };
+      if (args.show === "rules") return { rules: { more: false, rules: [{ account: "alice", person: ME, rule: "allow" }, { account: `per_${"5e".repeat(30)}c0de`, rule: "deny" }] } };
       if (args.show === "invitations") return { invitations: { more: false, invitations: [{ invitation: "i1", label: "Sam", expires_at: AT }] } };
-      return { people: { more: false, people: [{ account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, state: "live" }, { account: "bob", administrator: false, admitted: true, bytes: 2, person: OTHER_PERSON, state: "live" }] } };
+      return { people: { more: false, people: [{ account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, name: "me", state: "live" }, { account: "bob", administrator: false, admitted: true, bytes: 2, person: OTHER_PERSON, name: "bob", state: "live" }] } };
     case "entry.search":
       return { entries: { more: false, entries: [{ entry: ENTRY.entry, active: "0.5.0", description: `Looks the weather up. ${HOSTILE}`, origin: "seed" }, { entry: "r:local.http", active: "2.0.4", description: "Fetches a page.", origin: "seed" }] } };
     case "entry.inspect":

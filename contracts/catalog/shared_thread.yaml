@@ -42,8 +42,8 @@ operations:
       title: Shared threads
 
   # Whoever the home lets in, the caller among them, in the order of their
-  # ids. `more` says whether another page follows. It is the one place a
-  # person's name is read.
+  # ids. `more` says whether another page follows. Whoever is let in no more
+  # is named to an administrator alone (`door.list`).
   shared_thread.everyone:
     summary: Everyone of this CYFR, each by their name.
     effect: read
