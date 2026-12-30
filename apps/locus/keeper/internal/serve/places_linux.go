@@ -624,7 +624,7 @@ func (s *server) read() (wait func()) {
 			defer s.mu.Unlock()
 			if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
 				p.reading, p.readAt = protocol.Reading{Bytes: got.Bytes, Lesser: got.Lesser, CPUUs: got.CPUUsec}, at
-				s.ledger.Read(p.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
+				s.ledger.Read(p.entry, got.Bytes+admission.RelayBytes, got.Lesser, got.CPUUsec, at)
 				s.heldChanged()
 			}
 		}()

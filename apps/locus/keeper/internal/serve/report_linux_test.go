@@ -84,7 +84,8 @@ func TestAReportHoldsTheAskingRolesCountersAlone(t *testing.T) {
 	clock.advance(time.Second)
 	s.read()()
 
-	counter := protocol.Counter{Rev: 2, Day: "2026-11-26", Bytes: 100 * mibs, MiBMs: 100 * 1000, MeasuredMs: 1000, PeakBytes: 100 * mibs}
+	const each = 100*mibs + admission.RelayBytes
+	counter := protocol.Counter{Rev: 2, Day: "2026-11-26", Bytes: each, MiBMs: each / mibs * 1000, MeasuredMs: 1000, PeakBytes: each}
 	warm, program := counter, counter
 	warm.Kind = protocol.KindWarm
 	program.Kind, program.Athanor, program.Subject = protocol.KindProgram, "ath_a", "mcp_1"
@@ -120,7 +121,7 @@ func TestAKillIsCountedOnceAtItsSpawnsRelease(t *testing.T) {
 	s.mu.Unlock()
 
 	first := protocol.Counter{Rev: 1, Day: "2026-11-26", Athanor: "ath_a", Kind: protocol.KindProgram, Subject: "mcp_1",
-		Bytes: 50 * mibs, PeakBytes: 50 * mibs}
+		Bytes: 50*mibs + admission.RelayBytes, PeakBytes: 50*mibs + admission.RelayBytes}
 	used := 2 * admission.Allowance(admission.Session)
 	if got, want := backends.report(t, 0), reported(s, work, used, 0, first); !reflect.DeepEqual(got, want) {
 		t.Fatalf("with its group still standing %+v, want %+v", got, want)
@@ -161,7 +162,7 @@ func TestARolesNextStartReportsItsCountersOnAtTheSameBoot(t *testing.T) {
 		return &client{role: backends.c.role, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1)}
 	})
 
-	left := protocol.Counter{Rev: 2, Day: "2026-11-26", Athanor: "ath_a", Kind: protocol.KindProgram, Subject: "mcp_1", PeakBytes: 100 * mibs}
+	left := protocol.Counter{Rev: 2, Day: "2026-11-26", Athanor: "ath_a", Kind: protocol.KindProgram, Subject: "mcp_1", PeakBytes: 100*mibs + admission.RelayBytes}
 	got := next.report(t, 0)
 	if want := reported(s, work, 0, 0, left); !reflect.DeepEqual(got, want) || got.Report.Boot != before.Report.Boot {
 		t.Fatalf("the next start's report %+v, want %+v at boot %s", got, want, before.Report.Boot)
@@ -170,7 +171,7 @@ func TestARolesNextStartReportsItsCountersOnAtTheSameBoot(t *testing.T) {
 	next.expect(t, programPlaced("p", work))
 	next.spawnIn(t, s, "p")
 	s.read()()
-	left.Rev, left.Bytes = 3, 100*mibs
+	left.Rev, left.Bytes = 3, 100*mibs+admission.RelayBytes
 	if got, want := next.report(t, 2), reported(s, work, admission.Allowance(admission.Session), 0, left); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the next start's own change %+v, want %+v", got, want)
 	}

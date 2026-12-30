@@ -72,6 +72,12 @@ func Allowance(c Class) uint64 {
 	}
 }
 
+// RelayBytes is what a spawn on the host is charged beside its group's reading: its
+// relay (package relay), a process of its own among the services, which reads 4.4 to
+// 4.8 MB. It is a cost of the spawn, so the pool has it with the spawn, and the
+// services' share is for what runs whatever the pool does.
+const RelayBytes uint64 = 5 << 20
+
 // BuildCapBytes is a build's memory bound. A runner's and a session's is
 // half of W, never under its least: a runner's a base of its own, the most
 // a runner holds of its own beside a guest at the ceiling

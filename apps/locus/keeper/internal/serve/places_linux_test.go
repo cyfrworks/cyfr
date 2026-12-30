@@ -426,6 +426,27 @@ func TestAPlaceIsMeasuredFromItsSpawnUntilItsRelease(t *testing.T) {
 	}
 }
 
+// A spawn's relay is a process of its own that its group does not hold: the pool
+// charges the spawn for it beside what its group reads, which its role is told alone.
+func TestASpawnIsChargedForItsRelayBesideItsGroup(t *testing.T) {
+	k, client := placesKeeper(t)
+	const reads = 64 << 20
+	readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: reads}, nil })
+	write(t, client, `{"v":17,"type":"place","id":"p","kind":"run"}`)
+	k.expect(t, placedRunner("p"))
+	k.spawnedIn(t, "p", &spawn{id: strings.Repeat("a", 32), group: &cgroup.Group{}})
+	k.s.read()()
+	if m := k.measure(t, "p"); m["bytes"] != float64(reads) {
+		t.Fatalf("its role is told %v", m)
+	}
+	k.s.mu.Lock()
+	used := k.s.ledger.Report(k.c.role.spec.Name, 0, nil, now()).Used
+	k.s.mu.Unlock()
+	if used != reads+admission.RelayBytes {
+		t.Fatalf("a spawn whose group holds %d is charged %d", reads, used)
+	}
+}
+
 // One group's read that does not return delays no other's: every pass reads
 // each spawn's group on its own, the held group is not read again while its
 // read is out, and the other's reading advances pass after pass.
