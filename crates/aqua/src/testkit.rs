@@ -30,7 +30,10 @@ use crate::ops::{
     ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
     ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{AquaTables, CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
+use crate::tables::{
+    ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
+    TurnRow, integer,
+};
 
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
 pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
@@ -236,6 +239,48 @@ pub fn older() -> arca::DomainSpec {
     }
 }
 
+/// Has `name` of the crew be at a revision that is there, and of which no row
+/// can be read.
+pub fn crew_is_garbled(rows: &AthanorTx<'_, '_>, name: &str) -> Result<(), Refusal> {
+    let garbled = ("revision", arca::Value::Integer(-1));
+    let row = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("text", arca::Value::Text("")),
+        ("tools", arca::Value::Null),
+        ("brain", arca::Value::Null),
+        ("content", arca::Value::Text("")),
+        ("at", integer(1)),
+    ];
+    rows.run(ADD_REVISION, row)?;
+    let head = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("retired", integer(0)),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, head)?;
+    Ok(())
+}
+
+/// Has `name` of the crew be at `revision`, whether or not that is there.
+pub fn crew_is_at(rows: &AthanorTx<'_, '_>, name: &str, revision: u64) -> Result<(), Refusal> {
+    let name = ("name", arca::Value::Text(name));
+    let head: Option<HeadRow> = rows.one(CREW_HEAD, [name])?;
+    let row = [
+        name,
+        ("revision", integer(revision)),
+        ("retired", integer(head.is_some_and(|it| it.retired).into())),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, row)?;
+    Ok(())
+}
+
 /// Keeps what is `staged` as the file `path` of the crew, as a home of those
 /// tables did.
 pub fn keeps_file(
@@ -261,7 +306,7 @@ pub fn keeps_file(
         ("revision", arca::Value::Integer(1)),
         ("digest", digest),
         ("holder", arca::Value::Text(&held_by)),
-        ("size", crate::tables::integer(staged.blob().size)),
+        ("size", integer(staged.blob().size)),
         ("content", digest),
         ("at", at),
     ];
@@ -498,6 +543,7 @@ impl ThreadHandlers for ScriptedThreads {
                     Some(_) => ThreadKind::Crew,
                 },
                 member: args.member.clone(),
+                retired: None,
                 title: args.title.clone(),
             };
             kept.made.entry(scope).or_default().push(thread);

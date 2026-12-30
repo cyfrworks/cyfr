@@ -609,7 +609,7 @@ async fn a_program_goes_on_once_its_person_said_yes_and_is_told_what_its_call_ca
     assert!(came.contains(r#"{"notes":{"notes":[]}}"#), "{came}");
 }
 
-fn texts(blocks: &Value) -> Vec<String> {
+pub(super) fn texts(blocks: &Value) -> Vec<String> {
     let blocks = blocks.as_array().cloned().unwrap_or_default();
     let texts = blocks
         .iter()
@@ -706,7 +706,11 @@ fn forgets() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
 }
 
 /// Goes on with `carried` until the program was given `posts` posts.
-async fn until_posted(carried: &mut BoxFuture<'static, Exit>, program: &FakeBrain, posts: usize) {
+pub(super) async fn until_posted(
+    carried: &mut BoxFuture<'static, Exit>,
+    program: &FakeBrain,
+    posts: usize,
+) {
     until_told(carried, program, ("post", posts)).await;
 }
 

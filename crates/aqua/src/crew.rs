@@ -13,8 +13,8 @@ use crate::ops::crew::{Brain, Member, Model};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
 use crate::seed::Shipped;
 use crate::tables::{
-    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_ONE, CrewRow, LAST_REVISION, Pinned, RevisionRow,
-    SET_CREW, integer, json, maybe,
+    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, LAST_REVISION,
+    Pinned, RevisionRow, SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -130,7 +130,7 @@ const TOO_MANY: Refusal = Refusal::new(
 const UNREADABLE: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("crew_unreadable"),
-    "Something went wrong.",
+    "One of your crew could not be read.",
 );
 fn default_brain() -> Brain {
     Brain::Model(Model {
@@ -180,8 +180,18 @@ fn is_name(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.bytes().all(plain)
 }
 
+/// `name` at the revision it is at, or none where it was never there. One
+/// whose revision is not there does not read, and is no one that is gone.
 fn one(rows: &impl ScopedRead, name: &str) -> Result<Option<CrewRow>, Refusal> {
-    Ok(rows.one(CREW_ONE, [("name", Value::Text(name))])?)
+    let of = [("name", Value::Text(name))];
+    match rows.one(CREW_ONE, of)? {
+        None if head(rows, name)?.is_some() => Err(UNREADABLE),
+        found => Ok(found),
+    }
+}
+
+fn head(rows: &impl ScopedRead, name: &str) -> Result<Option<HeadRow>, Refusal> {
+    Ok(rows.one(CREW_HEAD, [("name", Value::Text(name))])?)
 }
 
 /// What `name` was at `revision`. None was written at 0.
@@ -384,8 +394,28 @@ impl Crew {
         Self::now(rows, name).map(|(who, _)| who)
     }
 
-    /// The same, with the revisions each of them is at now: what a turn that
-    /// begins goes on with.
+    /// Who answers in the thread of `name` now, or in one of the person's
+    /// Aqua itself: that Aqua too where `name` is retired or was never there.
+    /// One that is there and does not read is nobody's to answer for.
+    pub(crate) fn answers(
+        rows: &impl ScopedRead,
+        name: Option<&str>,
+    ) -> Result<(Crewed, Pinned), Refusal> {
+        match name {
+            Some(there) if Self::answers_there(rows, there)? => Self::now(rows, name),
+            _ => Self::now(rows, None),
+        }
+    }
+
+    /// Whether `name` is one of the crew who answers in their own threads: not
+    /// one who is retired, nor one who was never there.
+    pub(crate) fn answers_there(rows: &impl ScopedRead, name: &str) -> Result<bool, Refusal> {
+        let head = head(rows, name)?;
+        Ok(head.is_some_and(|it| it.kind == "member" && !it.retired))
+    }
+
+    /// The same as `who`, with the revisions each of them is at now: what a
+    /// turn that begins goes on with.
     pub(crate) fn now(
         rows: &impl ScopedRead,
         name: Option<&str>,

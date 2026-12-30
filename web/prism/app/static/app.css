@@ -734,7 +734,7 @@ figure { margin: var(--space-2) 0 0; }
 .composer:focus-within { outline: 2px solid var(--accent); }
 .composer textarea { width: 100%; padding-block: var(--space-1); resize: none; border: 0; padding-inline: var(--space-2); }
 .composer textarea:focus-visible { outline: 0; }
-.compose-actions, .compose-send, .chosen, .aside, .pointing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.compose-actions, .compose-send, .chosen, .aside, .pointing, .waits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .compose-send { margin-inline-start: auto; }
 .composer .icon { border-color: transparent; color: var(--ink-secondary); }
 .composer .send { min-width: 68px; }
@@ -742,6 +742,8 @@ figure { margin: var(--space-2) 0 0; }
 .aside:has(:checked) { background: var(--accent-soft); color: var(--accent-strong); }
 .aside input { margin-inline-start: var(--space-2); }
 .pointing { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; }
+.waits { padding: 0 var(--space-2); font-size: 12px; }
+.waits button { min-height: 28px; font-size: 12px; }
 .pointing button { min-height: 28px; margin-inline-start: auto; border-color: transparent; background: transparent; font-size: 12px; }
 .tools { display: flex; gap: var(--space-1); padding: 2px var(--space-3); }
 .tools button { min-height: 30px; padding-inline: var(--space-2); border-color: transparent; background: transparent; color: var(--ink-secondary); font-size: 12px; }
@@ -1221,7 +1223,7 @@ summary::-webkit-details-marker { display: none; }
   .cv-world-close { min-height: 44px; }
   .looks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--space-3); }
   .composer { margin-inline: var(--space-2); }
-  .pointing button { min-height: 36px; }
+  .pointing button, .waits button { min-height: 36px; }
 
   /* A page's name shares the head with the mark, and stays while the rest is read. */
   .page-head, .page-title { display: contents; }
