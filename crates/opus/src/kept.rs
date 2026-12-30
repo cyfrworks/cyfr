@@ -38,8 +38,8 @@ use crate::runs::{Ending, RUN_ENDS, RunEnd, settle, undecided};
 use crate::tables::{
     ADD_KEPT, ADD_TREE, COUNTING, COUNTS_ON, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS,
     DROP_ITS_OCCURRENCES, DROP_KEPT, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_RUN,
-    DUE_TREE, EVENT_BYTES, FORGOTTEN, HISTORY, HISTORY_AHEAD, HISTORY_STANDS, HISTORY_WAITS, KEPT,
-    OpusTables, RUN_BYTES, TENDED, TENDS, TREE_ROW, TREE_SAID, TREE_STANDS, TREES_AHEAD, TURN,
+    DUE_TREE, EVENT_BYTES, FORGOTTEN, HISTORY, HISTORY_STANDS, HISTORY_WAITS, KEPT, OpusTables,
+    RUN_BYTES, TENDED, TENDS, TREE_ROW, TREE_SAID, TREE_STANDS, TREES_AHEAD, TURNS,
 };
 
 /// How long a tree is kept once nobody has its end to read any more: no
@@ -48,14 +48,17 @@ pub(crate) const KEPT_MS: u64 = IDEMPOTENCY_RETENTION_MS;
 /// The most bytes of events a tree stores in all.
 pub(crate) const MOST_SAID: u64 = 16 * 1024 * 1024;
 
-/// How many rows go in one commit, and of events as many of them as come to so
-/// many bytes: one may have 64 KiB. Nobody else writes meanwhile.
+/// How many rows go in one commit, and how many bytes of what runs were called
+/// with, said and returned. Nobody else writes meanwhile.
 const ROWS: u64 = 256;
 const BYTES: u64 = 1024 * 1024;
 /// How many events are asked for their size at once.
 const SIZED: u64 = 16;
 /// How many runs of an athanor's history are looked at in one commit.
 const LOOKED_AT: u64 = 128;
+/// How many of those the home knows are looked at for one who has something
+/// due.
+const TURNS_AT_ONCE: u64 = 64;
 /// How long one round works before others have the writer to themselves again.
 const WORKS_FOR: Duration = Duration::from_secs(2);
 /// How soon it is looked again at what somebody has still to read, at what
@@ -64,6 +67,9 @@ const WORKS_FOR: Duration = Duration::from_secs(2);
 const UNREAD_MS: u64 = 10 * 60 * 1_000;
 const TROUBLE_MS: u64 = 60 * 1_000;
 const NOT_IN_MS: u64 = 60 * 60 * 1_000;
+/// When a tree is due that waits for nothing: whatever a clock does later, it
+/// is no time to come.
+const AT_ONCE: u64 = 0;
 
 /// Why a tree ends that has more to say than it may.
 const SAID_TOO_MUCH: Refusal = Refusal::new(
@@ -115,8 +121,8 @@ struct Of {
     due: Due,
 }
 
-/// Whose turn it is, and the last run looked at of their history, where some
-/// of that is due.
+/// One of those the home knows, and the last run looked at of their history,
+/// where some of that is due.
 struct Turn {
     athanor: AthanorId,
     person: PersonId,
@@ -131,6 +137,25 @@ impl Record for Turn {
             history: optional(row, "history")?,
         })
     }
+}
+
+/// What came of looking at the next few of those the home knows.
+#[derive(Debug)]
+enum Looked {
+    /// A piece was done, or put off, of what is due for one of them.
+    Did,
+    /// None of them has anything due.
+    Idle,
+    /// Nor has any behind them: the next is the first of all.
+    Around,
+}
+
+/// What is found as they are looked at.
+enum Found {
+    Due(Of),
+    /// Nothing up to this one.
+    Idle(AthanorId),
+    Around,
 }
 
 struct DueTree(Due);
@@ -154,6 +179,15 @@ impl Record for EventSize {
             rows::natural(row, "seq")?,
             rows::natural(row, "bytes")?,
         ))
+    }
+}
+
+/// How many bytes there are of what a run was called with and returned.
+struct RunBytes(u64);
+
+impl Record for RunBytes {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        rows::natural(row, "bytes").map(Self)
     }
 }
 
@@ -232,11 +266,12 @@ pub(crate) fn begins(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreE
 
 /// The tree under `root` is over.
 pub(crate) fn ended(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
-    let (id, now) = (root.to_string(), rows.now().0);
+    let id = root.to_string();
     if has(rows, &id)?.is_some() {
-        return stands(rows, root, Stage::Over, now);
+        return stands(rows, root, Stage::Over, AT_ONCE);
     }
-    add(rows, (&id, rows.scope()), (Stage::Over.name(), stored(now)))
+    let over = (Stage::Over.name(), stored(AT_ONCE));
+    add(rows, (&id, rows.scope()), over)
 }
 
 /// Stores `event` as something `run` said, for whoever reads it. Where its
@@ -262,22 +297,43 @@ pub(crate) fn says(
     Ok(true)
 }
 
-/// Deletes of each run in `tree` what `changes` name, so much of it in all.
-/// True when none is left.
+/// What still goes in one commit.
+struct Piece {
+    rows: u64,
+    bytes: u64,
+}
+
+impl Piece {
+    const WHOLE: Self = Self {
+        rows: ROWS,
+        bytes: BYTES,
+    };
+
+    /// Whether one more row goes in it, with so many bytes. The first does
+    /// however many it has: it goes in no other either.
+    fn takes(&mut self, bytes: u64) -> bool {
+        if self.rows == 0 || (bytes > self.bytes && self.rows < ROWS) {
+            return false;
+        }
+        self.rows -= 1;
+        self.bytes = self.bytes.saturating_sub(bytes);
+        true
+    }
+}
+
+/// Deletes what each of `changes` names of the one it is asked for, as far as
+/// it goes in `piece`. True when none is left.
 fn drops(
     rows: &AthanorTx<'_, '_>,
-    tree: &[String],
+    of: (&'static str, Value<'_>),
     changes: &[&'static Change<OpusTables>],
-    most: u64,
+    piece: &mut Piece,
 ) -> Result<bool, StoreError> {
-    let mut left = most;
-    for run in tree {
-        for change in changes.iter().copied() {
-            let some = [("run_id", Value::Text(run)), ("most", stored(left))];
-            left = left.saturating_sub(ScopedTx::run(rows, change, some)?.0);
-            if left == 0 {
-                return Ok(false);
-            }
+    for change in changes.iter().copied() {
+        let went = ScopedTx::run(rows, change, [of, ("most", stored(piece.rows))])?;
+        piece.rows = piece.rows.saturating_sub(went.0);
+        if piece.rows == 0 {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -286,34 +342,24 @@ fn drops(
 /// How far the count of what is kept of a tree is.
 struct Counting {
     bytes: u64,
-    /// The run it is at, and the last event of it that is counted: none is all
-    /// of the run.
-    at: Option<(String, Option<u64>)>,
+    /// The run it is at, and the last event of it that is counted.
+    at: (String, u64),
 }
 
 impl Record for Counting {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let seq = match row.get("at_seq")? {
-            Value::Null => None,
-            _ => Some(rows::natural(row, "at_seq")?),
-        };
         Ok(Self {
             bytes: rows::natural(row, "counted")?,
-            at: optional(row, "at_run")?.map(|run| (run, seq)),
+            at: (
+                row.text("at_run")?.to_owned(),
+                rows::natural(row, "at_seq")?,
+            ),
         })
     }
 }
 
-struct RunBytes(u64);
-
-impl Record for RunBytes {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        rows::natural(row, "bytes").map(Self)
-    }
-}
-
-/// Counts what is kept of the tree under `root`, from where it was and no more
-/// of it than one commit may, and charges it to its person once all of it is
+/// Counts what is kept of the tree under `root`, from where it was and as far
+/// as it goes in `piece`, and charges it to its person once all of it is
 /// counted. True once it is charged, which it is once: nothing of a tree that
 /// is over changes any more. It is counted whatever its person may store, since
 /// it is there.
@@ -321,6 +367,7 @@ fn charges(
     (home, rows): (&HomeTx<'_, '_, OpusTables>, &AthanorTx<'_, '_>),
     root: &str,
     tree: &[String],
+    piece: &mut Piece,
 ) -> Result<bool, StoreError> {
     let named = ("root_id", Value::Text(root));
     let kept: Option<Count> = ScopedRead::one(rows, KEPT, [named])?;
@@ -329,83 +376,86 @@ fn charges(
     }
     let counting: Option<Counting> = home.one(COUNTING, [named])?;
     let Counting { mut bytes, at } = counting.ok_or(CORRUPT)?;
-    let goes_on = |bytes: u64, run: &str, seq: Option<u64>| {
+    let goes_on = |bytes: u64, run: &str, seq: u64| {
         let far = [
             ("counted", stored(bytes)),
             ("at_run", Value::Text(run)),
-            ("at_seq", seq.map_or(Value::Null, stored)),
+            ("at_seq", stored(seq)),
             named,
         ];
         home.run(COUNTS_ON, far).map(|_| false)
     };
-    let mut tree: Vec<&String> = tree.iter().collect();
+    let mut tree: Vec<&String> = tree.iter().filter(|run| **run >= at.0).collect();
     tree.sort();
-    let (began, mut many) = (bytes, 0);
     for run in tree {
-        // Before the first there is.
-        let mut after = 0;
-        match &at {
-            Some((at, _)) if run < at => continue,
-            Some((at, seq)) if run == at => match seq {
-                Some(seq) => after = *seq,
-                None => continue,
-            },
-            _ => {}
-        }
         let of = ("run_id", Value::Text(run));
+        // Before the first there is.
+        let mut after = if *run == at.0 { at.1 } else { 0 };
         loop {
-            let most = SIZED.min(ROWS - many);
-            let next = [of, ("after", stored(after)), ("most", stored(most))];
+            let next = [of, ("after", stored(after)), ("most", stored(SIZED))];
             let next: Vec<EventSize> = ScopedRead::many(rows, EVENT_BYTES, next)?;
             for EventSize(seq, has) in &next {
-                (after, many, bytes) = (*seq, many + 1, bytes + has);
+                if !piece.takes(*has) {
+                    return goes_on(bytes, run, after);
+                }
+                (after, bytes) = (*seq, bytes + has);
             }
-            if (next.len() as u64) < most {
+            if (next.len() as u64) < SIZED {
                 break;
-            }
-            if many == ROWS || bytes - began >= BYTES {
-                return goes_on(bytes, run, Some(after));
             }
         }
         let own: Option<RunBytes> = ScopedRead::one(rows, RUN_BYTES, [of])?;
-        (many, bytes) = (many + 1, bytes + own.map_or(0, |own| own.0));
-        if many >= ROWS || bytes - began >= BYTES {
-            return goes_on(bytes, run, None);
+        let own = own.map_or(0, |own| own.0);
+        if !piece.takes(own) {
+            return goes_on(bytes, run, after);
         }
+        bytes += own;
     }
     let kept = [named, ("stored_bytes", stored(bytes))];
     rows.run_charged(ADD_KEPT, kept, RowQuota::Ending)?;
     Ok(true)
 }
 
-/// Deletes the first events that `tree` still has, no more of them than one
-/// commit may. True when none is left.
-fn drops_events(rows: &AthanorTx<'_, '_>, tree: &[String]) -> Result<bool, StoreError> {
-    let (mut many, mut bytes) = (0, 0);
-    for run in tree {
-        let run = ("run_id", Value::Text(run));
-        // Before the first there is.
-        let mut upto = 0;
-        loop {
-            let most = SIZED.min(ROWS - many);
-            let next = [run, ("after", stored(upto)), ("most", stored(most))];
-            let next: Vec<EventSize> = ScopedRead::many(rows, EVENT_BYTES, next)?;
-            for EventSize(seq, has) in &next {
-                (upto, many, bytes) = (*seq, many + 1, bytes + has);
+/// Deletes the first events that `run` still has, as far as they go in
+/// `piece`. True when none is left.
+fn drops_events(
+    rows: &AthanorTx<'_, '_>,
+    run: (&'static str, Value<'_>),
+    piece: &mut Piece,
+) -> Result<bool, StoreError> {
+    // Before the first there is.
+    let mut upto = 0;
+    let is_all = 'pages: loop {
+        let next = [run, ("after", stored(upto)), ("most", stored(SIZED))];
+        let next: Vec<EventSize> = ScopedRead::many(rows, EVENT_BYTES, next)?;
+        for EventSize(seq, bytes) in &next {
+            if !piece.takes(*bytes) {
+                break 'pages false;
             }
-            let is_enough = many == ROWS || bytes >= BYTES;
-            if !is_enough && next.len() as u64 == most {
-                continue;
-            }
-            if upto > 0 {
-                ScopedTx::run(rows, DROP_EVENTS, [run, ("upto", stored(upto))])?;
-            }
-            if is_enough {
-                return Ok(false);
-            }
-            break;
+            upto = *seq;
         }
+        if (next.len() as u64) < SIZED {
+            break true;
+        }
+    };
+    if upto > 0 {
+        ScopedTx::run(rows, DROP_EVENTS, [run, ("upto", stored(upto))])?;
     }
+    Ok(is_all)
+}
+
+/// Deletes `run` and all it left, as far as that goes in `piece`. True when
+/// none is left.
+fn drops_run(rows: &AthanorTx<'_, '_>, run: &str, piece: &mut Piece) -> Result<bool, StoreError> {
+    let run = ("run_id", Value::Text(run));
+    if !drops_events(rows, run, piece)? || !drops(rows, run, &[DROP_POSTS, DROP_ATTEMPTS], piece)? {
+        return Ok(false);
+    }
+    let own: Option<RunBytes> = ScopedRead::one(rows, RUN_BYTES, [run])?;
+    if !piece.takes(own.map_or(0, |own| own.0)) {
+        return Ok(false);
+    }
+    ScopedTx::run(rows, DROP_RUN, [run])?;
     Ok(true)
 }
 
@@ -426,6 +476,7 @@ impl Opus {
         runs.sort_by_key(|run| *run == root);
         let runs: Vec<String> = runs.iter().map(ToString::to_string).collect();
         let id = root.to_string();
+        let mut piece = Piece::WHOLE;
         // A turn waits for the run it started, and every end is owed to
         // whoever hears of ends.
         let unread = || -> Result<bool, Refusal> {
@@ -438,11 +489,18 @@ impl Opus {
         };
         match stage {
             Stage::Over => {
-                if !drops(rows, &runs, &[DROP_LINES, DROP_PINS, DROP_RATES], ROWS)? {
+                for run in &runs {
+                    let run = ("run_id", Value::Text(run));
+                    let all = [DROP_LINES, DROP_PINS, DROP_RATES];
+                    if !drops(rows, run, &all, &mut piece)? {
+                        return Ok(());
+                    }
+                }
+                let root_id = ("root_id", Value::Text(&id));
+                if !drops(rows, root_id, &[DROP_HOLDS], &mut piece)? {
                     return Ok(());
                 }
-                ScopedTx::run(rows, DROP_HOLDS, [("root_id", Value::Text(&id))])?;
-                if !charges((home, rows), &id, &runs)? {
+                if !charges((home, rows), &id, &runs, &mut piece)? {
                     return Ok(());
                 }
                 if unread()? {
@@ -458,20 +516,18 @@ impl Opus {
                 // What a schedule came to at a time goes with the run it
                 // started then.
                 ScopedTx::run(rows, DROP_ITS_OCCURRENCES, [("run_id", Value::Text(&id))])?;
-                Ok(stands(home, root, Stage::Going, now)?)
+                Ok(stands(home, root, Stage::Going, AT_ONCE)?)
             }
             Stage::Going => {
-                if !drops_events(rows, &runs)? || !drops(rows, &runs, &[DROP_POSTS], ROWS)? {
-                    return Ok(());
+                for run in &runs {
+                    if !drops_run(rows, run, &mut piece)? {
+                        return Ok(());
+                    }
                 }
-                if let Some(run) = runs.first() {
-                    // What one returned may be large.
-                    let run = [("run_id", Value::Text(run))];
-                    ScopedTx::run(rows, DROP_ATTEMPTS, run)?;
-                    ScopedTx::run(rows, DROP_RUN, run)?;
-                }
-                if runs.len() <= 1 {
+                if piece.takes(0) {
                     ScopedTx::run(rows, DROP_KEPT, [("root_id", Value::Text(&id))])?;
+                }
+                if piece.takes(0) {
                     home.run(FORGOTTEN, [("root_id", Value::Text(&id))])?;
                 }
                 Ok(())
@@ -501,7 +557,7 @@ impl Opus {
                 let past: Vec<Past> = ScopedRead::many(&rows, HISTORY, which)?;
                 for Past(run, _) in past.iter().filter(|past| past.1) {
                     if has(&home, run)?.is_none() {
-                        let over = (Stage::Over.name(), stored(tx.now().0));
+                        let over = (Stage::Over.name(), stored(AT_ONCE));
                         add(&home, (run, rows.scope()), over)?;
                     }
                 }
@@ -514,42 +570,56 @@ impl Opus {
         Ok(())
     }
 
-    /// Does one piece for whoever's turn it is after `last`, and says whether
-    /// there was one. What cannot be done is left for a while and keeps nothing
-    /// else waiting.
-    async fn tends_next(&self, last: &mut Option<AthanorId>) -> Result<bool, Refusal> {
+    /// Looks at the next few after `last` for the first who has something due,
+    /// and does one piece of it. What cannot be done is left for a while and
+    /// keeps nothing else waiting.
+    async fn tends_next(&self, last: &mut Option<AthanorId>) -> Result<Looked, Refusal> {
         let store = self.sanctum.store();
         let after = last.map_or(String::new(), |last| last.to_string());
-        let due = store.read(move |tx| {
-            let (home, now) = (tx.home::<OpusTables>(), ("now", stored(tx.now().0)));
-            let turn = |after: &str| home.one(TURN, [("after", Value::Text(after)), now]);
-            // Behind the last of them is the first.
-            let turn: Option<Turn> = match turn(&after)? {
-                None => turn("")?,
-                found => found,
-            };
-            let Some(turn) = turn else {
-                return Ok::<_, Refusal>(None);
-            };
-            let athanor = turn.athanor.to_string();
-            let athanor = ("athanor_id", Value::Text(&athanor));
-            let tree: Option<DueTree> = home.one(DUE_TREE, [athanor, now])?;
-            let history = || turn.history.map(|after| Due::History { after });
-            Ok(tree.map(|it| it.0).or_else(history).map(|due| Of {
-                athanor: turn.athanor,
-                person: turn.person,
-                due,
-            }))
+        let found = store.read(move |tx| {
+            let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
+            let which = [
+                ("after", Value::Text(&after)),
+                ("now", stored(now)),
+                ("latest", stored(now + NOT_IN_MS)),
+                ("most", stored(TURNS_AT_ONCE)),
+            ];
+            let turns: Vec<Turn> = home.many(TURNS, which)?;
+            let behind = turns.last().filter(|_| turns.len() as u64 == TURNS_AT_ONCE);
+            let none = behind.map_or(Found::Around, |last| Found::Idle(last.athanor));
+            for turn in turns {
+                let athanor = turn.athanor.to_string();
+                let its = [("athanor_id", Value::Text(&athanor)), ("now", stored(now))];
+                let tree: Option<DueTree> = home.one(DUE_TREE, its)?;
+                let history = || turn.history.map(|after| Due::History { after });
+                if let Some(due) = tree.map(|it| it.0).or_else(history) {
+                    let (athanor, person) = (turn.athanor, turn.person);
+                    return Ok(Found::Due(Of {
+                        athanor,
+                        person,
+                        due,
+                    }));
+                }
+            }
+            Ok::<_, Refusal>(none)
         });
-        let Some(of) = due.await? else {
-            return Ok(false);
+        let of = match found.await? {
+            Found::Due(of) => of,
+            Found::Idle(upto) => {
+                *last = Some(upto);
+                return Ok(Looked::Idle);
+            }
+            Found::Around => {
+                *last = None;
+                return Ok(Looked::Around);
+            }
         };
         *last = Some(of.athanor);
         let (opus, of) = (self.clone(), std::sync::Arc::new(of));
         let its = of.clone();
         let tended = store.write(Lane::Control, move |tx| opus.does_piece(tx, &its));
         let wait = match tended.await {
-            Ok(()) => return Ok(true),
+            Ok(()) => return Ok(Looked::Did),
             Err(why) if why.class == Class::NotOwner => return Err(why),
             Err(why) if undecided(&why) => TROUBLE_MS,
             Err(_) => NOT_IN_MS,
@@ -567,7 +637,7 @@ impl Opus {
             Ok::<_, Refusal>(())
         });
         waits.await?;
-        Ok(true)
+        Ok(Looked::Did)
     }
 
     /// Looks after the runs that are over, for as long as one round may, from
@@ -578,18 +648,27 @@ impl Opus {
         last: &mut Option<AthanorId>,
     ) -> Result<(), Refusal> {
         let until = Instant::now() + WORKS_FOR;
-        loop {
+        // Once all were gone round twice with nothing done meanwhile, nobody
+        // has anything due, whoever was the first.
+        let (mut is_ahead, mut around) = (true, 0);
+        while around < 2 && Instant::now() < until {
             // What is due goes on whatever a clock did to the rest.
-            let any = self.tends_next(last).await?;
-            if !(self.sets_back().await? || any) || Instant::now() >= until {
-                return Ok(());
+            match self.tends_next(last).await? {
+                Looked::Did => around = 0,
+                Looked::Idle => {}
+                Looked::Around => around += 1,
+            }
+            if is_ahead {
+                is_ahead = self.sets_back().await?;
+                around = if is_ahead { 0 } else { around };
             }
         }
+        Ok(())
     }
 
-    /// Takes back so many of the times a clock that was ahead gave: nothing is
-    /// looked at later than what comes to the same now, and no tree is kept
-    /// longer than one that was read now. Says whether there may be more.
+    /// Takes back so many of the times a clock that was ahead gave a tree: none
+    /// is looked at later than what comes to the same now, nor kept longer than
+    /// one that was read now. Says whether there may be more.
     async fn sets_back(&self) -> Result<bool, Refusal> {
         let set = self.sanctum.store().write(Lane::Control, |tx| {
             let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
@@ -597,7 +676,7 @@ impl Opus {
             for stage in Stage::ALL {
                 // How long each waits at the most, and until when it does now.
                 let (latest, due_at) = match stage {
-                    Stage::Over | Stage::Going => (now + NOT_IN_MS, now),
+                    Stage::Over | Stage::Going => (now + NOT_IN_MS, AT_ONCE),
                     Stage::Read => (now + KEPT_MS, now + KEPT_MS),
                 };
                 let ahead = [
@@ -608,8 +687,6 @@ impl Opus {
                 ];
                 more |= home.run(TREES_AHEAD, ahead)?.0 == ROWS;
             }
-            let ahead = [("latest", stored(now + NOT_IN_MS)), ("due_at", stored(now))];
-            home.run(HISTORY_AHEAD, ahead)?;
             Ok::<_, Refusal>(more)
         });
         set.await

@@ -13,8 +13,7 @@ CREATE TABLE opus_kept (
 ) STRICT;
 
 -- How far that count is, which takes as many commits as it needs: the bytes so
--- far, the run it is at, and the last event of that run it has. None is the
--- whole of that run.
+-- far, the run it is at, and the last event of that run it has.
 ALTER TABLE opus_trees ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE opus_trees ADD COLUMN at_run TEXT;
-ALTER TABLE opus_trees ADD COLUMN at_seq INTEGER;
+ALTER TABLE opus_trees ADD COLUMN at_run TEXT NOT NULL DEFAULT '';
+ALTER TABLE opus_trees ADD COLUMN at_seq INTEGER NOT NULL DEFAULT 0;

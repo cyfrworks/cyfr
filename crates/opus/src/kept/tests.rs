@@ -130,7 +130,15 @@ impl Kept {
 
     /// Does the next piece there is, after whoever had the last.
     async fn does_next(&self, last: &mut Option<AthanorId>) -> bool {
-        self.home.opus.tends_next(last).await.unwrap()
+        let mut around = 0;
+        while around < 2 {
+            match self.home.opus.tends_next(last).await.unwrap() {
+                Looked::Did => return true,
+                Looked::Idle => {}
+                Looked::Around => around += 1,
+            }
+        }
+        false
     }
 
     /// The same for as many rounds as it takes.
@@ -192,7 +200,7 @@ impl Kept {
     }
 
     fn count(&self, table: &str, runs: &[RunId]) -> u64 {
-        let id = if table == "opus_holds" {
+        let id = if ["opus_holds", "opus_kept"].contains(&table) {
             "root_id"
         } else {
             "run_id"
@@ -208,6 +216,39 @@ impl Kept {
     fn has(&self, tables: &[&str], runs: &[RunId]) -> Vec<bool> {
         let has = |table: &&str| self.count(table, runs) > 0;
         tables.iter().map(has).collect()
+    }
+
+    /// The rows there are of the tree under `root`, which has these runs, its
+    /// own in the home's list and what it is charged for with them, and the bytes of what they were called
+    /// with, said and returned.
+    fn left(&self, root: RunId, runs: &[RunId]) -> (u64, u64) {
+        let rows: u64 = LEFT[..4].iter().map(|table| self.count(table, runs)).sum();
+        let listed = u64::from(self.stage(root).is_some());
+        let runs: Vec<_> = runs.iter().map(|run| format!("'{run}'")).collect();
+        let runs = runs.join(", ");
+        let bytes = [
+            ("event", "opus_run_events"),
+            ("input", "opus_runs"),
+            ("output", "opus_runs"),
+        ];
+        let bytes = bytes.map(|(column, table)| {
+            format!(
+                "(SELECT coalesce(sum(length(CAST({column} AS BLOB))), 0) FROM {table}
+                  WHERE run_id IN ({runs}))"
+            )
+        });
+        let bytes = self.asked(&format!("SELECT {}", bytes.join(" + ")));
+        let listed = listed + self.count("opus_kept", &[root]);
+        (rows + listed, bytes[0][0].parse().unwrap())
+    }
+
+    /// Does the next piece of the tree under `root`, and says how many rows
+    /// and bytes went.
+    async fn goes_on(&self, root: RunId, runs: &[RunId]) -> (u64, u64) {
+        let had = self.left(root, runs);
+        assert!(self.does_next(&mut None).await);
+        let has = self.left(root, runs);
+        (had.0 - has.0, had.1 - has.1)
     }
 
     /// How far the home is with the tree under `root`, and when it looks at
@@ -363,9 +404,10 @@ async fn a_run_that_a_turn_waits_for_is_kept_until_the_turn_has_it() {
     assert!(!kept.is_told(root).await);
 }
 
-/// However much a tree has, each commit deletes a little of it, and what was
-/// deleted stays so whatever ends the home. Nobody is told of any of it from
-/// the first, and what is behind it has its turn.
+/// However much a tree has, each commit deletes 256 rows of it and no more,
+/// of whichever kinds and runs they are, and what was deleted stays so whatever
+/// ends the home. Nobody is told of any of it from the first, and what is
+/// behind it has its turn.
 #[tokio::test]
 async fn a_large_tree_goes_in_pieces_and_from_where_it_was() {
     let kept = Kept::open().await;
@@ -377,56 +419,85 @@ async fn a_large_tree_goes_in_pieces_and_from_where_it_was() {
     kept.ends(small).await;
     kept.heard().await;
     kept.looks().await;
-    let events = [
-        kept.events(below, 1_600, 1_000),
-        kept.events(large, 1_600, 1_000),
+    // The events of the one that goes first leave room for its attempt, and
+    // then for no row more.
+    let own = u32::try_from(kept.count("opus_run_events", &[below])).unwrap();
+    let more = u32::try_from(7 * ROWS).unwrap() - 1 - own;
+    let athanor = kept.home.athanor();
+    let made = [
+        kept.events(below, more, 1_000),
+        kept.events(large, 700, 1_000),
+        format!(
+            "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 300)
+             INSERT INTO opus_uncertain (athanor_id, run_id, op, post_key, state, n)
+             SELECT '{athanor}', '{large}', 'fetch', 'k' || n, 'unknown', n FROM n"
+        ),
+        format!(
+            "WITH RECURSIVE n (n) AS (SELECT 2 UNION ALL SELECT n + 1 FROM n WHERE n < 300)
+             INSERT INTO opus_attempts (athanor_id, run_id, generation, opening, state,
+                 holds_credential)
+             SELECT '{athanor}', '{large}', n, 'op', 'lost', 0 FROM n"
+        ),
     ];
-    let kept = kept.off_for(KEPT_MS, &events).await;
+    let mut kept = kept.off_for(KEPT_MS, &made).await;
+    let runs = [below, large];
 
-    let mut had = kept.count("opus_run_events", &[large, below]);
-    assert!(had >= 3_200, "{had}");
     // It is out of sight in one commit, and whole until then.
     assert!(kept.is_told(large).await && kept.is_told(below).await);
-    assert!(kept.does_next(&mut None).await);
+    let (all, _) = kept.left(large, &runs);
+    assert!(all > 3_000, "{all}");
+    assert_eq!(kept.goes_on(large, &runs).await, (0, 0));
     assert!(!kept.is_told(large).await && !kept.is_told(below).await);
-    assert_eq!(kept.count("opus_run_events", &[large, below]), had);
-    for _ in 0..10 {
-        assert!(kept.does_next(&mut None).await);
-        let has = kept.count("opus_run_events", &[large, below]);
-        assert_eq!(had - has, ROWS);
-        had = has;
+    let mut went = 0;
+    while kept.stage(large).is_some() {
+        let (rows, _) = kept.goes_on(large, &runs).await;
+        went += rows;
+        assert!(rows == ROWS || went == all, "{rows}");
+        if went == 3 * ROWS {
+            kept = kept.off_for(0, &[]).await;
+            assert_eq!(kept.left(large, &runs).0, all - went);
+            assert!(!kept.is_told(large).await && !kept.is_told(below).await);
+        }
     }
-
-    let kept = kept.off_for(0, &[]).await;
-    assert_eq!(kept.count("opus_run_events", &[large, below]), had);
-    assert!(!kept.is_told(large).await && !kept.is_told(below).await);
-    let mut pieces = 0;
-    while kept.does_next(&mut None).await {
-        pieces += 1;
-    }
-    assert!((had / ROWS..20).contains(&pieces), "{pieces}");
+    assert_eq!(went, all);
+    kept.finishes().await;
     assert_eq!(kept.has(&LEFT[..4], &[large, below, small]), [false; 4]);
-    assert_eq!((kept.stage(large), kept.stage(small)), (None, None));
+    assert_eq!(kept.stage(small), None);
 }
 
-/// Of events that are large fewer go in one commit: as many as come to so
-/// many bytes, and what is asked for at once beside them.
+/// Of what is large fewer rows go in one commit: as many as come to no more
+/// than so many bytes, with what the run returned among them. One that has more
+/// by itself goes with no byte of another.
 #[tokio::test]
-async fn a_piece_of_large_events_has_fewer_of_them() {
+async fn a_piece_of_what_is_large_has_fewer_rows() {
     let kept = Kept::open().await;
     let root = kept.begins().await;
     kept.ends(root).await;
     kept.heard().await;
     kept.looks().await;
-    let events = kept.events(root, 100, 60_000);
-    let kept = kept.off_for(KEPT_MS, &[events]).await;
-    assert!(kept.does_next(&mut None).await);
-    let had = kept.count("opus_run_events", &[root]);
-    assert!(kept.does_next(&mut None).await);
-    let went = had - kept.count("opus_run_events", &[root]);
-    assert!((SIZED..=2 * SIZED).contains(&went), "{went}");
-    kept.finishes().await;
-    assert_eq!(kept.stage(root), None);
+    let athanor = kept.home.athanor();
+    let made = [
+        kept.events(root, 100, 60_000),
+        format!(
+            "INSERT INTO opus_run_events (athanor_id, run_id, seq, event)
+             VALUES ('{athanor}', '{root}', 1000, '{{\"n\":\"{}\"}}')",
+            "x".repeat(2 * 1024 * 1024)
+        ),
+        format!(
+            "UPDATE opus_runs SET output = '\"{}\"' WHERE run_id = '{root}'",
+            "x".repeat(900_000)
+        ),
+    ];
+    let kept = kept.off_for(KEPT_MS, &made).await;
+    assert_eq!(kept.goes_on(root, &[root]).await, (0, 0));
+    let mut pieces = Vec::new();
+    while kept.stage(root).is_some() {
+        pieces.push(kept.goes_on(root, &[root]).await);
+    }
+    let alone: Vec<_> = pieces.iter().filter(|piece| piece.1 > BYTES).collect();
+    assert!(matches!(alone[..], [(_, 2_097_160)]), "{pieces:?}");
+    // Five of 17 events or so, what is left of them, that one, and the run.
+    assert_eq!(pieces.len(), 8, "{pieces:?}");
 }
 
 /// However much of one person's is due, another's has its turn after a piece
@@ -463,26 +534,6 @@ async fn nobody_waits_behind_all_that_another_ran() {
     assert!(kept.count("opus_run_events", &theirs) >= 2_000);
 }
 
-/// The bytes there are of these runs, as the home's file has them.
-fn bytes_of(kept: &Kept, runs: &[RunId]) -> u64 {
-    let runs: Vec<_> = runs.iter().map(|run| format!("'{run}'")).collect();
-    let runs = runs.join(",");
-    let sum = |column: &str, table: &str| {
-        format!(
-            "(SELECT coalesce(sum(length(CAST({column} AS BLOB))), 0) FROM {table}
-              WHERE run_id IN ({runs}))"
-        )
-    };
-    let all = [
-        sum("input", "opus_runs"),
-        sum("output", "opus_runs"),
-        sum("event", "opus_run_events"),
-    ];
-    kept.asked(&format!("SELECT {}", all.join(" + ")))[0][0]
-        .parse()
-        .unwrap()
-}
-
 /// What each tree is charged for, by its root.
 fn charged(kept: &Kept) -> Vec<(String, u64)> {
     let rows = kept.asked("SELECT root_id, stored_bytes FROM opus_kept ORDER BY root_id");
@@ -515,7 +566,7 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
     let kept = kept.off_for(0, &events).await;
     assert_eq!(charged(&kept), []);
 
-    let bytes = bytes_of(&kept, &[root, below]);
+    let bytes = kept.left(root, &[root, below]).1;
     assert!(bytes > 30_000, "{bytes}");
     let its = [(root.to_string(), bytes)];
     // What the home came with is theirs too.
@@ -550,7 +601,8 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
 }
 
 /// A home that ran things before it kept such rows counts them once it is open,
-/// in as many commits as that takes and from where it was.
+/// in as many commits as that takes and from where it was. Each has no more
+/// bytes than it may, but for one row that has more by itself.
 #[tokio::test]
 async fn what_was_kept_before_is_charged_once_the_home_is_open() {
     let kept = Kept::open().await;
@@ -562,21 +614,35 @@ async fn what_was_kept_before_is_charged_once_the_home_is_open() {
     let before = [
         kept.events(large, 900, 100),
         kept.events(below, 60, 60_000),
+        format!(
+            "UPDATE opus_runs SET output = '\"{}\"' WHERE run_id = '{below}'",
+            "x".repeat(1_500_000)
+        ),
         "DELETE FROM opus_trees".to_owned(),
         "UPDATE opus_usage_athanors SET history = '', history_at = 0".to_owned(),
     ];
     let mut kept = kept.off_for(0, &before).await;
-    let mut pieces = 0;
+    let counted = |kept: &Kept| -> u64 {
+        let all = "SELECT coalesce((SELECT k.stored_bytes FROM opus_kept k
+                WHERE k.root_id = t.root_id), t.counted) FROM opus_trees t";
+        let all = kept.asked(all).into_iter();
+        all.map(|row| row[0].parse::<u64>().unwrap()).sum()
+    };
+    let (mut had, mut pieces) = (0, Vec::new());
     while kept.does_next(&mut None).await {
-        pieces += 1;
+        let has = counted(&kept);
+        pieces.push(has - had);
+        had = has;
         // It is another opening's each time.
         kept = kept.off_for(0, &[]).await;
     }
     // Their history, four pieces of 256 rows and more for those that are large.
-    assert!((6..40).contains(&pieces), "{pieces}");
+    assert!((6..40).contains(&pieces.len()), "{pieces:?}");
+    let alone: Vec<_> = pieces.iter().filter(|piece| **piece > BYTES).collect();
+    assert!(matches!(alone[..], [1_500_000..1_500_100]), "{pieces:?}");
     let mut all = [
-        (large.to_string(), bytes_of(&kept, &[large, below])),
-        (small.to_string(), bytes_of(&kept, &[small])),
+        (large.to_string(), kept.left(large, &[large, below]).1),
+        (small.to_string(), kept.left(small, &[small]).1),
     ];
     all.sort();
     assert_eq!(charged(&kept), all);
@@ -655,18 +721,81 @@ async fn a_clock_that_is_set_back_makes_no_deadline_later() {
 }
 
 /// Nor does one that ended by such a clock keep what it worked with, or wait
-/// to be looked at, until that time has come.
+/// to be looked at or deleted, until that time has come, however little ahead
+/// the clock was.
 #[tokio::test]
 async fn a_tree_that_ended_by_a_clock_that_was_ahead_is_looked_at_now() {
+    for ahead in [10 * DAY_MS, NOT_IN_MS / 2, 1] {
+        let kept = Kept::open().await;
+        let root = kept.begins().await;
+        kept.clock.advance_ms(ahead);
+        kept.ends(root).await;
+        kept.heard().await;
+        kept.clock.set_back_ms(ahead);
+        kept.looks().await;
+        let due = kept.clock.now().0 + KEPT_MS;
+        assert_eq!(kept.stage(root), Some(("read".to_owned(), due)), "{ahead}");
+
+        kept.clock.advance_ms(KEPT_MS + ahead);
+        assert!(kept.does_next(&mut None).await);
+        assert_eq!(kept.stage(root).unwrap().0, "going");
+        kept.clock.set_back_ms(ahead);
+        kept.looks().await;
+        assert_eq!(kept.stage(root), None, "{ahead}");
+    }
+}
+
+/// So many of those the home knows are looked at in one read, whether or not
+/// anything of theirs is due, and none of them keeps another waiting. A time
+/// their history has from a clock that was ahead is none to wait for.
+#[tokio::test]
+async fn those_the_home_knows_are_gone_through_a_few_at_a_time() {
     let kept = Kept::open().await;
     let root = kept.begins().await;
-    kept.clock.advance_ms(10 * DAY_MS);
     kept.ends(root).await;
     kept.heard().await;
-    kept.clock.set_back_ms(10 * DAY_MS);
-    kept.looks().await;
-    let due = kept.clock.now().0 + KEPT_MS;
-    assert_eq!(kept.stage(root), Some(("read".to_owned(), due)));
+    let now = kept.clock.now().0;
+    let person = people().seated[0];
+    let many = |first: &str, many: u64, history: &str, at: u64| {
+        format!(
+            "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < {many})
+             INSERT INTO opus_usage_athanors (athanor_id, person_id, history, history_at)
+             SELECT printf('ath_{first}-%012d', n), '{person}', {history}, {at} FROM n"
+        )
+    };
+    let made = [
+        "UPDATE opus_usage_athanors SET history = NULL".to_owned(),
+        many("00000000-0000-7000-8000", TURNS_AT_ONCE, "NULL", 0),
+        many(
+            "00000000-0000-7000-8001",
+            TURNS_AT_ONCE,
+            "''",
+            now + NOT_IN_MS,
+        ),
+        many("ffffffff-ffff-7fff-bffe", 3, "''", now + 10 * DAY_MS),
+        many("ffffffff-ffff-7fff-bfff", 2 * TURNS_AT_ONCE, "NULL", 0),
+    ];
+    let kept = kept.off_for(0, &made).await;
+    let mut last = None;
+    let mut looked = Vec::new();
+    while !matches!(looked.last(), Some(Looked::Around)) {
+        looked.push(kept.home.opus.tends_next(&mut last).await.unwrap());
+        if looked.len() == 3 {
+            assert_eq!(kept.stage(root).unwrap().0, "read");
+        }
+    }
+    use Looked::{Around, Did, Idle};
+    assert!(
+        matches!(
+            looked[..],
+            [Idle, Idle, Did, Did, Did, Did, Idle, Idle, Around]
+        ),
+        "{looked:?}"
+    );
+    // Nobody is let in there, so that they wait as any other does.
+    let latest = kept.clock.now().0 + NOT_IN_MS;
+    let ahead = format!("SELECT 1 FROM opus_usage_athanors WHERE history_at > {latest}");
+    assert!(kept.asked(&ahead).is_empty());
 }
 
 /// However many trees such a clock gave their time, so many are set right in

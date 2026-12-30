@@ -6,7 +6,8 @@
 -- is with it, and nothing a run was given, asked or returned.
 --
 -- `said` is how many bytes of events the tree has stored. `due_at` is when it
--- is looked at next, and none while its root goes on. One that is `over` waits
+-- is looked at next: 0 where it waits for nothing, and none while its root goes
+-- on. One that is `over` waits
 -- until nobody has its end to read any more, one that was `read` for its time,
 -- and one that is `going` is deleted piece by piece: nobody is told of it from
 -- then on. A row goes with the last of its tree, or with its athanor
