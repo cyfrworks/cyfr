@@ -422,6 +422,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
             "tests/registry-stand-in/",
+            "tests/release-boot/enterprise-compose.sh",
             "tests/release-boot/enterprise-image.sh",
             "tests/release-boot/enterprise.sh",
             "tests/release-boot/fixture.mjs",
@@ -1053,6 +1054,10 @@ mod tests {
             ),
             (
                 "tests/release-boot/enterprise.sh",
+                "consent harness hosting",
+            ),
+            (
+                "tests/release-boot/enterprise-compose.sh",
                 "consent harness hosting",
             ),
             (
