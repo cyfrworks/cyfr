@@ -5,6 +5,7 @@
 
 import { type View, button, el } from "./dom.ts";
 import type { Run } from "./gen/run.ts";
+import { reading } from "./reading.ts";
 import { type Ground, type Listing, Page, facts, metadata, part, pill, row, statePill, when } from "./parts.ts";
 
 /** Whether what a run returned is its reagent's own word that it did not do what it was asked. */
@@ -14,11 +15,11 @@ const ERRED = "returned an error";
 /** The runs of a person, the last first. */
 export function runs(ground: Ground, page: Page): Listing {
   const { kernel, go } = ground;
-  const entry = el("input", { type: "search", placeholder: "Filter by reagent", "aria-label": "Filter runs by reagent" });
+  const entry = el("input", { type: "search", maxlength: "200", placeholder: "Filter by reagent", "aria-label": "Filter runs by reagent" });
   const going = el("input", { type: "checkbox" });
   const list = page.list(
     async (before) => {
-      const { runs } = await kernel.call("run.list", { ...(before ? { before } : {}), ...(entry.value.trim() ? { entry: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) });
+      const { runs } = await kernel.call("run.list", { ...(before ? { before } : {}), ...(entry.value.trim() ? { named: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) });
       return { items: runs.runs, next: runs.next };
     },
     ({ run, entry, function: called, state, answered, input, origin, started_at, reason }) => row(
@@ -57,13 +58,13 @@ export function run(ground: Ground, named: string): View {
   const said = el("ol", { class: "events" });
   const emptyEvents = el("p", { class: "quiet" }, "No events shown yet.");
   let shown = false;
-  let reading = 0;
+  let asked = 0;
   const read = async () => {
-    const current = ++reading;
+    const current = ++asked;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
       const answer = await page.does(() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run could not be read.");
-      if (current !== reading) return;
+      if (current !== asked) return;
       if (!answer) {
         if (!shown) about.replaceChildren(button("Try again", read));
         return;
@@ -87,22 +88,27 @@ export function run(ground: Ground, named: string): View {
       from = next;
     }
   };
-  const end = kernel.follow("run.events", { run: named }, {
+  let over = false;
+  const events = reading(kernel, "run.events", { run: named }, {
     item(event) {
       emptyEvents.hidden = true;
       if ("said" in event) return said.append(el("li", {}, JSON.stringify(event.said)));
       said.append(el("li", {}, erred(event.state) ? ERRED : event.state.state));
-      if (OVER.includes(event.state.state)) void read();
+      over = OVER.includes(event.state.state);
+      if (over) void read();
       return undefined;
     },
     reread() {
       said.replaceChildren();
       emptyEvents.hidden = false;
     },
-    end() {},
+    over: () => over,
+    live(is) {
+      emptyEvents.hidden = !is || said.children.length > 0;
+    },
   });
   page.actions(button("All of it", () => go({ page: "automation" }), { class: "back-link" }));
-  page.add(about, given, part("Events", emptyEvents, said), part("Output", emptyOutput, output));
+  page.add(about, given, part("Events", emptyEvents, said, events.element), part("Output", emptyOutput, output));
   void read();
-  return { element: page.element, end() { reading++; end(); } };
+  return { element: page.element, end() { asked++; events.end(); } };
 }

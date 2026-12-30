@@ -239,6 +239,91 @@ test("Refresh reads the schedules with the runs, so that Last run opens the last
   view.end?.();
 });
 
+test("runs are looked for by what their reagent is called, as it was typed", async () => {
+  const { ground: on, kernel } = await ground();
+  const view = automation(on);
+  const made = await shown(view);
+  const filter = made.tagged("input").find((input) => input.getAttribute("aria-label") === "Filter runs by reagent") as Page;
+  filter.value = " oren-clock ";
+  filter.dispatch("change");
+  await settle();
+  assert.deepEqual(kernel.asked("run.list").at(-1), { named: "oren-clock" });
+  view.end?.();
+});
+
+test("where a run's events stop before it is over the page says why and reads them again, and keeps what came until then", async () => {
+  const { ground: on, kernel } = await ground();
+  const named = "exec_going";
+  const view = run(on, named);
+  const made = await shown(view);
+  const events = made.classed("events")[0] as Page;
+  const told = () => events.tagged("li").map((said) => said.textContent);
+  const notice = () => made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
+  const empty = made.classed("quiet").find((said) => said.textContent === "No events shown yet.") as Page;
+  assert.deepEqual([notice().hidden, empty.hidden], [true, false]);
+
+  // Refused before anything came, it does not read as a run that said nothing.
+  kernel.stops(named, "rate_limited", "That was asked too often.");
+  assert.deepEqual([notice().hidden, empty.hidden], [false, true]);
+  assert.ok(notice().textContent.startsWith("That was asked too often."));
+  notice().button("Try again").click();
+  assert.deepEqual([notice().hidden, empty.hidden], [true, false]);
+
+  kernel.says(named, { said: { n: 1 } }, 1);
+  kernel.stops(named, "ended");
+  assert.deepEqual([notice().hidden, told()], [false, ['{"n":1}']]);
+  assert.ok(notice().textContent.startsWith("What comes here has stopped."));
+  notice().button("Try again").click();
+  assert.deepEqual(told(), ['{"n":1}']);
+  kernel.says(named, { said: { n: 1 } }, 1);
+  kernel.says(named, { state: { state: "completed" } }, 2);
+  assert.deepEqual(told(), ['{"n":1}', "completed"]);
+
+  // A run that is over has said all it had to.
+  kernel.stops(named, "ended");
+  assert.equal(notice().hidden, true);
+  view.end?.();
+  assert.equal(kernel.reading.size, 0);
+});
+
+test("what a feed last returned stays where its stream stops, and the page says that it did", async () => {
+  const { ground: on, kernel } = await ground();
+  const view = automation(on);
+  const made = await shown(view);
+  const values = made.classed("feed-values")[0] as Page;
+  kernel.says("feed.values", { name: "weather", label: "Weather", at: 1, result: { value: 7 } }, 1);
+  kernel.stops("feed.values", "ended");
+  const notice = made.all.find((part) => part.getAttribute("role") === "status" && !part.hidden && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
+  assert.deepEqual([values.hidden, values.classed("row").length], [false, 1]);
+  assert.ok(notice.textContent.startsWith("What comes here has stopped."));
+  notice.button("Try again").click();
+  kernel.says("feed.values", { name: "weather", label: "Weather", at: 2, result: { value: 8 } }, 1);
+  assert.deepEqual([notice.hidden, values.classed("row").length], [true, 1]);
+  assert.ok(values.textContent.includes("8"));
+  view.end?.();
+});
+
+test("a terminal that ended, or that nothing comes of any more, takes no typing", async () => {
+  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  const terminal = made.classed("terminal")[0] as Page;
+  const typed = terminal.tagged("input")[0] as Page;
+  assert.equal(typed.disabled, false);
+  kernel.stops("program.output", "ended");
+  assert.equal(typed.disabled, true);
+  terminal.button("Try again").click();
+  assert.equal(typed.disabled, false);
+  kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
+  assert.equal(typed.disabled, true);
+  kernel.stops("program.output", "ended");
+  const notice = terminal.all.find((part) => part.getAttribute("role") === "status") as Page;
+  assert.equal(notice.hidden, true);
+  view.end?.();
+});
+
 test("a program is given a provider's key by the provider's own address, or another's", async () => {
   const { ground: on, kernel } = await ground({ "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

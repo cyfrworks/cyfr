@@ -139,8 +139,8 @@ operations:
       properties:
         # Those started before this one.
         before: { $ref: "#/$defs/RunId" }
-        # Those of this entry, at any version.
-        entry: { $ref: "#/$defs/Entry" }
+        # Those of a reagent whose name this is, or is a part of.
+        named: { type: string, minLength: 1, maxLength: 200 }
         # Those that have not ended.
         open: { type: boolean }
     answers:
@@ -157,7 +157,7 @@ operations:
           next: { $ref: "#/$defs/RunId" }
     words:
       title: Your runs
-      labels: { before: Before, entry: Reagent, open: Still going }
+      labels: { before: Before, named: Reagent, open: Still going }
 
 streams:
   # What it said and each state it was in, in order, until it ended.

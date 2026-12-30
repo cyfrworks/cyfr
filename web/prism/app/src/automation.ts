@@ -8,6 +8,7 @@
 import { type View, button, el } from "./dom.ts";
 import { type Ground, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
+import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
 
 const json = { kind: "json", value: "{}" } as const;
@@ -74,21 +75,19 @@ export function automation(ground: Ground): View {
   );
   const values = el("div", { class: "feed-values rows", hidden: "" });
   const held = new Map<string, HTMLElement>();
-  ends.push(
-    kernel.follow("feed.values", {}, {
-      item({ name, label, at, result }) {
-        held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
-        values.replaceChildren(...held.values());
-        values.hidden = false;
-      },
-      reread() {
-        held.clear();
-        values.replaceChildren();
-        values.hidden = true;
-      },
-      end() {},
-    }),
-  );
+  const results = reading(kernel, "feed.values", {}, {
+    item({ name, label, at, result }) {
+      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
+      values.replaceChildren(...held.values());
+      values.hidden = false;
+    },
+    reread() {
+      held.clear();
+      values.replaceChildren();
+      values.hidden = true;
+    },
+  });
+  ends.push(() => results.end());
   const feed = page.form(
     "feed.set",
     [{ name: "name", like: "weather" }, { name: "label" }, { name: "entry", like: "r:local.http" }, { name: "function", like: "api#fetch" }, { name: "input", ...json }, { name: "shape", ...json }, { name: "every_minutes", kind: "number", value: 60 }],
@@ -127,7 +126,7 @@ export function automation(ground: Ground): View {
       "div",
       { class: "page-columns split-even" },
       part("Schedules", schedules.element),
-      part("Feeds", feeds.element, values, feed),
+      part("Feeds", feeds.element, values, results.element, feed),
       part("Webhooks", webhooks.element, webhook),
       programs(ground, page, ends),
     ),

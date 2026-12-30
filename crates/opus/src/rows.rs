@@ -796,8 +796,8 @@ pub(crate) fn view(rows: &impl ScopedRead, id: RunId) -> Result<Option<RunView>,
 pub(crate) struct Listed {
     /// Those started before this one.
     pub(crate) before: Option<RunId>,
-    /// Those of this entry, at the version named or at any.
-    pub(crate) entry: Option<EntryRef>,
+    /// Those of a reagent whose name this is, or is a part of.
+    pub(crate) named: Option<String>,
     /// Those that have not ended.
     pub(crate) open: bool,
     pub(crate) most: u64,
@@ -807,10 +807,9 @@ pub(crate) struct Listed {
 pub(crate) fn views(rows: &impl ScopedRead, listed: &Listed) -> Result<Vec<RunView>, StoreError> {
     // Past every id there is.
     let before = listed.before.map_or("f".to_owned(), |run| run.to_string());
-    let entry = listed.entry.as_ref().map(ToString::to_string);
     let which = [
         ("before", Value::Text(&before)),
-        ("entry", text(&entry)),
+        ("named", text(&listed.named)),
         ("open", Value::Integer(i64::from(listed.open))),
         ("most", stored(listed.most)),
     ];

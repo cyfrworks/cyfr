@@ -120,7 +120,7 @@ pub mod run {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub entry: Option<::prima::EntryRef>,
+        pub named: Option<String>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -139,8 +139,8 @@ pub mod run {
             if let Some(value) = &self.before {
                 ::prima::op::check_written("before", value, 41, 41)?;
             }
-            if let Some(value) = &self.entry {
-                ::prima::op::check_written("entry", value, 5, 200)?;
+            if let Some(value) = &self.named {
+                ::prima::op::check_text("named", value, 1, 200)?;
             }
             Ok(())
         }
@@ -184,12 +184,12 @@ pub mod run {
             resource: None,
             labels: &[
                 ("before", "Before"),
-                ("entry", "Reagent"),
+                ("named", "Reagent"),
                 ("open", "Still going"),
             ],
             summary: "Your runs, the last one started first.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"open\":{\"description\":\"Still going\",\"type\":\"boolean\"}},\"required\":[],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"named\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"open\":{\"description\":\"Still going\",\"type\":\"boolean\"}},\"required\":[],\"type\":\"object\"}",
             ),
             title: "Your runs",
             sentence: None,

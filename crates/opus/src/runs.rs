@@ -1133,7 +1133,7 @@ mod tests {
         let told = async |caller: &Caller, run: RunId| {
             let all = RunListArgs {
                 before: None,
-                entry: None,
+                named: None,
                 open: None,
             };
             let list = RawCall::of(&all).unwrap();

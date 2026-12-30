@@ -13,7 +13,7 @@ export type RunGetAnswer = { run: { input?: string; next?: number; output?: stri
 /** Your runs, the last one started first. */
 export interface RunListArgs {
   before?: RunId;
-  entry?: Entry;
+  named?: string;
   open?: boolean;
 }
 export type RunListAnswer = { runs: { next?: RunId; runs: Array<Run> } };
@@ -108,7 +108,7 @@ export const operations = {
     "words": {
       "labels": {
         "before": "Before",
-        "entry": "Reagent",
+        "named": "Reagent",
         "open": "Still going"
       },
       "title": "Your runs"

@@ -186,7 +186,8 @@ impl RunHandlers for Opus {
             let args = call.args();
             let listed = Listed {
                 before: args.before,
-                entry: args.entry.clone(),
+                // A name has no capitals.
+                named: args.named.as_deref().map(str::to_lowercase),
                 open: args.open.unwrap_or_default(),
                 most: AT_ONCE + 1,
             };
@@ -290,6 +291,46 @@ mod tests {
     use crate::runs::NewRun;
     use crate::triggers::tests::Home;
 
+    /// A run of `entry` that was begun and not given out.
+    async fn begins(home: &Home, entry: &'static str) -> prima::RunId {
+        let opus = home.opus.clone();
+        let begun = home.among(move |rows| {
+            let new = NewRun {
+                person: people().seated[0],
+                standing: None,
+                origin: Origin::Interactive,
+                entry: &EntryRef::parse(entry).unwrap(),
+                function: "api#fetch",
+                input: &json::read(b"{}").unwrap(),
+                key: None,
+            };
+            Ok(opus.begin(rows, new)?.id)
+        });
+        begun.await
+    }
+
+    #[tokio::test]
+    async fn runs_are_found_by_any_part_of_their_reagents_name() {
+        let home = Home::open().await;
+        let http = begins(&home, "r:local.http").await;
+        let openai = begins(&home, "r:local.openai").await;
+        for (named, found) in [
+            ("http", vec![http]),
+            ("OpenAI", vec![openai]),
+            ("r:local.http", vec![http]),
+            ("local.", vec![http, openai]),
+            ("%", vec![]),
+            ("nobody", vec![]),
+        ] {
+            let list = home.admits::<RunList>(json!({ "named": named })).await;
+            let RunListAnswer::Runs { runs, .. } =
+                RunHandlers::list(&home.opus, list).await.unwrap();
+            let mut listed: Vec<_> = runs.iter().map(|run| run.run).collect();
+            listed.sort_by_key(|run| *run != http);
+            assert_eq!(listed, found, "{named}");
+        }
+    }
+
     /// The reagent's own word that it did not do what it was asked is told
     /// apart from what one that did returned, by whatever tells of a run.
     #[tokio::test]
@@ -305,20 +346,7 @@ mod tests {
             (json!([1, 2]), None),
             (json!(null), None),
         ] {
-            let opus = home.opus.clone();
-            let begun = home.among(move |rows| {
-                let new = NewRun {
-                    person: people().seated[0],
-                    standing: None,
-                    origin: Origin::Interactive,
-                    entry: &EntryRef::parse("r:local.http").unwrap(),
-                    function: "api#fetch",
-                    input: &json::read(b"{}").unwrap(),
-                    key: None,
-                };
-                Ok(opus.begin(rows, new)?.id)
-            });
-            let id = begun.await;
+            let id = begins(&home, "r:local.http").await;
             let output = json::read(returned.to_string().as_bytes()).unwrap();
             home.ends(id, RunEnd::Completed(output)).await;
 
