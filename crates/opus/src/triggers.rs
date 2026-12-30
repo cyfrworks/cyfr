@@ -575,13 +575,11 @@ pub(crate) fn about(
 pub(crate) fn ending(
     (id, on): (StandingId, String),
     called: &str,
-    starts: String,
+    starts: &str,
     set: impl serde::Serialize,
 ) -> Read<About> {
-    let facts = vec![
-        Fact::written("Called", called),
-        Fact::written("Starts", starts),
-    ];
+    let mut facts = vec![Fact::written("Called", called)];
+    facts.extend(Fact::whole("Starts", starts));
     about(on, None, (id, set), facts)
 }
 

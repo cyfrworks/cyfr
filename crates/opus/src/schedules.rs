@@ -108,7 +108,7 @@ impl Schedule {
         let of = (self.id, self.id.to_string());
         let set = (&self.title, &self.when, &self.starts);
         let starts = triggers::named(opus, rows, &self.starts);
-        triggers::ending(of, &self.title, starts, set)
+        triggers::ending(of, &self.title, &starts, set)
     }
 
     /// Whether it is as `args` say already, as it `stands`.
@@ -169,7 +169,7 @@ fn setting(
     let mut facts = Vec::new();
     if let Some((before, stands)) = before {
         facts.push(Fact::written("Changes", &before.title));
-        facts.push(Fact::written("Starts now", named(&before.starts)));
+        facts.extend(Fact::whole("Starts now", &named(&before.starts)));
         facts.push(Fact::written("Runs now", said(&before.when)));
         if before.is_still(stands) {
             facts.push(Fact::said("Is now", "Paused, or over"));
@@ -177,7 +177,7 @@ fn setting(
     }
     facts.push(Fact::written("Called", &args.title));
     facts.push(Fact::written("When", said(&args.when)));
-    facts.push(Fact::written("Starts", named(&args.starts)));
+    facts.extend(Fact::whole("Starts", &named(&args.starts)));
     facts.extend(match &args.starts {
         Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
         Starts::Thread(note) => Fact::whole("Says", &note.note),

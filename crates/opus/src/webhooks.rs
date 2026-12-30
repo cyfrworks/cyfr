@@ -148,7 +148,7 @@ impl Webhook {
     fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
         let of = (self.id, self.id.to_string());
         let starts = triggers::named(opus, rows, &self.starts);
-        triggers::ending(of, &self.title, starts, ())
+        triggers::ending(of, &self.title, &starts, ())
     }
 }
 

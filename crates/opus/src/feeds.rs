@@ -99,7 +99,7 @@ impl Feed {
     fn ending(&self) -> Result<About, arca::StoreError> {
         let of = (self.id, self.binding.name.clone());
         let starts = self.binding.starts(&self.version);
-        triggers::ending(of, &self.binding.label, starts, self.so())
+        triggers::ending(of, &self.binding.label, &starts, self.so())
     }
 
     /// All that its person set of it.
