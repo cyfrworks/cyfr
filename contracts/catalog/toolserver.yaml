@@ -133,13 +133,17 @@ operations:
       tools:
         type: object
         additionalProperties: false
-        required: [tools]
+        required: [tools, state]
         properties:
+          # Those it last said it has, of those it may offer.
           tools:
             type: array
             maxItems: 64
             items: { $ref: "#/$defs/Offered" }
           next: { $ref: "#/$defs/ToolName" }
+          # What there being none of them comes from.
+          state: { $ref: "#/$defs/ServerState" }
+          reason: { $ref: "#/$defs/FailingFor" }
       tool:
         type: object
         additionalProperties: false
@@ -314,11 +318,14 @@ $defs:
             additionalProperties: false
             required: [program]
             properties: { program: { $ref: "#/$defs/Name" } }
-      state: { type: string, enum: [unasked, connected, failing] }
-      # What it, or this CYFR, last said of why it is failing.
-      reason: { type: string, minLength: 1, maxLength: 1024 }
+      state: { $ref: "#/$defs/ServerState" }
+      reason: { $ref: "#/$defs/FailingFor" }
       # How many it offers, of those it may.
       tools: { type: integer, minimum: 0, maximum: 1000 }
+  # Unasked until it answers for the first time as it is set up now.
+  ServerState: { type: string, enum: [unasked, connected, failing] }
+  # What a server, or this CYFR, last said of why it is failing.
+  FailingFor: { type: string, minLength: 1, maxLength: 1024 }
   Offered:
     type: object
     additionalProperties: false

@@ -189,14 +189,16 @@ export class Page implements View {
     return folded;
   }
 
-  /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
+  /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. */
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; says?: string | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const more = button("More", () => read(from), { class: "more" });
-    const retry = button("Retry", () => read(from), { class: "retry", hidden: "" });
+    const retry = button("Retry", () => read(failed), { class: "retry", hidden: "" });
     more.hidden = true;
     let from: string | undefined;
+    /** What was read as it failed, or nothing for the whole. */
+    let failed: string | undefined;
     /** Which reading is the last one that was asked for: an older one's answer is dropped. */
     let reading = 0;
     const read = async (next?: string) => {
@@ -209,13 +211,15 @@ export class Page implements View {
         if (mine !== reading) return;
         if (next === undefined) rows.replaceChildren();
         rows.append(...page.items.map((item) => row(item, () => read())));
-        if (rows.children.length === 0) rows.append(empty(none));
+        if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
         from = page.next;
-        retry.hidden = true;
+        failed = undefined;
+        message.textContent = page.says ?? "";
+        retry.hidden = page.says === undefined;
         more.hidden = from === undefined;
       } catch (error) {
         if (mine !== reading) return;
-        from = next;
+        failed = next;
         retry.hidden = false;
         message.textContent = failure(error, "This list could not be read.");
         more.hidden = true;

@@ -548,6 +548,8 @@ impl ToolServers<'_> {
         Ok(ToolserverListAnswer::Tools {
             tools: tools.collect(),
             next,
+            state: server.state,
+            reason: server.reason,
         })
     }
 

@@ -381,6 +381,13 @@ pub mod toolserver {
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            reason: Option<String>,
+            state: ServerState,
             tools: Vec<Offered>,
         },
     }
@@ -666,25 +673,6 @@ pub mod toolserver {
             Ok(())
         }
     }
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        Eq,
-        PartialEq,
-        ::serde::Deserialize,
-        ::serde::Serialize
-    )]
-    #[serde(remote = "Self")]
-    pub enum ServerState {
-        #[serde(rename = "unasked")]
-        Unasked,
-        #[serde(rename = "connected")]
-        Connected,
-        #[serde(rename = "failing")]
-        Failing,
-    }
-    ::prima::name_only!(ServerState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Server {
@@ -723,6 +711,25 @@ pub mod toolserver {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum ServerState {
+        #[serde(rename = "unasked")]
+        Unasked,
+        #[serde(rename = "connected")]
+        Connected,
+        #[serde(rename = "failing")]
+        Failing,
+    }
+    ::prima::name_only!(ServerState);
     /// What answers for `toolserver`. `cyfrd` binds each method to its name.
     pub trait ToolserverHandlers: Send + Sync + 'static {
         /// Use a tool of a server you connected.

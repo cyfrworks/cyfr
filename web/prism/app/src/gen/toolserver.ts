@@ -38,7 +38,7 @@ export interface ToolserverListArgs {
   server?: Name;
   tool?: ToolName;
 }
-export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { declared: Digest; description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { next?: ToolName; tools: Array<Offered> } };
+export type ToolserverListAnswer = { servers: { servers: Array<Server> } } | { tool: { declared: Digest; description?: string; input_schema: Record<string, unknown>; tool: ToolName } } | { tools: { next?: ToolName; reason?: FailingFor; state: ServerState; tools: Array<Offered> } };
 
 /** Change how a tool server of yours is reached, or what it may offer. */
 export interface ToolserverUpdateArgs {
@@ -68,6 +68,8 @@ export type Digest = string;
 
 export type EntryId = string;
 
+export type FailingFor = string;
+
 export interface Kept {
   revision: Revision;
   server: Name;
@@ -86,12 +88,14 @@ export type Revision = number;
 
 export interface Server {
   reached: { url: string } | { program: Name };
-  reason?: string;
+  reason?: FailingFor;
   revision: Revision;
   server: Name;
-  state: "unasked" | "connected" | "failing";
+  state: ServerState;
   tools: number;
 }
+
+export type ServerState = "unasked" | "connected" | "failing";
 
 export type ToolName = string;
 

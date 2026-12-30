@@ -5,7 +5,7 @@
 // there are, what each offers, and one of its tools tried by hand.
 
 import { button, el } from "./dom.ts";
-import type { At, Patterns } from "./gen/toolserver.ts";
+import type { At, Patterns, ServerState } from "./gen/toolserver.ts";
 import { type Field, type Ground, Missing, Page, facts, part, pill, row } from "./parts.ts";
 import { type NamedWords, named } from "./rows.ts";
 
@@ -33,6 +33,12 @@ export function atOf({ url, program, entry, header, template }: Record<string, a
   if (entry && !header) throw new Missing("The header its credential goes in is missing.");
   return { url: { url, ...(entry ? { attached: { entry, header, ...(template ? { template } : {}) } } : {}) } };
 }
+
+/** Why a server may offer something else later, or nothing where what it said stands. */
+const unsettled = (state: ServerState, reason: string | undefined): string | undefined =>
+  state === "unasked" ? "It has not answered yet. What it offers is listed once it has."
+  : state === "failing" ? `It is failing, and what it offers now is not known${reason === undefined ? "." : `: ${reason}`}`
+  : undefined;
 
 const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools === "all" ? {} : { tools });
 
@@ -64,7 +70,7 @@ export function servers(ground: Ground, page: Page): void {
         form.setAttribute("open", "");
         shows(form);
       };
-      const status = state === "connected" ? pill("Connected", "good") : state === "failing" ? pill("Failing", "bad") : pill("Unasked");
+      const status = state === "connected" ? pill("Connected", "good") : state === "failing" ? pill("Failing", "bad") : pill("Connecting");
       const count = `${tools.toLocaleString()} ${tools === 1 ? "tool" : "tools"}`;
       return row(
         server,
@@ -82,10 +88,12 @@ export function servers(ground: Ground, page: Page): void {
       page.list(
         async (after) => {
           const answer = await kernel.call("toolserver.list", { server, ...(after ? { after } : {}) });
-          return "tools" in answer ? { items: answer.tools.tools, next: answer.tools.next } : { items: [] };
+          if (!("tools" in answer)) return { items: [] };
+          const { tools, next, state, reason } = answer.tools;
+          return { items: tools, next, says: unsettled(state, reason) };
         },
         ({ tool, description }) => row(tool, description, button("Try it", () => tried(server, tool))),
-        "This server offers no tools.",
+        "This server offers no tools, or none of those it may.",
       ).element,
     );
   async function tried(server: string, tool: string): Promise<void> {

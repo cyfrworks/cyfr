@@ -689,6 +689,26 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   assert.deepEqual(made.classed("pill").map((label) => label.textContent), Array(5).fill("Active"));
 });
 
+test("a server that has not answered, or that fails, is not said to offer nothing", async () => {
+  let offers: Json = {};
+  const { ground: on } = await ground({ "toolserver.list": ({ server }: Json) => server ? { tools: offers } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "unasked", tools: 0, revision: 1 }] } } });
+  const made = await shown(settings(on, "servers"));
+  assert.equal(made.classed("pill")[0]?.textContent, "Connecting");
+  const said = async (press: string, is: Json) => {
+    offers = is;
+    const presses = made.tagged("button").filter((it) => it.textContent === press && !it.hidden);
+    presses.at(-1)?.click();
+    await settle();
+    const part = made.classed("part").at(-1) as Page;
+    return [part.classed("row").length, part.classed("empty")[0]?.textContent, part.classed("list-error")[0]?.tagged("span")[0]?.textContent, part.button("Retry").hidden];
+  };
+  assert.deepEqual(await said("Its tools", { state: "unasked", tools: [] }), [0, undefined, "It has not answered yet. What it offers is listed once it has.", false]);
+  assert.deepEqual(await said("Retry", { state: "failing", reason: "Nobody is there.", tools: [] }), [0, undefined, "It is failing, and what it offers now is not known: Nobody is there.", false]);
+  assert.deepEqual(await said("Retry", { state: "failing", tools: [{ tool: "search" }] }), [1, undefined, "It is failing, and what it offers now is not known.", false]);
+  assert.deepEqual(await said("Retry", { state: "connected", tools: [{ tool: "search" }] }), [1, undefined, "", true]);
+  assert.deepEqual(await said("Its tools", { state: "connected", tools: [] }), [0, "This server offers no tools, or none of those it may.", "", true]);
+});
+
 test("a list refusal stays with that list, and Retry reads it again", async () => {
   let available = false;
   const { ground: on, kernel } = await ground({

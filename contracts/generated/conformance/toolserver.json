@@ -1469,12 +1469,20 @@
         "tools": {
           "least": {
             "tools": {
+              "state": "unasked",
               "tools": []
             }
           },
           "most": {
             "tools": {
               "next": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "reason": {
+                "$repeat": [
+                  "a",
+                  1024
+                ]
+              },
+              "state": "failing",
               "tools": {
                 "$repeat": [
                   [

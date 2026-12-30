@@ -589,7 +589,7 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
         .unwrap();
     let expected = json!({ "tools": { "tools": [
         { "tool": "issues.list", "description": "Does issues.list." }, { "tool": "quiet" }
-    ] } });
+    ], "state": "connected" } });
     assert_eq!(offers, expected);
     let one = json!({ "server": "github", "tool": "issues.list" });
     let one = home.list(home.me, one).await.unwrap();
@@ -1353,6 +1353,27 @@ async fn a_credential_is_taken_to_no_other_address() {
     let stands = home.stands(home.me, "github").await;
     assert!(stands["reason"].as_str().unwrap().starts_with(reason));
     assert_eq!(home.sent().len(), 2);
+}
+
+/// Whoever asks what a server offers is told whether that is known: none from
+/// one that was not asked yet, or that fails, is not that it has none.
+#[tokio::test]
+async fn that_a_server_offers_nothing_comes_with_how_it_stands() {
+    let home = Home::open();
+    let offers = async |server: &str| {
+        let listed = home.list(home.me, json!({ "server": server })).await;
+        listed.unwrap()["tools"].take()
+    };
+    home.has("github", URL, json!([])).await;
+    let none = json!({ "tools": [], "state": "connected" });
+    assert_eq!(offers("github").await, none);
+    let open = json!({ "server": "open", "at": { "url": { "url": URL } } });
+    home.connects(open).await.unwrap();
+    let unasked = json!({ "tools": [], "state": "unasked" });
+    assert_eq!(offers("open").await, unasked);
+    home.round().await;
+    let failing = json!({ "tools": [], "state": "failing", "reason": "Nobody is there." });
+    assert_eq!(offers("open").await, failing);
 }
 
 #[tokio::test]
