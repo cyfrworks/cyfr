@@ -1327,14 +1327,16 @@ test("whoever is asked by one version of a reagent is shown that a later one is 
   };
   const { made, kernel } = await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"], "2.1.0");
   assert.match(made.textContent, /ada thinks by version 2\.0\.3 of r:local\.openai, and by no other\. Version 2\.1\.0 is here\./);
+  assert.match(made.textContent, /To have them go by the version in use \(2\.1\.0\), press Change and take the version out of the reagent: r:local\.openai\./);
   assert.deepEqual(kernel.asked("crew.set"), []);
-  made.button("Use the version in use (2.1.0)").click();
-  await settle();
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 3, brain: { model: { model: "gpt-5.2", reagent: "r:local.openai" } } }]);
-  // Nothing is offered that would not think, and nothing is said where there is no later one or none is named.
+  // What they may use was chosen by nobody, and is not sent as if it was.
+  made.button("Change").click();
+  await fill(made, "Change ada", { "For a model: the reagent that asks it": "r:local.openai" });
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 3, text: "You count.", retired: false, brain: { model: { model: "gpt-5.2", reagent: "r:local.openai" } } }]);
+  // Nothing is told to do that would not think, and nothing is said where there is no later one or none is named.
   const off = (await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"])).made;
   assert.match(off.textContent, /Version 2\.1\.0 is here/);
-  assert.doesNotMatch(off.textContent, /Use the version in use/);
+  assert.doesNotMatch(off.textContent, /the version in use/);
   for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], ["r:local.openai:2.0.3", ["2.1.0"]]] as const)
     assert.doesNotMatch((await crew(reagent, [...held], "2.1.0")).made.textContent, /is here/);
 });

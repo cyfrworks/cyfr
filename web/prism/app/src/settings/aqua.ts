@@ -81,23 +81,20 @@ export function aqua(ground: Ground, page: Page): void {
     }
     throw new Error("not in the crew");
   };
-  /** Says of a member who names one version of a reagent that a later one is here, and offers them the one in use, whichever that comes to be. Their choice stays until its person takes it. */
-  const later = ({ name, revision, brain }: Member, again: () => unknown): Node => {
-    const at = el("div", { hidden: "" });
+  /** Says of a member who names one version of a reagent that a later one is here, and what to change to go by the one in use, whichever that comes to be. Their choice stays until its person changes it. */
+  const later = ({ name, brain }: Member): Node => {
+    const at = el("p", { class: "quiet", hidden: "" });
     const [kind, named, version] = "model" in brain ? brain.model.reagent.split(":") : [];
-    if (!("model" in brain) || version === undefined) return at;
-    const { model } = brain.model;
+    if (version === undefined) return at;
     const reagent = `${kind}:${named}`;
     void kernel.call("entry.inspect", { entry: reagent }).then((answer) => {
       if (!("entry" in answer)) return;
       const { active, versions } = answer.entry;
       // The latest is first, and one that is here no more is told of when it is asked.
       if (versions.findIndex((it) => it.version === version) < 1) return;
+      const goes = active === undefined ? "" : ` To have them go by the version in use (${active}), press Change and take the version out of the reagent: ${reagent}.`;
+      at.textContent = `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${versions[0]?.version} is here.${goes}`;
       at.hidden = false;
-      at.append(
-        el("p", { class: "quiet" }, `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${versions[0]?.version} is here.`),
-        ...(active === undefined ? [] : [page.act("crew.set", { name, seen: revision, brain: { model: { model, reagent } } }, again, `Use the version in use (${active})`)]),
-      );
     }, () => {});
     return at;
   };
@@ -124,7 +121,7 @@ export function aqua(ground: Ground, page: Page): void {
         form.setAttribute("open", "");
         changing.replaceChildren(form);
       };
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(brain)), button("Change", change), later(member, again));
+      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(brain)), button("Change", change), later(member));
     },
     "There is no crew.",
   );
