@@ -252,6 +252,12 @@ pub(crate) struct DeviceRow {
     /// Whether a declared restore put it out, and its person has not let it
     /// back in since: they do that with their passkey alone.
     pub(crate) put_out: bool,
+    /// Whether it waits for its person since then: until they let it back in
+    /// or remove it.
+    pub(crate) suspended: bool,
+    /// Whether its person's account was not read since then: what the snapshot
+    /// knew of it lets nobody back in.
+    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 
@@ -282,11 +288,8 @@ pub(crate) struct LinkPeerRow {
     /// The device that said hello through it. None for one a browser alone
     /// came through.
     pub(crate) device: Option<Digest>,
-    /// Whether a declared restore suspended it.
+    /// Whether a declared restore suspended it, with its device.
     pub(crate) suspended: bool,
-    /// Whether its person's account was not read since: what the snapshot
-    /// knew of it lets nobody back in.
-    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 

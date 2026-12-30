@@ -511,6 +511,17 @@ pub async fn account(sanctum: &Sanctum, person: PersonId) -> String {
     known.expect("they are of the home")
 }
 
+/// The revision whoever came in by `account` is at, as an administrator is shown
+/// it, or 0 where nobody has.
+pub async fn revision(sanctum: &Sanctum, account: &str) -> u64 {
+    let (core, account) = (sanctum.core.clone(), account.to_owned());
+    let read = sanctum.core.store.read(move |tx| {
+        let known = core.rows(tx).person_of(&account)?;
+        Ok::<_, Refusal>(known.map_or(0, |row| row.rev))
+    });
+    read.await.expect("the home's people are read")
+}
+
 /// Someone the home lets in, with an athanor of their own, who never signed
 /// in: what the door's rows come to, without the door. Each `number` is
 /// another person.

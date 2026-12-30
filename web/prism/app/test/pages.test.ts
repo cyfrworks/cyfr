@@ -605,9 +605,9 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
-  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused/, await presses(1, "Let back in"));
+  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused.* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Let back in"));
   only(1, /deleted for good/, await presses(1, erase));
-  only(4, /^What they kept was erased/, await presses(4, "Let back in"));
+  only(4, /^What they kept was erased, .* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Let back in"));
   // Of somebody who left nothing here, nothing is said to stay.
   only(5, /^They cannot sign in any more\. Nothing of theirs is kept here\.$/, await presses(5, deny));
 });
@@ -615,13 +615,14 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
 async function withBob() {
   let isIn = true;
+  let revision = 1;
   const account = "bob";
-  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived", erasable: false, ...(isIn ? {} : { erasable_at: Date.now() + 86_400_000 }) });
-  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "alice", state: "live" };
+  const bob = () => ({ account, revision, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived", erasable: false, ...(isIn ? {} : { erasable_at: Date.now() + 86_400_000 }) });
+  const alice = { account: "alice", revision: 1, administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "alice", state: "live" };
   const made = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
-    "door.deny": () => ((isIn = false), { denied: { account, person: OTHER_PERSON } }),
-    "door.allow": () => ((isIn = true), { allowed: { account, person: OTHER_PERSON } }),
+    "door.deny": () => (([isIn, revision] = [false, revision + 1]), { denied: { account, person: OTHER_PERSON } }),
+    "door.allow": ({ seen }: Json) => (seen !== revision ? { changed: { revision } } : (([isIn, revision] = [true, revision + 1]), { allowed: { account, person: OTHER_PERSON } })),
     // A home names nobody to everyone whom it lets in no more.
     "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, ...(isIn ? [{ person: OTHER_PERSON, name: "bob" }] : [])] } }),
   });
@@ -740,7 +741,7 @@ test("whoever takes their own administration away is shown how they stand, and n
 test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
   let says: "administers" | "stands" | "nothing" = "administers";
   const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
-  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const removed = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
   const { ground: on, gone } = await ground({
     "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
@@ -778,12 +779,13 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   // Rook is on the second piece. What they kept is erased by another administrator as this one asks.
   let state = "live";
   let isIn = true;
-  const member = (nth: number) => ({ account: `per_${`${nth}`.padStart(4, "0")}`, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", nth), name: `p${nth}`, state: "live" });
-  const rook = () => ({ ...member(200), name: "rook", admitted: isIn, state });
+  let revision = 1;
+  const member = (nth: number) => ({ revision: 1, account: `per_${`${nth}`.padStart(4, "0")}`, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", nth), name: `p${nth}`, state: "live" });
+  const rook = () => ({ ...member(200), name: "rook", revision, admitted: isIn, state });
   const { ground: on, kernel } = await ground({
     "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: after ? { more: false, people: [member(100), rook()] } : { more: true, people: [member(1), member(2)] } }),
-    "door.deny": () => (([isIn, state] = [false, "archived"]), { denied: { account: rook().account } }),
-    "door.allow": () => ((isIn = true), { allowed: { account: rook().account } }),
+    "door.deny": () => (([isIn, state, revision] = [false, "archived", revision + 1]), { denied: { account: rook().account } }),
+    "door.allow": ({ seen }: Json) => (seen !== revision ? { changed: { revision } } : (([isIn, revision] = [true, revision + 1]), { allowed: { account: rook().account } })),
   });
   const made = await shown(settings(on, "people"));
   made.button("More").click();
@@ -797,11 +799,11 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
   row().button("Let back in").click();
   assert.match(row().classed("asks")[0]?.textContent ?? "", /^Let back in: press againThey find what they kept/);
-  state = "erased";
+  [state, revision] = ["erased", 4];
   row().button("Let back in: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  // What was promised is not so any more: nobody was let in by it, and they are asked anew.
-  assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false);
+  // What was promised is not so any more: the home is told what that was, lets nobody in by it, and they are asked anew.
+  assert.deepEqual([kernel.asked("door.allow"), isIn], [[{ account: rook().account, seen: 2 }], false]);
   assert.equal(row().classed("row-says")[0]?.textContent, "They were not let in yet: what they kept was erased.");
   assert.deepEqual(await does("Let back in"), [4, "@rook was let back in. What they kept was erased, and they begin anew.", ""]);
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
@@ -809,7 +811,7 @@ test("what came of it is said as the home says it, in a row of a later piece of 
 });
 
 test("a second press that changes nothing says so by how the home says they stand by then", async () => {
-  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const by: [string, Json[], string, string][] = [
     ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They were let back in already. They find what they kept.", ""],
     ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They were let back in already. What they kept was erased, and they begin anew.", ""],
@@ -818,7 +820,7 @@ test("a second press that changes nothing says so by how the home says they stan
   ];
   for (const [how, now, inRow, beneath] of by) {
     let people: Json[] = [rook];
-    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
+    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }), "door.allow": { changed: { revision: 5 } } });
     const made = await shown(settings(on, "people"));
     made.button("Let back in").click();
     people = now;
@@ -826,14 +828,42 @@ test("a second press that changes nothing says so by how the home says they stan
     for (let turn = 0; turn < 6; turn++) await settle();
     const everyone = made.classed("part")[0] as Page;
     assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
-    assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false, how);
+    assert.deepEqual(kernel.asked("door.allow"), [{ account: rook.account, seen: 2 }], how);
+  }
+});
+
+test("an account nobody had come in by is let in as that, and whoever came and went since is asked about anew", async () => {
+  const [account, person] = ["per_0000cafe", fixtureId("usr", 1)];
+  const carol = { account, revision: 3, administrator: false, admitted: false, bytes: 1, erasable: false, person, name: "carol", state: "archived" };
+  for (const isNew of [true, false]) {
+    let [came, rule] = [false, "deny"];
+    const { ground: on, kernel } = await ground({
+      "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? (came ? [carol] : []) : show === "rules" ? [{ account, rule, ...(came ? { person } : {}) }] : [] } }),
+      "door.allow": ({ seen }: Json) => (seen === (came ? 3 : 0) ? ((rule = "allow"), { allowed: { account } }) : { changed: { revision: 3 } }),
+    });
+    const made = await shown(settings(on, "people"));
+    const outside = () => made.classed("part").find((part) => part.textContent.startsWith("Not here yet")) as Page;
+    outside().button("Let in").click();
+    came = !isNew;
+    outside().button("Let in: press again").click();
+    for (let turn = 0; turn < 6; turn++) await settle();
+    assert.deepEqual(kernel.asked("door.allow"), [{ account, seen: 0 }]);
+    if (isNew) {
+      assert.ok(outside().textContent.includes("May come in"));
+      continue;
+    }
+    // She came, kept something and was removed: that is what they are asked about now.
+    const row = made.classed("row")[0] as Page;
+    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They were not let in yet."]);
+    row.button("Let back in").click();
+    assert.match(row.classed("asks")[0]?.textContent ?? "", /press againThey find what they kept/);
   }
 });
 
 test("what came of a change goes with the people it names", async () => {
   // Whoever let Rook in is an administrator as that is done and as the page is read again, and is refused the people by then.
   let isRefused = false;
-  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const { ground: on } = await ground({
     "athanor.get": () => athanor(true),
     "door.list": ({ show }: Json) => (isRefused ? refusal("not_found", "There is nothing here.", "not_found") : { [show]: { more: false, [show]: show === "people" ? [rook] : [] } }),
@@ -847,7 +877,7 @@ test("what came of a change goes with the people it names", async () => {
 });
 
 test("what came of a change is said under the list where the row it was done in is there no more", async () => {
-  let people: Json[] = [{ account: "per_0000beef", administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" }];
+  let people: Json[] = [{ account: "per_0000beef", revision: 1, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" }];
   const { ground: on } = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }),
     "door.deny": () => ((people = []), { denied: { account: "per_0000beef" } }),

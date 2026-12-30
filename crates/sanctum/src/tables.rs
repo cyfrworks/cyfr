@@ -154,10 +154,10 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, at FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, at);
-    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, put_out = :put_out, at = :at" where "device_kid = :device_kid";
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, suspended, unread, at);
+    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, put_out = :put_out, suspended = :suspended, unread = :unread, at = :at" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
     STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
@@ -249,11 +249,12 @@ arca::statements! { SanctumTables;
     DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     // The key that let one in stays with it: what takes that away takes its way
-    // back, too.
-    REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, put_out = 1" where "state <> 'removed'";
-    // One that an earlier restore suspended is of this one's snapshot, too.
-    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended', unread = 1" where "1";
-    READ_LINK_PEERS = update sanctum_link_peers set "unread = 0" where "person_id = :person_id AND unread = 1";
+    // back, too. One that only waited to be let in had none, and has none now.
+    SUSPEND_DEVICES = update sanctum_devices set "suspended = (state = 'admitted'), state = 'removed', certificate = NULL, put_out = 1, at = :at" where "state <> 'removed'";
+    // One that an earlier restore put out is of this one's snapshot, too.
+    UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1";
+    READ_DEVICES = update sanctum_devices set "unread = 0" where "person_id = :person_id AND unread = 1";
+    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "1";
     // An installation that no device came through, one of somebody the home
     // lets in no more, and one that stood by a device it does not let in.
     DROP_STALE_LINK_PEERS = delete sanctum_link_peers
@@ -277,10 +278,9 @@ arca::statements! { SanctumTables;
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
     SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
 
-    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, unread, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
-    WAYS_BACK = query "SELECT tunnel_key, person_id, device_kid, state, unread, at FROM sanctum_link_peers WHERE device_kid = :device_kid AND state = 'suspended'";
-    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, unread, at);
-    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, unread = :unread, at = :at" where "tunnel_key = :tunnel_key";
+    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
+    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1 AND NOT (p.paused = 2 AND p.read_at = 0)";
@@ -1221,6 +1221,8 @@ impl Record for DeviceRow {
             signer: read.maybe_parsed("signing_kid", Digest::parse)?,
             state: read.parsed("state", device_state_of)?,
             put_out: read.flag("put_out")?,
+            suspended: read.flag("suspended")?,
+            unread: read.flag("unread")?,
             at: read.number("at")?,
         })
     }
@@ -1236,6 +1238,8 @@ fn device(row: &DeviceRow) -> Binds {
         ("signing_kid", maybe(row.signer, text)),
         ("state", text(device_state_word(row.state))),
         ("put_out", flag(row.put_out)),
+        ("suspended", flag(row.suspended)),
+        ("unread", flag(row.unread)),
         ("at", number(row.at)),
     ])
 }
@@ -1284,7 +1288,6 @@ impl Record for LinkPeerRow {
             person: read.parsed("person_id", PersonId::parse)?,
             device: read.maybe_parsed("device_kid", Digest::parse)?,
             suspended,
-            unread: read.flag("unread")?,
             at: read.number("at")?,
         })
     }
@@ -1301,7 +1304,6 @@ fn link_peer(row: &LinkPeerRow) -> Binds {
         ("person_id", text(row.person)),
         ("device_kid", maybe(row.device, text)),
         ("state", text(state)),
-        ("unread", flag(row.unread)),
         ("at", number(row.at)),
     ])
 }
@@ -1839,12 +1841,6 @@ impl Rows<'_, '_> {
         self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
     }
 
-    /// The installations a declared restore suspended through which the device
-    /// `kid` said hello.
-    pub(crate) fn ways_back(&self, kid: &Digest) -> Kept<Vec<LinkPeerRow>> {
-        self.many(WAYS_BACK, Binds(vec![("device_kid", text(kid))]))
-    }
-
     /// How many invitations would let someone in at `now`.
     pub(crate) fn invitations_open(&self, now: u64) -> Kept<u64> {
         let binds = Binds(vec![("now", number(now))]);
@@ -2189,10 +2185,10 @@ impl RowsMut<'_, '_> {
         self.takes(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
     }
 
-    /// The account of `person` was read: whatever of theirs a restore suspended
-    /// waits for them from here on.
+    /// The account of `person` was read: whichever device of theirs a restore
+    /// suspended waits for them from here on.
     pub(crate) fn read_since(&self, person: PersonId) -> Kept<()> {
-        self.run(READ_LINK_PEERS, Binds(vec![("person_id", text(person))]))
+        self.run(READ_DEVICES, Binds(vec![("person_id", text(person))]))
     }
 
     /// Lists no installation by the device `kid` any more.
@@ -2226,6 +2222,8 @@ impl RowsMut<'_, '_> {
             "signing_kid",
             "state",
             "put_out",
+            "suspended",
+            "unread",
             "at",
         ];
         self.run(SET_DEVICE, device(row).only(&names))
@@ -2593,12 +2591,12 @@ impl RowsMut<'_, '_> {
         self.takes(DROP_ANSWERS_BY_SHARE, Binds(vec![("share", text(share))]))
     }
 
-    /// Takes away everything a declared restore takes from the rows as they
-    /// stand, but for the cards that wait or allowed what is not done: each of
-    /// those changes on its own, and for the setup token, which is spent
+    /// Takes away at `now` everything a declared restore takes from the rows as
+    /// they stand, but for the cards that wait or allowed what is not done: each
+    /// of those changes on its own, and for the setup token, which is spent
     /// (`spend_setup`). Who the home lets in, its rules, and who sits where
     /// stay. Whoever restores counts it (`reduces`).
-    pub(crate) fn take_away(&self) -> Kept<()> {
+    pub(crate) fn take_away(&self, now: u64) -> Kept<()> {
         for change in [
             RAISE_PEOPLE,
             RAISE_ATHANORS,
@@ -2614,12 +2612,12 @@ impl RowsMut<'_, '_> {
             // back only for a device that was let in until now.
             DROP_STALE_LINK_PEERS,
             SUSPEND_LINK_PEERS,
-            REMOVE_DEVICES,
             END_EVERY_SESSION,
         ] {
             self.run(change, Binds(Vec::new()))?;
         }
-        Ok(())
+        self.run(SUSPEND_DEVICES, Binds(vec![("at", number(now))]))?;
+        self.run(UNREAD_DEVICES, Binds(Vec::new()))
     }
 
     /// Spends the home's setup token at `now`, if nobody has: one a

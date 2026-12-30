@@ -6,8 +6,9 @@
 /** Let an account into this CYFR. */
 export interface DoorAllowArgs {
   account: Account;
+  seen: Revision;
 }
-export type DoorAllowAnswer = { allowed: { account: Account; person?: PersonId } };
+export type DoorAllowAnswer = { allowed: { account: Account; person?: PersonId } } | { changed: { revision: Revision } };
 
 /** Make someone an administrator of this CYFR no more. */
 export interface DoorDemoteArgs {
@@ -51,10 +52,13 @@ export interface Member {
   erasable_at?: number;
   name?: string;
   person: PersonId;
+  revision: Revision;
   state: "live" | "archived" | "purging" | "erased";
 }
 
 export type PersonId = string;
+
+export type Revision = number;
 
 export interface Rule {
   account: Account;
@@ -78,7 +82,8 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
-        "account": "Account"
+        "account": "Account",
+        "seen": "As seen"
       },
       "sentence": "They can sign in here and have an athanor of their own.",
       "title": "Let into this CYFR"

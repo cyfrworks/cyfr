@@ -14,7 +14,6 @@ use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusa
 use sanctum::cards::{
     Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ToolServer,
 };
-use sanctum::ops::{DoorAllow, DoorHandlers};
 use sanctum::testing::{
     Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
 };
@@ -476,16 +475,7 @@ impl Two {
         for definition in both() {
             assert_eq!(self.stands(&definition).await, Err(ended()));
         }
-        let first = self.home.sanctum.clone();
-        let args = json!({ "account": bob().identifier });
-        let gate = self.home.sanctum.gate();
-        let let_in = gate.answer::<DoorAllow>(
-            &self.alice,
-            raw(args),
-            move |call| Box::pin(async move { DoorHandlers::allow(&*first, call).await }),
-            sanctum::unrepeatable,
-        );
-        answer(let_in.await);
+        super::door::lets_back(&self.home, &self.alice, &bob()).await;
     }
 }
 

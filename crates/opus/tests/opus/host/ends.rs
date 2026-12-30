@@ -112,10 +112,10 @@ impl Two {
 
     /// They are let in again, and sign in.
     async fn allows(&mut self) {
-        let (args, door) = (
-            json!({ "account": bob().identifier }),
-            self.home.sanctum.clone(),
-        );
+        let door = self.home.sanctum.clone();
+        let account = bob().identifier;
+        let seen = sanctum::testing::revision(&door, &account).await;
+        let args = json!({ "account": account, "seen": seen });
         let allowed = self.home.sanctum.gate().answer::<DoorAllow>(
             &self.admin,
             raw(&args),
