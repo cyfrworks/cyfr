@@ -183,7 +183,7 @@ test("the application may not reach what is the kernel's alone, over a real port
 });
 
 /** Stores a credential through the kernel's form and its signature, as a person does across the two pages. */
-async function stored(kind: "api_key" | "chat" | "signing", named: string, host: string, typed: string) {
+async function stored(kind: "api_key" | "chat" | "signing", named: string, host: string, typed: string, under = "") {
   const first = rings();
   const filled = first.app.form("secret_form");
   const form = first.forms.dialog as unknown as FakeElement;
@@ -198,6 +198,7 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   // request any other goes the form fills in, as the hosts are typed.
   if (hosts) hosts.value = host;
   hosts?.dispatch("input");
+  if (under) (form.querySelectorAll("textarea")[0] as FakeElement).value = under;
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
 
@@ -318,12 +319,21 @@ test("a chat app that posts what is written to it is paired with what it signs w
 });
 
 test("a share is made in the kernel's form, with the audience its person chose, under a signature", { timeout: 5000 }, async () => {
+  // Two keys of its own: one that may go below one path, and one that may go anywhere at its host.
+  const [lent, wide] = [await stored("api_key", "Lent", "lent.example", `${SECRET}-lent`, "/v1"), await stored("api_key", "Wide", "wide.example", `${SECRET}-wide`)];
+  const [subject, unbounded] = [String(lent.asked?.args.entry), String(wide.asked?.args.entry)];
   const first = rings();
   const filled = first.app.form("share_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = fixtureId("ent", 1);
+  const [what, , who] = form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
+  // The one is offered by its name, as is whoever else is here. The other is shown with what it lacks, and the home refuses it before anybody signs.
+  const offered = new Map(what.elements.map((option) => [option.getAttribute("value"), option.textContent]));
+  assert.deepEqual([offered.get(subject), offered.has(unbounded), who.elements[1]?.textContent], ["Lent, sent to lent.example", false, "@bob"]);
+  assert.match(form.textContent, /Name a path below \/ .*Wide, sent to wide\.example/);
+  const refused = await first.confirmations.call("share.create", { subject: unbounded, audience: { person: OTHER_PERSON } });
+  assert.equal("refusal" in refused && refused.refusal.reason, "credential_unbounded");
+  what.value = subject;
   who.value = OTHER_PERSON;
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
@@ -334,11 +344,11 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const second = rings(first.store);
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
-  assert.deepEqual(asked?.args, { subject: fixtureId("ent", 1), audience: { person: OTHER_PERSON } });
+  assert.deepEqual(asked?.args, { subject, audience: { person: OTHER_PERSON } });
   assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
   second.forms.done(asked, outcome);
   assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");
-  const shares = home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "share.create");
+  const shares = home.heard.map((text) => JSON.parse(text)).filter(({ op, args }) => op === "share.create" && args.subject === subject);
   assert.deepEqual(shares.map(({ idem, confirmation }) => [idem, confirmation]), [[asked?.idem, undefined], [asked?.idem, card]]);
   second.end();
 });

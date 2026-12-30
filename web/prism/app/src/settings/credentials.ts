@@ -7,7 +7,8 @@
 
 import { button, el } from "../dom.ts";
 import type { EntryKind } from "../gen/vault.ts";
-import { type Choice, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
+import { type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
+import type { Choice } from "../../../shared/src/names.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";

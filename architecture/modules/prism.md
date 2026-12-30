@@ -60,7 +60,8 @@ web/prism/
   kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
                system.ts (the native system document) is Not built yet.
   app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
-  shared/      What both read from: how a list is typed into a field and read again.
+  shared/      What both read from: how a list is typed into a field and read again,
+               and what people and the threads they share are called, with two that read alike told apart.
 ```
 
 | Package | May depend on | Never depends on |

@@ -14,7 +14,7 @@ import { People } from "../src/people.ts";
 import { threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
-import { reads } from "../../kernel/test/stub-roster.ts";
+import { ME, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { type Page, happens, page, settle } from "./page.ts";
@@ -603,6 +603,92 @@ test("a shared thread that is begun here stands in the one list, beside a person
   assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
   assert.ok(list.button("Plans").getAttribute("aria-current"));
   assert.ok(list.button("Move the blog"));
+});
+
+test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
+  const [bob, eve] = ["usr_01a09fee-045b-770b-b745-a62792bb8790", "usr_01a09fee-045b-770b-b745-a62792bb8791"];
+  const paired = SHARED.replace(/.$/, "9");
+  // Eve came in after the page read who is here, and is there the first time the list is opened.
+  const everyone = { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false };
+  const { body, press, heading, asked, turns } = await opened(1200, {
+    "shared_thread.everyone": { everyone },
+    "shared_thread.pair": { paired: { thread: paired } },
+  });
+  const list = body.classed("threads")[0] as Page;
+  const folded = list.classed("new-thread")[0] as Page & { open: boolean };
+  everyone.people.push({ person: eve, name: "eve" });
+  folded.open = true;
+  folded.dispatch("toggle");
+  await turns();
+  const kind = folded.tagged("select")[0] as Page;
+  const chooses = (label: string) => folded.tagged("select").find((made) => made.getAttribute("aria-label") === label) as Page;
+  const picks = (from: Page, value: string) => ((from.value = value), from.dispatch("change"));
+  picks(kind, "shared");
+  (folded.tagged("input")[0] as Page).value = "Plans";
+  const seats = chooses("People to seat");
+  assert.deepEqual(seats.tagged("option").map((option) => option.textContent), ["Choose one", "@bob", "@eve"]);
+  for (const person of [bob, eve, eve]) picks(seats, person);
+  const taken = () => (folded.classed("chosen")[0] as Page).tagged("button").map((made) => made.textContent);
+  assert.deepEqual([taken(), seats.value], [["@bob ×", "@eve ×"], ""]);
+  folded.button("@bob ×").click();
+  assert.deepEqual(taken(), ["@eve ×"]);
+  picks(seats, bob);
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.create"), heading(), taken()], [[{ title: "Plans", people: [eve, bob] }], "Plans", []]);
+  assert.ok(list.button("PlansWith @eve, @bob"));
+
+  // A group begins with whoever was chosen for it, or not at all: one who left meanwhile is taken off first.
+  picks(kind, "shared");
+  (folded.tagged("input")[0] as Page).value = "Garden";
+  for (const person of [bob, eve]) picks(seats, person);
+  everyone.people = everyone.people.filter(({ person }) => person !== eve);
+  folded.open = true;
+  folded.dispatch("toggle");
+  await turns();
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.create").length, taken(), folded.classed("trouble")[0]?.textContent], [1, ["@bob ×", "Not in this list any more ×"], "Take off whoever says “Not in this list any more”, or choose again."]);
+  folded.button("Not in this list any more ×").click();
+  await press("New thread", folded);
+  assert.deepEqual(asked("shared_thread.create").at(-1), { title: "Garden", people: [bob] });
+
+  // With one person: nobody is asked for until someone is chosen.
+  picks(kind, "pair");
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  picks(chooses("With whom"), bob);
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), heading()], [[{ person: bob }], "@bob"]);
+  assert.doesNotMatch(list.textContent, /usr_/);
+});
+
+test("a list of people that was opened while the home was away is read once it is back, and what was chosen stays", async () => {
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const answers: Record<string, unknown> = { "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false } } };
+  const { body, home, turns, press, asked } = await opened(1200, answers);
+  const folded = (body.classed("threads")[0] as Page).classed("new-thread")[0] as Page & { open: boolean };
+  const opens = async () => {
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+  };
+  await opens();
+  const [kind, who] = [folded.tagged("select")[0] as Page, folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom") as Page];
+  kind.value = "pair";
+  kind.dispatch("change");
+  who.value = bob;
+  who.dispatch("change");
+  home("lost");
+  const held = answers["shared_thread.everyone"];
+  answers["shared_thread.everyone"] = undefined;
+  await opens();
+  assert.equal(who.tagged("option")[0]?.textContent, "This list could not be read.");
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Who there is to choose from could not be read. Have it read again first."]);
+  answers["shared_thread.everyone"] = held;
+  home("live");
+  await turns();
+  await turns();
+  assert.deepEqual([who.tagged("option").map((option) => option.textContent), who.value], [["Choose one", "@bob"], bob]);
 });
 
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {

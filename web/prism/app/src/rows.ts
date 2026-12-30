@@ -6,7 +6,8 @@
 // in a row is given back to the letter, a space or a comma of its own too.
 
 import { button, el } from "./dom.ts";
-import { type Choice, type Control, type Field, Missing, holds } from "./parts.ts";
+import { type Control, type Field, Missing, holds } from "./parts.ts";
+import type { Choice } from "../../shared/src/names.ts";
 
 /** One part of a row: what it is called, and what it looks like or is one of. */
 export interface Column {

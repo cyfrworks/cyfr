@@ -2297,6 +2297,7 @@
                       "placement": "authorization: Bearer {}",
                       "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "revision": 9007199254740991,
+                      "shareable": "narrowed",
                       "state": "revoked"
                     }
                   ],

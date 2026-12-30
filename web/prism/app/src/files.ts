@@ -272,22 +272,23 @@ type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"]
 function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const { kernel, people } = ground;
   const threads = new Choices("You share no threads.");
-  const whom = new Choices("Nobody else sits in this thread.");
+  const whom = new Choices("Nobody else sits in this thread.", { ofPeople: true });
   const thread = picker("Shared thread", threads, {
     chose: () => {
       // What is still being read is of the thread that was chosen before.
       reading++;
       offer.hidden = thread.read() === undefined;
       if (offer.hidden) return shown.replaceChildren();
-      void whom.offer(seated(ground, thread.read() as string));
+      const chosen = thread.read() as string;
+      void whom.offer(() => seated(ground, chosen));
       return read();
     },
   });
-  void threads.offer(sharedChoices(ground));
-  // Somebody may be called something else by now, or somebody else what they are.
+  void threads.offer(() => sharedChoices(ground));
+  // Somebody may be called something else by now, or somebody else what they are, and a home that was away is back.
   people.says(thread.element, () => {
     threads.anew();
-    whom.anew();
+    if (thread.read() !== undefined) whom.anew();
   });
   const shown = el("div", { class: "rows" });
   let reading = 0;
