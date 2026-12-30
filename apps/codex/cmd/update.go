@@ -491,12 +491,14 @@ type updater struct {
 	// reads when the stopped image answers the same release.
 	leaving string
 	left    scaffoldRelease
-	// caddy is Caddyfile as the update read it before its offer (plan),
-	// switched what it left in its place, nil until it has, and edited which of
-	// it and docker-compose.yml is not the file the release being left shipped
+	// caddy is Caddyfile as the update read it before its offer (plan), placed
+	// whether the release's has taken its place, placedAs what was there then,
+	// nil where that did not read, and edited which of it and
+	// docker-compose.yml is not the file the release being left shipped
 	// (fileEdits).
 	caddy    folderFile
-	switched *folderFile
+	placed   bool
+	placedAs *folderFile
 	edited   []string
 	snapshot string
 	// snapshotNeedsOldCyfr is whether only the old release's CLI reads the
@@ -2866,15 +2868,6 @@ func copyTo(in io.Reader, dst string) error {
 
 // ---- the switch -----------------------------------------------------------------
 
-// lays are those of ownerFiles that the switch lays where there is none, as
-// snapshot.json names them.
-func (u *updater) lays() map[string]string {
-	if u.scaffold == nil || !u.caddy.gone {
-		return nil
-	}
-	return map[string]string{caddyfile: u.releasesCaddyfile().digest()}
-}
-
 // releasesCaddyfile is the release's Caddyfile as the switch puts it in place:
 // open to whom the one before it was, and to every account where there was none.
 func (u *updater) releasesCaddyfile() folderFile {
@@ -2888,27 +2881,38 @@ func (u *updater) releasesCaddyfile() folderFile {
 
 // switchCaddyfile puts the release's Caddyfile in the place of the person's, or
 // where there was none, whole or not at all: what is there must still be what the
-// plan read and the snapshot holds, looked at last thing before. What it has put
-// there is noted (switched), for putCaddyfileBack.
+// plan read and the snapshot holds, looked at last thing before. That it is in
+// place is noted (placed), with what is there then (placedAs), and written down
+// where there was none (writeLaid).
 func (u *updater) switchCaddyfile() error {
 	f := u.releasesCaddyfile()
 	now, err := u.caddy.read()
 	if err != nil || !u.caddy.is(now) {
 		return fmt.Errorf("Caddyfile changed while cyfr update ran; the snapshot is %s", u.snapshot)
 	}
-	switch {
-	case u.caddy.gone:
-		err = f.lay()
-	case bytes.Equal(f.data, u.caddy.data):
+	place := access.ReplaceFile
+	if u.caddy.gone {
+		place = access.PlaceFile
+	} else if bytes.Equal(f.data, u.caddy.data) {
 		return nil
-	default:
-		err = f.put()
 	}
+	u.placed, err = f.write(place)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("Caddyfile was made while cyfr update ran; the snapshot is %s", u.snapshot)
 	}
-	if now, readErr := f.read(); readErr == nil && f.is(now) {
-		u.switched = &now
+	if !u.placed {
+		return err
+	}
+	now, readErr := f.read()
+	if readErr == nil && !bytes.Equal(now.data, f.data) {
+		readErr = errors.New("it is another already")
+	}
+	if readErr != nil {
+		return fmt.Errorf("the release's Caddyfile was put in place, and what is there cannot be checked (%v)", readErr)
+	}
+	u.placedAs = &now
+	if err == nil && u.caddy.gone {
+		err = writeLaid(u.snapshot, now)
 	}
 	if err != nil {
 		return err
@@ -2921,15 +2925,27 @@ func (u *updater) switchCaddyfile() error {
 	return nil
 }
 
-// putCaddyfileBack puts back what the switch replaced (switched), while it is as
-// the switch left it: any other is a change of the person's since, which stays.
+// putCaddyfileBack puts back what the switch replaced, while what is there is as
+// the switch left it. One that somebody changed since stays, and is said; one that
+// cannot be checked stays too, and is the error.
 func (u *updater) putCaddyfileBack() error {
-	if u.switched == nil {
+	if !u.placed {
 		return nil
 	}
 	now, err := u.caddy.read()
-	if err != nil || !u.switched.is(now) {
-		return err
+	switch {
+	case err != nil:
+		return fmt.Errorf("the Caddyfile the update put in place cannot be checked and is left as it is: %w", err)
+	case u.placedAs == nil:
+		return errors.New("the Caddyfile the update put in place could not be checked and is left as it is")
+	case !u.placedAs.is(now):
+		fmt.Fprintln(u.out, "Caddyfile is left as it is: somebody changed it after the update had put the release's in place.")
+		return nil
+	}
+	if u.caddy.gone {
+		if err := dropLaid(u.snapshot); err != nil {
+			return err
+		}
 	}
 	return u.caddy.put()
 }
@@ -2948,7 +2964,7 @@ func (u *updater) switchCompose() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(u.compose.path, u.compose.release, access.ModeOf(u.compose.path, info)); err != nil {
+	if err := writeFileAtomic(u.compose.path, u.compose.release, info.Mode().Perm()); err != nil {
 		return err
 	}
 	said := fmt.Sprintf("docker-compose.yml is now release %s's own file; the one it replaced, with any edits you made to it, is %s, to copy back from what you still need.", u.version, filepath.Join(u.snapshot, "compose"))

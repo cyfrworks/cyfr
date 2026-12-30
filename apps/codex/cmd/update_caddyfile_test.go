@@ -6,10 +6,14 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -192,6 +196,133 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			}
 		})
 	}
+
+	// Only the written record of an update that put it there lets a restore take a
+	// Caddyfile away, and only while it is as that update left it.
+	t.Run("a restore leaves any other", func(t *testing.T) {
+		refused := func(t *testing.T, r *restoreScenario) {
+			t.Helper()
+			before := treeOf(t, r.project)
+			out, err := r.restore(true)
+			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the snapshot has none") {
+				t.Fatalf("cyfr restore answered %v\n%s", err, out)
+			}
+			r.nothingStopped()
+			if after := treeOf(t, r.project); !maps.Equal(before, after) {
+				t.Errorf("the refused restore changed CYFR's folder")
+			}
+		}
+		t.Run("one made before the switch, of the release's bytes", func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.lose("Caddyfile")
+			s.edit(databaseAt, sqliteBytes)
+			s.answer("eval.db", databaseAt)
+			s.onScaffold = func() { s.edit("Caddyfile", theCaddyfile); s.chmod("Caddyfile", 0o644) }
+			askWith(t, false, strings.NewReader(""))
+			if out, err := s.run(context.Background()); err == nil || !strings.Contains(err.Error(), "Caddyfile changed while cyfr update ran") {
+				t.Fatalf("the update answered %v\n%s", err, out)
+			}
+			r := &restoreScenario{updateScenario: s, dir: s.snapshotDir()}
+			for name, content := range map[string]string{"docker": restoreFakeDocker, "log": ""} {
+				if err := os.WriteFile(filepath.Join(s.fake, name), []byte(content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refused(t, r)
+		})
+		record := func(r *restoreScenario, change func(laid map[string]string)) {
+			at := filepath.Join(r.dir, laidRecord)
+			laid := map[string]string{}
+			if err := json.Unmarshal([]byte(read(t, at)), &laid); err != nil {
+				t.Fatal(err)
+			}
+			change(laid)
+			data, err := json.Marshal(laid)
+			if err == nil {
+				err = os.WriteFile(at, data, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, change := range map[string]func(r *restoreScenario){
+			"its permissions changed": func(r *restoreScenario) {
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows has no such permissions")
+				}
+				r.chmod("Caddyfile", 0o600)
+			},
+			"its bytes changed": func(r *restoreScenario) { r.edit("Caddyfile", edited) },
+			"a link to one like it": func(r *restoreScenario) {
+				if err := errors.Join(os.Rename("Caddyfile", "mine"), os.Symlink("mine", "Caddyfile")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"no record": func(r *restoreScenario) {
+				if err := os.Remove(filepath.Join(r.dir, laidRecord)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"a record cut short": func(r *restoreScenario) {
+				if err := os.Truncate(filepath.Join(r.dir, laidRecord), 20); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"another folder's record": func(r *restoreScenario) { record(r, func(laid map[string]string) { laid["folder"] = "/elsewhere" }) },
+			"another list's record":   func(r *restoreScenario) { record(r, func(laid map[string]string) { laid["list"] = "D:P(A;;FA;;;WD)" }) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose("Caddyfile") })
+				change(r)
+				refused(t, r)
+			})
+		}
+		// No other file is ever one an update put there.
+		t.Run("another file", func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose("Caddyfile") })
+			r.edit(".env.locus", theCaddyfile)
+			r.chmod(".env.locus", r.mode("Caddyfile"))
+			if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds .env.locus and the snapshot has none") {
+				t.Fatalf("cyfr restore answered %v\n%s", err, out)
+			}
+		})
+		// It is looked at again as it is taken away.
+		t.Run("changed after the stop", func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose("Caddyfile") })
+			snap, err := readSnapshot(r.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, err := snap.folderFiles()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.edit("Caddyfile", edited)
+			i := slices.IndexFunc(files, func(f folderFile) bool { return f.name == "Caddyfile" })
+			if i < 0 || files[i].put() == nil || read(t, "Caddyfile") != edited {
+				t.Errorf("one changed since goes: %q", read(t, "Caddyfile"))
+			}
+		})
+	})
+
+	t.Run("one that cannot be checked stays, and is said", func(t *testing.T) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.lose("Caddyfile")
+		snapshot := t.TempDir()
+		u := &updater{command: "update", version: testVersion, out: io.Discard, snapshot: snapshot, scaffold: fakeScaffold{s, testVersion}, caddy: folderFile{name: caddyfile, linked: true, gone: true}}
+		if err := u.switchCaddyfile(); err != nil || !fileExists(filepath.Join(snapshot, laidRecord)) {
+			t.Fatalf("the switch answered %v, and its record is there: %t", err, fileExists(filepath.Join(snapshot, laidRecord)))
+		}
+		as := u.placedAs
+		u.placedAs = nil
+		if err := u.putCaddyfileBack(); err == nil || !strings.Contains(err.Error(), "is left as it is") || read(t, "Caddyfile") != theCaddyfile {
+			t.Errorf("it answered %v, and Caddyfile holds %q", err, read(t, "Caddyfile"))
+		}
+		u.placedAs = as
+		if err := u.putCaddyfileBack(); err != nil || fileExists("Caddyfile") || fileExists(filepath.Join(snapshot, laidRecord)) {
+			t.Errorf("taken back it answered %v, with the file there: %t, and its record: %t", err, fileExists("Caddyfile"), fileExists(filepath.Join(snapshot, laidRecord)))
+		}
+	})
 
 	t.Run("changed once the switch was through", func(t *testing.T) {
 		for name, since := range map[string]func(s *updateScenario){

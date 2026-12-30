@@ -18,10 +18,21 @@ func CreatePrivate(dir, pattern string) (*os.File, error) { return os.CreateTemp
 // ModeOf is the permissions of the file at name, which info is of.
 func ModeOf(_ string, info os.FileInfo) os.FileMode { return info.Mode().Perm() }
 
-// ListOf, GiveList and Settle are of the access lists by which Windows says who
-// may open a file: here its mode says it, and each does nothing.
+// What follows is of the access lists by which Windows says who may open a file.
+// Here its mode says it: no file has one, and each does nothing.
+
 func ListOf(string) (string, error) { return "", nil }
+
+func Effective(string) string { return "" }
+
+func Shut(string) bool { return false }
+
+func ListFor(os.FileMode) string { return "" }
+
+func Settle(string, os.FileMode) error { return nil }
+
+func SettleLike(string, string, os.FileMode) error { return nil }
 
 func GiveList(string, string) error { return nil }
 
-func Settle(string, os.FileMode, string) error { return nil }
+func KeepList(string, string) error { return nil }
