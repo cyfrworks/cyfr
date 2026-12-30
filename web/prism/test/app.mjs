@@ -200,7 +200,7 @@ await proof(async (keep) => {
     }, outer);
     // Its key is there once it is read, which is the last that moves the thread.
     await page.waitFor(APP, "the card inside", () => document.querySelector(".said > li:last-child .tc-kind")?.textContent.startsWith("note · C"));
-    // A key goes to the frame that its person last pressed in.
+    // A key goes to the frame that its person last pressed in. The first press after a window became another size may not reach it.
     const head = await page.call(APP, (outer) => {
       const made = document.querySelector(`.said [data-card="${outer}"] h3`);
       made.scrollIntoView({ block: "center" });
@@ -208,7 +208,10 @@ await proof(async (keep) => {
       return { x: x + 4, y: y + 4 };
     }, outer);
     const frame = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().toJSON());
-    for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: frame.x + head.x, y: frame.y + head.y, button: "left", clickCount: 1 });
+    await until("the press in the thread", async () => {
+      for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: frame.x + head.x, y: frame.y + head.y, button: "left", clickCount: 1 });
+      return page.call(APP, () => document.hasFocus());
+    });
     await page.call(APP, (outer) => [...document.querySelectorAll(`.said [data-card="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss").focus({ preventScroll: true }), outer);
     const { stands } = await asks();
     const key = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}), ...more });
