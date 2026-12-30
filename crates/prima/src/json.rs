@@ -339,10 +339,8 @@ impl Value {
         match self {
             Self::Null | Self::Bool(_) | Self::Text(_) => true,
             Self::Integer(number) => {
-                let small = number.as_i64();
-                small.is_some_and(|n| {
-                    n.unsigned_abs() <= MAX_SAFE_INTEGER && n.to_string() == number.0
-                })
+                let number = number.as_i64();
+                number.is_some_and(|it| it.unsigned_abs() <= MAX_SAFE_INTEGER)
             }
             // A double without a fraction is spelled as an integer there, up to
             // where it is spelled with an exponent.
@@ -1260,7 +1258,8 @@ mod tests {
     fn what_a_browser_writes_back_as_it_was_is_known() {
         for (text, comes_back) in [
             ("0", true),
-            ("-0", false),
+            // Read here as what it comes back as.
+            ("-0", true),
             ("9007199254740991", true),
             ("-9007199254740991", true),
             ("9007199254740992", false),

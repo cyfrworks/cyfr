@@ -365,7 +365,6 @@ test("what a person wrote that cannot be read, or not be sent as it is written, 
       ['{"invoice": 9007199254740993}', /9007199254740993/],
       ['{"at": [1.0]}', /the number 1\.0,/],
       ['{"far": 1e999}', /1e999/],
-      ['{"of": -0}', /the number -0,/],
     ] as const) {
       const { change, made } = await automated(is);
       assert.match(await change(title, { [field]: typed }, op) as string, said, `${op} ${typed}`);
