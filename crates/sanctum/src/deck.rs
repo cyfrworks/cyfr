@@ -1149,7 +1149,8 @@ pub(crate) fn fresh(
     also.extend(naming);
     also.extend(through.said);
     also.extend(lending.said);
-    let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
+    let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
+    called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
     let asked = Content {
         args: asked,
         called: &called,

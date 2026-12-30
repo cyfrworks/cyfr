@@ -657,7 +657,16 @@ impl<'a> Arguments<'a> {
 
 /// What the things a call names by their id are called to their person, by the
 /// argument each is named in.
-pub(crate) type Called = BTreeMap<&'static str, String>;
+pub(crate) type Called = BTreeMap<&'static str, Says>;
+
+/// How a card says what a call names by its id.
+#[derive(Debug)]
+pub(crate) enum Says {
+    /// By its name alone, which nothing else has.
+    Name(String),
+    /// By its name, and its id after that.
+    NameAndId(String),
+}
 
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
@@ -707,8 +716,8 @@ pub(crate) struct Content<'a> {
 /// What its person is shown of a call of `decl` before they sign for it: the
 /// resource it is on, every argument the catalog gives a label, and what its
 /// owner says of it, with nothing left out and nothing said of the others.
-/// An argument that holds others is shown as each of them, and the id of what
-/// is `called` something after its name.
+/// An argument that holds others is shown as each of them, and what is `called`
+/// something by its name.
 pub(crate) fn preview(
     home: Home,
     athanor: String,
@@ -726,7 +735,8 @@ pub(crate) fn preview(
     let named = |arg: &str| {
         let (value, name) = (args.get(arg)?, called.get(arg));
         Some(match name {
-            Some(name) => Value::Text(format!("{name} ({})", said(value)?)),
+            Some(Says::Name(name)) => Value::Text(name.clone()),
+            Some(Says::NameAndId(name)) => Value::Text(format!("{name} ({})", said(value)?)),
             None => value.clone(),
         })
     };

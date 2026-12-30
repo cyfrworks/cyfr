@@ -47,6 +47,7 @@ export interface Member {
   administrator: boolean;
   admitted: boolean;
   bytes: number;
+  name?: string;
   person: PersonId;
   state: "live" | "archived" | "purging" | "erased";
 }
@@ -55,6 +56,7 @@ export type PersonId = string;
 
 export interface Rule {
   account: Account;
+  person?: PersonId;
   rule: "allow" | "deny";
 }
 

@@ -44,6 +44,8 @@ export class People {
   #reading: Promise<{ failed?: unknown }> | undefined;
   /** Whether the home was away, or did not say who is here, since that was read last. */
   #wasLost = false;
+  /** Which reading is the last. */
+  #nth = 0;
   #soon = 0;
   #calledOff: (() => void) | undefined;
   readonly #kernel: Pick<Kernel, "call">;
@@ -55,24 +57,39 @@ export class People {
   }
 
   /** Reads who this page's person is. It fails where the home does not say, for whoever draws to say so and ask again. */
-  async know(): Promise<void> {
-    this.me = (await this.#kernel.call("athanor.get", {})).athanor;
+  async know(): Promise<Me> {
+    return (this.me = (await this.#kernel.call("athanor.get", {})).athanor);
   }
 
   /**
    * Reads what everyone is called, once however many ask meanwhile, and again
    * after a while. Names that cannot be read leave the ones there were.
    * Whatever says a name says it anew, once, if any is another, or if the
-   * home was away meanwhile: what could not be read then is read by it.
+   * home was away meanwhile: what could not be read then is read by it. With
+   * `anew`, as after somebody came or went, a reading that is under way counts
+   * for nothing: it may be of before.
    */
-  async refresh(): Promise<void> {
-    await this.#refreshed();
+  async refresh(anew = false): Promise<void> {
+    await this.#refreshed(anew);
   }
 
-  #refreshed(): Promise<{ failed?: unknown }> {
-    return (this.#reading ??= this.#everyone()
-      .then((names) => (this.#keep(names), {}), (failed: unknown) => ((this.#wasLost = true), { failed }))
+  #refreshed(anew = false): Promise<{ failed?: unknown }> {
+    if (this.#reading && !anew) return this.#reading;
+    const mine = ++this.#nth;
+    const isLast = () => mine === this.#nth;
+    return (this.#reading = this.#everyone()
+      .then(
+        (names) => {
+          if (isLast()) this.#keep(names);
+          return {};
+        },
+        (failed: unknown) => {
+          if (isLast()) this.#wasLost = true;
+          return { failed };
+        },
+      )
       .finally(() => {
+        if (!isLast()) return;
         this.#reading = undefined;
         this.#again();
       }));

@@ -15,6 +15,7 @@ use sanctum::testing::{AllowGate, Inline, NoQuota, Outside, Parts, athanor_of, p
 
 use super::*;
 use crate::core::usage::Counter;
+use crate::loci::rows::is_on;
 use crate::purge;
 use crate::testkit::Scripted;
 use crate::testkit::locus::pool::uses;
@@ -215,9 +216,9 @@ async fn a_day_has_no_more_rows_of_a_role_than_it_has_counters() {
     let written = store.write(Lane::Normal, move |tx| {
         let home = tx.home();
         let mut counting = Counting {
-            role: Role::Backends,
+            of: &Role::Backends.into(),
             boot: "a",
-            known: BTreeMap::new(),
+            heard: BTreeMap::new(),
             held: BTreeMap::from([(7, MAX_COUNTERS - 1)]),
         };
         uses.iter()
@@ -427,4 +428,39 @@ async fn a_program_s_name_is_read_from_its_person_s_own_row() {
     assert_eq!(mine, [(None, 9), named("claude", 7)]);
     assert_eq!(theirs, [(None, 2), named("theirs", 1)]);
     drop(home);
+}
+
+/// Two nodes that call their starts by one name have rows of their own, each of
+/// whom it has: one raises nothing of the other's, and takes no room of its day
+/// however much it says.
+#[tokio::test]
+async fn what_a_node_counted_is_its_own() {
+    let home = opened().await;
+    let store = home.opus.sanctum.store();
+    let [mine, theirs, _] = athanors();
+    let day = day_at(home.clock.now().0);
+    let of = move |athanor, subject: String, amount| Use {
+        athanor,
+        day,
+        kind: HolderKind::Program,
+        subject,
+        amount,
+    };
+    let written = store.write(Lane::Normal, move |tx| {
+        let home = tx.home::<OpusTables>();
+        assert!(is_on(&home, mine, "one")? && is_on(&home, theirs, "two")?);
+        let [one, two] = ["one", "two"].map(|node| Told::at(Some(node), Role::Backends));
+        writes(&home, one.clone(), "a", [of(mine, String::new(), 5)])?;
+        // It says more than a day may have, and something of who is at the first.
+        let much = (0..MAX_COUNTERS + 9).map(|nth| of(theirs, format!("s{nth}"), 1));
+        writes(&home, two.clone(), "a", much)?;
+        writes(&home, two, "a", [of(mine, String::new(), 9)])?;
+        writes(&home, one, "a", [of(mine, "later".to_owned(), 7)])
+    });
+    written.await.unwrap();
+    let [mine, theirs, nobody] = used(store).await;
+    assert_eq!(
+        (mine, theirs, nobody),
+        (vec![12], vec![MAX_COUNTERS], vec![])
+    );
 }

@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prima::locus::envelope::MAX_BODY_BYTES;
-use prima::locus::stream::GREETED_WITHIN_MS;
+use prima::locus::stream::{GREETED_WITHIN_MS, Unwelcome};
 use prima::locus::worker::{
     Callback, Dispatched, Refused, Root, Start, kill_body, read_dispatched,
 };
@@ -47,14 +47,14 @@ use self::backends::BackendsKey;
 use self::backends::answer::Greeting;
 use self::backends::client::Backends;
 use self::builds::Builds;
+use self::http::Broken;
 use self::stream::{Heard, Line};
-use crate::ports::LocusDial;
+use crate::ports::{LocusDial, LocusRole, NoLocus, RoleBytes};
 
 /// Where a home's Locus is, and the secret it knows the home by. Its two
-/// roles beside the runtime are each at a host and a port, on the island's own
-/// network, and are asked in the clear.
+/// roles beside the runtime are each at a host and a port.
 pub struct LocusEndpoint {
-    /// What reaches its runtime.
+    /// What reaches its runtime, and each role that proves which one it is.
     pub dial: Arc<dyn LocusDial>,
     /// The runtime's configured id, which its keys are derived over.
     pub service: String,
@@ -81,8 +81,8 @@ pub(crate) enum At {
 }
 
 /// Whether a Locus may know the home by another secret now than the one it is
-/// asked with, or no more. Each role's client notes it where it hears its answer.
-/// Clones are the same one.
+/// asked with, or no more, or may be another. Each role's client notes it where it
+/// hears its answer. Clones are the same one.
 #[derive(Clone, Default)]
 pub(crate) struct Doubt(Arc<AtomicBool>);
 
@@ -94,6 +94,35 @@ impl Doubt {
     /// Whether there was any, of which there is none after this.
     pub(crate) fn is_taken(&self) -> bool {
         self.0.swap(false, Ordering::Relaxed)
+    }
+
+    /// What is heard of the home's place at a Locus from why that is not reached.
+    fn hears(&self, why: &NoLocus) {
+        match why {
+            NoLocus::Another(_) | NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) => {
+                self.arises();
+            }
+            NoLocus::Unreached(_) | NoLocus::Refused(_) | NoLocus::Silent => {}
+        }
+    }
+}
+
+/// The way to each role of a Locus that is asked over a connection for each
+/// question. Clones are the same one.
+#[derive(Clone)]
+pub(crate) struct Way {
+    dial: Arc<dyn LocusDial>,
+    doubt: Doubt,
+}
+
+impl Way {
+    /// A connection to the role `role`, which listens at `at`.
+    pub(crate) async fn reaches(&self, role: LocusRole, at: &str) -> Result<RoleBytes, Broken> {
+        let reached = self.dial.reaches(role, at).await;
+        reached.map_err(|why| {
+            self.doubt.hears(&why);
+            Broken
+        })
     }
 }
 
@@ -239,14 +268,18 @@ impl LocusClient {
         // A role holds the one key that was made for it of the home's secret,
         // and is asked under that.
         let (given, doubt) = (endpoint.as_ref(), Doubt::default());
+        let way = |its: &LocusEndpoint| Way {
+            dial: its.dial.clone(),
+            doubt: doubt.clone(),
+        };
         let builds = given.and_then(|its| {
             let key = its.root.builds_key();
-            Some(Builds::new(its.builds.clone()?, key))
+            Some(Builds::new(its.builds.clone()?, key, way(its)))
         });
         let backends = given.and_then(|its| {
             let key = BackendsKey::new(its.root.backends_key());
             let address = its.backends.clone()?;
-            Some(Backends::new(home, address, key, doubt.clone()))
+            Some(Backends::new(home, address, key, way(its)))
         });
         // Whoever needs it before the first dial is answered waits for that.
         let at = if has_runs { At::Dialing } else { At::Nowhere };
@@ -282,13 +315,14 @@ impl LocusClient {
     }
 
     /// Whether this is the client for `endpoint`: the home is known there by the
-    /// same secret, and each role is where it was.
+    /// same secret, the Locus is who it was, and each role is where it was.
     pub(crate) fn is_at(&self, endpoint: &LocusEndpoint) -> bool {
         self.is_known_by(&endpoint.root)
             && self.endpoint.as_ref().is_some_and(|its| {
                 its.service == endpoint.service
                     && its.builds == endpoint.builds
                     && its.backends == endpoint.backends
+                    && its.dial.whom() == endpoint.dial.whom()
             })
     }
 

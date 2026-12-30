@@ -123,7 +123,7 @@ func backendsOn(t *testing.T, ck *clientKeeper, clock backends.Clock) (*backends
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close(); cancel() })
 	c := &backendstest.Client{Home: aHome, Root: root, Base: "http://" + ln.Addr().String(), G: 1, CyfrBoot: "boot_root"}
 	if a := c.Hello(t); a.Status != 200 {

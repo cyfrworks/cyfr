@@ -7,9 +7,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +20,8 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/stream"
+	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 )
 
 // What a client leaves undone, over real sockets: an answer it does not take and
@@ -130,6 +134,69 @@ func TestAnAnswerEndsWithItsContext(t *testing.T) {
 		gone(t, c)
 		c = stalled(t, addr, get)
 	}
+}
+
+// So does one over TLS, which would say to its client that it closes and wait for
+// that to be taken.
+func TestAnAnswerOverTLSEndsWithItsContext(t *testing.T) {
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	began, over := make(chan struct{}, 1), make(chan error, 1)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := locushomes.Folder(t.TempDir())
+	id, err := folder.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := stream.ServerTLS(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.NextProtos = nil
+	srv := NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		began <- struct{}{}
+		over <- Answer(ctx, w, http.StatusOK, "text/plain", more)
+	}), stdlog.New(io.Discard, "", 0))
+	go func() { _ = srv.ServeTLS(ln, config) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	c := stalled(t, ln.Addr().String(), "")
+	loci, err := folder.Loci()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := tls.Client(c, &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(s tls.ConnectionState) error {
+		if !loci[id.Name].Equal(s.PeerCertificates[0].PublicKey) {
+			return errors.New("it is another's")
+		}
+		return nil
+	}})
+	if _, err := io.WriteString(conn, get); err != nil {
+		t.Fatal(err)
+	}
+	<-began
+	select {
+	case err := <-over:
+		t.Fatalf("the answer ended by itself: %v", err)
+	case <-time.After(200 * time.Millisecond): // sleep-ok: the sockets fill in far less
+	}
+	ended := time.Now()
+	end()
+	select {
+	case err := <-over:
+		if err == nil {
+			t.Fatal("it was taken")
+		}
+	case <-time.After(soon):
+		t.Fatal("it went on")
+	}
+	// TLS waits five seconds for whoever does not take its last word.
+	if d := time.Since(ended); d > 3*time.Second {
+		t.Fatalf("it went on for %v", d)
+	}
+	gone(t, c)
 }
 
 // No time an answer had is left on its connection: the next request is answered

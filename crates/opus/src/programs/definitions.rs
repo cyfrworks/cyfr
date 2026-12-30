@@ -609,7 +609,7 @@ impl Opus {
     /// service, unless it does not say in time.
     async fn measured(&self, owner: &Owner) -> Option<u64> {
         let reported = async {
-            let locus = self.loci.programs_now(owner.of.athanor).ok()?;
+            let locus = self.programs_of(owner.of.athanor).await.ok()?;
             let (backends, by) = (locus.backends().ok()?, self.controller(&owner.of.boot));
             let version = OwnerVersion::from(&owner.of);
             let owners = vec![version.owner.clone()];

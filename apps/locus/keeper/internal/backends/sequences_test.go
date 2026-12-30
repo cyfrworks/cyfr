@@ -287,7 +287,7 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 		}
 		r.svc.ServeHTTP(w, req)
 	}), stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() {
 		_ = srv.Close()
 		cancel()

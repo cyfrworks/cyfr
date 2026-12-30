@@ -50,7 +50,7 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 	if cpu := k.expect(t, "measured")["cpu_us"].(float64); cpu > float64(protocol.MaxRev) {
 		t.Errorf("person A's session measures %.0f µs of processor time, past %d", cpu, uint64(protocol.MaxRev))
 	}
-	req, perr := protocol.ParseRequest([]byte(`{"v":19,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":20,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}
@@ -102,7 +102,7 @@ func TestAVMsProcessorTimeReachesItsCounters(t *testing.T) {
 		guestCPU.Store(round * 400_000)
 		k.s.read()()
 	}
-	req, perr := protocol.ParseRequest([]byte(`{"v":19,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":20,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}
@@ -308,9 +308,9 @@ func TestAnUndecodableGuestLineReachesTheLogCut(t *testing.T) {
 func TestAGuestsUnansweredLinesAreHeldToABudget(t *testing.T) {
 	at := time.Unix(0, 0)
 	healthy := &guestLink{}
-	exited := len(`{"v":19,"type":"exited","spawn_id":"0123456789abcdef0123456789abcdef","code":0,"signal":null,"memory":null}`) + 1
-	released := len(`{"v":19,"type":"released","spawn_id":"0123456789abcdef0123456789abcdef"}`) + 1
-	refused := len(`{"v":19,"type":"error","spawn_id":"0123456789abcdef0123456789abcdef","code":"unknown_spawn"}`) + 1
+	exited := len(`{"v":20,"type":"exited","spawn_id":"0123456789abcdef0123456789abcdef","code":0,"signal":null,"memory":null}`) + 1
+	released := len(`{"v":20,"type":"released","spawn_id":"0123456789abcdef0123456789abcdef"}`) + 1
+	refused := len(`{"v":20,"type":"error","spawn_id":"0123456789abcdef0123456789abcdef","code":"unknown_spawn"}`) + 1
 	for second := 0; second < 60; second++ {
 		for session := 0; session < 32; session++ {
 			for _, n := range []int{exited, released, refused} {
@@ -343,7 +343,7 @@ func TestAGuestPastItsUnansweredBudgetEndsItsVM(t *testing.T) {
 	f.mu.Lock()
 	control := f.controls[0]
 	f.mu.Unlock()
-	junk := []byte(`{"v":19,"type":"error","code":"` + strings.Repeat("x", protocol.MaxLineBytes-64) + `"}` + "\n")
+	junk := []byte(`{"v":20,"type":"error","code":"` + strings.Repeat("x", protocol.MaxLineBytes-64) + `"}` + "\n")
 	go func() {
 		for i := 0; i < 4; i++ {
 			if _, err := control.Write(junk); err != nil {

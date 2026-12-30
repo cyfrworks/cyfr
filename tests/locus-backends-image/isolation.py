@@ -736,7 +736,7 @@ def main():
         stack.alone_down("lost")
         stack.alone("lost", publish=True)
         try:
-            base = "http://" + run("docker", "port", f"{lost}-guard", str(PORT)).stdout.strip().splitlines()[0]
+            base = "https://" + run("docker", "port", f"{lost}-guard", str(PORT)).stdout.strip().splitlines()[0]
             wait_healthy(base)
             orphan = Controller(base, stack.home)
             expect(orphan.hello()[0] == 200, "a second service is greeted")

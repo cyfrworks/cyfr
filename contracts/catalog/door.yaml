@@ -209,6 +209,10 @@ $defs:
     required: [person, account, admitted, administrator, state, bytes]
     properties:
       person: { $ref: "#/$defs/PersonId" }
+      # The name their account holds, as `shared_thread.everyone` says it of
+      # whoever is let in, and as the home last read it of whoever is not: an
+      # administrator lets back in or erases someone, and no id.
+      name: { type: string, minLength: 1, maxLength: 39 }
       account: { $ref: "#/$defs/Account" }
       # Whether this CYFR lets them in, whatever became of what they kept: who
       # is let in again has nothing here until they sign in.
@@ -225,6 +229,9 @@ $defs:
     required: [account, rule]
     properties:
       account: { $ref: "#/$defs/Account" }
+      # The person it is, if it had come in: how they stand is on them
+      # (`Member.admitted`), and the rule says no more.
+      person: { $ref: "#/$defs/PersonId" }
       rule: { type: string, enum: [allow, deny] }
   Invitation:
     type: object

@@ -4,16 +4,19 @@
 //! Who may come into the home, and who is in it.
 
 use arca::Lane;
-use prima::Refusal;
+use prima::json;
 use prima::task::BoxFuture;
+use prima::{OpDecl, Refusal};
 
-use crate::door::{administers, administrator, administrator_again, allow, deny};
+use crate::cards::{Arguments, Says};
+use crate::door::{account, administers, administrator, administrator_again, allow, deny};
+use crate::names::Name;
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
     DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
     DoorHandlers, DoorList, DoorListAnswer, DoorPromote, DoorPromoteAnswer,
 };
-use crate::rows::{AthanorState, Door};
+use crate::rows::{AthanorState, Door, Kept};
 use crate::tables::Rows;
 use crate::{Admitted, Repeat, Sanctum};
 
@@ -30,7 +33,8 @@ fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
 
 /// The people the home knows, after `after`: who each is, whether it lets them
 /// in, whether they administer it, how their athanor stands and how much it keeps. Nothing
-/// says what that is.
+/// says what that is. Each has the name the home last read of them, whoever
+/// was removed too: an administrator is to know whom they let back in.
 fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
     let (known, more) = page(rows.people_after(after)?);
     let mut people = Vec::new();
@@ -52,11 +56,45 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
             administrator: person.administrator,
             admitted: person.admitted,
             bytes,
+            name: rows.name(person.id)?.map(Name::into_text),
             person: person.id,
             state,
         });
     }
     Ok(DoorListAnswer::People { more, people })
+}
+
+/// Whom a call of `decl` is on, where that is an account: called by the name
+/// the home last read of them, whether or not it lets them in. An account
+/// without one, or that the home has not met, is called nothing, and its
+/// identifier says who it is. It says so too beside a name that somebody else
+/// the home knows had as well.
+pub(crate) fn called(
+    rows: &Rows<'_, '_>,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Kept<Option<(&'static str, Says)>> {
+    let Some(on) = decl.resource.filter(|of| of.kind == "account") else {
+        return Ok(None);
+    };
+    let text = asked.get(on.arg).and_then(json::Value::as_text);
+    let Some(Ok(account)) = text.map(account) else {
+        return Ok(None);
+    };
+    let person = rows.person_of(&account)?;
+    let Some(name) = person.map(|it| rows.name(it.id)).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    let is_one = rows.called(&name)? == 1;
+    let name = format!("@{name}");
+    Ok(Some((
+        on.arg,
+        if is_one {
+            Says::Name(name)
+        } else {
+            Says::NameAndId(name)
+        },
+    )))
 }
 
 impl DoorHandlers for Sanctum {
@@ -70,14 +108,17 @@ impl DoorHandlers for Sanctum {
                 DoorListArgsShow::People => people(&rows, after),
                 DoorListArgsShow::Rules => {
                     let (listed, more) = page(rows.door_rules_after(after)?);
-                    let rule = |row: crate::rows::DoorRow| Rule {
-                        rule: match row.door {
-                            Door::Deny => RuleRule::Deny,
-                            Door::Allow | Door::Invitation { .. } => RuleRule::Allow,
-                        },
-                        account: row.id,
+                    let rule = |row: crate::rows::DoorRow| -> Result<Rule, Refusal> {
+                        Ok(Rule {
+                            person: rows.person_of(&row.id)?.map(|person| person.id),
+                            rule: match row.door {
+                                Door::Deny => RuleRule::Deny,
+                                Door::Allow | Door::Invitation { .. } => RuleRule::Allow,
+                            },
+                            account: row.id,
+                        })
                     };
-                    let rules = listed.into_iter().map(rule).collect();
+                    let rules = listed.into_iter().map(rule).collect::<Result<_, _>>()?;
                     Ok(DoorListAnswer::Rules { more, rules })
                 }
                 DoorListArgsShow::Invitations => {

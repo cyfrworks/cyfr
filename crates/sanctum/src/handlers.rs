@@ -17,6 +17,7 @@ mod shared_thread;
 mod system;
 mod vault;
 
+pub(crate) use door::called as whom;
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
 pub(crate) use share::lending;

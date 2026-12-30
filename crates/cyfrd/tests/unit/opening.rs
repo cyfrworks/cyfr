@@ -751,7 +751,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
         let seen = aqua::Crew::inspect(&rows, "rules")?.revision;
         let rules = json!({ "name": "rules", "seen": seen, "text": "Be kind." });
         for args in [ada, rules] {
-            aqua::Crew::set(&rows, &serde_json::from_value(args).unwrap())?;
+            aqua::Crew::set(&rows, &serde_json::from_value(args).unwrap(), |_| Ok(None))?;
         }
         Ok::<_, prima::Refusal>(())
     });

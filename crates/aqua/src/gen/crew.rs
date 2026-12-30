@@ -155,6 +155,12 @@ pub mod crew {
             skip_serializing_if = "Option::is_none"
         )]
         pub brain: Option<Brain>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub in_use: Option<String>,
         pub name: String,
         #[serde(
             default,
@@ -192,6 +198,9 @@ pub mod crew {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.brain {
                 ::prima::op::check_within("brain", value)?;
+            }
+            if let Some(value) = &self.in_use {
+                ::prima::op::check_text("in_use", value, 71, 71)?;
             }
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             if let Some(value) = &self.release {
@@ -261,6 +270,7 @@ pub mod crew {
             }),
             labels: &[
                 ("brain", "Thinks with"),
+                ("in_use", "While in use"),
                 ("name", "Who"),
                 ("release", "In the words of"),
                 ("retired", "Retired"),
