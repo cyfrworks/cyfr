@@ -112,6 +112,9 @@ interface Shareable {
   thread: readonly Choice[];
 }
 
+/** What an invitation made at an address of this computer's own is told. */
+const LOCAL = "This address opens on this computer alone. Make the invitation at an address the other person can reach.";
+
 export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
   readonly #confirmations: Confirmations;
@@ -130,8 +133,11 @@ export class Forms {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
   readonly #alone: () => void;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void) {
-    [this.#confirmations, this.asked, this.guard, this.#alone] = [confirmations, asked, guard, alone];
+  /** Writes text to the clipboard, within the press that asked for it. */
+  readonly #copy: (text: string) => Promise<void>;
+
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void, copy: (text: string) => Promise<void>) {
+    [this.#confirmations, this.asked, this.guard, this.#alone, this.#copy] = [confirmations, asked, guard, alone, copy];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -444,12 +450,12 @@ export class Forms {
       if (!URL.canParse(url) || new URL(url).protocol !== "https:") return this.done(asked, { refusal: unreadable() });
       return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, undefined, ["Continue", () => this.#confirmations.visit(url)]);
     }
+    if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at);
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
-      "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
     const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
     const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
@@ -468,6 +474,23 @@ export class Forms {
           ]
         : [];
     if (title && what) void this.ask(title, String(what), posts);
+  }
+
+  /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
+  #invited(code: string, until: unknown): void {
+    const link = `${location.origin}/invite#${code}`;
+    const day = Number.isSafeInteger(until) ? `, until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}` : "";
+    // An address that only this computer answers at opens for nobody else.
+    const isOwn = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(location.origin).hostname);
+    const copies = () => void this.#copy(link).then(() => "Copied.", () => "This browser did not let that be copied. Select the link and copy it.").then((said) => void (this.status.textContent = said));
+    void this.ask(
+      "Send them this link",
+      "It is shown once.",
+      [el("p", { class: "link" }, link), el("p", {}, `Whoever opens it first joins this CYFR. It works once${day}.`), ...(isOwn ? [el("p", { class: "warning" }, LOCAL)] : [])],
+      undefined,
+      undefined,
+      ["Copy", copies],
+    );
   }
 
   /** Asks who an invitation is for, and says its link once. */

@@ -76,10 +76,17 @@ async function slice() {
   await page.call(invited, () => void setTimeout(() => location.reload()));
   await page.waitFor(invited, "the invitation's button, after a reload", () => performance.getEntriesByType("navigation")[0].type === "reload");
   await page.waitFor(invited, "the invitation's button, after a reload", joins);
-  await page.call(invited, click, "button", "Join this CYFR");
+  // The page says in its middle what the link does and where its person signs in, in sight, and its own button is the way on.
+  const said = await page.call(invited, () => {
+    const outside = document.querySelector("main .outside");
+    const { top, bottom } = outside.getBoundingClientRect();
+    return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, document.documentElement.scrollWidth <= innerWidth];
+  });
+  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR. It works once.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
+  await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);
-  step("an invitation is still there when its page is loaded again, and once it is used Back is the application");
+  step("an invitation is still there when its page is loaded again and says what its link does, and once it is used Back is the application");
 
   // ── the application's frame ──────────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);

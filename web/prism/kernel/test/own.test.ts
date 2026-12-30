@@ -50,7 +50,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
+  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {}, async () => {});
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -219,5 +219,5 @@ test("an invitation's link is said once, and only an administrator invites", asy
   mock.method(performance, "now", () => stood);
   send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
-  assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
+  assert.equal(page.querySelectorAll("p").find((made) => made.getAttribute("class") === "link")?.textContent, `https://home.example/invite#${code}`);
 });

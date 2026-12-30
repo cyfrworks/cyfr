@@ -217,7 +217,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {}, async () => {});
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -346,7 +346,7 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {}, async () => {});
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [[fixtureId("ent", 1), "Bot", "chat"], [fixtureId("ent", 2), "App token", "chat"], [fixtureId("ent", 3), "App secret", "signing"], [fixtureId("ent", 4), "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: fixtureId("ent", 5), name: "Old secret", kind: "signing", state: "revoked" });
@@ -395,7 +395,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {}, async () => {});
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -437,7 +437,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {}, async () => {});
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -511,7 +511,13 @@ function forms_(clock: () => number = unguarded()) {
   const store = new FakeStore();
   /** Where the page was left for. */
   const left: string[] = [];
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, new Guard(clock), () => {});
+  /** What was copied, and whether this browser lets anything be. */
+  const clipboard = { copied: [] as string[], refuses: false };
+  const copy = async (text: string) => {
+    if (clipboard.refuses) throw new Error("not allowed");
+    clipboard.copied.push(text);
+  };
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, new Guard(clock), () => {}, copy);
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => send(dialog);
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
@@ -522,7 +528,7 @@ function forms_(clock: () => number = unguarded()) {
   const choose = (kind: string) => ((field("Kind").value = kind), field("Kind").dispatch("change"));
   const answer = (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), settle());
   const said = () => dialog.querySelectorAll("p").at(-1)?.textContent;
-  return { forms, dialog, home, store, left, submit, button, ops, field, labels, choose, answer, said };
+  return { forms, dialog, home, store, left, clipboard, submit, button, ops, field, labels, choose, answer, said };
 }
 
 test("a form is sent by a press of its key, or by Enter in a field as it comes up, once it has stood for its guard, and by no key held down", async (t) => {
@@ -600,7 +606,7 @@ test("the form for a secret takes the application down before it is drawn, whoev
   const { sync } = wired();
   /** Whether the form was open each time the application was taken down. */
   const down: boolean[] = [];
-  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => void down.push(forms.dialog.open));
+  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => void down.push(forms.dialog.open), async () => {});
   const dialog = forms.dialog as unknown as FakeElement;
   const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
   // The application asks for it.
@@ -632,6 +638,37 @@ test("what became of a change elsewhere is said as one thing, with nothing besid
   // Anything else that was refused is said as not done, with why.
   forms.done(asked, { refusal: { class: "rate_limited", reason: "too_many", message: "Wait a moment.", stage: "room" } });
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["That was not done", "Wait a moment."]);
+});
+
+test("an invitation's link is shown once with what limits it, is copied by a key, and says so where nobody else can open it", async () => {
+  const { forms, dialog, clipboard, button } = forms_();
+  const code = "c".repeat(43);
+  const invited = { ok: { invited: { invitation: "inv_1", code, expires_at: Date.UTC(2027, 0, 6, 12) } } };
+  const says = () => dialog.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
+  forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
+  const link = `https://home.example/invite#${code}`;
+  assert.deepEqual(says(), ["Send them this link", "It is shown once.", link, "Whoever opens it first joins this CYFR. It works once, until 6 January 2027."]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Copy"]);
+  // The key copies the link and nothing else, and says that it did, or that this browser would not.
+  button("Copy").click();
+  await settle();
+  assert.deepEqual([clipboard.copied, says().at(-1), dialog.open], [[link], "Copied.", true]);
+  clipboard.refuses = true;
+  button("Copy").click();
+  await settle();
+  assert.deepEqual([clipboard.copied, says().at(-1)], [[link], "This browser did not let that be copied. Select the link and copy it."]);
+  forms.end();
+
+  // Made at an address that only this computer answers at, the link opens for nobody else: the dialog says so.
+  for (const origin of ["http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000"]) {
+    (globalThis as Json).location = { origin };
+    forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
+    assert.equal(says().at(-1), "This address opens on this computer alone. Make the invitation at an address the other person can reach.", origin);
+    forms.end();
+  }
+  // An invitation whose answer has no code shows nothing.
+  forms.done({ op: "invitation.create", args: {}, idem: "" }, { ok: { invited: { invitation: "inv_1" } } });
+  assert.equal(dialog.open, false);
 });
 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {

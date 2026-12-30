@@ -22,6 +22,11 @@ aside { flex-basis: 100%; display: flex; align-items: flex-start; gap: 12px; }
 aside p { order: 1; min-width: 0; padding: 7px 0; color: var(--ink); }
 aside a, main a { padding: 7px 10px; border-radius: 8px; text-decoration: none; }
 main a { display: inline-block; margin: 16px; }
+/* A link that is handed on is read and copied whole. */
+.link { font-family: ui-monospace, monospace; user-select: all; }
+.warning { color: var(--accent); }
+.outside { max-width: 30rem; margin: 12vh auto 0; padding: 0 16px; }
+.outside:empty { display: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, dt, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre { white-space: pre-wrap; }
