@@ -2584,6 +2584,10 @@ fn relay_the_caps_and_the_codes_are_the_vectors() {
     let v = fixture("runner_relay.json");
     assert_eq!(relay::MAX_CALLS as u64, n(&v["max_calls"]));
     assert_eq!(relay::MAX_FETCHES as u64, n(&v["max_fetches"]));
+    let places = &v["connection_places"];
+    assert_eq!(relay::CONNECTION_PLACES as u64, n(&places["all"]));
+    assert_eq!(relay::PLAIN_PLACES as u64, n(&places["plain"]));
+    assert_eq!(relay::SECURED_PLACES as u64, n(&places["secured"]));
     let codes: Vec<&str> = cases(&v["codes"]["fetch_end"], "fetch_end")
         .iter()
         .map(|code| s(&code["code"]))

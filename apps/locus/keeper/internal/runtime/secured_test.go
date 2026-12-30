@@ -17,34 +17,37 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/network"
 )
 
 // record is one of n bytes, as TLS has it.
 func record(n int) []byte { return append([]byte{22, 3, 3, byte(n >> 8), byte(n)}, make([]byte, n)...) }
 
-// What a server says is handed on a record at a time, however long a read asks for; and
-// one that says more than maxOwn with none of its answer among it is read no further,
-// while any amount goes on that has.
+// What a server says is handed on a record at a time, however long a read asks for. One
+// that says more than maxHandshake in its handshake, or after it more than maxBetween with
+// none of its answer among it, is read no further, while any amount goes on that has.
 func TestAServerSaysNoMoreForTLSAloneThanIsKept(t *testing.T) {
-	var all []byte
-	for _, n := range []int{100, 16_000, 1, 16_000, 600, 600} {
-		all = append(all, record(n)...)
-	}
-	r := &records{from: bytes.NewReader(all)}
-	var read []int
 	buf := make([]byte, 64<<10)
-	for {
-		n, err := r.Read(buf)
-		if err != nil {
-			if !errors.Is(err, errLongOwn) {
-				t.Fatalf("after %v: %v", read, err)
-			}
-			break
+	reads := func(through bool, sizes ...int) (read []int) {
+		var all []byte
+		for _, n := range sizes {
+			all = append(all, record(n)...)
 		}
-		read = append(read, n)
+		r := &records{from: bytes.NewReader(all), through: through}
+		for {
+			n, err := r.Read(buf)
+			if err != nil {
+				if !errors.Is(err, errLongOwn) {
+					t.Fatalf("after %v: %v", read, err)
+				}
+				return read
+			}
+			read = append(read, n)
+		}
 	}
-	equal(t, "what was read", read, []int{5, 100, 5, 16_000, 5, 1, 5, 16_000, 5, 600})
-	r = &records{from: bytes.NewReader(bytes.Repeat(record(16_000), 50))}
+	equal(t, "what was read of a handshake", reads(false, 100, 8_000, 1, 8_000, 283, 1), []int{5, 100, 5, 8_000, 5, 1, 5, 8_000, 5, 283})
+	equal(t, "what was read after it", reads(true, 2_000, 2_096, 1, 1), []int{5, 2_000, 5, 2_096, 5, 1})
+	r := &records{from: bytes.NewReader(bytes.Repeat(record(16_000), 50)), through: true}
 	total := 0
 	for total < 50*16_005 {
 		n, err := r.Read(buf)
@@ -56,9 +59,72 @@ func TestAServerSaysNoMoreForTLSAloneThanIsKept(t *testing.T) {
 	}
 }
 
-// A runner has eight fetches over https open at once, and what is past that waits until one
-// of them is over; its attached fetches wait for none of it. Over http it has sixteen.
-func TestAFetchOverHTTPSCountsAsTwo(t *testing.T) {
+// A home's servers that begin a handshake and stop hold up no other home's, however many
+// its runs ask, and each ends in its time; and what stood still gives way to the home's own
+// others.
+func TestServersThatStopInAHandshakeHoldUpNoOtherHome(t *testing.T) {
+	pair, trusted := trustedLeaf(t)
+	if !trusted {
+		return
+	}
+	stops, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stops.Close() })
+	go func() {
+		for {
+			conn, err := stops.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			_, _ = conn.Write([]byte{22, 3, 3, 0, 100, 2, 0, 0, 96}) // some of its first word, and no more
+		}
+	}()
+	good := serveRaw(t, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok", &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: []string{"http/1.1"}})
+	asks := func(r *relayRig, url string) uint64 { return r.fetch(r.pin(url, "fetch", ""), "GET", "/", nil, nil) }
+	url := "https://api.test:" + strconv.Itoa(stops.Addr().(*net.TCPAddr).Port) + "/"
+	host := runtimetest.Start(t)
+	var rigs []*relayRig
+	var all []uint64
+	began := time.Now()
+	for range 2 {
+		r := fetchRigOn(t, host)
+		for range runnerwire.ConnectionPlaces / runnerwire.SecuredPlaces {
+			rigs, all = append(rigs, r), append(all, asks(r, url))
+		}
+	}
+	for until := time.Now().Add(20 * time.Second); service.handshakes.count.Held() < handshakesShare; time.Sleep(time.Millisecond) { // sleep-ok: polled
+		if time.Now().After(until) {
+			t.Fatal("the home's share was not taken")
+		}
+	}
+	for range 5 {
+		other, at := newFetchRig(t), time.Now()
+		if got := other.read(asks(other, good.url("https", "/")), true); got.end != "" || time.Since(at) > handshakeStands/2 {
+			t.Fatalf("another home's fetch ended %q after %v", got.end, time.Since(at))
+		}
+		if held := service.handshakes.count.Held(); held > handshakesShare+handshakeHolds {
+			t.Fatalf("one home's handshakes have %d bytes", held)
+		}
+	}
+	for i, re := range all {
+		if got := rigs[i].read(re, true); got.end != "connect_timeout" {
+			t.Fatalf("a server that stopped ended %q", got.end)
+		}
+	}
+	if took, late := time.Since(began), 3*time.Duration(network.ConnectTimeoutMs)*time.Millisecond; took > late {
+		t.Fatalf("they were over after %v", took)
+	}
+	if held := service.handshakes.count.Held(); held != 0 {
+		t.Fatalf("%d bytes are held of handshakes that are over", held)
+	}
+}
+
+// A runner has six fetches over https open at once, and what is past that waits until one
+// of them is over; its attached fetches wait for none of it. Over http it has fourteen.
+func TestARunnersConnectionsHaveItsPlaces(t *testing.T) {
 	pair, trusted := trustedLeaf(t)
 	if !trusted {
 		return
@@ -96,10 +162,10 @@ func TestAFetchOverHTTPSCountsAsTwo(t *testing.T) {
 	plain := "http" + serve(nil)
 	r := newFetchRig(t)
 	var all []uint64
-	for range 10 {
+	for range 8 {
 		all = append(all, r.fetch(r.pin(secure, "fetch", ""), "GET", "/x", nil, nil))
 	}
-	if n := open(time.Second); n != runnerwire.MaxFetches/securedPlaces {
+	if n := open(time.Second); n != runnerwire.ConnectionPlaces/runnerwire.SecuredPlaces {
 		t.Fatalf("%d fetches over https are open at once", n)
 	}
 	r.host.Answer("attached_fetch", runtimetest.Frames([]byte("hsealed-head"), []byte("esealed-end")))
@@ -114,7 +180,7 @@ func TestAFetchOverHTTPSCountsAsTwo(t *testing.T) {
 	for range runnerwire.MaxFetches {
 		other.fetch(other.pin(plain, "fetch", ""), "GET", "/x", nil, nil)
 	}
-	if n := open(time.Second); n != runnerwire.MaxFetches {
+	if n := open(time.Second); n != runnerwire.ConnectionPlaces/runnerwire.PlainPlaces {
 		t.Fatalf("%d fetches over http are open at once", n)
 	}
 	close(ends)

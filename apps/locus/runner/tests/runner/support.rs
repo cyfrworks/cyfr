@@ -425,6 +425,9 @@ pub enum Upstream {
     AfterCredit(u64),
     /// What came before written, then this long before what follows.
     Pause(Duration),
+    /// What came before written, and what follows this long after, whatever
+    /// else the service end does meanwhile.
+    Later(Duration),
 }
 
 /// How the service end answers each fetch the runner sends: the fetch's
@@ -1221,7 +1224,7 @@ type Out = Arc<Mutex<(UnixStream, u64)>>;
 
 /// Write `upstream` for the fetch `re` of `attempt`: its frames in one write,
 /// so its runner reads them together, up to an `AfterCredit` the runner has
-/// not yet granted, whose rest a thread of its own writes once it has.
+/// not yet granted or a `Later`, whose rest a thread of its own writes then.
 /// False once the service's end closed or its write failed.
 fn answer_fetch(
     out: &Out,
@@ -1242,6 +1245,18 @@ fn answer_fetch(
                 written.clear();
                 std::thread::sleep(pause); // sleep-ok: the upstream's pause, as the test scripts it
                 continue;
+            }
+            Upstream::Later(wait) => {
+                if writing.0.write_all(&written).is_err() {
+                    return false;
+                }
+                let rest: Vec<Upstream> = upstream.by_ref().collect();
+                let (out, frames, attempt) = (out.clone(), frames.clone(), attempt.to_owned());
+                std::thread::spawn(move || {
+                    std::thread::sleep(wait); // sleep-ok: how long the test has the fetch open
+                    answer_fetch(&out, &frames, &attempt, re, rest);
+                });
+                return true;
             }
             Upstream::AfterCredit(bytes) => {
                 if granted(frames, re) >= bytes {

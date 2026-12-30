@@ -66,6 +66,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use crate::attempt::Host;
 use crate::budget::{self, Budget, Permit, Room};
 use crate::host::{Outcome, Reading};
+use crate::relay::Connection;
 
 /// The world's bindings: every import async, able to end the run.
 pub mod bindings {
@@ -412,7 +413,27 @@ pub async fn guarded(
     ask_no: u64,
     ticket: &Ticket,
 ) -> wasmtime::Result<(Outcome, Opening)> {
+    let (_, outcome, opening) = guarded_over(host, op, call, ask_no, ticket, None).await?;
+    Ok((outcome, opening))
+}
+
+/// `guarded` for a call that asks for a connection's address: over https or
+/// http (`secured`), whose places it waits for each time before it is posted
+/// (`Relay::connection`). They are held with CYFR's answer, and let go of
+/// while the person is waited for.
+pub async fn guarded_over(
+    host: &Host,
+    op: Callback,
+    call: &serde_json::Map<String, Value>,
+    ask_no: u64,
+    ticket: &Ticket,
+    secured: Option<bool>,
+) -> wasmtime::Result<(Option<Connection>, Outcome, Opening)> {
     loop {
+        let places = match secured {
+            Some(secured) => Some(host.relay().connection(secured).await),
+            None => None,
+        };
         let (outcome, opening) = host.post(op, call.clone(), ticket).await;
         ended(op, &outcome)?;
         if !matches!(
@@ -422,11 +443,11 @@ pub async fn guarded(
                 ..
             })
         ) {
-            return Ok((outcome, opening));
+            return Ok((places, outcome, opening));
         }
-        drop(opening);
+        drop((places, opening));
         if let Some(unanswered) = ask::waited(host, ask_no, ticket).await? {
-            return Ok((unanswered, None));
+            return Ok((None, unanswered, None));
         }
     }
 }

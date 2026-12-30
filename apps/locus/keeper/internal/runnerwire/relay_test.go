@@ -54,7 +54,12 @@ type relayVectors struct {
 	MaxURLBytes           int      `json:"max_url_bytes"`
 	MaxCalls              int      `json:"max_calls"`
 	MaxFetches            int      `json:"max_fetches"`
-	Codes                 struct {
+	Places                struct {
+		All     int `json:"all"`
+		Plain   int `json:"plain"`
+		Secured int `json:"secured"`
+	} `json:"connection_places"`
+	Codes struct {
 		FetchEnd []codeRow `json:"fetch_end"`
 		Close    []codeRow `json:"close"`
 	} `json:"codes"`
@@ -239,10 +244,10 @@ func TestTheRelayFiguresAreTheVectorsAndTheirOwners(t *testing.T) {
 	v := loadRelay(t)
 	got := []int{RelayVersion, MaxBodyBytes, MaxPieceBytes, MaxFrameBytes, InitialCredit, MaxHeaders, MaxHeaderNameBytes,
 		MaxHeaderValueBytes, workerauth.MaxCallHeaderBytes, workerauth.MaxFrameBytes, MaxPathBytes, MaxURLBytes,
-		MaxCalls, MaxFetches}
+		MaxCalls, MaxFetches, ConnectionPlaces, PlainPlaces, SecuredPlaces}
 	want := []int{v.Version, v.MaxBodyBytes, v.MaxPieceBytes, v.MaxFrameBytes, v.InitialCredit, v.MaxHeaders, v.MaxHeaderNameBytes,
 		v.MaxHeaderValueBytes, v.MaxSignedHeaderBytes, v.MaxAttachedFrameBytes, v.MaxPathBytes, v.MaxURLBytes,
-		v.MaxCalls, v.MaxFetches}
+		v.MaxCalls, v.MaxFetches, v.Places.All, v.Places.Plain, v.Places.Secured}
 	if !slices.Equal(got, want) || MaxBodyBytes != hostapi.MaxAnswerBytes {
 		t.Fatalf("the figures %v, the vectors' %v", got, want)
 	}

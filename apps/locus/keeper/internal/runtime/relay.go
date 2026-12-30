@@ -43,7 +43,9 @@ type RelayParams struct {
 // asked, the places of the fetches that may have much on its way (far), and those of the
 // documents that are being read.
 type Shared struct {
-	asks *asks
+	// handshakes is the room of the servers' that are under way (secured.handshakes).
+	handshakes *asks
+	asks       *asks
 	// starts, kills and waits are the places of homes' questions: the starts that wait for
 	// a runner, the kills, and what waits for its part of asks.
 	starts, kills, waits *places
@@ -63,7 +65,7 @@ const (
 
 // NewShared is what a service and its relays share.
 func NewShared() *Shared {
-	return &Shared{asks: newAsks(), starts: newPlaces(startsRoom), kills: newPlaces(killsRoom), waits: newPlaces(waitsRoom), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce)}
+	return &Shared{asks: newAsks(), handshakes: roomOf(handshakesRoom, handshakesShare, handshakeStands), starts: newPlaces(startsRoom), kills: newPlaces(killsRoom), waits: newPlaces(waitsRoom), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce)}
 }
 
 // reading reads documents, in one of the places there are for that: do waits for
@@ -250,7 +252,7 @@ func startRelay(p RelayParams) *relay {
 	r := &relay{in: newMailbox[relayIn](), done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &relayState{r: r, p: p, ctx: ctx, attempts: map[string]*bound{}, calls: map[*poster]bool{},
-		fetches: map[uint64]*fetch{}, places: count.New(runnerwire.MaxFetches), turn: make(chan struct{}, 1),
+		fetches: map[uint64]*fetch{}, places: count.New(runnerwire.ConnectionPlaces), turn: make(chan struct{}, 1),
 		out: newMailbox[outgoing](), flushed: make(chan struct{})}
 	writing, stop := context.WithCancel(context.Background())
 	go s.writes(writing)

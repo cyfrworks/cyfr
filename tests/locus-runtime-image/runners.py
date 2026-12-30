@@ -251,6 +251,8 @@ with open(os.path.join(ROOT, "contracts", "vectors", "runner_relay.json")) as _r
     PIECE_BYTES = _bounds["max_piece_bytes"]
     # The fetches and the host calls a runner may have open at once, of all its runs.
     MAX_FETCHES = _bounds["max_fetches"]
+    # The places of a runner's fetches that have a connection, and what one has over http and over https.
+    PLACES, PLAIN, SECURED = (_bounds["connection_places"][_of] for _of in ("all", "plain", "secured"))
     MAX_CALLS = _bounds["max_calls"]
 # The fetches one run may have in flight (apps/locus/runner/src/budget.rs, FETCHES).
 RUN_FETCHES = 4
@@ -349,8 +351,15 @@ FETCH_BYTES = MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"] + 23 * 102
 FETCH_STACKS = 28 * 1024
 # What TLS holds of a fetch over https beside that at the most (secured.go, tlsHolds), and
 # what an attached fetch holds, which has no connection here, 14 kB measured.
-TLS_BYTES = 72 * 1024
+TLS_BYTES = 96 * 1024
 ATTACHED_BYTES = 15 * 1024
+# What one of those places stands for, beside what an attached fetch holds (fetch.go, places).
+PLACE_BYTES = 24 * 1024
+# The room of the handshakes that are under way, of all homes (secured.go, handshakesRoom).
+HANDSHAKES = 10 * 1280 * 1024
+# What the first of them leaves for all: the certificates of the authorities the role trusts, 216 kB
+# measured, and the tables that Go's cryptography makes once, 270 kB.
+FIRST_HANDSHAKE = 512 * 1024
 # What the piece a runner is handed holds: its bytes, their base64 in its frame, and
 # the frame as the keeper's client writes it.
 PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
@@ -428,13 +437,16 @@ def service_allowance(fetches, runners, relays):
 def at_the_fullest(idle):
     """All that Go holds of the role's process with every runner there can be at every call and fetch it may have, each
     at its most and none of it taken, `idle` being what a role that served nobody yet has."""
-    # A fetch over https has two of its runner's places (fetch.go, securedPlaces), and an attached one none.
-    every = FETCH_BYTES + FETCH_STACKS
-    fetches = max(MAX_FETCHES * every, MAX_FETCHES // 2 * (every + TLS_BYTES + ATTACHED_BYTES))
+    plain = FETCH_BYTES + FETCH_STACKS
+    expect(plain <= ATTACHED_BYTES + PLAIN * PLACE_BYTES and plain + TLS_BYTES <= ATTACHED_BYTES + SECURED * PLACE_BYTES,
+           "a fetch holds no more than its places stand for", {"plain": plain, "tls": TLS_BYTES})
+    fetches = PLACES * PLACE_BYTES + MAX_FETCHES * ATTACHED_BYTES
     return {
         "the pieces its runners are handed": RUNNERS * PIECE_HELD,
         "their calls": RUNNERS * MAX_CALLS * (CALL_BYTES + CALL_STACK),
         "their fetches": RUNNERS * fetches + FAR_AT_ONCE * FAR_READS,
+        "the handshakes of their servers": HANDSHAKES,
+        "what the first of those leaves": FIRST_HANDSHAKE,
         "what they ask, on its way": MEMORY["bodies"],
         "their homes' streams, unread": RUNNERS * UNREAD_BYTES,
         "what comes of them, and their lines that have not ended": RUNNERS * (CONNECTION_BYTES + LINE_BYTES),

@@ -487,7 +487,7 @@ func TestOneFetchWorkersAbnormalEndEndsItAloneFetchFailed(t *testing.T) {
 }
 
 // Runs that stop reading keep nobody waiting, of their own home or of another:
-// four runners at the relay's 16 fetches each, every one past its credit window
+// four runners with as many fetches open as they have places for, every one past its credit window
 // and never read again, and a fetch and the largest answer still come to a run
 // of their home's and to one of another's, long before the first four's deadline.
 func TestRunsThatStopReadingKeepNobodyWaiting(t *testing.T) {
@@ -501,7 +501,7 @@ func TestRunsThatStopReadingKeepNobodyWaiting(t *testing.T) {
 	for range 4 {
 		r := fetchRigOn(t, host, limits)
 		var refs []uint64
-		for range runnerwire.MaxFetches {
+		for range runnerwire.ConnectionPlaces / runnerwire.PlainPlaces {
 			refs = append(refs, r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil))
 		}
 		waitFor(t, func() bool {

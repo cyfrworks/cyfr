@@ -1480,6 +1480,67 @@ fn a_renewal_answered_lost_for_a_child_stops_it_and_its_children_and_its_parent_
 }
 
 #[test]
+fn a_fetch_waits_for_its_connections_places_before_its_pin_is_asked_for() {
+    // Two children ask for four addresses each over https at once, and the
+    // runner has places for six. Each answer takes longer than a pin is good
+    // for here, so the last two are made only if their pins were asked for
+    // once they had their places.
+    const GOOD_FOR: Duration = Duration::from_millis(700);
+    const TAKES: Duration = Duration::from_millis(1_500);
+    let get = |at: usize| {
+        json!({"fetch": {"method": "get", "url": format!("https://n{at}.example.test/"),
+            "headers": [], "body": "", "fill": 0, "end": true}})
+    };
+    let fetching = |from: usize| json!({"ops": (from..from + 4).map(get).collect::<Vec<_>>()});
+    let ops: Vec<Value> = [0, 4].map(|at| run("together", &fetching(at))).into();
+    let job = probe("together", json!({"ops": ops}));
+    let children: Vec<Job> = [0, 4]
+        .map(|at| child(&job, "together", fetching(at)))
+        .into();
+    let given = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let (pins, began) = (given.clone(), Instant::now());
+    let mut admitted = admitting(children.clone());
+    let mut service = Service::start();
+    service.assign_fetching(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "egress_pin" => {
+                let url = call.args["url"].as_str().expect("a url");
+                let host = &url["https://".len()..url.len() - 1];
+                let mut given = given.lock().expect("the pins");
+                given.push(Instant::now());
+                pin(&format!("pin_{}", given.len() - 1), "https", host)
+            }
+            _ => admitted(call, job),
+        }),
+        Box::new(move |fetch, _job| {
+            let id = fetch["pin"].as_str().expect("a pin");
+            let at: usize = id["pin_".len()..].parse().expect("its number");
+            if pins.lock().expect("the pins")[at].elapsed() > GOOD_FOR {
+                return vec![Upstream::End(Some("pin_denied"))];
+            }
+            vec![
+                Upstream::Head(200, vec![], b"ok".to_vec()),
+                Upstream::Later(TAKES),
+                Upstream::End(None),
+            ]
+        }),
+    );
+    let last = Seen::default().last(&service);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    assert!(began.elapsed() >= 2 * TAKES, "{:?}", began.elapsed());
+    let fetched: Vec<Value> = results(&service, &job)
+        .iter()
+        .flat_map(|child| answered(child)["results"].as_array().expect("four").clone())
+        .collect();
+    assert_eq!(fetched.len(), 8, "{fetched:?}");
+    for one in &fetched {
+        assert_eq!(one["ok"]["fetched"]["status"], json!(200), "{fetched:?}");
+    }
+    assert_eq!(service.calls_of("egress_pin").len(), 8);
+}
+
+#[test]
 fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_completes() {
     let mut service = Service::start();
     let fetching = json!({"ops": [{"fetch": {"method": "get",

@@ -175,9 +175,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 			return heads, nil
 		}
 		t := secures(conn, host, req.buffer)
-		hctx, cancel := context.WithTimeout(ctx, connectTimeout)
-		defer cancel()
-		if err := t.HandshakeContext(hctx); err != nil {
+		if err := t.handshakes(ctx, s.p.Shared.handshakes, b.opening.Home, connectTimeout); err != nil {
 			connectFailed.Store(true)
 			_ = c.Close()
 			return nil, err
