@@ -1501,6 +1501,9 @@ async function bounded(refused: Json[], more: Json = {}, other?: Json) {
       const { sessions: _, ended: __, ...is } = program === other?.program ? { ...held.program, ...other } : held.program;
       return { program: is };
     },
+    // Nothing else there is can be changed.
+    "schedule.list": { schedules: { schedules: [] } },
+    "feed.list": { feeds: { feeds: [] } },
     "program.refusals": () => ({ refusals: { revision: held.program.revision, refusals: held.refused } }),
     "program.update": { updated: { program: "shell", revision: 4 } },
   });
