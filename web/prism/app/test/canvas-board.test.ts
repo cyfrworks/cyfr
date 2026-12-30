@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
-import { LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
+import { HIDDEN_MS, LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -649,6 +649,37 @@ test("a lost context leaves each scene its last picture, is made again from the 
   }
   made.viewports.contextLost();
   assert.equal(made.viewports.stopped, true);
+});
+
+test("hiding the app and losing the context each wait their own time, in whichever order they come", async () => {
+  // Lost, then hidden and shown again within the five seconds: the wait for the context still ends in the way to draw again.
+  const first = await canvas(yard(), { posture: "hand", assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  first.made.viewports.contextLost();
+  first.made.viewports.hidden();
+  first.made.viewports.shownAgain();
+  first.time.pass(RESTORE_MS);
+  assert.deepEqual([first.made.viewports.stopped, first.root.tagged("button").some((button) => button.textContent === "Draw 3D again")], [true, true]);
+
+  // On a desk hiding lets go of nothing, and showing the app again used to end the wait for the context all the same.
+  const desk = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  desk.made.viewports.contextLost();
+  desk.made.viewports.hidden();
+  desk.made.viewports.shownAgain();
+  desk.time.pass(RESTORE_MS);
+  assert.equal(desk.made.viewports.stopped, true);
+
+  // Hidden, then lost: in a hand what is on the graphics card is still let go of after its half minute, and the context is still waited for no longer than its own time.
+  const second = await canvas(yard(), { posture: "hand", assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  second.made.viewports.hidden();
+  second.made.viewports.contextLost();
+  assert.equal(second.made.viewports.ledger.total, PLATE_BYTES);
+  second.time.pass(RESTORE_MS);
+  assert.deepEqual([second.made.viewports.stopped, second.made.viewports.ledger.total], [true, PLATE_BYTES]);
+  second.time.pass(HIDDEN_MS - RESTORE_MS);
+  assert.deepEqual([second.made.viewports.ledger.total, second.drawing.count("model let go")], [0, 1]);
 });
 
 test("when the home goes out of reach every other screen is cleared at once, and what is shown is read-only", async () => {

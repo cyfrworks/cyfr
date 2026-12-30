@@ -180,7 +180,10 @@ export class Viewports {
   #losses: number[] = [];
   #lost = false;
   #hidden = false;
-  #waits: (() => void) | undefined;
+  /** What calls off the wait for a lost context to come back. */
+  #restoring: (() => void) | undefined;
+  /** What calls off the wait after which a hidden app in a hand lets go of the graphics card. The two waits run side by side, and neither ends the other. */
+  #releasing: (() => void) | undefined;
   #ended = false;
   /** Counts what ends everything that is being made: a lost context, a stage let go of, the end. */
   #life = 0;
@@ -212,8 +215,8 @@ export class Viewports {
   rest(): void {
     if (this.#ended || this.#shown.size > 0) return;
     const [stage, canvas] = [this.#stage, this.#canvas];
-    this.#waits?.();
-    this.#waits = undefined;
+    this.#restoring?.();
+    this.#restoring = undefined;
     this.#lost = false;
     this.#resume.hidden = true;
     this.#canvas = this.#surface();
@@ -335,13 +338,18 @@ export class Viewports {
   /** The app is hidden: nothing is drawn, and in a hand what is on the graphics card is let go after a while. */
   hidden(): void {
     this.#hidden = true;
-    if (this.#to.posture() === "hand") this.#waits = this.#clock.after(HIDDEN_MS, () => this.#letGo());
+    if (this.#to.posture() === "hand") {
+      this.#releasing ??= this.#clock.after(HIDDEN_MS, () => {
+        this.#releasing = undefined;
+        this.#letGo();
+      });
+    }
   }
 
   shownAgain(): void {
     this.#hidden = false;
-    this.#waits?.();
-    this.#waits = undefined;
+    this.#releasing?.();
+    this.#releasing = undefined;
     if (!this.#stage && this.#shown.size > 0 && !this.#lost) this.#remake();
     else this.#ask();
   }
@@ -357,16 +365,16 @@ export class Viewports {
       shown.calls.abort();
       shown.poster.hidden = false;
     }
-    this.#waits?.();
+    this.#restoring?.();
     if (this.#losses.length >= LOSSES) return this.#giveUp();
-    this.#waits = this.#clock.after(RESTORE_MS, () => this.#giveUp());
+    this.#restoring = this.#clock.after(RESTORE_MS, () => this.#giveUp());
   }
 
   /** The context is back: what is on the graphics card is made again from the document, and its assets are asked for again. */
   contextRestored(): void {
     if (!this.#lost || !this.#resume.hidden) return;
-    this.#waits?.();
-    this.#waits = undefined;
+    this.#restoring?.();
+    this.#restoring = undefined;
     this.#remake();
   }
 
@@ -378,7 +386,8 @@ export class Viewports {
   end(): void {
     this.#ended = true;
     this.#life++;
-    this.#waits?.();
+    this.#restoring?.();
+    this.#releasing?.();
     for (const scene of [...this.#shown.keys()]) this.hide(scene);
     const stage = this.#stage;
     this.#stage = undefined;
@@ -389,7 +398,7 @@ export class Viewports {
   }
 
   #giveUp(): void {
-    this.#waits = undefined;
+    this.#restoring = undefined;
     this.#resume.hidden = false;
     if (!this.#resume.parentElement) this.#to.host.append(this.#resume);
   }
