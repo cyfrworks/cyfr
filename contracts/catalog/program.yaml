@@ -422,6 +422,10 @@ operations:
         required: [session]
         properties:
           session: { $ref: "#/$defs/SessionName" }
+          # The program as its person defined it, which the session runs. An
+          # opening that is asked for again says none where the program is
+          # another by then.
+          revision: { $ref: "#/$defs/Revision" }
       # It was typed, sized or closed.
       done:
         type: object

@@ -68,7 +68,7 @@ export interface ProgramSessionArgs {
   act: Act;
   program: Name;
 }
-export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened: { session: SessionName } };
+export type ProgramSessionAnswer = { done: { session: SessionName } } | { opened: { revision?: Revision; session: SessionName } };
 
 /** Change what a program of yours runs and what it is given. */
 export interface ProgramUpdateArgs {

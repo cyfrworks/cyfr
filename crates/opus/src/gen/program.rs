@@ -786,7 +786,15 @@ pub mod program {
         #[serde(rename = "done")]
         Done { session: String },
         #[serde(rename = "opened")]
-        Opened { session: String },
+        Opened {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            revision: Option<u64>,
+            session: String,
+        },
     }
     ::prima::object_only!(ProgramSessionAnswer);
     impl ::std::fmt::Debug for ProgramSessionAnswer {

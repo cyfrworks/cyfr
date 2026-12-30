@@ -1419,6 +1419,7 @@ test("below a program's terminal stand the hosts it did not reach, when and why,
     assert.equal(asksOf(kernel), asked + 1);
   }
   // Once more as it ends, and not after.
+  kernel.answers["program.refusals"] = { refusals: { revision: 3, refusals: [CRATES] } };
   const last = asksOf(kernel);
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   await turns();
@@ -1479,21 +1480,92 @@ test("what a program of the same name was refused is none of a terminal's before
   end();
 });
 
-test("a host goes into no form of the program as it was before it was refused", async () => {
-  const { made, held, terminal, end } = await bounded([CRATES]);
+test("a form that is open stays as it is filled in where a host was refused to a newer revision, and that is said beside the host", async () => {
+  const { made, kernel, held, terminal, end } = await bounded([CRATES]);
   made.button("Change").click();
   await turns();
   await sets(form(made, "Change shell"), "Command", "typed");
   held.program = { ...held.program, revision: 9 };
   made.button("Hosts it did not reach").click();
   await turns();
-  refusedOf(terminal).button("Let it reach this").click();
+  const lets = refusedOf(terminal).button("Let it reach this");
+  const filled = () => {
+    const at = form(made, "Change shell");
+    const command = at.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
+    return [command?.value, at.tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value)];
+  };
+  const asked = kernel.asked("program.inspect").length;
+  lets.click();
   await turns();
-  // It is of the program as it is now, whose form is another.
-  const command = form(made, "Change shell").tagged("label").find((held) => held.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
-  assert.equal(command?.value, "bash");
-  assert.deepEqual(form(made, "Change shell").tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value), ["a.example", "crates.example"]);
+  assert.deepEqual(filled(), ["typed", ["a.example"]]);
+  assert.equal(kernel.asked("program.inspect").length, asked);
+  assert.match(wrongIn(refusedOf(terminal)), /^shell was changed since you opened Change, and was refused this as it is now\. What you filled in is still there\. Cancel it and press Change again/);
+  // Opened anew by its person, it is of the program as it is now, and the host goes in.
+  form(made, "Change shell").button("Cancel").click();
+  made.button("Change").click();
+  await turns();
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["bash", ["a.example", "crates.example"]]);
+  assert.equal(wrongIn(refusedOf(terminal)), "");
+  // And a host that was refused before is put in no form of the newer one.
+  held.program = { ...held.program, revision: 10 };
+  made.button("Change").click();
+  await turns();
+  await sets(form(made, "Change shell"), "Command", "newer");
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["newer", ["a.example"]]);
   end();
+});
+
+test("what a program was refused at its end is read though it ended at once, and once it is seen where nobody looked", async (at) => {
+  at.mock.timers.enable({ apis: ["setInterval"] });
+  const waits = async (ms: number) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  for (const isHidden of [false, true]) {
+    const { made, kernel, held, terminal, end } = await bounded([], { sessions: [] });
+    // No list says the session: it was over by the time one was read.
+    kernel.answers["program.session"] = { opened: { session: "s7", revision: 3 } };
+    made.button("Open a terminal").click();
+    await turns();
+    if (isHidden) Object.assign(document, { visibilityState: "hidden" });
+    held.refused = [CRATES];
+    const before = asksOf(kernel);
+    kernel.says("program.output", { ended: { reason: "It ended with status 6." } }, 1);
+    await turns();
+    if (isHidden) {
+      await waits(60_000);
+      assert.equal(asksOf(kernel), before);
+      Object.assign(document, { visibilityState: "visible" });
+      // Until it was read it is owed, whatever stood in the way.
+      kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
+      await waits(4000);
+      kernel.answers["program.refusals"] = () => ({ refusals: { revision: 3, refusals: held.refused } });
+      await waits(4000);
+    }
+    assert.deepEqual(refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent), ["crates.example"]);
+    const last = asksOf(kernel);
+    await waits(60_000);
+    assert.equal(asksOf(kernel), last);
+    end();
+  }
+});
+
+test("a terminal that was opened of a program that is another by now asks nothing of what that was refused", async (at) => {
+  at.mock.timers.enable({ apis: ["setInterval"] });
+  for (const hosts of [["a.example"], undefined]) {
+    const { made, kernel, end } = await bounded([CRATES], { sessions: [], hosts });
+    kernel.answers["program.session"] = { opened: { session: "s7" } };
+    made.button("Open a terminal").click();
+    await turns();
+    at.mock.timers.tick(20_000);
+    await turns();
+    assert.equal(asksOf(kernel), 0);
+    end();
+  }
 });
 
 test("a host that was refused is put in the form of its program, beside what is typed there, and sent as that is", async () => {

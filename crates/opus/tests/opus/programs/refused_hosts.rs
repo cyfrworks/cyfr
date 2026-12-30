@@ -34,6 +34,32 @@ impl Home {
     }
 }
 
+/// Whoever opens a session is told which definition of its program it runs, so
+/// that what it is refused is known to be of that one. Asked again it is told
+/// the same, until its program is another.
+#[tokio::test]
+async fn an_opened_session_says_which_definition_it_runs() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || curls);
+    home.creates(&shell()).await.unwrap();
+    let opens = async || {
+        let mut said = home.acts(keyed("k1", &opening("shell"))).await.unwrap();
+        said["opened"].take()
+    };
+    let first = opens().await;
+    let of = home.lists().await[0]["revision"].clone();
+    assert_eq!(first["revision"], of);
+    assert_eq!(home.refusals_of("shell").await.unwrap()["revision"], of);
+    assert_eq!(opens().await, first);
+
+    let mut changed = shell();
+    changed.as_object_mut().unwrap().remove("way");
+    changed["seen"] = of;
+    changed["hosts"] = json!([REFUSED]);
+    home.update(raw(&changed)).await.unwrap();
+    assert_eq!(opens().await, json!({ "session": first["session"] }));
+}
+
 /// Each line that is typed is a host the shell asks for and is refused, but
 /// for `exit`.
 fn curls(heard: Heard<'_>) -> Vec<Does> {
