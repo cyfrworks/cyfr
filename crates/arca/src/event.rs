@@ -236,6 +236,40 @@ impl std::fmt::Debug for Delivered<'_> {
 /// How often in a row a consumer fails at a record before it is parked.
 pub const MAX_FAILURES: u32 = 10;
 
+/// The last thing that a consumer is told, or was, of one source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Told {
+    pub seq: Seq,
+    pub revision: Revision,
+    pub at: WallTime,
+    /// Whether the consumer has passed it. One that did not acts on it yet,
+    /// or on what comes before it.
+    pub is_passed: bool,
+}
+
+impl WriteTx<'_> {
+    /// The last record of `source_id` that `C` hears, of those that are kept
+    /// (`RECORDS_KEPT`), as this transaction has it: whoever looks at a row
+    /// before `C` has brought it in line learns so what is still to come.
+    pub fn last_told<C: Consumer>(&self, source_id: &str) -> Result<Option<Told>, StoreError> {
+        let engine = self.engine();
+        let Some(owed) = engine.plans.consumer(&C::SPEC) else {
+            let why = "no domain of this home declares it";
+            return Err(defect(C::SPEC.name, why));
+        };
+        engine.own("outbox", |db| {
+            db.row(&owed.last, params![C::SPEC.name, source_id], |row| {
+                Ok(Told {
+                    seq: Seq(unsigned(row, 0)?),
+                    revision: Revision(unsigned(row, 1)?),
+                    at: WallTime(unsigned(row, 2)?),
+                    is_passed: row.get(3)?,
+                })
+            })
+        })
+    }
+}
+
 /// How long a record is kept at least, whoever has passed it: a consumer that
 /// a later release adds hears of what is kept, and of no more. The writer
 /// deletes older ones a few at a time.

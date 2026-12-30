@@ -2,8 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 
 # Set out an image of the release that release.yml is making, for a job of
-# suites.yml that proves it: the one a job of the same run built, scanned,
-# started and pushed for this runner's architecture, by the digest it handed on
+# suites.yml that proves it: the one a job of the same run built and pushed for
+# this runner's architecture, and scanned and started, by the digest it handed on
 # in the artifact digest-<image>-<architecture>. The merge reads that same
 # artifact, so what is proved is what is published. The caller checks the
 # repository out first.

@@ -248,6 +248,8 @@ arca::statements! { OpusTables;
     // What is due later than a time.
     AHEAD = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
         WHERE d.due_at > :now AND d.standing_id > :standing_id ORDER BY d.standing_id LIMIT 64";
+    EVERY_DUE = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d
+        WHERE d.standing_id > :standing_id ORDER BY d.standing_id LIMIT 64";
     DUE_OF = query "SELECT d.standing_id, d.kind, d.due_at FROM opus_due d WHERE d.standing_id = :standing_id";
     ADD_DUE = insert opus_due (standing_id, athanor_id, kind, due_at);
     DROP_DUE = delete opus_due where "standing_id = :standing_id";

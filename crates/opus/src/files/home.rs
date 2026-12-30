@@ -310,7 +310,7 @@ impl Home {
         args: serde_json::Value,
     ) -> Outcome {
         // However often a test does.
-        testing::unhurried(&self.opus.sanctum).await;
+        testing::unhurried(&self.opus.sanctum);
         let (gate, opus) = (self.opus.sanctum.gate(), self.opus.clone());
         let raw = RawCall::new(to_raw_value(&args).unwrap().into());
         macro_rules! by {

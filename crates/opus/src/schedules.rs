@@ -451,16 +451,15 @@ impl Schedules<'_> {
                 ("starts", Value::Text(&starts)),
                 ("entry", text(&entry)),
             ];
-            let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
-            let before = before.transpose()?;
-            if let Some(before) = &before {
-                has_read(&op, &before.drew_on);
-            }
-            let before = before.map(|it| {
-                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
-                Ok::<_, Refusal>((it, stands))
+            let before = args.schedule.map(|id| {
+                find(&rows, id)?.ok_or(NOT_FOUND)?;
+                let stands = triggers::stands_now(&opus, tx, &grant, id)?;
+                Ok::<_, Refusal>((find(&rows, id)?.ok_or(NOT_FOUND)?, stands))
             });
             let before = before.transpose()?;
+            if let Some((before, _)) = &before {
+                has_read(&op, &before.drew_on);
+            }
             if let Some((it, stands)) = before.as_ref().filter(|(it, now)| it.is_so(args, *now)) {
                 let (schedule, next) = (it.id, it.next(*stands));
                 return Ok(ScheduleSetAnswer::Set { schedule, next });
@@ -484,12 +483,9 @@ impl Schedules<'_> {
             }
             // A turn may have read on since it was admitted.
             let mut drew_on = op.read_scopes(tx)?;
-            drew_on.absorb(
-                &before
-                    .as_ref()
-                    .map(|(it, _)| it.stays(args))
-                    .unwrap_or_default(),
-            );
+            if let Some((before, _)) = &before {
+                drew_on.absorb(&before.stays(args));
+            }
             let sources = write_scopes(&drew_on)?;
             let sources = ("source_scopes", Value::Text(&sources));
             let id = match before {

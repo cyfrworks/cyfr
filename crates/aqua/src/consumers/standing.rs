@@ -30,9 +30,6 @@ impl Consumer for Changes {
         let StandingChanged {
             standing, change, ..
         } = record.read()?;
-        if change == StandingChange::Reenabled {
-            return Ok(Reaction::Done);
-        }
         // Whoever the home lets in no more has their rows opened by nothing:
         // what they had going ends with whoever carried it.
         let Entered::Athanor(grant) = engine.sanctum.reactions().enter(tx, record)? else {
@@ -40,6 +37,12 @@ impl Consumer for Changes {
         };
         let rows = tx.athanor(&grant);
         let turns = engine.turns(tx, &rows);
+        if let Some(standing) = standing {
+            turns.loses(standing)?;
+        }
+        if change == StandingChange::Reenabled {
+            return Ok(Reaction::Done);
+        }
         // Their own place in the home is what every turn of theirs is under.
         let under =
             |turn: &crate::tables::TurnRow| standing.is_none() || turn.standing() == standing;

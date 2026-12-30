@@ -71,10 +71,11 @@ impl Consumer for Wake {
         // it for them, which were written from all that had read.
         let by = By::Home {
             person: live.person(),
-            via: Some((standing, live.revision())),
+            via: Some((standing, Some(live.revision()))),
             surface,
             key: &key,
             read: &drew_on,
+            asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
         let next = engine.turns(tx, &rows).begin(note.thread)?;
@@ -105,6 +106,7 @@ fn used<'x>(
         surface: "canvas",
         key: &key,
         read: &told.source_scopes,
+        asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
     let next = engine.turns(tx, rows).begin(thread)?;

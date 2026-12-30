@@ -55,6 +55,8 @@ mod shares;
 mod source;
 mod standings;
 mod tables;
+mod taken;
+mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
@@ -66,7 +68,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, Revision, SharedThreadId, StandingId};
+use prima::{PersonId, Refusal, RestoreId, Revision, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -76,8 +78,8 @@ pub use consumers::{
     TURN_ENDED, TurnEnded,
 };
 pub use custody::{
-    Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,
-    PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
+    ANSWER_TOO_LARGE, Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme,
+    Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
@@ -155,6 +157,10 @@ struct Core {
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How often anyone did anything this minute.
+    counts: rates::Counts,
+    /// What of this hour's calls is counted and not written down.
+    tallies: tally::Tallies,
     /// How many calls and subscriptions of nobody were refused.
     nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
@@ -165,7 +171,7 @@ struct Core {
     /// The devices that are connected, what of an unlock waits, and what
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
-    unlocking: devices::Unlocking,
+    unlocking: Arc<devices::Unlocking>,
     installation: devices::Installation,
     /// What this opening knows of the link: its control channels, the
     /// sockets peers hold and who is joining.
@@ -274,11 +280,13 @@ impl Sanctum {
             chats: ports.chats,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            counts: rates::Counts::default(),
+            tallies: tally::Tallies::default(),
             nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
             connections: Arc::default(),
-            unlocking: devices::Unlocking::default(),
+            unlocking: Arc::default(),
             installation: devices::Installation::default(),
             link: Arc::default(),
             witnessing: witness::Witnessing::by(ports.witness),
@@ -334,9 +342,9 @@ impl Sanctum {
     /// platform posts what is written, or refuses it past what one posts in
     /// a minute: before anything of it is read or kept, whichever it names
     /// and whether there is one.
-    pub async fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
+    pub fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
         let tried = rates::Tried::from(client, rates::Kind::Delivery);
-        self.core.count(vec![tried]).await
+        self.core.count(&[tried])
     }
 
     pub fn flow(&self) -> Flow {
@@ -415,12 +423,15 @@ impl Sanctum {
     /// Whether work of `person`'s may begin or go on as `tx` has them: also
     /// what was asked for by a standing, at the revision it acted by then
     /// (`Standings::acting`). One that was suspended since may not, though it
-    /// was given back.
+    /// was given back. What asked for it has the place `record` among the
+    /// home's (`arca::Delivered::seq`): what an account was closed after is
+    /// over for good.
     pub fn may_go_on(
         &self,
         tx: &WriteTx<'_>,
         person: PersonId,
         standing: Option<(StandingId, Revision)>,
+        record: Seq,
     ) -> Result<GoOn, Refusal> {
         let (core, rows) = (&self.core, self.core.rows(tx));
         if let Some((id, by)) = standing
@@ -429,7 +440,7 @@ impl Sanctum {
             return Ok(GoOn::Never);
         }
         let standing = standing.map(|(id, _)| id);
-        core.judge.may_go_on(&rows, person, standing)
+        core.judge.may_go_on(&rows, person, standing, record)
     }
 
     /// `person`'s own athanor, for whoever ends the work `claim` or asks

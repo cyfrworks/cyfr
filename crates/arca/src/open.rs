@@ -59,6 +59,7 @@ const FILES: &[&str] = &[
     "reserve",
     "replicated",
     replica::PULLED,
+    replica::REPAIR,
 ];
 
 /// How many snapshots are read at a time.
@@ -257,7 +258,12 @@ pub(crate) fn folder(place: &Path, terms: &Terms<'_>) -> Result<Opening, Fault> 
     // Another may have taken it since, and the folder is that one's then.
     let mut objects = None;
     held(&db, terms, taken.claim, |_| {
-        for begun in [reserve::PART, disk::LOCK_PART, replica::PULLED] {
+        for begun in [
+            reserve::PART,
+            disk::LOCK_PART,
+            replica::PULLED,
+            replica::REPAIR,
+        ] {
             disk::clear(place, begun).map_err(unwritable)?;
         }
         objects = Some(Objects::open(blobs).map_err(unwritable)?);

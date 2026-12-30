@@ -44,9 +44,8 @@ const (
 	// busy.
 	savesAhead = 10
 	saveEach   = time.Second
-	// fetchWithin is how much longer than any other a home has to open that first
-	// has to have its file from object storage: as long as a large one takes. It
-	// goes on where it was, should it be ended all the same.
+	// fetchWithin is the extra time a replicated home has to fetch its file
+	// or finish a copy before serving.
 	fetchWithin = 30 * time.Minute
 	// lookAtClock is the longest a home that is due waits without a look at
 	// the clock, and placeAgain how long after there was no place for it.
@@ -119,10 +118,10 @@ type life struct {
 	// deadline is when the home is to be open by, which its goroutine alone
 	// reads: its start is of that time too.
 	deadline time.Time
-	// fetches is a home that first has to have its file from object storage, and
-	// waited until when whoever asks for it meanwhile is kept waiting.
-	fetches bool
-	waited  time.Time
+	// A replicated home may need to fetch its file or make a copy before it serves.
+	// waited is how long whoever asks for it is kept waiting.
+	replicated, fetches bool
+	waited              time.Time
 	// takeover is the version of the home's claim that this life takes the home over
 	// by, from the node that has it, or empty.
 	takeover string
@@ -236,15 +235,14 @@ func (h *Home) isOpen(now *life) bool {
 }
 
 // wait answers once a home that was in state is open, or closed again. It is
-// refused where it did not open, and where it is not here yet and takes longer
-// than any other does.
+// refused where it did not open, or where object storage needs more time.
 func (l *life) wait(ctx context.Context, state store.State) error {
 	opened := l.opened
 	if state == store.Draining {
 		opened = nil // Which it was before.
 	}
 	var waited <-chan time.Time
-	if l.fetches && opened != nil {
+	if l.replicated && opened != nil {
 		timer := time.NewTimer(time.Until(l.waited))
 		defer timer.Stop()
 		waited = timer.C
@@ -254,7 +252,10 @@ func (l *life) wait(ctx context.Context, state store.State) error {
 		return nil
 	case <-l.over:
 	case <-waited:
-		return &Refused{"the home is on its way from object storage, and opens once all of it is here", placeAgain}
+		if l.fetches {
+			return &Refused{"the home is on its way from object storage, and opens once all of it is here", placeAgain}
+		}
+		return &Refused{"the replicated home is still opening", placeAgain}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -357,7 +358,7 @@ func (h *Home) begin(takeover string) {
 	h.life = &life{
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
 		stirred: make(chan struct{}, 1), waited: time.Now().Add(h.node.WakeWithin),
-		fetches: h.replicated && h.node.Machine.Lacks(h.row), takeover: takeover,
+		replicated: h.replicated, fetches: h.replicated && h.node.Machine.Lacks(h.row), takeover: takeover,
 	}
 	go h.live(h.life)
 }
@@ -800,7 +801,7 @@ func (e *ending) loses(teller loss) {
 func (h *Home) run(now *life) ending {
 	began := time.Now()
 	now.deadline = began.Add(h.node.WakeWithin)
-	if now.fetches {
+	if now.replicated {
 		now.deadline = now.deadline.Add(fetchWithin)
 	}
 	teller, err := h.node.Machine.Teller(h.row)

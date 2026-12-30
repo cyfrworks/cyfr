@@ -34,11 +34,12 @@ use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
+use crate::standing::Changes;
 use crate::tables::{
     ADD_ARMED, ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, ARMED, DROP_ARMED, DROP_DELIVERIES,
     DROP_DUE, DROP_FEED, DROP_FIRES, DROP_NOTE, DROP_NOTES_BEFORE, DROP_OCCURRENCES, DROP_SCHEDULE,
-    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, FIRES_ABOUT, FIRES_BEFORE, FIRES_GO_ON, NOTE,
-    OPEN_OF, OpusTables, SET_ARMED, TRIGGERS,
+    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, EVERY_DUE, FIRES_ABOUT, FIRES_BEFORE,
+    FIRES_GO_ON, NOTE, OPEN_OF, OpusTables, SET_ARMED, TRIGGERS,
 };
 use crate::{Opus, feeds, schedules, webhooks};
 
@@ -308,6 +309,56 @@ pub(crate) fn stands<'x>(
         by if armed(rows, id)? == by => Stands::Decided,
         Some(_) => Stands::GivenBack,
     })
+}
+
+/// Has what is due at `due_at`, by no revision of its standing that is known,
+/// be so by the one that acts: it was here before any was kept, and its right
+/// is what it is once `opus.standing` has heard all there is of it. Until then
+/// it stays as it is, for that to arm. Whether it is armed now.
+fn arms_what_was_here<'x>(
+    tx: &WriteTx<'x>,
+    rows: &AthanorTx<'_, 'x>,
+    (id, by): (StandingId, Revision),
+    waits: &Waits,
+) -> Read<bool> {
+    if armed(rows, id)?.is_some() {
+        return Ok(true);
+    }
+    let told = tx.last_told::<Changes>(&id.to_string())?;
+    if told.is_some_and(|told| !told.is_passed) {
+        return Ok(false);
+    }
+    due_at(rows, (id, by), waits.kind, Some(waits.due_at))?;
+    Ok(true)
+}
+
+/// How `id` stands, brought up to what is so by now: what `opus.standing` is
+/// still to hear of it is done here, as that would do it. What its person
+/// sets then comes after it, whichever is first.
+pub(crate) fn stands_now<'x>(
+    opus: &Opus,
+    tx: &WriteTx<'x>,
+    owner: &AthanorGrant<'x>,
+    id: StandingId,
+) -> Result<Stands, Refusal> {
+    let rows = &tx.athanor(owner);
+    let now = stands(opus, tx, rows, id)?;
+    let (Stands::GivenBack, Some(by)) = (now, opus.sanctum.standings().acting(tx, id)?) else {
+        return Ok(now);
+    };
+    match tx.last_told::<Changes>(&id.to_string())? {
+        Some(told) if !told.is_passed && told.revision == by => {
+            wake(opus, tx, owner, id, (by, told.at.0))?;
+        }
+        _ => {
+            let of = id.to_string();
+            let of = [("standing_id", Value::Text(&of))];
+            if let Some(waits) = HomeRows::one::<Waits>(rows, DUE_OF, of)? {
+                arms_what_was_here(tx, rows, (id, by), &waits)?;
+            }
+        }
+    }
+    stands(opus, tx, rows, id)
 }
 
 /// Has `id` be due at `due_at` and at no other time, or at none, as is decided
@@ -823,10 +874,16 @@ impl<'t, 'x> Acts<'t, 'x> {
 }
 
 /// Whether it was decided by the revision of its standing that is `live` when
-/// `id` is due. Else that is of a right that was gone since, and is decided anew
-/// as the record that gave it back is heard of (`wake`).
-fn is_by(rows: &impl ScopedRead, id: StandingId, live: &StandingLive<'_>) -> Read<bool> {
-    Ok(armed(rows, id)? == Some(live.revision()))
+/// `id` is due. Decided by another, that is of a right that was gone since: it
+/// is taken off its list, and decided anew as the record that gave it back is
+/// heard of (`wake`). By none, it stays there, and is armed first
+/// (`arms_what_was_here`).
+fn is_by(acts: &Acts<'_, '_>) -> Read<bool> {
+    let by = armed(&acts.rows, acts.id)?;
+    if by.is_some_and(|by| by != acts.live.revision()) {
+        silence(&acts.rows, acts.id)?;
+    }
+    Ok(by == Some(acts.live.revision()))
 }
 
 /// What `waits` starts at its time, claimed in `tx`: once, whoever else looks
@@ -845,8 +902,7 @@ fn claim(opus: &Opus, tx: &WriteTx<'_>, waits: &Waits) -> Result<Option<Begun>, 
         return Ok(None);
     };
     let acts = Acts::new(opus, tx, waits.standing, &live);
-    if !is_by(&acts.rows, waits.standing, &live)? {
-        silence(&home, waits.standing)?;
+    if !is_by(&acts)? {
         return Ok(None);
     }
     match waits.kind {
@@ -880,11 +936,11 @@ fn bring_forward(
             silence(&home, id)?;
             continue;
         };
-        let rows = tx.athanor(live.grant());
-        if !is_by(&rows, id, &live)? {
-            silence(&home, id)?;
+        let acts = Acts::new(opus, tx, id, &live);
+        if !is_by(&acts)? {
             continue;
         }
+        let rows = acts.rows;
         let due = match waits.kind {
             Kind::Schedule => schedules::find(&rows, id)?.map(|it| it.due),
             Kind::Feed => feeds::find(&rows, id)?.map(|it| it.due),
@@ -896,6 +952,34 @@ fn bring_forward(
         }
     }
     Ok((ahead.last().map(|waits| waits.standing), left))
+}
+
+/// Arms what was here before it was kept by which right it is due, of those
+/// after `after`: at the time it has, though that has passed. Says the last one
+/// it looked at, or none past the last, and whether any was left for later: of
+/// a person who waits for their account, or of whose right something is still
+/// unheard.
+fn carry_over(
+    opus: &Opus,
+    tx: &WriteTx<'_>,
+    after: Option<StandingId>,
+) -> Result<(Option<StandingId>, bool), Refusal> {
+    let after = after.map(|id| id.to_string()).unwrap_or_default();
+    let home = tx.home::<OpusTables>();
+    let due: Vec<Waits> = home.many(EVERY_DUE, [("standing_id", Value::Text(&after))])?;
+    let mut left = false;
+    for waits in &due {
+        match acting(opus, tx, waits.standing) {
+            Ok(Some(live)) => {
+                let by = (waits.standing, live.revision());
+                left |= !arms_what_was_here(tx, &tx.athanor(live.grant()), by, waits)?;
+            }
+            // Whoever claims it takes it off its list.
+            Ok(None) => {}
+            Err(_) => left = true,
+        }
+    }
+    Ok((due.last().map(|waits| waits.standing), left))
 }
 
 /// Has `id` say `note`, by the revision `by` of its standing: owes `record` to
@@ -961,6 +1045,43 @@ impl Record for Noted {
     }
 }
 
+/// What `record` says where it was owed before what is said was kept beside
+/// it: it names the thread itself then, and says what its trigger is set to
+/// say now, from what that was written from. None where anything became of its
+/// right since it was owed.
+fn note_of_before(
+    tx: &WriteTx<'_>,
+    rows: &AthanorTx<'_, '_>,
+    record: &Delivered<'_>,
+) -> Result<Option<(Note, ScopeSet)>, Refusal> {
+    #[derive(serde::Deserialize)]
+    struct Before {
+        #[serde(alias = "schedule", alias = "webhook")]
+        standing: StandingId,
+        thread: Option<ThreadId>,
+    }
+    let Before { standing, thread } = record.read()?;
+    let Some(thread) = thread else {
+        return Ok(None);
+    };
+    let told = tx.last_told::<Changes>(&standing.to_string())?;
+    if told.is_some_and(|told| told.seq > record.seq()) {
+        return Ok(None);
+    }
+    let starts = match schedules::find(rows, standing)? {
+        Some(schedule) => Some((schedule.starts, schedule.drew_on)),
+        // A person alone sets one.
+        None => {
+            let webhook = webhooks::find(rows, standing)?;
+            webhook.map(|webhook| (webhook.starts, ScopeSet::new()))
+        }
+    };
+    Ok(match starts {
+        Some((Starts::Thread(note), drew_on)) => Some((Note { thread, ..note }, drew_on)),
+        Some((Starts::Reagent(_), _)) | None => None,
+    })
+}
+
 impl Opus {
     /// What a schedule or a webhook said as it fired, and where, as it was
     /// set then, with what it was written from: for whoever consumes `record`,
@@ -977,7 +1098,7 @@ impl Opus {
         let kept: Option<Noted> = ScopedRead::one(rows, NOTE, of)?;
         ScopedTx::run(rows, DROP_NOTE, of)?;
         let Some(Noted { by, note, drew_on }) = kept else {
-            return Ok(None);
+            return note_of_before(tx, rows, record);
         };
         let (id, by) = by;
         let acting = self.sanctum.standings().acting(tx, id)?;
@@ -1008,22 +1129,25 @@ impl Opus {
         Ok(())
     }
 
-    /// Brings forward what an earlier clock put too late. Whether that is all
-    /// of it: of a person who waits for their account it is tried again.
+    /// Arms what was here before its right was kept, and brings forward what an
+    /// earlier clock put too late. Whether that is all of it: of a person who
+    /// waits for their account it is tried again.
     async fn set_right(&self) -> Result<bool, Refusal> {
-        let (mut after, mut is_all) = (None, true);
-        loop {
-            let opus = self.clone();
-            let next = self
-                .sanctum
-                .store()
-                .write(Lane::Normal, move |tx| bring_forward(&opus, tx, after));
-            let (last, left) = next.await?;
-            (after, is_all) = (last, is_all && !left);
-            if after.is_none() {
-                return Ok(is_all);
+        let mut is_all = true;
+        for over_some in [carry_over, bring_forward] {
+            let mut after = None;
+            loop {
+                let opus = self.clone();
+                let store = self.sanctum.store();
+                let next = store.write(Lane::Normal, move |tx| over_some(&opus, tx, after));
+                let (last, left) = next.await?;
+                (after, is_all) = (last, is_all && !left);
+                if after.is_none() {
+                    break;
+                }
             }
         }
+        Ok(is_all)
     }
 
     /// Starts everything that is due, and says when to look again. One that

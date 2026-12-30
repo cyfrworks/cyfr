@@ -305,15 +305,14 @@ impl Feeds<'_> {
             let function = triggers::function(&opus, &rows, &args.entry, &args.function);
             let (version, _) = function?;
             let name = binding.name.clone();
-            let before = named(&rows, &name)?;
-            if let Some(before) = &before {
-                has_read(&op, &before.drew_on);
-            }
-            let before = before.map(|it| {
-                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
-                Ok::<_, Refusal>((it, stands))
+            let before = named(&rows, &name)?.map(|it| {
+                let stands = triggers::stands_now(&opus, tx, &grant, it.id)?;
+                Ok::<_, Refusal>((find(&rows, it.id)?.ok_or(NOT_FOUND)?, stands))
             });
             let before = before.transpose()?;
+            if let Some((before, _)) = &before {
+                has_read(&op, &before.drew_on);
+            }
             let same = |it: &Feed| it.binding == binding && it.version == version;
             let is_same = before.as_ref().is_some_and(|(it, _)| same(it));
             let (text, entry) = (json::write(&binding.write()), binding.reference.to_string());

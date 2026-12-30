@@ -10,8 +10,8 @@ use arca::{
     StagedBlob, Value, WriteTx,
 };
 use prima::{
-    Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, SharedThreadId, ThreadRef,
-    TurnId,
+    Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
+    ThreadRef, TurnId,
 };
 use sanctum::{Admitted, CallKey};
 
@@ -125,6 +125,9 @@ pub(crate) enum By<'a> {
         /// What it says was written from: the card that was pressed, or
         /// the turn that ordered the build.
         read: &'a ScopeSet,
+        /// The place among the home's records of what asked for this, where
+        /// that was before it is said.
+        asked: Option<Seq>,
     },
 }
 
@@ -174,11 +177,25 @@ pub(crate) fn add(
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
     let standing = via.map(|(id, _)| id.to_string());
-    let standing_rev = via.map_or(Value::Null, |(_, by)| integer(by.0));
+    let standing_rev = via.and_then(|(_, by)| by);
+    let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
     let (turn, beside) = (
         turn.map(|id| id.to_string()),
         beside.map(|id| id.to_string()),
     );
+    let posted = rows.emit(OutboxRecord {
+        kind: POSTED,
+        source_id: message_id.clone(),
+        source_revision: Revision(1),
+        payload: serde_json::json!(MessagePosted {
+            thread,
+            message: id
+        }),
+    })?;
+    let record = match by {
+        By::Home { asked, .. } => asked.unwrap_or(posted),
+        By::Caller(..) | By::Aqua { .. } => posted,
+    };
     let row = [
         ("thread_id", Value::Text(&thread_id)),
         ("seq", integer(threads::next(rows, thread)?.0)),
@@ -196,17 +213,9 @@ pub(crate) fn add(
         ("pointing", maybe(pointing.as_deref())),
         ("idem", maybe(key)),
         ("at", integer(at.0)),
+        ("record", integer(record.0)),
     ];
     rows.run(ADD_MESSAGE, row)?;
-    rows.emit(OutboxRecord {
-        kind: POSTED,
-        source_id: message_id,
-        source_revision: Revision(1),
-        payload: serde_json::json!(MessagePosted {
-            thread,
-            message: id
-        }),
-    })?;
     rows.signal(EVENTS);
     Ok(id)
 }
@@ -263,7 +272,7 @@ pub(crate) fn say(
     {
         return Ok((said.id, false));
     }
-    let by = By::Caller(op, beside, op.via(tx)?);
+    let by = By::Caller(op, beside, op.via(tx)?.map(|(id, by)| (id, Some(by))));
     let id = add(rows, thread, &by, message)?;
     Ok((id, true))
 }

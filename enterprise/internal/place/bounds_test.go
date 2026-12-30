@@ -331,7 +331,7 @@ func TestAnEpochThatThereIsNoneOfIsNotGoneOnFrom(t *testing.T) {
 	a, k := pair(t, 1)
 	a.sees()
 	for _, epoch := range []int64{homesock.Greatest, homesock.Greatest + 1} {
-		must(t, k[0].rows.Heed(store.Credential{Home: home, Node: k[0].self, By: a.self, Epoch: epoch, Live: false}, a.key.Public()))
+		must(t, k[0].rows.Heed(store.Credential{Home: home, Node: k[0].self, By: a.self, Epoch: epoch, Live: false}, a.key.Public(), false, nil))
 		asks := a.opened(home)
 		asks.is("one that heard the last there is", asks.place(question{}), unavailable, nil)
 		if is := a.credential(home, k[0]); is.Epoch > 10 {
