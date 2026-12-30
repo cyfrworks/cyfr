@@ -336,6 +336,7 @@ mod tests {
                 "machine_bytes",
                 "machine_ceiling_bytes",
                 "processors",
+                "relay_bytes",
                 "room_wait_ms",
                 "stale_ms",
             ],

@@ -140,6 +140,10 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax, known)
 			p.machine.places++
 			e.Machine = p.machine.entry
+		} else if s.cfg.Memory == 0 {
+			// A person's own machine's pool is what that person may hold: the
+			// relays there are of what the machine keeps beside it.
+			e.Relay = admission.RelayBytes
 		}
 		c.places[req.ID] = p
 		s.admit(s.ledger.Place(e, now()))
@@ -624,7 +628,7 @@ func (s *server) read() (wait func()) {
 			defer s.mu.Unlock()
 			if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
 				p.reading, p.readAt = protocol.Reading{Bytes: got.Bytes, Lesser: got.Lesser, CPUUs: got.CPUUsec}, at
-				s.ledger.Read(p.entry, got.Bytes+admission.RelayBytes, got.Lesser, got.CPUUsec, at)
+				s.ledger.Read(p.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
 				s.heldChanged()
 			}
 		}()

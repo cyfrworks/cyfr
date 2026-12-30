@@ -2349,9 +2349,7 @@ func (s *server) retire(sp *spawn, grace time.Duration, notify bool) {
 			// processes are gone, or the reader has closed its connection.
 			// Nothing here cuts it, so `released` follows the last byte the
 			// reader took.
-			if sp.relay != nil {
-				<-sp.relay.done
-			}
+			s.relayEnds(sp)
 			if notify {
 				s.reportExit(sp)
 			} else {
@@ -2387,6 +2385,19 @@ func (s *server) retire(sp *spawn, grace time.Duration, notify bool) {
 			}
 		}()
 	})
+}
+
+// relayEnds waits until sp's relay has ended, where one was started, and gives back
+// what the pool was charged for it: sp's group may stay for longer (leave).
+func (s *server) relayEnds(sp *spawn) {
+	if sp.relay != nil {
+		<-sp.relay.done
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
+		s.admit(s.ledger.RelayEnded(p.entry, now()))
+	}
 }
 
 // removeSpawnGroup removes a retired spawn's group, where it has one, and

@@ -426,24 +426,47 @@ func TestAPlaceIsMeasuredFromItsSpawnUntilItsRelease(t *testing.T) {
 	}
 }
 
-// A spawn's relay is a process of its own that its group does not hold: the pool
-// charges the spawn for it beside what its group reads, which its role is told alone.
-func TestASpawnIsChargedForItsRelayBesideItsGroup(t *testing.T) {
-	k, client := placesKeeper(t)
-	const reads = 64 << 20
-	readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: reads}, nil })
-	write(t, client, `{"v":17,"type":"place","id":"p","kind":"run"}`)
-	k.expect(t, placedRunner("p"))
-	k.spawnedIn(t, "p", &spawn{id: strings.Repeat("a", 32), group: &cgroup.Group{}})
-	k.s.read()()
-	if m := k.measure(t, "p"); m["bytes"] != float64(reads) {
-		t.Fatalf("its role is told %v", m)
-	}
-	k.s.mu.Lock()
-	used := k.s.ledger.Report(k.c.role.spec.Name, 0, nil, now()).Used
-	k.s.mu.Unlock()
-	if used != reads+admission.RelayBytes {
-		t.Fatalf("a spawn whose group holds %d is charged %d", reads, used)
+// A place's relay is a process of its own that its spawn's group does not hold: the
+// pool is charged for it from the place's admission, before any reading, until the
+// relay has ended, though the group stays; its role is told the group's own reading
+// alone. A spawn refused before it had a relay gives its room back the same.
+func TestThePoolIsChargedForARelayFromItsPlaceUntilItEnds(t *testing.T) {
+	for _, started := range []bool{true, false} {
+		t.Run(fmt.Sprintf("started %t", started), func(t *testing.T) {
+			k, client := placesKeeper(t)
+			const reads = 64 << 20
+			readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: reads}, nil })
+			charged := func(when string, want uint64) {
+				t.Helper()
+				k.s.mu.Lock()
+				defer k.s.mu.Unlock()
+				if used := k.s.ledger.Report(k.c.role.spec.Name, 0, nil, now()).Used; used != want {
+					t.Fatalf("%s the pool is charged %d, want %d", when, used, want)
+				}
+			}
+			write(t, client, `{"v":17,"type":"place","id":"p","kind":"run"}`)
+			k.expect(t, placedRunner("p"))
+			charged("before its spawn", admission.Allowance(admission.Runner)+admission.RelayBytes)
+			sp := &spawn{id: strings.Repeat("a", 32), group: &cgroup.Group{}}
+			relay := &child{done: make(chan struct{})}
+			if started {
+				sp.relay = relay
+			}
+			k.spawnedIn(t, "p", sp)
+			k.s.read()()
+			if m := k.measure(t, "p"); m["bytes"] != float64(reads) {
+				t.Fatalf("its role is told %v", m)
+			}
+			charged("at its reading", reads+admission.RelayBytes)
+			k.s.mu.Lock()
+			k.s.ending(sp)
+			k.s.mu.Unlock()
+			charged("while its relay runs", reads+admission.RelayBytes)
+			close(relay.done)
+			k.s.relayEnds(sp)
+			k.s.read()()
+			charged("while its group alone stays", reads)
+		})
 	}
 }
 
@@ -650,8 +673,19 @@ func TestASpawnWhoseGroupStaysKeepsItsPlaceUntilARetryRemovesIt(t *testing.T) {
 			writer, _ := k.runIn(t, sp.group, "head -c 4194304 /dev/zero > "+file.Name())
 			k.awaitExit(t, writer)
 			allow := removalRefused(t)
+			relays := func() uint64 {
+				k.s.mu.Lock()
+				defer k.s.mu.Unlock()
+				return k.c.places["a"].entry.Relay
+			}
+			if got := relays(); got != admission.RelayBytes {
+				t.Fatalf("the pool is charged %d for the relay of a spawn that runs", got)
+			}
 			k.release(t, spawnID)
 			awaitRetired(t, sp)
+			if got := relays(); got != 0 {
+				t.Fatalf("the pool is charged %d for a relay that has ended", got)
+			}
 
 			if told := k.toldSoFar(t); len(told) != 1 || told[0]["type"] != protocol.TypeExited {
 				t.Fatalf("a spawn whose group stays was told %v; want its exit and no release", told)
