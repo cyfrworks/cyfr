@@ -44,6 +44,7 @@ name_image="$root/scripts/ci/tag-image.sh"
 set_out="$root/scripts/ci/candidate-image.sh"
 same="$root/scripts/ci/scanned-is-pushed.sh"
 store="$root/scripts/ci/containerd-image-store.sh"
+buildkit_image=$("$root/scripts/ci/buildkit.sh") || exit 1
 registry_image=registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 tmp=${TMPDIR:-/tmp}
 scratch=$(mktemp -d "${tmp%/}/cyfr-ci-publish-test.XXXXXX") || {
@@ -129,9 +130,9 @@ curl -fsS "http://$reg/v2/" > /dev/null 2>&1 || die "the registry did not answer
 # networking lets BuildKit reach the registry on the host's loopback, and
 # plain HTTP is allowed for this registry alone.
 printf '[registry."%s"]\n  http = true\n' "$reg" > "$scratch/buildkitd.toml"
-"$root/scripts/ci/retry.sh" docker pull -q moby/buildkit:buildx-stable-1 > /dev/null 2> "$scratch/err" ||
+"$root/scripts/ci/retry.sh" docker pull -q "$buildkit_image" > /dev/null 2> "$scratch/err" ||
   die "cannot pull BuildKit's image"
-docker buildx create --name "$name" --driver docker-container --driver-opt network=host \
+docker buildx create --name "$name" --driver docker-container --driver-opt network=host --driver-opt "image=$buildkit_image" \
   --buildkitd-config "$scratch/buildkitd.toml" --bootstrap > /dev/null 2> "$scratch/err" ||
   die "cannot create a docker-container builder"
 builder=$name

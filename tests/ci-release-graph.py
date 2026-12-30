@@ -20,7 +20,8 @@
 # or its whole script and everything it is given. So a step added, dropped,
 # moved, made conditional or let fail is refused, and what the data says is
 # what is held: an image is built once for each architecture on that
-# architecture's own runner, from no cache, with max-mode provenance; the
+# architecture's own runner, from no cache, with max-mode provenance, and
+# neither the scanner nor what compiles the CLI is of a cache either; the
 # scan reads the loaded image and fails on a finding; the scanned image is
 # the pushed one; the image starts; only then is its digest handed on. The
 # hosting machine's image is built on the home's of its architecture by the
@@ -279,11 +280,14 @@ BUILD_OUTPUTS = f"type=docker,name={LOADED}\ntype=image,name={PUSHED},push-by-di
 
 CHECKOUT = {"uses": "actions/checkout"}
 STORE = {"run": STORE_SWITCH}
-BUILDX = {"uses": "docker/setup-buildx-action"}
+# BuildKit itself, by the digest .github/buildkit/Dockerfile names.
+BUILDKIT_RUN = 'buildkit=$(scripts/ci/buildkit.sh)\necho "image=$buildkit" >> "$GITHUB_OUTPUT"\n'
+BUILDKIT = {"id": "buildkit", "run": BUILDKIT_RUN}
+BUILDX = {"uses": "docker/setup-buildx-action", "with": {"driver-opts": "image=${{ steps.buildkit.outputs.image }}"}}
 LOGIN = {"uses": "docker/login-action", "with": {
     "registry": "ghcr.io", "username": "${{ github.actor }}", "password": "${{ secrets.GITHUB_TOKEN }}"}}
 SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"}, "with": {
-    "version": "v0.77.0", "image-ref": LOADED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
+    "version": "v0.77.0", "cache": False, "image-ref": LOADED, "format": "table", "exit-code": "1", "severity": "CRITICAL,HIGH",
     "ignore-unfixed": True, "trivyignores": ".trivyignore.yaml"}}
 IS_PUSHED = {
     "env": {"SCANNED": LOADED, "PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
@@ -377,7 +381,7 @@ JOBS = {
         {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
     ], outputs={"version": "${{ steps.version.outputs.version }}"}),
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDX, LOGIN,
+        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDKIT, BUILDX, LOGIN,
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
@@ -385,7 +389,7 @@ JOBS = {
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, STORE, BUILDX, LOGIN,
+        CHECKOUT, STORE, BUILDKIT, BUILDX, LOGIN,
         artifact_down("digest-cyfr-${{ matrix.arch }}", "home"),
         {"id": "home", "env": {"ARCH": "${{ matrix.arch }}"},
          "run": 'digest=$(cat "home/$ARCH")\necho "digest=$digest" >> "$GITHUB_OUTPUT"\n'},
@@ -407,7 +411,7 @@ JOBS = {
     "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
         "actions": "read", "contents": "write", "id-token": "write", "attestations": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
-        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache-dependency-path": "apps/codex/go.sum"}},
+        {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
@@ -772,6 +776,9 @@ def check_ci_builds(workflows, actions):
     reason = step_differs(steps[keys[0]], ACTION_KEY)
     if reason:
         return f"{IMAGE_BUILD}: {reason}"
+    with_ = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith(BUILDX["uses"])), None)
+    if with_ is None or with_ > builds[0] or steps[with_].get("with") != BUILDX["with"] or step_differs(steps[with_ - 1], {**BUILDKIT, "shell": "bash"}):
+        return f"{IMAGE_BUILD} builds with another BuildKit than .github/buildkit/Dockerfile names"
     given = steps[builds[0]].get("with") or {}
     if {key: given.get(key) for key in ACTION_BUILD} != ACTION_BUILD or "build-contexts" in given:
         return f"{IMAGE_BUILD} builds from {given}, not {ACTION_BUILD}"
@@ -2531,6 +2538,7 @@ def image_job_mutants(job):
         ("a scan that may fetch from a registry", change_step(job, "trivy-action", lambda s: s.pop("env"))),
         ("a scan whose findings never fail it", give(job, "trivy-action", exit_code="0")),
         ("a scan of another image", give(job, "trivy-action", image_ref=PUSHED)),
+        ("a scanner from a cache other jobs write", withhold(job, "trivy-action", "cache")),
         ("a scan of its critical findings alone", give(job, "trivy-action", severity="CRITICAL")),
         ("a scan allowed to fail", put_on(job, "trivy-action", **MAY_FAIL)),
         ("a scan run only if", put_on(job, "trivy-action", if_="matrix.arch == 'amd64'")),
@@ -2542,6 +2550,8 @@ def image_job_mutants(job):
         ("the boot of an image the build did not load", put_on(job, "image-boots.sh", env={"IMAGE": "${{ matrix.image }}", "LOADED": PUSHED})),
         ("a boot step that runs nothing", put_on(job, "image-boots.sh", run="true")),
         ("a digest upload that may be empty", give(job, "upload-artifact", if_no_files_found="warn")),
+        ("BuildKit by a tag that moves", withhold(job, "setup-buildx-action", "driver-opts")),
+        ("another BuildKit than the file names", replace_in_step(job, "buildkit.sh", "$(scripts/ci/buildkit.sh)", "moby/buildkit:latest")),
         ("no switch to the containerd image store", remove_step(job, STORE_SWITCH)),
         ("the store switch after buildx's setup", move_step(job, STORE_SWITCH, "login-action")),
         ("the store switch after the build", move_step(job, STORE_SWITCH, "trivy-action")),
@@ -2678,6 +2688,8 @@ MUTANTS = [
     ("the merged digests downloaded by pattern", merged_by_pattern),
     ("one merged digest not downloaded", lambda wf: wf["jobs"]["release"]["steps"].remove(
         next(s for s in wf["jobs"]["release"]["steps"] if s.get("with", {}).get("name") == f"merged-{ENTERPRISE}"))),
+    ("the CLI compiled from a cache other jobs write", withhold("release", "setup-go", "cache")),
+    ("the CLI compiled from a cache other jobs write, said", give("release", "setup-go", cache=True)),
     ("another cosign", give("release", "cosign-installer", cosign_release="v3.0.0")),
     ("the scaffold packed without the digests", put_on("release", "scaffold.sh", run="scripts/release/scaffold.sh apps/codex/cyfr-scaffold.tar.gz\n")),
     ("the scaffold packed again after the validation",
@@ -2767,6 +2779,7 @@ CI_BUILD_MUTANTS = [
     ("the action's build without APT_REFRESH", action_build(lambda s: s["with"].pop("build-args"))),
     ("the action's Locus image from the home's Dockerfile", action_build(lambda s: s["with"].update(file="Dockerfile"))),
     ("the action's home image given the hosting program", action_build(lambda s: s["with"].update({"build-contexts": "hosting=enterprise"}))),
+    ("the action's BuildKit by a tag that moves", on_action(lambda runs: ci_step(runs, lambda s: "setup-buildx" in str(s.get("uses"))).pop("with"))),
     ("the action building a second time with no key", on_action(lambda runs: runs["steps"].append(
         {"name": "Build again", "shell": "bash", "run": "docker build -f Dockerfile.locus ."}))),
 ]
