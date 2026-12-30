@@ -17,7 +17,7 @@ use compendium::ops::registry::Registry;
 use compendium::ops::{
     BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
     EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd, RegistryHandlers,
-    RegistryInspect, RegistrySet, SourceHandlers, SourceWrite,
+    RegistryInspect, RegistrySearch, RegistrySet, SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
@@ -274,6 +274,7 @@ impl Turned {
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
             "registry.add" => answer!(RegistryAdd, RegistryHandlers::add),
             "registry.inspect" => answer!(RegistryInspect, RegistryHandlers::inspect),
+            "registry.search" => answer!(RegistrySearch, RegistryHandlers::search),
             "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
             _ => panic!("{named} is called by no test"),
@@ -1897,6 +1898,60 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
     let refused = home.calls(&home.me, "entry.pull", pulls).await;
     assert_eq!(refused.unwrap_err().reason.as_str(), "registry_has_none");
     assert!(home.custody.asked().is_empty());
+}
+
+/// A credential goes to a registry's list only where it may. One for the
+/// entries alone stays, and a list that nobody sees without one says so.
+#[tokio::test]
+async fn a_list_is_asked_with_the_credential_that_may_go_there() {
+    for (number, path, goes) in [(40, "/v2", false), (41, "/v1", true), (42, "/", true)] {
+        let home = Turned::new().await;
+        let entry = VaultEntry {
+            entry: EntryId::mint(1, [number; 10]),
+            revision: 1,
+            name: format!("Number {number}"),
+            destination: Destination {
+                hosts: vec![HostPattern::parse("203.0.113.7").unwrap()],
+                scheme: Scheme::Https,
+                port: 5_000,
+                methods: vec![Method::Get, Method::Head],
+                paths: vec![PathPrefix::parse(path).unwrap()],
+            },
+            disclosable: false,
+            live: true,
+            entered: 1,
+            expires_at: None,
+        };
+        let credential = entry.entry;
+        store(&home.home.sanctum, me(), CredentialKind::Registry, entry).await;
+        home.uses(credential).await;
+        let list = br#"{"entries":[],"total":0}"#.to_vec();
+        home.home
+            .outside
+            .answers(200, Vec::new(), vec![list.clone()]);
+        drop(
+            home.custody
+                .clone()
+                .answers_with(Ok(head(200, &[])), vec![list]),
+        );
+        home.does("registry.search", json!({ "registry": AT }))
+            .await;
+        let (by_teller, bare) = (home.custody.asked(), home.home.outside.sent());
+        assert_eq!(
+            (by_teller.len(), bare.len()),
+            if goes { (1, 0) } else { (0, 1) },
+            "{path}"
+        );
+        if !goes {
+            home.home.outside.answers(401, Vec::new(), Vec::new());
+            let refused = home.calls(&home.me, "registry.search", json!({ "registry": AT }));
+            let refused = refused.await.unwrap_err();
+            assert_eq!(refused.reason.as_str(), "registry_list_credential_unfit");
+        }
+        let elsewhere = json!({ "registry": "https://203.0.113.9" });
+        let refused = home.calls(&home.me, "registry.search", elsewhere).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), "registry_not_chosen");
+    }
 }
 
 /// Whoever names it, a registry that nobody chose is not asked: neither a

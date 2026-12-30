@@ -35,11 +35,11 @@ export type RegistryOfferRefusal = "registries_full" | "registry_address_invalid
 export interface RegistrySearchArgs {
   from?: number;
   kind?: Kind;
-  registry?: Address;
+  registry: Address;
   text?: string;
 }
 export type RegistrySearchAnswer = { published: { entries: Array<Published>; next?: number; registry: Address } };
-export type RegistrySearchRefusal = "credentials_unavailable" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_credential_gone" | "registry_credential_missing" | "registry_has_no_list" | "registry_missing" | "registry_not_chosen" | "registry_refused" | "registry_unavailable" | "registry_unreachable";
+export type RegistrySearchRefusal = "credentials_unavailable" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_has_no_list" | "registry_list_credential_unfit" | "registry_not_chosen" | "registry_refused" | "registry_unavailable" | "registry_unreachable";
 
 /** Which of your registries you use, and which namespaces come from each. */
 export interface RegistrySetArgs {
@@ -116,7 +116,7 @@ export const operations = {
         "address": "Address",
         "credential": "Credential"
       },
-      "sentence": "What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
+      "sentence": "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
       "title": "Use a registry"
     }
   },
@@ -143,7 +143,7 @@ export const operations = {
       "labels": {
         "address": "Address"
       },
-      "sentence": "What people here ask it for goes to this address, unless they choose another.",
+      "sentence": "What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.",
       "title": "Offer a registry to everyone"
     }
   },

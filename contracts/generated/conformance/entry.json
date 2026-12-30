@@ -1464,6 +1464,7 @@
         "pulls_open",
         "registry_address_refused",
         "registry_answer_unknown",
+        "registry_changed",
         "registry_credential_gone",
         "registry_credential_missing",
         "registry_digest_wrong",

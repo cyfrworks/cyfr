@@ -53,7 +53,7 @@ operations:
       registries: { $ref: "#/$defs/Standing" }
     words:
       title: Use a registry
-      sentence: What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.
+      sentence: What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.
       labels: { address: Address, credential: Credential }
 
   # The whole of it, as it is to stand, if it is as its person saw it. It
@@ -111,7 +111,7 @@ operations:
       defaults: { $ref: "#/$defs/Defaults" }
     words:
       title: Offer a registry to everyone
-      sentence: What people here ask it for goes to this address, unless they choose another.
+      sentence: What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.
       labels: { address: Address }
 
   # Until an administrator says otherwise it is CYFR's own registry. An
@@ -147,9 +147,9 @@ operations:
       title: Registries for everyone
       labels: { registries: Registries, namespaces: Namespaces }
 
-  # Asks the registry what it has for anybody to get, with the credential its
-  # person chose for it where there is one. Not every registry says. What it
-  # does say is an outsider's word, and none of it is stored.
+  # Asks one registry what it has for anybody to get, with the credential its
+  # person chose for it where that may be sent to its list. Not every registry
+  # says. What it does say is an outsider's word, and none of it is stored.
   registry.search:
     summary: What a registry has for you to get.
     effect: read
@@ -165,10 +165,11 @@ operations:
       - pulls_open
       - registry_address_refused
       - registry_answer_unknown
+      - registry_changed
       - registry_credential_gone
       - registry_credential_missing
       - registry_has_no_list
-      - registry_missing
+      - registry_list_credential_unfit
       - registry_not_chosen
       - registry_refused
       - registry_unavailable
@@ -176,8 +177,10 @@ operations:
     args:
       type: object
       additionalProperties: false
+      required: [registry]
       properties:
-        # Another registry than the first that you use.
+        # Of those you use or this CYFR has for everyone, and named by whoever
+        # asks before anything is sent.
         registry: { $ref: "#/$defs/Address" }
         # Words of its name or of what it says of itself. Without any, the
         # latest come first.
@@ -196,7 +199,7 @@ operations:
             type: array
             maxItems: 50
             items: { $ref: "#/$defs/Published" }
-          next: { type: integer, minimum: 1, maximum: 1000050 }
+          next: { type: integer, minimum: 1, maximum: 1000000 }
     words:
       title: Entries you can get
       labels: { registry: Registry, text: Search, kind: Kind }

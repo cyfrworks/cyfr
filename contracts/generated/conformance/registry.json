@@ -1274,7 +1274,7 @@
                   50
                 ]
               },
-              "next": 1000050,
+              "next": 1000000,
               "registry": {
                 "$repeat": [
                   "a",
@@ -1287,7 +1287,9 @@
       },
       "calls": [
         {
-          "args": {},
+          "args": {
+            "registry": "aaaaaaaa"
+          },
           "expect": "accepted",
           "why": "well formed"
         },
@@ -1308,6 +1310,7 @@
         },
         {
           "args": {
+            "registry": "aaaaaaaa",
             "x_unknown": 1
           },
           "expect": "refused",
@@ -1329,67 +1332,79 @@
           "why": "as a list of its members"
         },
         {
-          "args": {},
+          "args": {
+            "registry": "aaaaaaaa"
+          },
           "expect": "accepted",
           "why": "from left out"
         },
         {
           "args": {
-            "from": null
+            "from": null,
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "from null"
         },
         {
           "args": {
-            "from": -1
+            "from": -1,
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "from one below its least"
         },
         {
           "args": {
-            "from": 1000001
+            "from": 1000001,
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "from one past its most"
         },
         {
           "args": {
-            "from": 0.5
+            "from": 0.5,
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "from a fraction"
         },
         {
           "args": {
-            "from": "0"
+            "from": "0",
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "from a text"
         },
         {
-          "args": {},
+          "args": {
+            "registry": "aaaaaaaa"
+          },
           "expect": "accepted",
           "why": "kind left out"
         },
         {
           "args": {
-            "kind": null
+            "kind": null,
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "kind null"
         },
         {
           "args": {
-            "kind": ""
+            "kind": "",
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "kind empty"
         },
         {
           "args": {
-            "kind": "x_other"
+            "kind": "x_other",
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "kind none of its words"
@@ -1398,14 +1413,15 @@
           "args": {
             "kind": {
               "reagent": null
-            }
+            },
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "kind an object of its word"
         },
         {
           "args": {},
-          "expect": "accepted",
+          "expect": "refused",
           "why": "registry left out"
         },
         {
@@ -1454,12 +1470,15 @@
           "why": "registry a number"
         },
         {
-          "args": {},
+          "args": {
+            "registry": "aaaaaaaa"
+          },
           "expect": "accepted",
           "why": "text left out"
         },
         {
           "args": {
+            "registry": "aaaaaaaa",
             "text": null
           },
           "expect": "refused",
@@ -1467,6 +1486,7 @@
         },
         {
           "args": {
+            "registry": "aaaaaaaa",
             "text": ""
           },
           "expect": "refused",
@@ -1474,6 +1494,7 @@
         },
         {
           "args": {
+            "registry": "aaaaaaaa",
             "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
@@ -1481,6 +1502,7 @@
         },
         {
           "args": {
+            "registry": "aaaaaaaa",
             "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
@@ -1488,6 +1510,7 @@
         },
         {
           "args": {
+            "registry": "aaaaaaaa",
             "text": 1
           },
           "expect": "refused",
@@ -1499,10 +1522,11 @@
         "pulls_open",
         "registry_address_refused",
         "registry_answer_unknown",
+        "registry_changed",
         "registry_credential_gone",
         "registry_credential_missing",
         "registry_has_no_list",
-        "registry_missing",
+        "registry_list_credential_unfit",
         "registry_not_chosen",
         "registry_refused",
         "registry_unavailable",

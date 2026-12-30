@@ -647,36 +647,53 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
-test("what a registry has is listed, looked for and got, and an empty one says what to do", async () => {
+test("the registry on the screen is the one that is asked, for a search and each further page of it", async () => {
+  const [MINE, HOMES] = ["https://mine.example", "https://registry.cyfr.run"];
   const one = { entry: "r:alice.weather:1.0.0", description: "Weather", deprecated: "use 2.0.0" };
-  let has: Json[] = [];
   const { ground: on, kernel } = await ground({
-    "registry.search": ({ text, from }: Json) => ({ published: { registry: "https://registry.cyfr.run", entries: text === "rain" ? [] : has, ...(has.length > 0 && !from ? { next: 50 } : {}) } }),
-    "entry.pull": { pulled: { entry: one.entry, registry: "https://registry.cyfr.run", digest: "", signed: false } },
+    ...chosen([{ address: MINE }], [], [HOMES]),
+    "registry.search": ({ registry, text, from }: Json) => ({ published: { registry, entries: text || registry === HOMES ? [] : [one], ...(text || registry === HOMES || from ? {} : { next: 50 }) } }),
+    "entry.pull": { pulled: { entry: one.entry, registry: MINE, digest: "", signed: false } },
   });
-  const there = async () => {
-    const made = await shown(entries(on));
-    return [made, made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Entries you can get") as Page] as const;
-  };
-  const [, none] = await there();
-  assert.ok(none.textContent.includes("Nothing is published at registry.cyfr.run yet. Copy an entry you have and change it, or ask your Aqua to build one."));
-
-  has = [one];
-  const [made, part] = await there();
-  assert.ok(["From registry.cyfr.run.", one.entry, "Weather", "Deprecated", "use 2.0.0"].every((words) => part.textContent.includes(words)), part.textContent);
+  const made = await shown(entries(on));
+  const part = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Entries you can get") as Page;
+  const [where, text] = [part.tagged("select")[0] as Page, part.tagged("input")[0] as Page];
+  assert.deepEqual(where.tagged("option").map(({ textContent }) => textContent), [MINE, HOMES]);
+  assert.ok(part.textContent.includes("is sent the words you search for"));
+  const asked = () => kernel.asked("registry.search").at(-1);
+  // Opened, it asks the one that is named, with no words.
+  assert.deepEqual(kernel.asked("registry.search"), [{ registry: MINE }]);
+  assert.ok([one.entry, "Weather", "Deprecated", "use 2.0.0"].every((words) => part.textContent.includes(words)), part.textContent);
+  // Words that are typed go nowhere until they are searched for, and a further page is of the search it is under.
+  text.value = "rain";
   part.button("More").click();
   await settle();
-  assert.deepEqual(kernel.asked("registry.search").at(-1), { from: 50 });
+  assert.deepEqual(asked(), { registry: MINE, from: 50 });
   part.button("Get").click();
   await settle();
-  assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: "https://registry.cyfr.run" }]);
+  assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: MINE }]);
   assert.equal(made.classed("feedback")[0]?.textContent, `You have ${one.entry} now. Choose it under Details to use it.`);
-
-  (part.tagged("input")[0] as Page).value = "rain";
   part.button("Search").click();
   await settle();
-  assert.deepEqual(kernel.asked("registry.search").at(-1), { text: "rain" });
-  assert.ok(part.textContent.includes("Nothing there matches."));
+  assert.deepEqual(asked(), { registry: MINE, text: "rain" });
+  assert.ok(part.textContent.includes(`Nothing at ${MINE} matches.`));
+
+  [where.value, text.value] = [HOMES, ""];
+  part.button("Search").click();
+  await settle();
+  assert.deepEqual(asked(), { registry: HOMES });
+  assert.ok(part.textContent.includes(`${HOMES} has no entries yet.`));
+  assert.equal(/copy|build/i.test(part.textContent), false);
+});
+
+test("a registry that was taken away is told as such where it is searched, and none at all asks nothing", async () => {
+  const { ground: on, kernel } = await ground({ ...chosen([], [], ["https://registry.cyfr.run"]), "registry.search": refusal("registry_not_chosen", "No.") });
+  const made = await shown(entries(on));
+  assert.ok(made.textContent.includes(REFUSED.registry_not_chosen));
+  assert.deepEqual(kernel.asked("registry.search"), [{ registry: "https://registry.cyfr.run" }]);
+  const { ground: bare, kernel: quiet } = await ground(chosen([], [], []));
+  assert.ok((await shown(entries(bare))).textContent.includes("No registry is chosen. Add one in Settings, under Registries, to see what it has."));
+  assert.deepEqual(quiet.asked("registry.search"), []);
 });
 
 test("no entry offers to be published", async () => {

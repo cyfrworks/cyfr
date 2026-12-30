@@ -20,8 +20,8 @@ mod signature;
 
 use std::sync::Arc;
 
-use arca::{HomeRead, HomeTx, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::{Class, EntryId, EntryRef, Reason, Refusal, Revision};
+use arca::{HomeRead, HomeTx, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal, Revision};
 use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +80,11 @@ const IN_USE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registry_in_use"),
     "A namespace still comes from a registry that is to go. Place it elsewhere first, or take it out too.",
+);
+const CHANGED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("registry_changed"),
+    "What is chosen for this registry was changed meanwhile, and nothing more was asked of it. Try again.",
 );
 const FULL: Refusal = Refusal::new(
     Class::Conflict,
@@ -266,18 +271,42 @@ pub(crate) struct Place {
     pub(crate) signer: Option<Signer>,
 }
 
-/// Where `namespace`, or what is of none, comes from: the registry `asked`
-/// for, if it is one that the person or the home has, the person's own
-/// choice, the home's, or whichever of the two is named first. What the home
+/// What the person keeps for the registry at `address`, in its one spelling,
+/// if they or the home have that registry at all.
+fn chosen_for(own: &Settings, home: &Settings, address: &str) -> Result<Option<EntryId>, Refusal> {
+    if !own.has(address) && !home.has(address) {
+        return Err(NOT_CHOSEN);
+    }
+    let used = own.registries.iter().find(|it| it.address == address);
+    Ok(used.and_then(|it| it.credential))
+}
+
+/// Fails unless a request to `address` may still go, decided where it is let
+/// out: that registry is one there is, and what was `chosen` for it before
+/// its name was looked up is chosen still.
+pub(crate) fn still_chosen<O: Operation>(
+    tx: &ReadTx<'_>,
+    call: &Admitted<O>,
+    address: &str,
+    chosen: Option<EntryId>,
+) -> Result<(), Refusal> {
+    let (own, _) = own(&tx.athanor(&call.enter(tx)?))?;
+    let (home, _) = defaults(&tx.home())?;
+    let now = chosen_for(&own, &home, address)?;
+    (now == chosen).then_some(()).ok_or(CHANGED)
+}
+
+/// Where `namespace` comes from: the registry `asked` for, if it is one that
+/// the person or the home has, the person's own choice, the home's, or
+/// whichever of the two is named first. What the home
 /// says has to be signed has to be, whatever the person chose.
 pub(crate) fn place(
     own: &Settings,
     home: &Settings,
-    namespace: Option<&str>,
+    namespace: &str,
     asked: Option<&str>,
 ) -> Result<Place, Refusal> {
-    let of = |settings| namespace.and_then(|named| Settings::of(settings, named));
-    let (mine, theirs) = (of(own), of(home));
+    let (mine, theirs) = (own.of(namespace), home.of(namespace));
     let chosen = asked
         .or(mine.map(|of| of.registry.as_str()))
         .or(theirs.map(|of| of.registry.as_str()))
@@ -285,15 +314,12 @@ pub(crate) fn place(
         .or(home.registries.first().map(|it| it.address.as_str()));
     let address = Address::parse(chosen.ok_or(NO_REGISTRY)?)?;
     let named = address.to_string();
-    if !own.has(&named) && !home.has(&named) {
-        return Err(NOT_CHOSEN);
-    }
-    let used = own.registries.iter().find(|it| it.address == named);
+    let credential = chosen_for(own, home, &named)?;
     let signer = |of: Option<&Namespace>| of.and_then(|of| of.signer.clone());
     let signer = signer(theirs).or(signer(mine));
     Ok(Place {
         address,
-        credential: used.and_then(|it| it.credential),
+        credential,
         signer: signer.as_deref().map(Signer::parse).transpose()?,
     })
 }
@@ -442,6 +468,11 @@ impl Registries {
         set.await
     }
 
+    /// What a registry of the caller's or the home's says it has.
+    pub(crate) async fn search(&self, op: Admitted<RegistrySearch>) -> Result<Found, Refusal> {
+        search::search(&self.core, op).await
+    }
+
     /// Has the caller use a registry they signed for, with the credential
     /// they chose for it, if any.
     pub(crate) async fn add(&self, op: Admitted<RegistryAdd>) -> Result<Stands, Refusal> {
@@ -524,12 +555,6 @@ impl Registries {
                 .ok_or_else(Repeat::<RegistryOffer>::unanswerable)
         });
         offered.await
-    }
-
-    /// What a registry says it has: the one that is asked for, or the first
-    /// the caller uses.
-    pub(crate) async fn search(&self, op: Admitted<RegistrySearch>) -> Result<Found, Refusal> {
-        search::search(&self.core, op).await
     }
 
     /// Changes what holds for everyone who chose nothing. The Gate lets the
@@ -634,7 +659,7 @@ mod tests {
             ],
         };
         let at = |own: &Settings, of: &str, asked| {
-            place(own, &home, Some(of), asked).map(|it| it.address.to_string())
+            place(own, &home, of, asked).map(|it| it.address.to_string())
         };
         assert_eq!(at(&own, "acme.com", None).unwrap(), "https://work.example");
         assert_eq!(at(&own, "alice", None).unwrap(), "https://work.example");
@@ -654,18 +679,12 @@ mod tests {
         assert_eq!(at(&own, "carol", spelt).unwrap(), "https://work.example");
         // What its person keeps for a registry goes there, however it was
         // chosen, and to no other.
-        let with = |of: &str, asked| place(&own, &home, Some(of), asked).unwrap().credential;
+        let with = |of: &str, asked| place(&own, &home, of, asked).unwrap().credential;
         assert_eq!(with("alice", None), own.registries[1].credential);
         assert_eq!(with("bob", None), None);
         assert_eq!(with("carol", Some("https://bare.example")), None);
-        // What is of no namespace is looked for at the first there is.
-        let any = |own: &Settings| place(own, &home, None, None).unwrap().address.to_string();
-        assert_eq!(any(&own), "https://mine.example");
-        assert_eq!(any(&Settings::default()), "https://cyfr.run");
         let nothing = Settings::default();
-        assert!(
-            place(&nothing, &nothing, Some("carol"), None).is_err_and(|why| why == NO_REGISTRY)
-        );
+        assert!(place(&nothing, &nothing, "carol", None).is_err_and(|why| why == NO_REGISTRY));
     }
 
     #[test]
@@ -679,15 +698,10 @@ mod tests {
             registries: Vec::new(),
             namespaces: vec![namespace("acme.com", "https://cyfr.run", Some(&key))],
         };
-        let found = place(&own, &home, Some("acme.com"), None).unwrap();
+        let found = place(&own, &home, "acme.com", None).unwrap();
         assert_eq!(found.address.to_string(), "https://mine.example");
         assert!(found.signer.is_some());
-        assert!(
-            place(&own, &home, Some("other"), None)
-                .unwrap()
-                .signer
-                .is_none()
-        );
+        assert!(place(&own, &home, "other", None).unwrap().signer.is_none());
     }
 
     #[test]
@@ -731,6 +745,7 @@ mod tests {
             NO_REGISTRY,
             NOT_CHOSEN,
             IN_USE,
+            CHANGED,
             FULL,
         ];
         let met = met.iter().chain(client::MET).chain(signature::MET);

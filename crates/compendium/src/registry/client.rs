@@ -65,7 +65,7 @@ const ADDRESS_REFUSED: Refusal = Refusal::new(
     Reason::new("registry_address_refused"),
     "This CYFR does not reach the registry's address. Check it, or ask whoever runs this CYFR which are allowed.",
 );
-const NO_CREDENTIAL: Refusal = Refusal::new(
+pub(super) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_credential_missing"),
     "The registry needs a credential for this. Choose one for it in Settings.",
@@ -236,6 +236,9 @@ pub(super) struct Client<O: Operation> {
     call: Arc<Admitted<O>>,
     address: Address,
     pinned: SocketAddr,
+    /// What its person chose for it, and what of that goes with a request: a
+    /// list may be asked for without what is for the entries alone.
+    chosen: Option<EntryId>,
     credential: Option<EntryId>,
 }
 
@@ -250,6 +253,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
         core: &Arc<Core>,
         call: &Arc<Admitted<O>>,
         place: &Place,
+        credential: Option<EntryId>,
     ) -> Result<Self, Refusal> {
         let (host, port) = (place.address.host(), place.address.port());
         let found = match host.parse::<IpAddr>() {
@@ -261,7 +265,8 @@ impl<O: Operation<Args: Sync>> Client<O> {
             call: call.clone(),
             address: place.address.clone(),
             pinned: SocketAddr::new(found.ok_or(NO_ADDRESS)?, port),
-            credential: place.credential,
+            chosen: place.credential,
+            credential,
         })
     }
 
@@ -316,18 +321,19 @@ impl<O: Operation<Args: Sync>> Client<O> {
         })
     }
 
-    /// Sends `request` with `credential`. Each is allowed by itself, and by
-    /// the right as it stands now.
+    /// Sends `request` with `credential`. Each is allowed by itself, by the
+    /// right and by what is chosen for the registry as they stand now.
     async fn attached(
         &self,
         credential: EntryId,
         request: Unattached,
     ) -> Result<Attached, Refusal> {
         let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
-        let allowed = self
-            .core
-            .store()
-            .read(move |tx| sanctum.cards().registry(tx, &call, credential));
+        let (address, chosen) = (self.address.to_string(), self.chosen);
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, chosen)?;
+            sanctum.cards().registry(tx, &call, credential)
+        });
         let allowed = allowed.await?;
         let attach = Attach {
             line: allowed.line(),
@@ -347,10 +353,11 @@ impl<O: Operation<Args: Sync>> Client<O> {
     /// Sends `request` as it is, allowed the same way.
     async fn bare(&self, request: Unattached) -> Result<Attached, Refusal> {
         let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
-        let allowed = self
-            .core
-            .store()
-            .read(move |tx| sanctum.cards().registry_bare(tx, &call));
+        let (address, chosen) = (self.address.to_string(), self.chosen);
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, chosen)?;
+            sanctum.cards().registry_bare(tx, &call)
+        });
         allowed.await?;
         let answer = self.core.outward.send(request).await?;
         match answer.status {
@@ -368,7 +375,7 @@ impl<O: Operation<Args: Sync>> Repository<O> {
         entry: &EntryRef,
     ) -> Result<Self, Refusal> {
         Ok(Self {
-            client: Client::new(core, call, place).await?,
+            client: Client::new(core, call, place, place.credential).await?,
             name: oci::repository(entry),
         })
     }
@@ -534,21 +541,11 @@ async fn place<O: Operation<Args: Sync>>(
     if entry.namespace() == LOCAL {
         return Err(NEVER_LOCAL);
     }
-    placed(core, call, Some(entry.namespace().to_owned()), asked).await
-}
-
-/// Where a call goes that is about `namespace`, or about none.
-pub(super) async fn placed<O: Operation<Args: Sync>>(
-    core: &Core,
-    call: &Arc<Admitted<O>>,
-    namespace: Option<String>,
-    asked: Option<String>,
-) -> Result<Place, Refusal> {
-    let call = call.clone();
+    let (call, namespace) = (call.clone(), entry.namespace().to_owned());
     let placed = core.store().read(move |tx| {
         let (own, _) = super::own(&tx.athanor(&call.enter(tx)?))?;
         let (home, _) = super::defaults(&tx.home())?;
-        super::place(&own, &home, namespace.as_deref(), asked.as_deref())
+        super::place(&own, &home, &namespace, asked.as_deref())
     });
     placed.await
 }

@@ -69,7 +69,7 @@ pub mod registry {
             args_schema: None,
             title: "Use a registry",
             sentence: Some(
-                "What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
+                "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
             ),
         };
         type Args = RegistryAddArgs;
@@ -269,7 +269,7 @@ pub mod registry {
             args_schema: None,
             title: "Offer a registry to everyone",
             sentence: Some(
-                "What people here ask it for goes to this address, unless they choose another.",
+                "What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.",
             ),
         };
         type Args = RegistryOfferArgs;
@@ -296,12 +296,7 @@ pub mod registry {
             skip_serializing_if = "Option::is_none"
         )]
         pub kind: Option<Kind>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub registry: Option<String>,
+        pub registry: String,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -320,9 +315,7 @@ pub mod registry {
             if let Some(value) = &self.from {
                 ::prima::op::check_integer("from", i128::from(*value), 0, 1000000)?;
             }
-            if let Some(value) = &self.registry {
-                ::prima::op::check_text("registry", value, 8, 280)?;
-            }
+            ::prima::op::check_text("registry", &self.registry, 8, 280)?;
             if let Some(value) = &self.text {
                 ::prima::op::check_text("text", value, 1, 200)?;
             }

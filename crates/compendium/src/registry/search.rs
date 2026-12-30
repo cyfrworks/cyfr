@@ -13,8 +13,8 @@ use sanctum::Admitted;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::LOCAL;
-use super::client::{Client, MAX_LIST_BYTES, Request, placed};
+use super::client::{Client, MAX_LIST_BYTES, NO_CREDENTIAL, Request};
+use super::{Address, LOCAL, Place, chosen_for, defaults, own};
 use crate::Core;
 use crate::ops::RegistrySearch;
 use crate::ops::registry::{Kind, Published};
@@ -25,12 +25,23 @@ const NO_LIST: Refusal = Refusal::new(
     "This registry does not say what it has. Get an entry from it by its name.",
 );
 
+const LIST_UNFIT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_list_credential_unfit"),
+    "This registry shows what it has to nobody without a credential, and the one chosen for it may \
+     not be sent to its list, /v1/entries. Choose one that may in Settings.",
+);
+
 /// What of these the person of a search can do something about.
 #[cfg(test)]
-pub(super) const MET: &[Refusal] = &[NO_LIST];
+pub(super) const MET: &[Refusal] = &[NO_LIST, LIST_UNFIT];
 
+/// Where a registry that has a list keeps it.
+const LIST: &str = "/v1/entries";
 /// How many are asked for at once.
 const PAGE: u64 = 50;
+/// The last place a page begins at, as `registry.yaml` bounds `from` and `next`.
+const MAX_FROM: u64 = 1_000_000;
 /// The most characters of what an outsider says that are passed on.
 const MAX_SAID: usize = 512;
 
@@ -89,7 +100,7 @@ impl Listed {
 fn read(bytes: &[u8], from: u64) -> Option<(Vec<Published>, Option<u64>)> {
     let Listing { entries, total } = serde_json::from_slice(bytes).ok()?;
     let past = from + entries.len().min(PAGE as usize) as u64;
-    let next = (past > from && past < total).then_some(past);
+    let next = (past > from && past < total && past <= MAX_FROM).then_some(past);
     let listed = entries.into_iter().take(PAGE as usize);
     let listed = listed.filter_map(|one| serde_json::from_value::<Listed>(one).ok());
     Some((listed.filter_map(Listed::published).collect(), next))
@@ -111,7 +122,7 @@ fn page(text: Option<&str>, kind: Option<EntryKind>, from: u64) -> String {
     let text = text.map(|text| format!("q={}&", escaped(text)));
     let kind = kind.map(|kind| format!("kind={}&", kind.letter()));
     let (text, kind) = (text.unwrap_or_default(), kind.unwrap_or_default());
-    format!("/v1/entries?{text}{kind}limit={PAGE}&offset={from}")
+    format!("{LIST}?{text}{kind}limit={PAGE}&offset={from}")
 }
 
 pub(super) async fn search(
@@ -121,7 +132,26 @@ pub(super) async fn search(
     let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let args = op.args();
-    let place = placed(core, &op, None, args.registry.clone()).await?;
+    let (cards, call) = (core.sanctum.cards(), op.clone());
+    let place = core.store().read(move |tx| {
+        let address = Address::parse(&call.args().registry)?;
+        let (own, _) = own(&tx.athanor(&call.enter(tx)?))?;
+        let (home, _) = defaults(&tx.home())?;
+        let chosen = chosen_for(&own, &home, &address.to_string())?;
+        // What is for the entries alone is not sent to the list.
+        let list = format!("{address}{LIST}");
+        let sent = match chosen {
+            Some(entry) if cards.registry_reads(tx, &call, entry, &list)? => Some(entry),
+            _ => None,
+        };
+        let place = Place {
+            address,
+            credential: chosen,
+            signer: None,
+        };
+        Ok::<_, Refusal>((place, sent))
+    });
+    let (place, sent) = place.await?;
     let kind = args.kind.map(|kind| match kind {
         Kind::Reagent => EntryKind::Reagent,
         Kind::Tincture => EntryKind::Tincture,
@@ -129,9 +159,12 @@ pub(super) async fn search(
     });
     let from = args.from.unwrap_or_default();
     let path = page(args.text.as_deref(), kind, from);
-    let client = Client::new(core, &op, &place).await?;
+    let client = Client::new(core, &op, &place, sent).await?;
     let request = Request::get(path, "application/json", MAX_LIST_BYTES);
-    let answer = client.send(request).await?;
+    let answer = client.send(request).await.map_err(|why| {
+        let unsent = place.credential.is_some() && why.reason == NO_CREDENTIAL.reason;
+        if unsent { LIST_UNFIT } else { why }
+    })?;
     if answer.status == 404 {
         return Err(NO_LIST);
     }
@@ -213,5 +246,13 @@ mod tests {
         let (none, next) = read(br#"{"entries":[],"total":9}"#, 50).unwrap();
         assert!(none.is_empty() && next.is_none());
         assert!(read(b"<!doctype html>", 0).is_none());
+        // However much more it says there is, none begins past the bound.
+        let page = |from| {
+            read(br#"{"entries":[{}],"total":9000000}"#, from)
+                .unwrap()
+                .1
+        };
+        assert_eq!(page(MAX_FROM - 1), Some(MAX_FROM));
+        assert_eq!(page(MAX_FROM), None);
     }
 }
