@@ -73,10 +73,10 @@ function layered() {
   let now = 1000;
   const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url));
   const guard = new Guard(() => now);
-  /** The kernel's window, and where its focus is. */
+  /** The kernel's window, and whether it has the focus. */
   const page = document.createElement("window");
-  const focus = watchedBy(page);
-  guard.watch(focus, () => focus.focus);
+  const window = watchedBy(page);
+  guard.watch(window, () => window.away);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign(card) {
@@ -89,7 +89,7 @@ function layered() {
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, page, focus, hand: hand(page), wait: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, page, window, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -670,8 +670,16 @@ test("Enter answers as it comes up, where it went down once the card was armed, 
 });
 
 test("a press that something came over, or that the window lost the focus under, answers nothing", () => {
-  const { layer, button, home, wait, hand, page, guard } = layered();
+  const { layer, button, home, wait, hand, window, guard } = layered();
   const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  /** The window is without the focus for `ms`, or has it, and the guard looks as often as it does. */
+  const stands = (ms: number, away: boolean) => {
+    window.away = away;
+    for (let stood = 0; stood < ms; stood += GUARD_MS / 8) {
+      window.look();
+      wait(GUARD_MS / 8);
+    }
+  };
   layer.take(line);
   wait(GUARD_MS);
   hand.down(button("Allow once"));
@@ -680,33 +688,41 @@ test("a press that something came over, or that the window lost the focus under,
   hand.up(button("Allow once"));
   assert.equal(asked(), 0);
 
-  // A window over this one takes the focus and gives it back: a press on its way to that window is none here.
-  page.dispatch("blur");
-  wait(GUARD_MS);
-  page.dispatch("focus");
+  // A window over this one takes the focus for a long while and gives it back: a press on its way to that window is none here.
+  stands(10 * GUARD_MS, true);
+  window.away = false;
   hand.down(button("Allow once"));
   hand.up(button("Allow once"));
-  wait(GUARD_MS - 1);
+  assert.equal(asked(), 0);
+  // Nor is a press that went down while the other window had the focus and came up long after it was back.
+  stands(GUARD_MS, true);
+  hand.down(button("Allow once"));
+  stands(2 * GUARD_MS, false);
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // It waits anew from when its window came back, and is answered then.
+  stands(GUARD_MS, true);
+  stands(GUARD_MS - GUARD_MS / 8, false);
   button("Allow once").click();
   assert.equal(asked(), 0);
-  // Left without the focus, it is armed when the focus went, and waits again only as it comes back.
-  page.dispatch("blur");
-  wait(GUARD_MS);
+  stands(GUARD_MS / 4, false);
   button("Allow once").click();
   assert.equal(asked(), 1);
 });
 
 test("a key or a button whose coming up was never heard stands in nobody's way, and presses nothing if it comes up after all", () => {
   for (const comesUp of [false, true]) {
-    const { layer, button, home, wait, hand, page } = layered();
+    const { layer, button, home, wait, hand, window } = layered();
     const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
     layer.take(line);
     wait(GUARD_MS);
     // Space and the mouse go down on an answer, and their person turns to another window, where both come up.
     hand.space(button("Allow once"));
     hand.down(button("Always allow"));
-    page.dispatch("blur");
-    page.dispatch("focus");
+    window.away = true;
+    window.look();
+    window.away = false;
+    window.look();
     wait(GUARD_MS);
     if (comesUp) {
       // Held all the while and let go here, they press nothing.
@@ -720,44 +736,35 @@ test("a key or a button whose coming up was never heard stands in nobody's way, 
   }
 });
 
-test("the focus going to the application's frame and back is no leaving of the page", () => {
-  const { guard, page, focus, hand, wait, document } = layered();
+test("the focus going to the application's frame and back is no leaving of the window, and a script there keeps no window's leaving from the guard", () => {
+  const { guard, page, window, hand, wait, document } = layered();
   let pressed = 0;
   const control = guard.on(document.createElement("a") as unknown as HTMLElement, () => void pressed++) as unknown as FakeElement;
-  guard.arm();
-  wait(GUARD_MS);
-  // Its person works in the application, and comes back with the press that answers the bar.
+  /** A press on the control, as the page hears of its own focus coming back with it. */
   const back = () => {
-    focus.focus = "page";
     hand.down(control);
     page.dispatch("focus");
     return hand.up(control).defaultPrevented;
   };
-  focus.focus = "framed";
+  guard.arm();
+  wait(GUARD_MS);
+  // Its person works in the application, whose frame has the focus: the window has it all the while, and the press that comes back answers the bar.
   page.dispatch("blur");
-  focus.look();
+  window.look();
   assert.equal(back(), false);
   assert.equal(pressed, 1);
-  // The same press from another window is none.
-  focus.focus = "away";
+  // With the focus in the frame, by its person or by a script of the application, another window takes it and gives it back. The page hears of neither, and the press that comes back is none.
   page.dispatch("blur");
-  assert.equal(back(), true);
-  // Nor is one that comes back to the page from the frame after another window had the focus, which the frame alone heard of.
-  wait(GUARD_MS);
-  focus.focus = "framed";
-  page.dispatch("blur");
-  focus.focus = "away";
+  window.away = true;
   wait(10 * GUARD_MS);
-  focus.look();
-  focus.focus = "framed";
-  wait(GUARD_MS - 1);
+  window.look();
+  window.away = false;
+  wait(GUARD_MS / 8);
   assert.equal(back(), true);
   assert.equal(pressed, 1);
-  // Once it has stood with the focus in the frame for its guard, it is pressed from there as before.
-  focus.focus = "framed";
-  page.dispatch("blur");
+  // Once the window has stood with the focus for its guard, the frame's person presses as before.
+  window.look();
   wait(GUARD_MS);
-  focus.look();
   assert.equal(back(), false);
   assert.equal(pressed, 2);
 });

@@ -57,10 +57,8 @@ export interface Watched {
   setInterval(run: () => void, ms: number): unknown;
 }
 
-/** Where the focus is: in the page, in a frame of the page's own, or with neither. */
-export type Focus = "page" | "framed" | "away";
-/** How often a guard looks where the focus is: often enough that it never runs out while the focus is away. */
-const LOOK_MS = GUARD_MS / 4;
+/** How often a guard looks whether its window has the focus: often enough that it never runs out while the window does not, and that a window which took the focus is seen to have. */
+const LOOK_MS = GUARD_MS / 8;
 
 /** One press of one key or one pointer, from its going down to its coming up. */
 interface Press {
@@ -94,8 +92,8 @@ export class Guard {
   #pointer = "";
   /** What Enter presses now, as it comes up: the one click that is taken whole. */
   #pressing: HTMLElement | undefined;
-  /** The focus is in a frame of this page, which is no leaving of it. */
-  #framed = false;
+  /** The window did not have the focus when the guard last looked. */
+  #away = false;
   readonly #now: () => number;
 
   constructor(now: () => number) {
@@ -114,13 +112,15 @@ export class Guard {
 
   /**
    * Hears of `page` what its person presses, and what changes beneath them:
-   * its size, whether it is seen, and whether it has the focus. `focus`
-   * says where that is. In a frame of the page's own it has not left: a
-   * click back into the page comes from there. A frame that has it hears
-   * alone of its going elsewhere, so the guard looks, and for as long as the
-   * focus is away nothing is armed.
+   * its size, whether it is seen, and whether its window has the focus,
+   * which `away` says it has not. The page's own frame having the focus is
+   * the window having it: a click back into the page comes from there. No
+   * event tells the page of its window's focus in every browser, and none
+   * at all while the frame has it, so the guard looks: for as long as the
+   * window is without the focus nothing is armed, and it waits anew as the
+   * window comes back, whatever in the page had the focus before.
    */
-  watch(page: Watched, focus: () => Focus): void {
+  watch(page: Watched, away: () => boolean): void {
     /** Which key or pointer an event is of, of those that press: the left and middle buttons, Enter and Space. */
     const which = (event: Event): string | undefined => {
       const { pointerId, button, key } = event as PointerEvent & KeyboardEvent;
@@ -155,15 +155,11 @@ export class Guard {
     for (const begun of ["pointerdown", "keydown"]) page.addEventListener(begun, down, true);
     for (const ended of ["pointerup", "pointercancel", "keyup"]) page.addEventListener(ended, up, true);
     for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
-    page.addEventListener("blur", () => {
-      this.#framed = focus() === "framed";
-      if (!this.#framed) this.arm();
-    });
-    page.setInterval(() => void (focus() === "away" && this.arm()), LOOK_MS);
-    page.addEventListener("focus", () => {
-      if (!this.#framed) this.arm();
-      this.#framed = false;
-    });
+    page.setInterval(() => {
+      const was = this.#away;
+      this.#away = away();
+      if (was || this.#away) this.arm();
+    }, LOOK_MS);
   }
 
   /**

@@ -3,7 +3,9 @@
 
 // A real browser for Prism's proof and its measurements: this machine's
 // Chrome, headless, driven over the DevTools protocol with nothing but
-// Node. A page's frames are sandboxed and may live in processes of their
+// Node. Windows that take the focus from each other are real ones: those a
+// proof asks for by `windows`, on a display of their own where there is
+// Xvfb. A page's frames are sandboxed and may live in processes of their
 // own, so every frame is reached by the page it shows, never by its place.
 
 import { spawn } from "node:child_process";
@@ -66,13 +68,31 @@ export async function proof(run, deadline = 180_000) {
   await end(failed ? 1 : 0);
 }
 
-/** Opens a browser with one page, started with `flags` beside its own. One that does not open leaves nothing behind. */
-export async function browser({ flags = [] } = {}) {
-  const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
-    stdio: "ignore",
+/** A display of its own for a browser's windows, where this machine has Xvfb: its name, and what ends it. Nothing where it has none, and the windows open on the display there is. */
+async function display() {
+  const server = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  const number = await new Promise((resolve) => {
+    server.once("error", () => resolve(undefined));
+    server.once("exit", () => resolve(undefined));
+    server.stdio[3].once("data", (said) => resolve(String(said).trim()));
   });
-  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve));
+  return number === undefined ? undefined : { name: `:${number}`, end: () => void server.kill() };
+}
+
+/**
+ * Opens a browser with one page, started with `flags` beside its own. One
+ * that does not open leaves nothing behind. With `windows` its windows are
+ * real ones, of which one has the focus at a time: a headless browser's
+ * never take it from each other.
+ */
+export async function browser({ flags = [], windows = false } = {}) {
+  const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
+  const shown = windows ? await display() : undefined;
+  const chrome = spawn(CHROME, [...(windows ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
+    stdio: "ignore",
+    env: { ...process.env, ...(shown ? { DISPLAY: shown.name } : {}) },
+  });
+  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve)).finally(() => shown?.end());
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {

@@ -189,6 +189,8 @@ await proof(async (keep) => {
   await until("the docs opened", () => home.probes.some(({ url }) => url === `${home.accounts}/probe/docs`));
   // Its person comes back from the page that opened: a browser draws nothing of one behind another.
   await page.devtools("Page.bringToFront");
+  // Whatever is asked of them next waits for its guard from when their window had the focus again.
+  await sleep(GUARD_MS);
   await page.call(KERNEL, () => void (navigator.clipboard.writeText = async (text) => void (globalThis.copied = text)));
   await page.call(APP, () => document.querySelector(".code button").click());
   await barred("Copy const a = 1;");

@@ -13,7 +13,7 @@
     "dev": "node dev.mjs",
     "measure": "node test/measure.mjs",
     "isolation": "node build.mjs && node test/isolation.mjs",
-    "proof": "node build.mjs && node test/proof.mjs && node test/app.mjs && node test/isolation.mjs",
+    "proof": "node build.mjs && node test/proof.mjs && node test/windows.mjs && node test/app.mjs && node test/isolation.mjs",
     "test": "node --test --test-concurrency=2 \"kernel/test/*.test.ts\" \"app/test/*.test.ts\" && node build.mjs && node --test --test-concurrency=2 \"test/*.test.ts\""
   },
   "devDependencies": {

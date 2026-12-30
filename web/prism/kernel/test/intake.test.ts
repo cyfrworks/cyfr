@@ -276,7 +276,7 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
   t.after(() => mock.restoreAll());
   const { forms, dialog, button } = forms_();
   const page = (globalThis.document as unknown as FakeDocument).createElement("window");
-  forms.guard.watch(watchedBy(page), () => "page");
+  forms.guard.watch(watchedBy(page), () => false);
   const keys = hand(page);
   void forms.share();
   const [what] = dialog.querySelectorAll("input") as [FakeElement];

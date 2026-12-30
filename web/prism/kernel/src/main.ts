@@ -23,8 +23,7 @@ document.adoptedStyleSheets = [sheet];
 const directory = document.documentElement.getAttribute("data-account-directory") ?? "";
 
 const guard = new Guard(() => performance.now());
-// The application is the one frame of this page.
-guard.watch(window, () => (!document.hasFocus() ? "away" : document.activeElement instanceof HTMLIFrameElement ? "framed" : "page"));
+guard.watch(window, () => !document.hasFocus());
 
 void boot({
   dial(heard) {

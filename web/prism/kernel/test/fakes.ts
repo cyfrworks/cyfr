@@ -268,10 +268,10 @@ export class FakeDocument {
   };
 }
 
-/** A window a guard watches: what `heard` hears of it, and where its focus is said to be. `look()` is the guard looking where that is, as it does again and again. */
+/** A window a guard watches: what `heard` hears of it, and whether it is `away`, without the focus. `look()` is the guard looking whether it is, as it does again and again. */
 export function watchedBy(heard: FakeElement) {
   const looks: (() => void)[] = [];
-  const window = { focus: "page" as "page" | "framed" | "away", addEventListener: (type: string, run: (event: Event) => void) => heard.addEventListener(type, run as unknown as Listener), setInterval: (run: () => void) => looks.push(run), look: () => looks.forEach((run) => run()) };
+  const window = { away: false, addEventListener: (type: string, run: (event: Event) => void) => heard.addEventListener(type, run as unknown as Listener), setInterval: (run: () => void) => looks.push(run), look: () => looks.forEach((run) => run()) };
   return window;
 }
 
