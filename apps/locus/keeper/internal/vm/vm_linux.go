@@ -759,7 +759,10 @@ func (m *Machine) puts(cfg Config) []put {
 		ps = append(ps, put{hotplug, map[string]any{"total_size_mib": plugged, "slot_size_mib": PlugMiB}})
 	}
 	if cfg.Disk != "" {
-		ps = append(ps, put{"/drives/disk", map[string]any{"drive_id": "disk", "path_on_host": cfg.Disk, "is_root_device": false, "is_read_only": false}})
+		ps = append(ps, put{"/drives/disk", map[string]any{
+			"drive_id": "disk", "path_on_host": cfg.Disk, "is_root_device": false, "is_read_only": false,
+			"cache_type": "Writeback", // honor guest flushes on the writable drive
+		}})
 	}
 	if m.network.Inner.IsValid() {
 		ps = append(ps, put{"/network-interfaces/eth0", map[string]any{"iface_id": "eth0", "host_dev_name": guard.MachineTap, "guest_mac": guard.GuestMAC.String()}})
