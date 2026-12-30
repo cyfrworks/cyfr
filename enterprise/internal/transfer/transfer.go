@@ -194,10 +194,12 @@ type under struct {
 	ends             context.CancelFunc
 
 	// These are whoever's who is at it. told is whether the other node was told
-	// what it is to be in this state, by this process, and keys whether what opens the home is
-	// here, once this process has looked.
-	told bool
-	keys *bool
+	// what it is to be in this state, by this process, fenced whether it can offer the home by no
+	// earlier key any more (fences), and keys whether what opens the home is here, once this process
+	// has looked.
+	told   bool
+	fenced bool
+	keys   *bool
 }
 
 // Start has every transfer that is not over go on, and those that come to this
@@ -634,6 +636,11 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 	next := row
 	switch row.State {
 	case store.TransferPreparing:
+		if t.told {
+			if err := e.fences(ctx, t, row); err != nil || !t.fenced {
+				return err
+			}
+		}
 		if handed, err := e.hears(ctx, row, handedOff); err != nil {
 			return err
 		} else if handed != nil {
@@ -660,7 +667,10 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 		} else if row.KID != next.KID {
 			return errors.New("the teller of the home made another key than it did before")
 		}
-		return e.tells(ctx, t, importKey, said{Key: &key})
+		if err := e.tells(ctx, t, importKey, said{Key: &key}); err != nil {
+			return err
+		}
+		return e.fences(ctx, t, next)
 	case store.TransferHandedOff:
 		claim, err := e.claim(ctx, row, row.Predecessor)
 		if err != nil {
@@ -695,6 +705,33 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 		next.State = store.TransferDone
 		return e.is(t, next, e.Rows.MoveTransfer)
 	}
+	return nil
+}
+
+// fences has the home not be handed over by what the other node sealed to an earlier key of this
+// one, which was put back since and has another. That node hears of the other before it offers the
+// home, but may have heard the earlier one at this moment, with the offer on its way. So the home's
+// claim is moved once the other key is told, by which no offer from before is done any more. One that
+// was done by then is given back: nothing here opens what was sent. What is not sent by now is
+// offered only after the other key was heard.
+func (e *Transfers) fences(ctx context.Context, t *under, row store.Transfer) error {
+	if t.fenced {
+		return nil
+	}
+	sent, err := e.hears(ctx, row, bundle)
+	if err != nil {
+		return err
+	}
+	if sent != nil && sent.KID != row.KID {
+		err := e.Group.Decline(ctx, row.Home, row.From, false)
+		if errors.Is(err, replica.ErrComes) {
+			return e.stops(ctx, t, row, true, "that node was put back since it made the key to what it was sent")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	t.fenced = true
 	return nil
 }
 

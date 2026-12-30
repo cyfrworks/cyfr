@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1158,12 +1159,13 @@ func TestAHomeIsNotHandedOverToAKeyThatIsLost(t *testing.T) {
 	free := holds(bucket, offers)
 	id := begins(t, a, b, home, false)
 	a.comes(id, store.TransferShipped)
-	first := a.transfer(id).KID
+	first, claim := a.transfer(id).KID, claimOf(t, bucket, home)
 	back()
 	eventually(t, "it has made another, and told it", func() bool {
 		text := bucket.Get("group/transfers/" + id + "/" + importKey)
 		return text != nil && heard(t, text).Key.KID != first
 	}, b)
+	eventually(t, "no offer from before that is done any more", func() bool { return claimOf(t, bucket, home).Write != claim.Write }, b)
 	free()
 	a.says(id, "another key", "transfer abandon")
 	if claim := claimOf(t, bucket, home); claim.OfferedTo != "" {
@@ -1174,6 +1176,70 @@ func TestAHomeIsNotHandedOverToAKeyThatIsLost(t *testing.T) {
 	}
 	b.comes(id, store.TransferAbandoned)
 	sends(t, bucket, a, b, home)
+}
+
+// The same at the very moment of the offer: the node that hands the home over has heard the first key
+// and its offer is on its way as the other one tells another. Whichever of the two the storage takes
+// first, the home is not handed over to the key that is lost: the offer is not done, or it is given
+// back.
+func TestAHomeIsNotHandedOverToAKeyThatIsLostMeanwhile(t *testing.T) {
+	t.Parallel()
+	for name, offered := range map[string]bool{"before the offer is done": false, "after it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was, back := a.is(host), b.backup()
+			holds(bucket, offers)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferShipped)
+			first, claim := a.transfer(id).KID, claimOf(t, bucket, home)
+			onItsWay, lets, moves := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			bucket.Breaks(func(r *http.Request) int {
+				text, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(text))
+				switch {
+				case offers(r.Method, r.URL.Path, text):
+					once.Do(func() { close(onItsWay) })
+					<-lets
+				case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/claim"):
+					<-moves
+				}
+				return 0
+			})
+			<-onItsWay
+			back()
+			eventually(t, "it has made another, and told it", func() bool {
+				text := bucket.Get("group/transfers/" + id + "/" + importKey)
+				return text != nil && heard(t, text).Key.KID != first
+			}, b)
+			if offered {
+				close(lets)
+				eventually(t, "the home is offered", func() bool { return claimOf(t, bucket, home).OfferedTo != "" }, a)
+				close(moves)
+				a.comes(id, store.TransferAbandoned)
+				b.comes(id, store.TransferAbandoned)
+			} else {
+				close(moves)
+				for until := time.Now().Add(2 * time.Second); claimOf(t, bucket, home).Write == claim.Write && time.Now().Before(until); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				close(lets)
+				a.says(id, "another key", "transfer abandon")
+				if err := a.givesUp(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+				b.comes(id, store.TransferAbandoned)
+			}
+			if now := claimOf(t, bucket, home); now.OfferedTo != "" || now.Owner != a.key.ID() {
+				t.Errorf("its claim is %+v", now)
+			}
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v", is)
+			}
+			sends(t, bucket, a, b, home)
+		})
+	}
 }
 
 // Where it is not known whether the claim is moved the key stays, and the same is asked again.
