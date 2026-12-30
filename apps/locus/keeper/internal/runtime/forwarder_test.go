@@ -10,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
@@ -266,7 +264,7 @@ func eventsHost(t *testing.T) (*runtimetest.Host, *Forwarder, *testLog) {
 	log := &testLog{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	count := count.New(int64(locusroles.Runtime.Memory.Answering))
+	count := answeringCount()
 	f := startForwarder(ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
 		return o.reportEvents(ctx, events, count, log)
 	}, 50*time.Millisecond, log)

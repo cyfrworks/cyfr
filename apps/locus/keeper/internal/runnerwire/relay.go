@@ -1072,13 +1072,10 @@ func HeadHeld(headers [][2]string) int {
 	return 3*bytes + 8*len(headers) + EnvelopeBytes
 }
 
-// AnswerRoom is the room a fetch's ask leaves free in a service's count
-// for the answers (Prima.RunnerRelay.answer_room/0): the largest one ask
-// a service makes of it, CYFR's refusal of an attached fetch at the host
-// answer bound. A fetch's asks are those that wait on the runner's
-// credit or on the upstream before they give their room back: a pinned
-// fetch's piece, an attached fetch's frame and a pinned fetch's
-// read-ahead.
+// AnswerRoom is the room a pinned fetch's read-ahead, held for as long as its
+// upstream takes, leaves free in a service's count for the answers
+// (Prima.RunnerRelay.answer_room/0): the largest one ask a service makes of
+// it, CYFR's refusal of an attached fetch at the host answer bound.
 var AnswerRoom = RefusalHeld(hostapi.MaxAnswerBytes)
 
 // ReadAheadRoom is what a pinned fetch's piece holds when it is read

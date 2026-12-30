@@ -25,6 +25,11 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
+// relayWriteBound is the longest a runner takes to read one frame. What the
+// count gave the frame is held as long, so a runner that reads slower ends
+// with its relay.
+const relayWriteBound = 15 * time.Second
+
 // RelayOptions are what a runner's relay asks with: the runtime's count.
 type RelayOptions struct {
 	Count *count.Count
@@ -501,7 +506,7 @@ func (s *relayState) post(p *poster, o *Opening, header string, body []byte) {
 	}()
 	ctx, cancel := context.WithTimeout(s.ctx, callWindow)
 	room := func(bytes int64) bool {
-		g, ok := s.p.Options.Count.Ask(ctx, int64(runnerwire.Held(int(bytes), 1)))
+		g, ok := s.p.Options.Count.AskOf(ctx, o.Home, int64(runnerwire.Held(int(bytes), 1)))
 		p.grant = g
 		return ok
 	}
@@ -606,14 +611,25 @@ func (s *relayState) admitted(p *poster) {
 func (s *relayState) send(f runnerwire.Frame) (error, bool) {
 	data, err := s.channel.Encode(f)
 	if err != nil {
-		s.p.Log.Warn("runner %s's relay failed: a frame did not encode (%v)", s.p.Runner, err)
-		return errors.New("closed: unencodable"), true
+		return s.writeFailed(err)
 	}
-	if err := s.p.Spawn.Write(context.Background(), frame.StreamRelay, data); err != nil {
+	return s.write(data)
+}
+
+// write writes one encoded frame to the runner, within relayWriteBound: a
+// write that fails ends the relay.
+func (s *relayState) write(data []byte) (error, bool) {
+	if err := s.put(data); err != nil {
 		s.p.Log.Warn("runner %s's relay failed: a write failed", s.p.Runner)
 		return errors.New("closed: write_failed"), true
 	}
 	return nil, false
+}
+
+func (s *relayState) put(data []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), relayWriteBound)
+	defer cancel()
+	return s.p.Spawn.Write(ctx, frame.StreamRelay, data)
 }
 
 // close closes the channel: the runner hears why, the stream ends, and the
@@ -622,7 +638,7 @@ func (s *relayState) close(code string) (error, bool) {
 	s.p.Log.Warn("runner %s's relay closed: %s", s.p.Runner, code)
 	if s.root != "" {
 		if data, err := s.channel.Encode(runnerwire.Frame{Kind: runnerwire.KindClose, Attempt: s.root, Reason: code}); err == nil {
-			_ = s.p.Spawn.Write(context.Background(), frame.StreamRelay, data)
+			_ = s.put(data)
 		}
 	}
 	s.p.Spawn.CloseRelay()

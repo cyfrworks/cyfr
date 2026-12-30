@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
@@ -73,7 +72,7 @@ func TestFetchesHeldOpenLeaveTheLargestHostCallAnswerItsRoom(t *testing.T) {
 	for _, shape := range []string{"held_call", "long_stream"} {
 		t.Run(shape, func(t *testing.T) {
 			host := runtimetest.Start(t)
-			count := count.New(int64(locusroles.Runtime.Memory.Answering))
+			count := answeringCount()
 			up, release, holding := heldUpstream(t, shape == "long_stream")
 			host.Answer("tool_call", runtimetest.Ok(largestAnswer()))
 			var rigs []*relayRig
@@ -144,7 +143,7 @@ func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
 	ahead := int(*locusroles.Runtime.Memory.FetchReadAheadBytes)
 	big := bytes.Repeat([]byte("r"), 3*ahead)
 	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(big) })
-	room := int64(2*ahead + runnerwire.AnswerRoom + runnerwire.PieceHeld(ahead))
+	room := int64(2*ahead + runnerwire.AnswerRoom + runnerwire.ReadAheadRoom)
 	for _, c := range []struct {
 		name      string
 		fill      int64
@@ -179,12 +178,11 @@ func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
 }
 
 // Guests that stop reading leave the largest host call answer its room, on
-// pinned and attached streams alike: each fetch holds, until its deadline,
-// the piece or frame past its credit window, and a pinned one its
-// read-ahead beside it; the answer still has its room.
+// pinned and attached streams alike: past its credit window a fetch holds
+// nothing of the count but a pinned one's read-ahead.
 func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T) {
 	host := runtimetest.Start(t)
-	count := count.New(int64(locusroles.Runtime.Memory.Answering))
+	count := answeringCount()
 	size := runnerwire.InitialCredit + 1<<20
 	piece := bytes.Repeat([]byte("z"), workerauth.MaxChunkBytes)
 	var frames [][]byte
@@ -199,17 +197,6 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 		o.Limits = map[string]any{"timeout": "90s", "max_response_size": 4 * size}
 		o.Timeout = 2 * time.Minute
 	}
-	// Each fetch's worker is named by the fetch it tells for, so the
-	// barrier below counts each fetch once, by its own worker.
-	tellers := map[int64]stoppedFetch{}
-	var tellersMu sync.Mutex
-	hook := func(relay *relay, re uint64) {
-		tellersMu.Lock()
-		tellers[goroutineID()] = stoppedFetch{relay, re}
-		tellersMu.Unlock()
-	}
-	workerTells.Store(&hook)
-	t.Cleanup(func() { workerTells.Store(nil) })
 	type stopped struct {
 		r      *relayRig
 		refs   []uint64
@@ -222,55 +209,32 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 			t.Logf("at the last look: %s", last)
 		}
 	}()
-	// Every fetch has read its window or its worker waits for room, each
-	// fetch counted once: a fetch past its window holds what is past it
-	// until its guest reads, and a fetch short of it can be held only by the
-	// count. A worker handing the relay a word short of its window is on its
-	// way, not settled.
+	// Every fetch has read its window, whoever else has stopped reading, and
+	// waits for its guest.
 	settle := func() {
 		t.Helper()
 		waitFor(t, func() bool {
-			states := workerStates()
-			tellersMu.Lock()
-			defer tellersMu.Unlock()
-			named := map[stoppedFetch]int64{}
-			for gid, f := range tellers {
-				named[f] = gid
+			stopped := 0
+			for _, state := range workerStates() {
+				if state == "credit" {
+					stopped++
+				}
 			}
-			done, total, unnamed := 0, 0, 0
+			done, total := 0, 0
 			for _, s := range all {
 				s.r.drain()
 				for _, re := range s.refs {
 					total++
-					gid, told := named[stoppedFetch{s.r.relay, re}]
-					switch {
-					case s.r.received(re) >= s.window:
+					if s.r.received(re) >= s.window {
 						done++
-					case told && states[gid] == "ask":
-						done++
-					case !told:
-						unnamed++
 					}
 				}
 			}
-			// A worker that has told nothing is short of its window, and
-			// settled only waiting for its room.
-			waiting := 0
-			for gid, state := range states {
-				if _, told := tellers[gid]; !told && state == "ask" {
-					waiting++
-				}
-			}
-			last = fmt.Sprintf("%d of %d settled, %d told nothing and %d of those wait, the count holding %d",
-				done, total, unnamed, waiting, count.Held())
-			return done+unnamed == total && waiting == unnamed
+			last = fmt.Sprintf("%d of %d read their window and %d wait for their guest, the count holding %d", done, total,
+				stopped, count.Held())
+			return done == total && stopped == total
 		})
 	}
-	// The pinned fetches first, then the attached ones, each until it
-	// settles: past their windows they hold more than the asks that leave
-	// room may (a piece and its read-ahead, a frame each), so some wait
-	// for room, and a piece or a frame that took the answers' room would
-	// starve the answer.
 	for range 2 {
 		r := fetchRigOn(t, host, count, limits)
 		var refs []uint64
@@ -292,12 +256,14 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 	}
 	settle()
 	t.Logf("every fetch settled: %s", last)
+	if held, most := count.Held(), 7*2*int64(fetchReadAhead); held > most {
+		t.Fatalf("guests that stopped reading hold %d of the count, past the %d of their read-ahead", held, most)
+	}
 	status := toolCall(all[0].r)
 	if status != 200 {
 		t.Fatalf("the largest answer was answered %d beside guests that stopped reading, the count holding %d", status, count.Held())
 	}
-	// Every runner reads again at once: one runner's guests that stop
-	// reading hold back the others' fetches until they read or end.
+	// Every guest reads again, and its fetch comes whole.
 	var wg sync.WaitGroup
 	ends := make([]map[uint64]string, len(all))
 	for i, s := range all {
@@ -320,7 +286,7 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 // it handed on. The count is filled so the service's own calls' small
 // answers still fit beside what fills it.
 func TestAHeadAPieceOrAFrameWithNoRoomEndsTheFetchTimeout(t *testing.T) {
-	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "body") })
+	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, strings.Repeat("b", 2000)) })
 	short := func(o *runtimetest.AttemptOptions) { o.Timeout = 2 * time.Second }
 	for _, c := range []struct {
 		name     string
@@ -328,8 +294,8 @@ func TestAHeadAPieceOrAFrameWithNoRoomEndsTheFetchTimeout(t *testing.T) {
 		attached bool
 	}{
 		{"a head", 800, false},
-		{"a piece", int64(runnerwire.AnswerRoom) + 1000, false},
-		{"a frame", int64(runnerwire.AnswerRoom) + 1000, true},
+		{"a piece", 4000, false},
+		{"a frame", 800, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newFetchRig(t, short)
@@ -417,6 +383,79 @@ func TestOneFetchWorkersAbnormalEndEndsItAloneFetchFailed(t *testing.T) {
 		}
 		waitFor(t, func() bool { return r.count.Held() == 0 })
 	}
+}
+
+// Runs that stop reading keep nobody waiting, of their own home or of another:
+// four runners at the relay's 16 fetches each, every one past its credit window
+// and never read again, and a fetch and the largest answer still come to a run
+// of their home's and to one of another's, long before the first four's deadline.
+func TestRunsThatStopReadingKeepNobodyWaiting(t *testing.T) {
+	host, other := runtimetest.Start(t), runtimetest.Start(t)
+	count := answeringCount()
+	big := bytes.Repeat([]byte("p"), 2*runnerwire.InitialCredit)
+	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(big) })
+	limits := func(o *runtimetest.AttemptOptions) {
+		o.Limits = map[string]any{"timeout": "90s", "max_response_size": 2 * len(big)}
+		o.Timeout = 10 * time.Minute
+	}
+	for range 4 {
+		r := fetchRigOn(t, host, count, limits)
+		var refs []uint64
+		for range runnerwire.MaxFetches {
+			refs = append(refs, r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil))
+		}
+		waitFor(t, func() bool {
+			r.drain()
+			for _, re := range refs {
+				if r.received(re) < runnerwire.InitialCredit {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	for name, home := range map[string]*runtimetest.Host{"their own home": host, "another home": other} {
+		home.Answer("tool_call", runtimetest.Ok(largestAnswer()))
+		r := fetchRigOn(t, home, count, limits)
+		if got := r.read(r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil), true); got.end != "" || len(got.body) != len(big) {
+			t.Fatalf("a fetch of %s ended %q with %d bytes of %d", name, got.end, len(got.body), len(big))
+		}
+		if status := toolCall(r); status != 200 {
+			t.Fatalf("the largest answer of %s was answered %d", name, status)
+		}
+	}
+}
+
+// A home whose answers take all it may of the count, and wait for more, keeps
+// no other from the largest answer.
+func TestAHomeThatTakesItsShareOfTheCountLeavesAnotherItsAnswers(t *testing.T) {
+	host, other := runtimetest.Start(t), runtimetest.Start(t)
+	count := answeringCount()
+	for _, h := range []*runtimetest.Host{host, other} {
+		h.Answer("tool_call", runtimetest.Ok(largestAnswer()))
+	}
+	args := map[string]any{"name": "t", "action": "read", "args": map[string]any{}}
+	first := fetchRigOn(t, host, count)
+	written, release := first.end.holdWrite(1)
+	defer release()
+	seqs := map[*relayRig]uint64{}
+	seqs[first], _ = first.sendCall(call{op: "tool_call", args: args})
+	<-written // its answer holds its room until its runner has read it
+	for range 3 {
+		r := fetchRigOn(t, host, count)
+		seqs[r], _ = r.sendCall(call{op: "tool_call", args: args})
+	}
+	waitFor(t, func() bool { return len(host.Requests("tool_call")) == 4 })
+	if status := toolCall(fetchRigOn(t, other, count)); status != 200 {
+		t.Fatalf("the other home's answer was answered %d", status)
+	}
+	release()
+	for r, seq := range seqs {
+		if f := r.until("the home's own answer", answerTo(seq)); f.Status != 200 {
+			t.Fatalf("an answer that waited for its home's share was answered %d", f.Status)
+		}
+	}
+	waitFor(t, func() bool { return count.Held() == 0 })
 }
 
 // Answers asking together for several times the count are each answered
@@ -533,15 +572,9 @@ func TestAnOwnCallsAnswerHoldsItsRoomUntilItIsRead(t *testing.T) {
 	waitFor(t, func() bool { return r.count.Held() == 0 })
 }
 
-// stoppedFetch is a fetch by its relay and its seq.
-type stoppedFetch struct {
-	relay *relay
-	re    uint64
-}
-
 // workerStates is each fetch worker's goroutine and where it is parked:
-// ask, waiting for the count's room; tell, handing its relay a word; or
-// running.
+// credit, waiting for its guest to read; ask, waiting for the count's room;
+// tell, handing its relay a word; or running.
 func workerStates() map[int64]string {
 	buf := make([]byte, 1<<24)
 	states := map[int64]string{}
@@ -552,6 +585,8 @@ func workerStates() map[int64]string {
 		}
 		state := "running"
 		switch {
+		case strings.Contains(g, "internal/runtime.(*relayState).credited("):
+			state = "credit"
 		case strings.Contains(g, "internal/count.(*Count).ask("):
 			state = "ask"
 		case strings.Contains(g, "internal/runtime.(*relayState).tell("):
@@ -560,12 +595,6 @@ func workerStates() map[int64]string {
 		states[stackID(g)] = state
 	}
 	return states
-}
-
-// goroutineID is the calling goroutine's id, as its stack names it.
-func goroutineID() int64 {
-	buf := make([]byte, 64)
-	return stackID(string(buf[:goruntime.Stack(buf, false)]))
 }
 
 // stackID is the id a goroutine's stack begins with: goroutine N [...].

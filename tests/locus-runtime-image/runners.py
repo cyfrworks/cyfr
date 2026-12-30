@@ -309,10 +309,10 @@ STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
 # The runtime role's own memory, by the role table, as the Go service reads
-# it: the count of what it holds of its runners' answers, and its fetch's
-# reads.
+# it: one home's share, which is all this suite's home may have, of the count
+# of what it holds of its runners' answers, and its fetch's reads.
 MEMORY = ROLE["memory"]
-SERVICE_BOUND = MEMORY["answering"]
+SERVICE_BOUND = MEMORY["answering_share"]
 # The Go service sets no GOGC and no memory limit, so its heap may grow to
 # twice what is live before a collection (Go's default, GOGC=100).
 GO_HEAP_GROWTH = 2
@@ -344,9 +344,9 @@ WASM = {}
 def service_allowance():
     """What the service-bound case may raise the service's group by, over its most before the release.
 
-    What a working count lets the service hold at once is its bound, which the children's answers and the page's
+    What a working count lets the service hold for one home at once is a home's share, which the children's answers and the page's
     read ahead are each asked of, and beside it the page's one fetch read and its head. Its heap may grow to
-    GO_HEAP_GROWTH times that before a collection, and once the answers are given back a count's worth of freed heap
+    GO_HEAP_GROWTH times that before a collection, and once the answers are given back a share's worth of freed heap
     stays resident until Go's scavenger returns it; SERVICE_SLACK, measured, stands above that. The runners' own
     frames, their calls and credit, and their relays' queues are small beside it, and the same at any number of runners.
 
@@ -1045,8 +1045,8 @@ def test_relay_window(stack, plane):
 
 def test_service_bound(stack, plane):
     """Runners' host-call answers and a fetch asking at once for several times what the runtime service's count
-    holds (the role table's runtime bound) are each held within it: the service's group stays within its
-    idle use and the bound's worth, nothing is killed, every answer reaches its runner and the fetch completes."""
+    holds for one home (the role table's runtime answering_share) are each held within it: the service's group stays
+    within its idle use and the share's worth, nothing is killed, every answer reaches its runner and the fetch completes."""
     gateway = stack.host_gateway()
     origin = Origin(plane.host)
     origin.hold.clear()
@@ -1109,7 +1109,7 @@ def test_service_bound(stack, plane):
         time.sleep(1.0)
         released = time.time()
         print(f"service bound: {BURST_CHILDREN} answers of {REFUSAL_BYTES} bytes and a page of {WINDOW_PAGE_BYTES} "
-              f"bytes released at once, at {plane.elapsed():.3f} s, against a count of {SERVICE_BOUND} bytes", flush=True)
+              f"bytes released at once, at {plane.elapsed():.3f} s, against a home's share of {SERVICE_BOUND} bytes", flush=True)
         release.set()
         origin.hold.set()
 
@@ -1133,7 +1133,7 @@ def test_service_bound(stack, plane):
     allowed = service_allowance()
     print(f"service bound: the service's group held {memory.mib(idle)} ({idle} bytes) at its most before the release and "
           f"{memory.mib(peak)} ({peak} bytes) at its most after it: {peak - idle} bytes more, of the {allowed} allowed "
-          f"({GO_HEAP_GROWTH} x the count's {SERVICE_BOUND}, the page's read and head, a count's worth freed and "
+          f"({GO_HEAP_GROWTH} x the share's {SERVICE_BOUND}, the page's read and head, a share's worth freed and "
           f"{SERVICE_SLACK} of measured slack)",
           flush=True)
     expect(all(closes[c["execution_id"]]["op"] == "complete" for c in [parent, reader] + children),

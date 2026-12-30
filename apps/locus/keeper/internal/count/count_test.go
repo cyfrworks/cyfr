@@ -74,67 +74,67 @@ func TestAnAskPastTheBoundOrItsContextIsRefusedAndHoldsNothing(t *testing.T) {
 	none.Return()
 }
 
-// An ask that leaves room is granted only while that much stays free
-// beside it, behind every ask that leaves none, and one past the bound with
-// what it leaves is refused at once.
-func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
-	c := New(100)
-	if _, ok := c.AskLeaving(context.Background(), 10, 91); ok {
-		t.Fatal("an ask past the bound with what it leaves was granted")
+// Room is spared only while the bound and its home's share both keep what it
+// leaves, and at once or not at all: a home that has been spared all it may be
+// still has what was left for what it asks.
+func TestRoomIsSparedOnlyWhileTheBoundAndItsHomesShareKeepWhatItLeaves(t *testing.T) {
+	c := Shared(100, 50)
+	if g := c.SpareOf("a", 21, 30); g != nil {
+		t.Fatal("room was spared past its home's share with what it leaves")
 	}
-	held, _ := c.Ask(context.Background(), 50)
-	leaving := make(chan *Grant)
-	go func() { g, _ := c.AskLeaving(context.Background(), 30, 30); leaving <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.leaving.Len() == 1 })
-	// A plain ask that fits is granted ahead of it.
+	first := c.SpareOf("a", 20, 30)
+	if first == nil || c.SpareOf("a", 1, 30) != nil {
+		t.Fatalf("a home was spared %d of the 20 its share has beside what is left", c.Held())
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), bounded)
 	defer cancel()
-	plain, ok := c.Ask(ctx, 20)
-	if !ok || c.Held() != 70 {
-		t.Fatalf("a plain ask beside a waiting leaving one: %v, holding %d", ok, c.Held())
+	left, ok := c.AskOf(ctx, "a", 30)
+	if !ok {
+		t.Fatal("what was left of a home's share was not its to ask for")
 	}
-	plain.Return()
-	select {
-	case <-leaving:
-		t.Fatal("an ask was granted without the room it leaves free beside it")
-	default:
+	second := c.SpareOf("b", 20, 30)
+	if second == nil || c.SpareOf("c", 1, 30) != nil {
+		t.Fatalf("others were spared %d of the 20 the bound has beside what is left", c.Held()-50)
 	}
-	// A plain ask that waits holds back every leaving one, even one that
-	// fits.
-	big := make(chan *Grant)
-	go func() { g, _ := c.Ask(context.Background(), 60); big <- g }()
-	waitFor(t, func() bool { return waits(c) == 1 })
-	small := make(chan *Grant)
-	go func() { g, _ := c.AskLeaving(context.Background(), 1, 1); small <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.leaving.Len() == 2 })
-	held.Return()
-	g60 := granted(t, big)
-	select {
-	case <-small:
-		t.Fatal("a leaving ask was granted while a plain one waited")
-	case <-leaving:
-		t.Fatal("a leaving ask was granted while a plain one waited")
-	default:
+	for _, g := range []*Grant{first, left, second} {
+		g.Return()
 	}
-	g60.Return()
-	g30, g1 := granted(t, leaving), granted(t, small)
-	if c.Held() != 31 {
-		t.Fatalf("the leaving asks hold %d", c.Held())
-	}
-	g30.Return()
-	g1.Return()
-	ended, end := context.WithCancel(context.Background())
-	end()
-	if g, ok := c.AskLeaving(ended, 10, 10); !ok || g == nil {
-		t.Fatal("an ask asked without waiting that fits at once was refused")
+	if c.Held() != 0 || len(c.homes) != 0 {
+		t.Fatalf("every grant given back leaves %d, of %v", c.Held(), c.homes)
 	}
 }
 
-// waits is how many plain asks wait, of every home and of none.
+// No room is spared ahead of an ask: to nobody while one waits for the count's
+// room, and not to a home while one of its own waits for its share.
+func TestNoRoomIsSparedAheadOfAnAsk(t *testing.T) {
+	c := Shared(100, 50)
+	held, _ := c.AskOf(context.Background(), "a", 40)
+	its := waiting(t, c, "a", 20)
+	if c.SpareOf("a", 1, 1) != nil {
+		t.Fatal("a home was spared room ahead of what it asks")
+	}
+	other := c.SpareOf("b", 1, 1)
+	if other == nil {
+		t.Fatal("a home at its share kept another from being spared room")
+	}
+	other.Return()
+	held.Return()
+	granted(t, its).Return()
+
+	all, _ := c.Ask(context.Background(), 90)
+	head := waiting(t, c, "a", 30)
+	if c.SpareOf("b", 1, 1) != nil {
+		t.Fatal("room was spared ahead of an ask that waits for the count's")
+	}
+	all.Return()
+	granted(t, head).Return()
+}
+
+// waits is how many asks wait, of every home and of none.
 func waits(c *Count) (n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, asks := range c.plain {
+	for _, asks := range c.asks {
 		n += asks.Len()
 	}
 	return n
@@ -233,8 +233,8 @@ func TestAHomeThatHasHadLeastHasTheNextTurn(t *testing.T) {
 	for _, it := range backlog {
 		granted(t, it.grants).Return()
 	}
-	if c.Held() != 0 || len(c.homes) != 0 || len(c.plain) != 0 {
-		t.Fatalf("every grant given back leaves %d, of %v, with %d homes waiting", c.Held(), c.homes, len(c.plain))
+	if c.Held() != 0 || len(c.homes) != 0 || len(c.asks) != 0 {
+		t.Fatalf("every grant given back leaves %d, of %v, with %d homes waiting", c.Held(), c.homes, len(c.asks))
 	}
 }
 

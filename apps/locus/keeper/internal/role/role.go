@@ -239,13 +239,13 @@ func Serve(ln net.Listener, handler http.Handler, log *Log) error {
 
 // runtimeService is the runtime role's service (package runtime): a boot of
 // its own, its pool's runners in the keeper's runner pool, the answering
-// count's bound, and the homes the keeper knows, each over the one stream it
+// count's bound and a home's share of it, and the homes the keeper knows, each over the one stream it
 // makes.
 func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log) (serving, error) {
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 	svc, err := runtime.StartService(ctx, runtime.ServiceOptions{
 		ServiceID: s.ServiceID, Boot: runtime.NewBoot(), Keeper: k,
-		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
+		Count:   count.Shared(int64(locusroles.Runtime.Memory.Answering), int64(*locusroles.Runtime.Memory.AnsweringShare)),
 		IdleTTL: ms(s.IdleTTLMs), WatchdogGrace: ms(s.WatchdogGraceMs), ReleaseGraceMs: int64(s.ReleaseGraceMs),
 		Log: log,
 	})

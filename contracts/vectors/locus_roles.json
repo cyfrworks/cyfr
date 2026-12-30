@@ -56,8 +56,8 @@
       "guest_volume": null,
       "memory": {
         "unread": null,
-        "answering": 16777216,
-        "answering_share": null,
+        "answering": 33554432,
+        "answering_share": 16777216,
         "bodies": null,
         "bodies_share": null,
         "fetch_read_bytes": 65536,

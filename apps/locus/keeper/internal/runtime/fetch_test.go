@@ -23,7 +23,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -319,7 +318,7 @@ func ownAsker(t *testing.T) (*runtimetest.Host, *bound, *relayState) {
 		t.Fatal("the attempt's keys do not name its attempt")
 	}
 	s := &relayState{p: RelayParams{Runner: relayRunner, Log: &testLog{},
-		Options: RelayOptions{Count: count.New(int64(locusroles.Runtime.Memory.Answering))}}}
+		Options: RelayOptions{Count: answeringCount()}}}
 	return host, b, s
 }
 

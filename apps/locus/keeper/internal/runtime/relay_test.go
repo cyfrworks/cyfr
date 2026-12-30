@@ -21,7 +21,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
@@ -65,7 +64,10 @@ func (e *relayEnd) Next(context.Context) (keeperclient.Event, error) {
 }
 func (e *relayEnd) Taken()        {}
 func (e *relayEnd) Release(int64) {}
-func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
+func (e *relayEnd) Write(ctx context.Context, stream byte, data []byte) error {
+	if by, ends := ctx.Deadline(); !ends || time.Until(by) > relayWriteBound {
+		e.t.Errorf("a runner has longer than %v to take a frame", relayWriteBound)
+	}
 	if stream != frame.StreamRelay {
 		e.t.Errorf("the relay wrote on stream %d", stream)
 	}
@@ -132,7 +134,7 @@ const relayRunner = "runner_relay_test"
 
 func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return relayOn(t, runtimetest.Start(t), count.New(int64(locusroles.Runtime.Memory.Answering)), options...)
+	return relayOn(t, runtimetest.Start(t), answeringCount(), options...)
 }
 
 // relayOn is a relay rig on host, its relay counting under count, as each
@@ -528,7 +530,7 @@ func TestACallWhoseAnswerIsLostIsAnsweredWithNoStatus(t *testing.T) {
 func TestARunnersCallGoesToTheOpeningThatStartedItAlone(t *testing.T) {
 	issuer, other := runtimetest.Start(t), runtimetest.Start(t)
 	openingOf(t, other)
-	r := relayOn(t, issuer, count.New(int64(locusroles.Runtime.Memory.Answering)))
+	r := relayOn(t, issuer, answeringCount())
 	r.send(call{op: "renew"})
 	if f := r.until("the answer", answerTo(0)); f.Status != 200 {
 		t.Fatalf("the call was answered %d", f.Status)

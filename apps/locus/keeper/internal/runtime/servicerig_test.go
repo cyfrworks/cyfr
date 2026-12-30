@@ -18,14 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -84,7 +82,7 @@ func startServiceAlone(t *testing.T, host *runtimetest.Host, options ...func(*Se
 	host.Known(r.folder)
 	o := ServiceOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
-		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
+		Count:   answeringCount(),
 		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000,
 		Log:  r.log,
 		pool: func(po *PoolOptions) { po.Command = poolRunner(r.record) },

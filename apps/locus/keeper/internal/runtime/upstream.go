@@ -38,8 +38,8 @@ import (
 // pinnedFetch is a pinned fetch's worker beside the relay: the rate, then
 // CYFR's decision on the request as it leaves, then the connect to the
 // address CYFR just answered, whose answer reaches the relay a head and
-// then one piece at a time, each asked for under the count and waiting
-// until the relay has written it under the runner's credit. It answers how
+// then one piece at a time, each asked for under the count once the runner's
+// credit covers it and held until the relay has written it. It answers how
 // the fetch ended, "" for an answer read whole.
 func (s *relayState) pinnedFetch(ctx context.Context, re uint64, b *bound, req pinnedRequest) string {
 	if !s.rate(ctx, b) {
@@ -55,7 +55,7 @@ func (s *relayState) pinnedFetch(ctx context.Context, re uint64, b *bound, req p
 	if err != nil || guard.Metadata(ip) {
 		return "private_ip_blocked"
 	}
-	readBytes, grant := s.readAhead()
+	readBytes, grant := s.readAhead(b)
 	defer grant.Return()
 	return s.connect(ctx, re, b, req, pin, ip, readBytes)
 }
@@ -224,9 +224,11 @@ var targetByte = func() (set [256]bool) {
 // answered hands the relay an answer's head with its first piece, or at the
 // answer's end where it has no body, and then its body a read at a time,
 // each piece within the attempt's max_response_size: an answer that fails
-// before its first body byte hands on no head. What the count gave for the
-// head or a piece is held until the relay has written it, and given back on
-// every path, the worker's failure among them.
+// before its first body byte hands on no head. A read goes on in pieces no
+// longer than the runner's credit, each waited for before its room is asked:
+// a guest that reads nothing has its fetch hold no room beside its read-ahead.
+// What the count gave for the head or a piece is held until the relay has
+// written it, and given back on every path, the worker's failure among them.
 func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, readBytes int) string {
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
@@ -238,7 +240,7 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 			return true
 		}
 		headers := responseHeaders(resp)
-		g, ok := s.p.Options.Count.Ask(dctx, int64(runnerwire.HeadHeld(headers)))
+		g, ok := s.room(dctx, b, int64(runnerwire.HeadHeld(headers)))
 		if !ok {
 			return false
 		}
@@ -260,15 +262,23 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 			if total > b.limits.MaxResponseSize {
 				return "response_too_large"
 			}
-			g, ok := s.p.Options.Count.AskLeaving(dctx, int64(runnerwire.PieceHeld(n)), int64(runnerwire.AnswerRoom))
-			if !ok {
-				return "timeout"
-			}
-			held = g
-			told := s.tell(ctx, &fetchWord{re: re, piece: append([]byte(nil), buf[:n]...)})
-			held.Return()
-			if !told {
-				return "timeout"
+			for rest := buf[:n]; len(rest) > 0; {
+				credit, ok := s.credited(dctx, re, 1)
+				if !ok {
+					return "timeout"
+				}
+				piece := rest[:min(credit, uint64(len(rest)))]
+				g, ok := s.room(dctx, b, int64(runnerwire.PieceHeld(len(piece))))
+				if !ok {
+					return "timeout"
+				}
+				held = g
+				told := s.tell(ctx, &fetchWord{re: re, piece: append([]byte(nil), piece...)})
+				held.Return()
+				if !told {
+					return "timeout"
+				}
+				rest = rest[len(piece):]
 			}
 		}
 		switch {
@@ -401,8 +411,8 @@ func controls(v string) bool {
 // nothing here holds, and takes the rate itself. Its answer is relayed
 // unopened: CYFR's refusal before admission as one attached_refusal, or an
 // admitted request's frames one at a time, each asked for under the count
-// and waiting until the relay has written it whole under the runner's
-// credit. A call never sent ends uncertain, as one whose answer never came
+// once the runner's credit covers it and held until the relay has written it
+// whole. A call never sent ends uncertain, as one whose answer never came
 // does: no code tells a runner it was not sent.
 func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req network.AttachedRequest) string {
 	plain, err := wirejson.Write(workerwire.RequestBody("attached_fetch", req.Args()))
@@ -434,12 +444,13 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 	if reply.Bytes == nil {
 		return s.attachedFrames(ctx, dctx, re, b, reply)
 	}
-	return s.attachedRefused(ctx, dctx, re, reply, header)
+	return s.attachedRefused(ctx, dctx, re, b, reply, header)
 }
 
 // attachedFrames hands the relay an admitted answer's frames, each whole,
-// their bodies within the attempt's max_response_size. What the count gave
-// a frame is held until the relay has written it, and given back on every
+// their bodies within the attempt's max_response_size. A frame waits for the
+// runner's credit to cover it before its room is asked, and what the count
+// gave it is held until the relay has written it, and given back on every
 // path, the worker's failure among them.
 func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bound, reply *stream.Reply) string {
 	var held *count.Grant
@@ -463,7 +474,10 @@ func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bou
 				if total > b.limits.MaxResponseSize {
 					return "response_too_large"
 				}
-				g, ok := s.p.Options.Count.AskLeaving(dctx, int64(runnerwire.Held(len(frame), 1)), int64(runnerwire.AnswerRoom))
+				if _, ok := s.credited(dctx, re, uint64(len(frame))); !ok {
+					return "timeout"
+				}
+				g, ok := s.room(dctx, b, int64(runnerwire.Held(len(frame), 1)))
 				if !ok {
 					return "timeout"
 				}
@@ -493,12 +507,12 @@ func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bou
 // read whole within the answer bound; its room is asked once, with its
 // first piece in hand, for the whole of it, and no room by the deadline
 // ends the fetch timeout.
-func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, reply *stream.Reply, header string) string {
+func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, b *bound, reply *stream.Reply, header string) string {
 	r := bufio.NewReader(io.LimitReader(reply.Body, hostapi.MaxAnswerBytes+1))
 	var g *count.Grant
 	if _, err := r.Peek(1); err == nil {
 		var ok bool
-		if g, ok = s.p.Options.Count.Ask(dctx, int64(runnerwire.RefusalHeld(int(declared(reply))))); !ok {
+		if g, ok = s.room(dctx, b, int64(runnerwire.RefusalHeld(int(declared(reply))))); !ok {
 			return "timeout"
 		}
 	} else if !errors.Is(err, io.EOF) {

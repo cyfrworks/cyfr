@@ -8,10 +8,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
@@ -85,7 +83,7 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 
 func exited(o *Opening, refusal string, memory *string) (reported, string) {
 	return o.runnerExited(context.Background(), "runner_1", []string{o.Home + "/att_1"}, refusal, memory,
-		count.New(int64(locusroles.Runtime.Memory.Answering)), &testLog{})
+		answeringCount(), &testLog{})
 }
 
 // A runner's exit is reported to the opening that started it, naming it; one

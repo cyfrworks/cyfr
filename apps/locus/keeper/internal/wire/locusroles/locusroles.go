@@ -101,7 +101,8 @@ var Runtime = Role{
 	LastUID:    30196,
 	Reach:      "relay",
 	Memory: Memory{
-		Answering:           16777216,
+		Answering:           33554432,
+		AnsweringShare:      figure(16777216),
 		FetchReadBytes:      figure(65536),
 		FetchReadAheadBytes: figure(262144),
 		FetchHeadBytes:      figure(262144),

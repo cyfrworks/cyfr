@@ -35,12 +35,17 @@ var openEgress = map[string]any{
 // count.
 var answering = int64(locusroles.Runtime.Memory.Answering)
 
+// answeringCount is a count as the runtime role makes its own.
+func answeringCount() *count.Count {
+	return count.Shared(answering, int64(*locusroles.Runtime.Memory.AnsweringShare))
+}
+
 // newFetchRig is a relay rig whose attempt's edge admits the test hosts,
-// and whose host pins api.test and its subdomains to loopback, on a count
-// of answering bytes.
+// and whose host pins api.test and its subdomains to loopback, on the
+// runtime's count.
 func newFetchRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return fetchRigOn(t, runtimetest.Start(t), count.New(answering), options...)
+	return fetchRigOn(t, runtimetest.Start(t), answeringCount(), options...)
 }
 
 // fetchRigOn is newFetchRig's rig on host and count.

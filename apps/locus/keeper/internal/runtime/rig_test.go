@@ -24,7 +24,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
 // The checkout's root and its built runner, the pair `scripts/runner.sh
@@ -97,7 +96,7 @@ func newRig(t *testing.T) *rig {
 	return &rig{
 		t: t, host: runtimetest.Start(t), launcher: launcher,
 		keeper: &scriptedKeeper{inner: launcher},
-		count:  count.New(int64(locusroles.Runtime.Memory.Answering)), log: &testLog{},
+		count:  answeringCount(), log: &testLog{},
 		heard: newMailbox[HandleEvent](), forwarded: newMailbox[runnerwire.Event](),
 	}
 }

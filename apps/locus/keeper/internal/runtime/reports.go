@@ -52,7 +52,7 @@ func (o *Opening) report(ctx context.Context, callback string, body []byte, answ
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
 		posted := o.Post(cctx, callback, "", body, func(n int64) bool {
-			g, ok := answering.Ask(cctx, 2*n)
+			g, ok := answering.AskOf(cctx, o.Home, 2*n)
 			grants = append(grants, g)
 			return ok
 		})

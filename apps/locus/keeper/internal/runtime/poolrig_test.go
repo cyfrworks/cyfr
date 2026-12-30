@@ -16,14 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
 // The pool's tests run it over the real handles and codec and the direct
@@ -615,7 +613,7 @@ func startPool(t *testing.T, k *poolKeeper, options ...func(*PoolOptions)) *pool
 	p := &poolRig{t: t, keeper: k, log: &testLog{}, heard: newMailbox[PoolEvent](), host: runtimetest.Start(t)}
 	o := PoolOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: k, Command: poolRunner(""),
-		Owner: p.heard.Put, Relay: RelayOptions{Count: count.New(int64(locusroles.Runtime.Memory.Answering))},
+		Owner: p.heard.Put, Relay: RelayOptions{Count: answeringCount()},
 		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log,
 	}
 	for _, option := range options {

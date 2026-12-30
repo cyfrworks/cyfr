@@ -9,13 +9,13 @@ import (
 	"errors"
 	"math"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/count"
-	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/authority"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
@@ -51,14 +51,8 @@ type fetch struct {
 	cancel   context.CancelFunc
 	timer    *time.Timer
 
-	// pending is a pinned fetch's piece not yet written, waiting on the
-	// runner's credit; acked answers its worker once all of it is.
-	pending []byte
-	acked   chan struct{}
-	// frame is an attached fetch's frame not yet written, written whole
-	// once the credit covers it.
-	frame      []byte
-	frameAcked chan struct{}
+	// waits is the worker's wait for the runner's credit, nil while it has none.
+	waits *creditWait
 	// refused is an attached fetch CYFR refused, whose end is refused.
 	refused bool
 	// done is set once the worker ended, end its code ("" for an answer
@@ -68,15 +62,24 @@ type fetch struct {
 }
 
 // The words a fetch's worker gives the relay, in order: its head, then
-// each piece or frame, each answered once written; and its end.
+// its wait for the runner's credit and the piece or frame the credit covers,
+// one after another, each but a wait answered once written; and its end.
 type fetchWord struct {
 	re      uint64
+	waits   *creditWait
 	head    *fetchHead
 	piece   []byte
 	frame   []byte
 	refusal *attachedRefusal
 	ended   *string
 	written chan struct{}
+}
+
+// creditWait is a wait for least bytes of a fetch's credit, answered on
+// covered with all of the credit there is then.
+type creditWait struct {
+	least   uint64
+	covered chan uint64 // buffered 1
 }
 
 type fetchHead struct {
@@ -314,6 +317,26 @@ func (s *relayState) tell(ctx context.Context, w *fetchWord) bool {
 	}
 }
 
+// credited waits until the runner's credit for the fetch re is at least least
+// bytes, and answers it, or false once ctx is over. Nobody spends it but the
+// fetch's own worker, so it stands until the worker's next piece or frame: what
+// is asked of the count after it waits on no guest.
+func (s *relayState) credited(ctx context.Context, re, least uint64) (uint64, bool) {
+	w := &creditWait{least: least, covered: make(chan uint64, 1)}
+	s.r.in.Put(relayIn{fetch: &fetchWord{re: re, waits: w}})
+	select {
+	case credit := <-w.covered:
+		return credit, true
+	case <-ctx.Done():
+		return 0, false
+	}
+}
+
+// room is bytes of the count for b's home, asked for until ctx is over.
+func (s *relayState) room(ctx context.Context, b *bound, bytes int64) (*count.Grant, bool) {
+	return s.p.Options.Count.AskOf(ctx, b.opening.Home, bytes)
+}
+
 // onFetchWord takes a worker's word.
 func (s *relayState) onFetchWord(w *fetchWord) (error, bool) {
 	ft := s.fetches[w.re]
@@ -323,7 +346,10 @@ func (s *relayState) onFetchWord(w *fetchWord) (error, bool) {
 	}
 	switch {
 	case w.ended != nil:
-		ft.done, ft.end = true, *w.ended
+		ft.waits, ft.done, ft.end = nil, true, *w.ended
+		return s.pump(ft)
+	case w.waits != nil:
+		ft.waits = w.waits
 		return s.pump(ft)
 	case w.head != nil:
 		headers := w.head.headers
@@ -358,17 +384,25 @@ func (s *relayState) onFetchWord(w *fetchWord) (error, bool) {
 		ft.refused = true
 		close(w.written)
 	case w.frame != nil:
-		ft.frame, ft.frameAcked = w.frame, w.written
-		return s.pump(ft)
+		if err, end := s.send(runnerwire.Frame{Kind: runnerwire.KindAttachedFrame, Attempt: ft.attempt, Re: ft.re,
+			Frame: w.frame}); end {
+			return err, true
+		}
+		close(w.written)
 	default:
-		ft.pending, ft.acked = w.piece, w.written
-		return s.pump(ft)
+		for chunk := range slices.Chunk(w.piece, runnerwire.ChunkBytes) {
+			if err, end := s.send(runnerwire.Frame{Kind: runnerwire.KindFetchChunk, Attempt: ft.attempt, Re: ft.re,
+				Body: chunk}); end {
+				return err, true
+			}
+		}
+		close(w.written)
 	}
 	return nil, false
 }
 
 // onCredit is the runner's credit for a fetch, which the codec has counted:
-// what waits on it goes.
+// what waits on it goes on.
 func (s *relayState) onCredit(re uint64) (error, bool) {
 	if ft := s.fetches[re]; ft != nil {
 		return s.pump(ft)
@@ -376,61 +410,24 @@ func (s *relayState) onCredit(re uint64) (error, bool) {
 	return nil, false
 }
 
-// pump writes what a fetch holds as far as the runner's credit allows: a
-// pinned fetch's piece in chunks of at most ChunkBytes, its worker told
-// once all of it went; an attached fetch's frame whole, once the credit
-// covers it. A fetch ends once its worker is done, nothing is held, and the
-// runner has granted back every byte it was sent, so no credit crosses its
-// end.
+// pump answers a worker's wait once the runner's credit covers it, and ends a
+// fetch once its worker is done and the runner has granted back every byte it
+// was sent, so no credit crosses its end.
 func (s *relayState) pump(ft *fetch) (error, bool) {
-	for {
-		credit, open := s.channel.Credit(ft.re)
-		if !open {
-			return nil, false
+	credit, open := s.channel.Credit(ft.re)
+	switch {
+	case !open:
+	case ft.waits != nil && credit >= ft.waits.least:
+		ft.waits.covered <- credit
+		ft.waits = nil
+	case ft.done && credit >= runnerwire.InitialCredit:
+		end := ft.end
+		if ft.refused && end == "" {
+			end = "refused"
 		}
-		switch {
-		case ft.attached && ft.frame != nil:
-			if credit < uint64(len(ft.frame)) {
-				return nil, false
-			}
-			data, err := s.channel.Encode(runnerwire.Frame{Kind: runnerwire.KindAttachedFrame, Attempt: ft.attempt,
-				Re: ft.re, Frame: ft.frame})
-			if err != nil {
-				return s.writeFailed(err)
-			}
-			if err, end := s.write(data); end {
-				return err, true
-			}
-			ft.frame = nil
-			close(ft.frameAcked)
-		case len(ft.pending) > 0:
-			if credit == 0 {
-				return nil, false
-			}
-			n := min(credit, uint64(runnerwire.ChunkBytes), uint64(len(ft.pending)))
-			data, err := s.channel.Encode(runnerwire.Frame{Kind: runnerwire.KindFetchChunk, Attempt: ft.attempt,
-				Re: ft.re, Body: ft.pending[:n]})
-			if err != nil {
-				return s.writeFailed(err)
-			}
-			if err, end := s.write(data); end {
-				return err, true
-			}
-			ft.pending = ft.pending[n:]
-			if len(ft.pending) == 0 {
-				ft.pending = nil
-				close(ft.acked)
-			}
-		case ft.done && credit >= runnerwire.InitialCredit:
-			end := ft.end
-			if ft.refused && end == "" {
-				end = "refused"
-			}
-			return s.finish(ft, end)
-		default:
-			return nil, false
-		}
+		return s.finish(ft, end)
 	}
+	return nil, false
 }
 
 // finish ends a fetch: its worker is stopped, closing its connection, and
@@ -450,14 +447,6 @@ func (s *relayState) finish(ft *fetch, end string) (error, bool) {
 func (s *relayState) onFetchDeadline(re uint64) (error, bool) {
 	if ft := s.fetches[re]; ft != nil {
 		return s.finish(ft, "timeout")
-	}
-	return nil, false
-}
-
-func (s *relayState) write(data []byte) (error, bool) {
-	if err := s.p.Spawn.Write(context.Background(), frame.StreamRelay, data); err != nil {
-		s.p.Log.Warn("runner %s's relay failed: a write failed", s.p.Runner)
-		return errors.New("closed: write_failed"), true
 	}
 	return nil, false
 }
@@ -522,7 +511,7 @@ func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, arg
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
 		posted := b.opening.Post(cctx, callback, header, []byte(sealed), func(n int64) bool {
-			g, ok := s.p.Options.Count.Ask(cctx, 2*n)
+			g, ok := s.room(cctx, b, 2*n)
 			grants = append(grants, g)
 			return ok
 		})
@@ -625,18 +614,17 @@ var (
 )
 
 // readAhead is a fetch's read: past one 64 KiB read only on its count's
-// room for the larger read and the receive queue behind it, asked without
-// waiting and given back at the fetch's end, leaving free beside it the
-// answers' room and the largest piece a fetch asks for, a larger read's.
-func (s *relayState) readAhead() (int, *count.Grant) {
-	now, cancel := context.WithCancel(context.Background())
-	cancel()
-	g, ok := s.p.Options.Count.AskLeaving(now, 2*int64(fetchReadAhead),
-		int64(runnerwire.AnswerRoom+runnerwire.PieceHeld(fetchReadAhead)))
-	if ok && g != nil {
-		return fetchReadAhead, g
+// room for the larger read and the receive queue behind it, which it is spared
+// until the fetch's end, however long its upstream takes, and which leaves
+// free, of its home's share and of the count, the answers' room and the
+// largest piece a fetch asks for, a larger read's.
+func (s *relayState) readAhead(b *bound) (int, *count.Grant) {
+	g := s.p.Options.Count.SpareOf(b.opening.Home, 2*int64(fetchReadAhead),
+		int64(runnerwire.AnswerRoom+runnerwire.ReadAheadRoom))
+	if g == nil {
+		return fetchReadBytes, nil
 	}
-	return fetchReadBytes, nil
+	return fetchReadAhead, g
 }
 
 // deadlineOf is the attempt's deadline as a context's. The assignment holds
