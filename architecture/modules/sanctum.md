@@ -568,8 +568,8 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 |---|---|
 | Person is denied while their run is open | Next host call is refused; the run settles as `cancelled` |
 | Two members remove each other concurrently | One write commits first; the second sees its seat gone and is refused |
-| A credential ends, or the share it was allowed by ends or changes, while an allowed request is not yet sent | The transaction that records it as sent refuses it; the run is told no credential fits |
-| A credential is entered anew, authorized again, or narrowed in that time | Refused there too; the run is told that it changed, and its next request is decided anew |
+| A credential ends, or the share it was allowed by ends or changes, while an allowed request is not yet sent | The transaction that records it as sent refuses it; the run is told that the request failed, since its yes is used up, and that no credential fits |
+| A credential is entered anew, authorized again, or narrowed in that time | Refused there too; the run is told that the request failed and that the credential changed, and its next request is decided anew |
 | What is shared changes, or its owner loses their seat and has one again, before a signed share is made | The signature lets nothing on, and a fresh card is raised; a change as late as the commit is refused there (`confirmation_outdated`) |
 | Share ends while a card that names it waits | Answering allows nothing: whoever asked is told no credential fits, and *always allow* leaves no standing answer |
 | Member is removed while their Aqua is writing to the thread | The write checks the seat inside its own transaction and is refused |
