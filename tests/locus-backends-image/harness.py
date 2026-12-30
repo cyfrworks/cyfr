@@ -472,7 +472,7 @@ def post(url, headers, body, timeout=60):
     """POSTs `body`, whatever the answer's status: (status, JSON or text or None, the boot it names)."""
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=imagesuite.ANYBODY) as response:
             return response.status, _decode(response.read()), response.headers.get(BOOT_HEADER)
     except urllib.error.HTTPError as error:
         return error.code, _decode(error.read()), error.headers.get(BOOT_HEADER)
@@ -1135,7 +1135,7 @@ class Stack(imagesuite.Stack):
         The service listens in the guard's namespace: the port is the guard's.
         """
         address = self.compose("port", GUARD, str(PORT)).stdout.strip().splitlines()[0]
-        self.base = f"http://{address}"
+        self.base = f"https://{address}"
         wait_healthy(self.base, self.logs)
         return self.base
 
@@ -1382,10 +1382,16 @@ def wait_healthy(base, logs=lambda: ""):
     sys.exit(f"FAIL: the backends service never answered POST {ROUTES['health']}\n" + logs())
 
 
+def over_tls(url, sock):
+    """`sock`, which is connected to where `url` is, as whoever asks there speaks: over TLS, taking whatever certificate
+    is shown, for an https url."""
+    return imagesuite.ANYBODY.wrap_socket(sock) if url.startswith("https://") else sock
+
+
 def raw_head(base, route, header, declared):
     """Sends a request's head and a little of a large declared body, and reads the status it is answered with."""
-    host, port = base.removeprefix("http://").rsplit(":", 1)
-    with socket.create_connection((host, int(port)), timeout=5) as sock:
+    host, port = base.split("://", 1)[1].rsplit(":", 1)
+    with over_tls(base, socket.create_connection((host, int(port)), timeout=5)) as sock:
         sock.sendall(f"POST {route} HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\n"
                      f"content-length: {declared}\r\n{AUTH_HEADER}: {header}\r\n\r\n".encode())
         sock.sendall(b"{" * 1024)
@@ -1401,16 +1407,17 @@ def raw_head(base, route, header, declared):
 def stalled(requests, sent=None):
     """A connection that sends the signed `requests` one after another and reads nothing, its receive buffer as small
     as the kernel makes one: of the last's body only the first `sent` bytes, all of it by default. Its caller closes it."""
-    host, port = requests[0].url.removeprefix("http://").split("/", 1)[0].rsplit(":", 1)
+    host, port = requests[0].url.split("://", 1)[1].split("/", 1)[0].rsplit(":", 1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         # Before it connects, so the service is never told of more room than this.
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         sock.settimeout(10)
         sock.connect((host, int(port)))
+        sock = over_tls(requests[0].url, sock)
         for request in requests:
             body = request.body if request is not requests[-1] else request.body[:sent]
-            path = "/" + request.url.removeprefix("http://").split("/", 1)[1]
+            path = "/" + request.url.split("://", 1)[1].split("/", 1)[1]
             headers = "".join(f"{name}: {value}\r\n" for name, value in request.headers.items())
             sock.sendall(f"POST {path} HTTP/1.1\r\nhost: {host}\r\n{headers}content-length: {len(request.body)}\r\n\r\n".encode()
                          + body)

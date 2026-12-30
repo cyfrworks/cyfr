@@ -134,7 +134,7 @@ impl Opus {
     }
 
     async fn hands_over(&self, asked: &Asked, scrolls: &[ActiveScroll]) -> Result<Digest, Unready> {
-        let locus = self.loci.programs_now(asked.owner.of.athanor);
+        let locus = self.programs_of(asked.owner.of.athanor).await;
         let locus = locus.map_err(Unready::Refused)?;
         let files = listed(scrolls);
         let name = packs::name(&files);

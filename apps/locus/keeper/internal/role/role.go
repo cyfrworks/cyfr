@@ -47,16 +47,20 @@ import (
 	"fmt"
 	"io"
 	stdlog "log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/backends"
 	"github.com/cyfr/locus/keeper/internal/builds"
+	"github.com/cyfr/locus/keeper/internal/certified"
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/listener"
@@ -103,9 +107,15 @@ type role struct {
 // serving serves a listener until it fails, and answers why.
 type serving func(net.Listener) error
 
-// overHTTP serves handler.
-func overHTTP(handler http.Handler, log *Log) serving {
-	return func(ln net.Listener) error { return Serve(ln, handler, log) }
+// overTLS serves handler to whoever takes the role by the certificate that keeper
+// makes of a key drawn here, which is renewed until ctx is over.
+func overTLS(ctx context.Context, keeper certified.Keeper, handler http.Handler, log *Log) (serving, error) {
+	own, err := certified.Draw(ctx, keeper, log)
+	if err != nil {
+		return nil, err
+	}
+	go own.Keep(ctx)
+	return func(ln net.Listener) error { return server(handler, log).ServeTLS(ln, own.Config()) }, nil
 }
 
 // roleSettings are what every role's boot reads of its settings: its
@@ -230,12 +240,11 @@ func serveUntil(name string, ln net.Listener, serves serving, k keeperOf, log *L
 	return ExitLost
 }
 
-// Serve serves handler on ln until ln fails, and answers why
-// (listener.NewServer). A handler's panic
+// server is what serves handler (listener.NewServer). A handler's panic
 // fails its own request, its connection closed, recovered by net/http and
 // logged as one error line of log's.
-func Serve(ln net.Listener, handler http.Handler, log *Log) error {
-	return listener.NewServer(handler, stdlog.New(errorLines{log}, "", 0)).Serve(ln)
+func server(handler http.Handler, log *Log) *listener.Server {
+	return listener.NewServer(handler, stdlog.New(&errorLines{log: log, untaken: map[string]time.Time{}}, "", 0))
 }
 
 // runtimeService is the runtime role's service (package runtime): a boot of
@@ -274,7 +283,7 @@ func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (s
 	if err != nil {
 		return nil, err
 	}
-	return overHTTP(svc.Handler(), log), nil
+	return overTLS(ctx, k.builds, svc.Handler(), log)
 }
 
 // backendsService is the backends role's service (package backends): a boot of
@@ -288,18 +297,53 @@ func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) 
 	if err != nil {
 		return nil, err
 	}
-	return overHTTP(backends.New(ctx, backends.Options{
+	return overTLS(ctx, k.backends, backends.New(ctx, backends.Options{
 		Keys: homekeys.New(k.backends, ""), Boot: boot, Reads: reads, Keeper: k.backends,
 		Count:  count.Shared(int64(*locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare)),
 		Unread: *locusroles.Backends.Memory.Unread,
 		Log:    log,
-	}).Handler(), log), nil
+	}).Handler(), log)
 }
 
-// errorLines writes net/http's lines to the role's log, each one line.
-type errorLines struct{ log *Log }
+// What the log is told of connections that TLS did not come about on. Anybody who
+// reaches the port can make one, again and again: each reason is told once in
+// untakenKept, and no more than maxUntaken of them.
+const (
+	untakenKept = time.Hour
+	maxUntaken  = 16
+)
 
-func (e errorLines) Write(p []byte) (int, error) {
-	e.log.Error("%s", strings.TrimSuffix(string(p), "\n"))
+// untakenLine is net/http's line of such a connection, and the reason in it.
+var untakenLine = regexp.MustCompile(`^http: TLS handshake error from \S+: (?:(?:read|write) tcp \S+: )?(.*)$`)
+
+// errorLines writes net/http's lines to the role's log, each one error line, but
+// for a stranger's connection, which is a warning.
+type errorLines struct {
+	log *Log
+
+	mu      sync.Mutex
+	untaken map[string]time.Time
+}
+
+func (e *errorLines) Write(p []byte) (int, error) {
+	line := strings.TrimSuffix(string(p), "\n")
+	switch untaken := untakenLine.FindStringSubmatch(line); {
+	case untaken == nil:
+		e.log.Error("%s", line)
+	case e.isNews(untaken[1], time.Now()):
+		e.log.Warn("a connection was not taken, and no other for the same reason is named here for %v: %s", untakenKept, untaken[1])
+	}
 	return len(p), nil
+}
+
+// isNews is whether the log is to be told of why now.
+func (e *errorLines) isNews(why string, now time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	maps.DeleteFunc(e.untaken, func(_ string, told time.Time) bool { return now.Sub(told) >= untakenKept })
+	if _, told := e.untaken[why]; told || len(e.untaken) >= maxUntaken {
+		return false
+	}
+	e.untaken[why] = now
+	return true
 }

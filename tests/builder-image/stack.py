@@ -36,6 +36,10 @@ refusal ends the answer: nothing after it is read, and a refusal keeps nothing
 of the lines before it. A line that breaks a rule fails the suite as a
 `WireError`, named by the wire's error.
 
+The role is asked over TLS, as its homes ask it. The Stack takes whatever
+certificate is shown: whose that is, the image's own health probe says, which
+`up` waits for once the role answers.
+
 The command runner, the teardown on a signal and the part of the Stack that
 does not depend on the service come from tests/imagesuite.py.
 
@@ -237,18 +241,28 @@ class Stack(imagesuite.Stack):
         self.guard = self.compose("ps", "--quiet", GUARD).stdout.strip()
         # The builder listens in the guard's namespace: the port is the guard's.
         address = self.compose("port", GUARD, str(PORT)).stdout.strip().splitlines()[0]
-        self.base = f"http://{address}"
+        self.base = f"https://{address}"
         body = json.dumps({"version": VERSION}).encode()
         for _ in range(90):
             try:
                 status, lines = self.post(ROUTES["health"], body, timeout=2)
                 if status == 200 and len(lines) == 1 and lines[0].get("type") == "health":
                     self.health = lines[0]
+                    self.is_healthy()
                     return
             except (OSError, ValueError):
                 pass
             time.sleep(1)
         sys.exit(f"FAIL: the builds service never answered POST {ROUTES['health']}\n" + self.logs())
+
+    def is_healthy(self):
+        """Waits for the image's own health probe, which takes a role by the certificate its Locus made for it and by no other."""
+        for _ in range(60):
+            probed = self.exec("locus-health")
+            if probed.returncode == 0:
+                return
+            time.sleep(1)
+        sys.exit(f"FAIL: the image's health probe takes no role for its Locus's: {probed.stdout}{probed.stderr}\n" + self.logs())
 
     def up_refused(self):
         """Starts the service as `up` does and answers compose's refusal: the result of an `up` that must not succeed."""
@@ -324,7 +338,7 @@ class Stack(imagesuite.Stack):
         request = urllib.request.Request(
             self.base + route, data=body, method="POST", headers={"content-type": "application/json", **(headers or {})})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=imagesuite.ANYBODY) as response:
                 return response.status, [json.loads(line) for line in response if line.strip()]
         except urllib.error.HTTPError as error:
             return error.code, [json.loads(line) for line in error.read().splitlines() if line.strip()]

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/certified"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
@@ -309,7 +310,8 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 // rule of a test build.
 func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T) {
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{helperBuilds + "=" + buildsHomes(t), "LOCUS_BUILDS_PORT=0",
+	homes := buildsHomes(t)
+	cmd.Env = []string{helperBuilds + "=" + homes, "LOCUS_BUILDS_PORT=0",
 		"LOCUS_BUILDS_BIND=127.0.0.1", "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(), "TMPDIR=" + t.TempDir()}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -330,7 +332,7 @@ func TestTheTestBuildsBuildsRoleBootsOnPortZeroAndEndsWithItsInput(t *testing.T)
 	if _, port, _ := strings.Cut(addr, ":"); !ok || !strings.HasPrefix(addr, "127.0.0.1:") || port == "0" {
 		t.Fatalf("the ready line is %q", line)
 	}
-	resp, err := http.Post("http://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
+	resp, err := buildsClient(t, homes).Post("https://"+addr+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +382,7 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	child := buildInFlight(t, stdout, marker, tmp)
+	child := buildInFlight(t, cmd, stdout, marker, tmp)
 
 	_ = stdin.Close()
 	endsAsLost(t, cmd, child, tmp, stderr.String)
@@ -408,7 +410,7 @@ func TestTheTestBuildsBuildsRoleEndsItsBuildsWhenItsInputAndOutputEndTogether(t 
 	inR.Close()
 	outW.Close()
 	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	child := buildInFlight(t, outR, marker, tmp)
+	child := buildInFlight(t, cmd, outR, marker, tmp)
 
 	inW.Close()
 	outR.Close()
@@ -434,7 +436,7 @@ func TestABuildOfTheTestBuildsBuildsRoleKeepsSIGPIPEsDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	child := buildInFlight(t, stdout, marker, tmp)
+	child := buildInFlight(t, cmd, stdout, marker, tmp)
 
 	status, err := os.ReadFile("/proc/" + strconv.Itoa(child) + "/status")
 	if err != nil {
@@ -475,6 +477,20 @@ func buildsHomes(t *testing.T) string {
 	return folder
 }
 
+// buildsClient asks the builds role as the homes of the Locus folder do.
+func buildsClient(t *testing.T, folder string) *http.Client {
+	t.Helper()
+	loci, err := locushomes.Folder(folder).Loci()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := certified.Dials("builds", loci)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: config}}
+}
+
 // buildsRoleCommand is the tagged builds role, run as a re-run of this test
 // binary, on loopback, with stubs on its PATH in place of the build's
 // toolchain: its npm starts a child that outlives the build's own script,
@@ -504,7 +520,7 @@ func buildsRoleCommand(t *testing.T) (cmd *exec.Cmd, tmp, marker string) {
 // buildInFlight reads the started role's ready line from out, posts it a
 // signed tincture build, and answers the pid of the child the build's npm
 // names, once the build holds its one home under tmp.
-func buildInFlight(t *testing.T, out io.Reader, marker, tmp string) int {
+func buildInFlight(t *testing.T, cmd *exec.Cmd, out io.Reader, marker, tmp string) int {
 	t.Helper()
 	line, _ := bufio.NewReader(out).ReadString('\n')
 	addr, ok := strings.CutPrefix(strings.TrimSpace(line), "[Locus] builds ready on ")
@@ -530,15 +546,16 @@ func buildInFlight(t *testing.T, out io.Reader, marker, tmp string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://"+addr+builderprotocol.BuildRoute, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, "https://"+addr+builderprotocol.BuildRoute, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("x-cyfr-auth", header)
+	client := buildsClient(t, strings.TrimPrefix(cmd.Env[0], helperBuilds+"="))
 	go func() {
 		// The answer streams until the role ends; what it holds is not this
 		// test's.
-		if resp, err := http.DefaultClient.Do(req); err == nil {
+		if resp, err := client.Do(req); err == nil {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 		}

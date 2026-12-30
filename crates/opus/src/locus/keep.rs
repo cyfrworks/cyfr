@@ -133,9 +133,7 @@ impl Opus {
                     }
                 }
                 Err(why) => {
-                    if let NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) = why {
-                        locus.doubt().arises();
-                    }
+                    locus.doubt().hears(&why);
                     locus.is(At::Nowhere);
                     // Whether or not it is there, it has ended them by now.
                     if over.elapsed() > ENDS_AFTER {
@@ -153,7 +151,7 @@ impl Opus {
 
     /// A connection to the home's Locus, which welcomed this opening on it.
     async fn arrives(&self, endpoint: &LocusEndpoint) -> Result<Greeted, NoLocus> {
-        let mut dialed = endpoint.dial.dial().await.map_err(NoLocus::Unreached)?;
+        let mut dialed = endpoint.dial.dial().await?;
         let store = self.sanctum.store();
         let key = endpoint.root.worker_key(&endpoint.service);
         let hello = key.and_then(|key| {

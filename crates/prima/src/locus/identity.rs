@@ -102,8 +102,15 @@ mod tests {
     fn locus_homes() {
         let vectors = vectors("locus_homes");
         // Homes' own files are the keeper's to read, and whoever makes a
-        // home's to write.
-        let others = ["homes", "homes_refused"];
+        // home's to write. What a role is certified by is `cyfrd`'s to take, who
+        // speaks TLS.
+        let others = [
+            "homes",
+            "homes_refused",
+            "role_key",
+            "certificates",
+            "certificates_refused",
+        ];
         vectors.assert_sections(&["keys", "identity", "public", "public_refused"], &others);
         for case in vectors.cases("public") {
             let read = Identities::read(text(&case["text"]).as_bytes()).unwrap();

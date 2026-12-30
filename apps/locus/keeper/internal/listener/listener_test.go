@@ -34,7 +34,7 @@ func serve(t *testing.T, h http.HandlerFunc) string {
 		t.Fatal(err)
 	}
 	srv := NewServer(h, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return ln.Addr().String()
 }

@@ -347,11 +347,21 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
 }
 
 /// What a home `said` but that its Locus has not said who it is, which it
-/// says once at the most.
+/// says once at the most, and once of each role.
 fn besides_its_locus(said: &str) -> String {
-    let none = "cyfrd: no Locus is reached: nothing says who it is: ";
-    let (locus, more): (Vec<_>, Vec<_>) = said.lines().partition(|line| line.starts_with(none));
-    assert!(locus.len() <= 1, "{said}");
+    let mut more: Vec<_> = said.lines().collect();
+    for whom in [
+        "no Locus is reached",
+        "its Locus is not reached for builds at",
+        "its Locus is not reached for backends at",
+    ] {
+        let whom = format!("cyfrd: {whom}");
+        let before = more.len();
+        more.retain(|line| {
+            !line.starts_with(&whom) || !line.contains(": nothing says who it is: ")
+        });
+        assert!(before - more.len() <= 1, "{said}");
+    }
     more.join("\n")
 }
 
