@@ -1416,6 +1416,9 @@ async fn a_model_is_not_asked_again_once_nobody_knows_whether_it_was() {
     clock.set_back_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
     let why = super::turns::unanswered(&home, thread).await;
     assert_eq!(why, Some(aqua::ops::thread::Unanswered::ModelUnsure));
+    let of = turn(&home, thread).await;
+    let unsure = [("call_brain".to_owned(), "uncertain".to_owned())];
+    assert_eq!(not_done(&home, of).await, unsure);
 }
 
 #[tokio::test]
@@ -1473,6 +1476,18 @@ pub(super) async fn written_from(home: &Home, thread: prima::ThreadId) -> Vec<Sc
     read.await.unwrap()
 }
 
+/// The steps of `turn` that did not come to be done, and how each stands.
+async fn not_done(home: &Home, turn: prima::TurnId) -> Vec<(String, String)> {
+    use arca::Tx as _;
+
+    let read = home.sanctum.store().read(move |tx| {
+        let rows = tx.read_athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        aqua::testkit::outcomes(&rows, turn)
+    });
+    let steps = read.await.unwrap().into_iter();
+    steps.filter(|(_, outcome)| outcome != "done").collect()
+}
+
 /// That nobody knows whether a call was done is told from what the call comes
 /// from, a run or a refusal of the Gate's: her person's note of it says so, as
 /// her answer after it does.
@@ -1504,6 +1519,10 @@ async fn that_a_call_is_unsure_is_written_from_what_it_comes_from() {
         // And from all the turn had read before.
         let own = ScopeId::Athanor(athanor_of(me()));
         assert!(written[1].contains(&own));
+        // The step says so too, and no other of the turn does.
+        let of = turn(&home, thread).await;
+        let unsure = [("call_tool".to_owned(), "uncertain".to_owned())];
+        assert_eq!(not_done(&home, of).await, unsure, "a run: {is_run}");
     }
 }
 

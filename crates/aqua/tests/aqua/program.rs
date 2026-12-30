@@ -936,6 +936,11 @@ async fn what_a_program_answers_to_a_stopped_turn_is_no_answer_to_the_next() {
 /// something, is slow to answer the second, and answers what its call came
 /// to once it is told that in words.
 fn waters_and_is_slow() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    waters(true)
+}
+
+/// The same, which answers the second at once unless it `is_slow`.
+fn waters(is_slow: bool) -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
     let posts = Mutex::new(0);
     move |told| {
         if told["t"] != "post" {
@@ -957,9 +962,61 @@ fn waters_and_is_slow() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync +
                 let asks = json!({ "t": "ask", "ask": "k1", "name": "note-list", "arguments": {} });
                 Some(vec![accepted, asks])
             }
-            2 => Some(vec![accepted]),
+            2 if is_slow => Some(vec![accepted]),
             _ => None,
         }
+    }
+}
+
+/// A turn waits at a card, and what is asked after it begins another, which is
+/// stopped before the program was told of it, or is answered. The first goes on
+/// then, and tells the program nothing of that. What it was not told it is told
+/// with what is asked next, and what it was is not told again.
+#[tokio::test]
+async fn what_a_later_turn_asked_is_told_once_though_an_older_one_goes_on_after_it() {
+    use super::assistant::{asked_on, fires, schedule, workspace};
+    for is_stopped in [true, false] {
+        let (home, program, _service) = thinking(waters(false)).await;
+        testing::resident(&home.sanctum, me()).await;
+        let thread = workspace(&home).await;
+        let schedule = schedule(&home, thread, "Water the plants").await;
+        home.tool_says(&asked_on(card()), ScopeSet::new());
+        fires(&home, schedule, 1).await;
+        home.carry().await;
+        assert_eq!(last(&home, thread).await, "Waiting");
+
+        let says = |key: &'static str, body: &'static str| {
+            let said = json!({ "body": body, "thread": thread });
+            let (home, me) = (&home, person(me()));
+            async move { home.send(&me, key, said).await.unwrap() }
+        };
+        says("k1", "Tidy up").await;
+        if is_stopped {
+            home.stop(me(), thread).await.unwrap();
+        }
+        home.carry().await;
+        let told = if is_stopped { 1 } else { 2 };
+        assert_eq!(program.heard("post").len(), told);
+
+        says_yes(&home).await;
+        home.carry().await;
+        let read = home.read(me(), thread).await;
+        assert!(
+            read.iter().any(|(_, said)| said == "aqua: Watered."),
+            "{read:?}"
+        );
+        says("k2", "Go on").await;
+        home.carry().await;
+        assert_eq!(last(&home, thread).await, "Answered");
+        let posts = program.heard("post");
+        assert_eq!(posts.len(), told + 2);
+        let next = &posts[told + 1];
+        assert_eq!(texts(&next["content"]), ["Go on"]);
+        let before = texts(&next["context"]);
+        let asked = before
+            .iter()
+            .filter(|it| *it == "Your person said:\nTidy up");
+        assert_eq!(asked.count(), usize::from(is_stopped), "{before:?}");
     }
 }
 
