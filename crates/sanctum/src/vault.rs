@@ -58,11 +58,6 @@ const PLACED_NOWHERE: Refusal = Refusal::new(
     Reason::new("placement_unsaid"),
     "Say where in a request this credential goes.",
 );
-const SEEN_BY_NONE: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("bundle_not_disclosable"),
-    "Only code uses a credential of several parts. Let code see it, or store each part by itself.",
-);
 
 /// Whether `revision` is the one after what `athanor` holds of an entry: 1
 /// for one it holds nothing of, as of one whose person is at its provider's
@@ -122,25 +117,20 @@ pub(crate) fn make_room(
 }
 
 /// Fails unless a credential of `kind` may be bound to go in `placement`: one
-/// that goes in requests says where, and one that goes in none says nothing.
-/// A key that code may see is of use to it without. A bundle goes in none, and
-/// is of use to code alone.
+/// that goes in the home's requests says where, and one that goes in none says
+/// nothing.
 pub(crate) fn is_placed(
     kind: CredentialKind,
     placement: Option<&Placement>,
-    disclosable: bool,
 ) -> Result<(), Refusal> {
-    let needs_none = match kind {
-        CredentialKind::OauthClient | CredentialKind::Signing => true,
-        CredentialKind::ApiKey => disclosable,
-        CredentialKind::Bundle if !disclosable => return Err(SEEN_BY_NONE),
-        CredentialKind::Bundle => true,
-        CredentialKind::Oauth | CredentialKind::Registry | CredentialKind::Chat => false,
-    };
+    let goes_in_none = matches!(
+        kind,
+        CredentialKind::OauthClient | CredentialKind::Signing | CredentialKind::Bundle
+    );
     match placement {
         Some(placement) if placement.takes(kind) => Ok(()),
         Some(_) => Err(PLACED_WRONGLY),
-        None if needs_none => Ok(()),
+        None if goes_in_none => Ok(()),
         None => Err(PLACED_NOWHERE),
     }
 }

@@ -25,7 +25,7 @@ use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
-    Operation, PersonId, Reason, Refusal, Stage, StandingId,
+    Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
 };
 
 use crate::custody::Reader;
@@ -38,7 +38,7 @@ use crate::people::signed_by;
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
-use crate::{Admitted, Core};
+use crate::{Admitted, Core, shares};
 
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -302,6 +302,9 @@ pub struct Allowed {
     /// The credential to attach and the opening that asks, for a line that
     /// names one.
     pub(crate) credential: Option<Box<Attachable>>,
+    /// The share it is attached by and who uses that, for a credential of
+    /// somebody else's.
+    pub(crate) lent: Option<(ShareId, PersonId)>,
     /// The field to disclose, for a secret's line. It is attached to
     /// nothing, and what is attached is disclosed to nobody.
     pub(crate) disclosure: Option<Box<Disclosure>>,
@@ -427,6 +430,14 @@ pub struct Confirmed<'x> {
     pub(crate) resource: Option<String>,
     pub(crate) details: BTreeMap<String, Detail>,
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
+}
+
+impl Confirmed<'_> {
+    /// Whether its person was shown each of `also` as it is here.
+    pub(crate) fn shows(&self, also: &[Also]) -> bool {
+        let mut also = also.iter();
+        also.all(|it| self.details.get(it.name) == Some(&it.value))
+    }
 }
 
 /// Who signed, and the digest of what: never what it said.
@@ -579,7 +590,14 @@ pub(crate) type Called = BTreeMap<&'static str, String>;
 pub(crate) struct Also {
     pub(crate) name: &'static str,
     pub(crate) label: &'static str,
-    pub(crate) value: String,
+    pub(crate) value: Detail,
+}
+
+impl Also {
+    pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        let value = Detail::Text(value.into());
+        Self { name, label, value }
+    }
 }
 
 /// What its person is shown of a call of `decl` before they sign for it: the
@@ -610,7 +628,7 @@ pub(crate) fn preview(
         }
     }
     for Also { name, label, value } in also {
-        details.insert(name.to_owned(), Detail::Text(value));
+        details.insert(name.to_owned(), value);
         labels.push((name.to_owned(), label.to_owned()));
     }
     let resource = decl.resource.as_ref();
@@ -751,6 +769,21 @@ impl Cards {
         deck::is_used_up(&rows, by, fence, (number, tx.now().0))
     }
 
+    /// Fails where what `allowed` attaches is somebody else's and they share it
+    /// no more with whom it was allowed to: the share it was allowed by ended,
+    /// or is with others by now, or either of the two gave up their seat in the
+    /// thread it is with. No other share is taken for it. Whoever sends a
+    /// request asks this in the transaction that writes down that it is sent:
+    /// what was allowed may be over since, and from there on nobody takes it
+    /// back. The use was counted as it was allowed, and is not counted here.
+    pub fn stands(&self, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+        let Some((share, person)) = allowed.lent else {
+            return Ok(());
+        };
+        let stands = shares::stands(&self.core, tx, person, share)?;
+        stands.then_some(()).ok_or(deck::NO_CREDENTIAL)
+    }
+
     /// Settles a card as `system.settle` was called: with a verdict the
     /// caller's surface may give it, once. The first answer wins, and a
     /// later one is told what that was. A signature is verified here,
@@ -881,15 +914,22 @@ impl Cards {
         );
         let owner = call.enter(tx)?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        let leave = call.goes_with(entry);
         let theirs = match call.actor() {
             Actor::Person(_) => call.execution().is_none(),
-            Actor::Turn { .. } => call.goes_with(entry),
+            Actor::Turn { .. } => leave.is_some(),
             Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
         };
         if !theirs || owner.access() != Access::Own {
             return Err(NOT_ITS_PERSON);
         }
-        judge.registry(&self.core, &rows, owner.athanor(), entry, placement)
+        judge.registry(
+            &self.core,
+            &rows,
+            owner.athanor(),
+            (entry, leave),
+            placement,
+        )
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1092,14 +1132,14 @@ pub(crate) trait Asking: Send + Sync {
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
 
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
+    /// What a person's own pull or push of a release allows, and a turn's with
+    /// the revision of the entry it has leave to use (`Cards::registry`).
     fn registry(
         &self,
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
         placement: &Placement,
     ) -> Result<Allowed, Refusal>;
 
@@ -1193,7 +1233,7 @@ impl Asking for Live {
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
         placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         deck::registry(core, rows, athanor, entry, placement)

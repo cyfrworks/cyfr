@@ -20,7 +20,6 @@
     }},
     {"pins": "Builds, programs and their drivers", "awaited_by": ["crates/opus", "crates/prima"], "files": {
       "brain_wire": ["crates/opus"],
-      "browser_frames": ["crates/opus"],
       "locus_backends": ["crates/cyfrd", "crates/opus", "crates/prima", "crates/teller"],
       "locus_builds": ["crates/compendium", "crates/opus"],
       "program_logins": ["crates/opus"]
@@ -47,7 +46,6 @@
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "tests/slice-proof"],
       "identity": ["crates/prima", "crates/sanctum"],
-      "invitation_qr": [],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],
       "registry_wire": ["crates/compendium"],
@@ -55,9 +53,7 @@
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
       "access": ["scripts/ci"],
-      "desktop-process": [],
       "link": ["crates/emissary", "crates/prima"],
-      "link_code": [],
       "release_manifest": ["scripts/release", "web/prism/kernel"],
       "restore_barrier": ["crates/cyfrd"]
     }},

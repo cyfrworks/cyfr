@@ -70,7 +70,6 @@ fn page_of(json: &Json) -> Page {
     match text(&json["page"]) {
         "secret" => Page::Secret {
             kinds: spelled(&json["kinds"]),
-            providers: each(&json["providers"], string),
         },
         "pair" => Page::Pair {
             platforms: each(&json["platforms"], string),
@@ -316,11 +315,10 @@ fn a_host_counts_as_the_vector_says() {
         "listed": MAX_LISTED,
     });
     assert_eq!(*limits, counts);
-    let providers = |count| Page::Secret {
-        kinds: Vec::new(),
-        providers: vec![String::new(); count],
+    let listed = |count| Page::Secret {
+        kinds: vec![prima::teller::CredentialKind::ApiKey; count],
     };
-    assert!(providers(MAX_LISTED).is_bounded() && !providers(MAX_LISTED + 1).is_bounded());
+    assert!(listed(MAX_LISTED).is_bounded() && !listed(MAX_LISTED + 1).is_bounded());
 
     let whys = [
         Why::Answered,

@@ -8,14 +8,15 @@
 //! The home speaks the protocol and the teller none of it. It reads frames'
 //! heads alone (RFC 6455 §5.2), to look for the token in what a message
 //! says and not in what lies between its frames, and to know where a
-//! message ends: what could begin the token is held back until the next
-//! bytes of the message say what it is, and at its end there are none.
+//! message ends: what a message says is passed on a set length behind where
+//! it has come to, by when a token that began there has come whole, and all
+//! of it once it has ended.
 
 use std::collections::VecDeque;
 
 use prima::dest::Method;
 use prima::json::{self, Value};
-use prima::mask::{Forms, Stream};
+use prima::mask::{Forms, Lagging};
 use prima::teller::{MAX_MESSAGE_BYTES, TellerRefusal, Template};
 use zeroize::Zeroizing;
 
@@ -95,8 +96,9 @@ enum Part {
     Control,
 }
 
-/// The most that waits: far past the longest form a token has, with the
-/// heads and control frames that came while its beginning was looked at.
+/// The most that waits: far past what is kept back of a message for the
+/// longest form a token has, with the heads and control frames that came
+/// meanwhile.
 const MAX_WAITING: usize = 256 * 1024;
 
 /// The most runs that wait: far past the control frames any platform sends
@@ -104,8 +106,11 @@ const MAX_WAITING: usize = 256 * 1024;
 const MAX_RUNS: usize = 4 * 1024;
 
 /// What a message or a control frame says, looked through as it comes.
+/// How much of it is let go of follows from how much of it came, where its
+/// lines end and how long the token's longest form is: whoever has the
+/// platform say what they choose learns nothing of the token by it.
 struct Look<'a> {
-    stream: Stream<'a>,
+    lagging: Lagging<'a>,
     /// How many bytes of it came that the search has not let go of.
     unclear: usize,
     /// How many it has let go of that still wait behind others.
@@ -115,37 +120,43 @@ struct Look<'a> {
 impl<'a> Look<'a> {
     fn new(mask: &'a Forms) -> Self {
         Self {
-            stream: mask.stream(),
+            lagging: mask.lagging(),
             unclear: 0,
             clear: 0,
         }
     }
 
     fn take(&mut self, piece: &[u8]) -> Result<(), TellerRefusal> {
-        let cleared = self.stream.push(piece).len();
-        if self.stream.has_found() {
-            return Err(TellerRefusal::CredentialEchoed);
-        }
         self.unclear += piece.len();
-        self.unclear -= cleared;
-        self.clear += cleared;
-        Ok(())
+        let let_go = self.lagging.push(piece);
+        self.clears(&let_go)
     }
 
-    /// It is over: what began a form is none.
-    fn end(&mut self, mask: &'a Forms) {
-        self.clear += std::mem::take(&mut self.unclear);
-        self.stream = mask.stream();
+    /// It is over: what was kept back of it is looked through to its end,
+    /// where what began a form is none.
+    fn end(&mut self) -> Result<(), TellerRefusal> {
+        let let_go = self.lagging.finish();
+        self.clears(&let_go)
+    }
+
+    /// Counts what the search let go of. While it found nothing, that is as
+    /// many bytes as came.
+    fn clears(&mut self, let_go: &[u8]) -> Result<(), TellerRefusal> {
+        if self.lagging.has_found() {
+            return Err(TellerRefusal::CredentialEchoed);
+        }
+        self.unclear -= let_go.len();
+        self.clear += let_go.len();
+        Ok(())
     }
 }
 
 /// The platform's bytes, held to what may be passed on: every one of them
 /// as it came and in its order, and none of the token once it is among
-/// them. A message's frames are looked through as one text, so what could
-/// begin the token waits past the end of a frame, and all that came after
-/// it waits behind it.
+/// them. A message's frames are looked through as one text, so its end
+/// waits past the end of a frame, and all that came after it waits behind
+/// it.
 pub(crate) struct Guard<'a> {
-    mask: &'a Forms,
     /// The frame head that is coming.
     head: Vec<u8>,
     /// How much of the frame is still to come, once its head is whole.
@@ -170,7 +181,6 @@ fn head_bytes(head: &[u8]) -> Option<usize> {
 impl<'a> Guard<'a> {
     pub(crate) fn new(mask: &'a Forms) -> Self {
         Self {
-            mask,
             head: Vec::new(),
             left: None,
             first: 0,
@@ -208,7 +218,7 @@ impl<'a> Guard<'a> {
             let left = left - next as u64;
             self.left = Some(left).filter(|left| *left > 0);
             if left == 0 && self.first & IS_LAST != 0 {
-                look.end(self.mask);
+                look.end()?;
             }
             self.wait(part, piece);
         }
@@ -228,8 +238,8 @@ impl<'a> Guard<'a> {
         }
     }
 
-    /// Takes what no longer waits: everything before the first byte that
-    /// could still be the token's.
+    /// Takes what no longer waits: everything before the first byte that is
+    /// kept back still.
     fn cleared(&mut self) -> Vec<u8> {
         let mut cleared = 0;
         while let Some((part, length)) = self.runs.front_mut() {
@@ -394,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn what_holds_no_token_passes_whole_and_at_once() {
+    fn what_holds_no_token_passes_whole() {
         let begins = &TOKEN[..9];
         let wire = [
             frame(0x81, b"{\"op\":10}"),
@@ -428,20 +438,49 @@ mod tests {
         for cut in 1..token.len() {
             let (one, two) = token.as_bytes().split_at(cut);
             let mut guard = Guard::new(&mask);
-            let before = [frame(0x01, b"you are "), vec![0x00, one.len() as u8]].concat();
-            let said = [&before, one].concat();
-            assert_eq!(guard.push(&said), Ok(before), "cut at {cut}");
+            let head = [0x01, 8];
+            let said = [&head[..], b"you are ", &[0x00, one.len() as u8], one].concat();
+            // Of a message this short, nothing is passed on before its end.
+            assert_eq!(guard.push(&said), Ok(head.to_vec()), "cut at {cut}");
             // What comes between waits in its order behind it.
             assert_eq!(guard.push(&frame(0x89, b"ping")), Ok(vec![]));
             let mut other = Guard::new(&mask);
             other.push(&said).unwrap();
             let rest = [frame(0x89, b"ping"), frame(0x80, b"!")].concat();
-            assert_eq!(other.push(&rest), Ok([one, &rest].concat()), "cut at {cut}");
+            let waited = [&said[head.len()..], &rest].concat();
+            assert_eq!(other.push(&rest), Ok(waited), "cut at {cut}");
             assert_eq!(
                 guard.push(&frame(0x80, two)),
                 Err(TellerRefusal::CredentialEchoed),
                 "cut at {cut}"
             );
+        }
+    }
+
+    /// Whoever has the platform say what they choose guesses at the token's
+    /// next byte, in a message that goes on behind the guess. However the
+    /// message is read, as much of it is passed on for a right guess as for
+    /// a wrong one: all that came but a set length of its end, and that once
+    /// it has ended.
+    #[test]
+    fn how_much_of_a_message_is_passed_on_says_nothing_of_the_token() {
+        use prima::mask::MIN_LAG_BYTES;
+        let mask = Forms::of_credentials(&[TOKEN]);
+        let before = vec![b'x'; 2 * MIN_LAG_BYTES];
+        for known in 1..TOKEN.len() - 1 {
+            let passed = [TOKEN.as_bytes()[known], b'?'].map(|guess| {
+                let said = [&before[..], &TOKEN.as_bytes()[..known], &[guess]].concat();
+                // The message is longer than what came of it.
+                let mut wire = frame(0x81, &[&said[..], &[b'x'; 40][..]].concat());
+                let rest = wire.split_off(wire.len() - 40);
+                let mut guard = Guard::new(&mask);
+                let first = guard.push(&wire).unwrap();
+                assert_eq!(first, wire[..wire.len() - MIN_LAG_BYTES]);
+                let then = guard.push(&rest).unwrap();
+                assert_eq!([&first[..], &then].concat(), [&wire[..], &rest].concat());
+                first.len()
+            });
+            assert_eq!(passed[0], passed[1], "{known} bytes of it known");
         }
     }
 
@@ -507,8 +546,12 @@ mod tests {
     #[test]
     fn a_token_in_any_form_and_any_frames_ends_it() {
         let encoded = prima::b64::encode(TOKEN.as_bytes());
+        // Its base64 without the padding, which begins the one with it: at a
+        // message's end nothing more comes to say which of the two it is.
+        let unpadded = encoded.trim_end_matches('=');
+        assert_ne!(unpadded, encoded);
         let hex = prima::testkit::hex(TOKEN.as_bytes());
-        for form in [TOKEN, encoded.as_str(), hex.as_str()] {
+        for form in [TOKEN, encoded.as_str(), unpadded, hex.as_str()] {
             let (one, two) = form.split_at(form.len() / 2);
             let whole = frame(0x81, format!("you said {form}.").as_bytes());
             let apart = [

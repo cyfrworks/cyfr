@@ -3,6 +3,7 @@
 
 //! Adding a program, changing it, looking at it and removing it.
 
+use arca::testkit::by_hand;
 use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::placement::Placement;
@@ -11,6 +12,7 @@ use sanctum::VaultEntry;
 use sanctum::testing::{answers_kept, revokes, store};
 
 use super::*;
+use crate::support::Folder;
 
 #[tokio::test]
 async fn a_program_is_added_listed_changed_and_removed() {
@@ -466,4 +468,51 @@ async fn a_program_whose_credential_ended_is_not_run() {
     let listed = &home.lists().await[0];
     assert_eq!([&listed["sessions"], &listed["ended"]], [&json!([]); 2]);
     assert!(home.backends.running().is_empty());
+}
+
+/// A row may say a way that no program can be used. Its home opens and lists it
+/// beside the others, as one with no way; nobody opens or changes it, and its
+/// person removes it.
+#[tokio::test]
+async fn a_program_that_can_no_longer_be_used_is_there_to_be_removed() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let home = Home::within(&folder, backends, at.clone()).await;
+    let mut web = shell();
+    web["program"] = "web".into();
+    for program in [&shell(), &web] {
+        home.signs_for(program, false).await;
+    }
+    let backends = home.gives_up().await;
+    let was = "UPDATE opus_programs SET way = 'browser' WHERE name = 'web'";
+    by_hand(&folder, was);
+
+    let home = Home::within(&folder, backends, at).await;
+    home.opus.settle().await.unwrap();
+    let [other, unused] = home.lists().await.try_into().unwrap();
+    assert_eq!(other["way"], "terminal");
+    assert_eq!(
+        (&unused["program"], unused.get("way"), &unused["command"]),
+        (&json!("web"), None, &json!("the-shell"))
+    );
+    let no = home.opens("web").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_no_use"));
+    let changed = json!({ "program": "web", "seen": 1, "command": "run",
+        "folder": { "scratch": {} } });
+    let card = home.update(raw(&changed)).await.unwrap_err();
+    let card = card.card().unwrap();
+    signs(&home.sanctum, &home.who, card).await;
+    let signed = RawCall {
+        confirmation: Some(card),
+        ..raw(&changed)
+    };
+    let no = home.update(signed).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_no_use"));
+    assert_eq!(home.lists().await[1], unused);
+
+    home.deletes("web").await.unwrap();
+    let left = home.lists().await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["program"], "shell");
 }

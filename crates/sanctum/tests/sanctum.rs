@@ -493,6 +493,10 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         ("kind", text("api_key")),
         ("name", text("My key")),
         ("placement", text("authorization: Bearer {}")),
+        (
+            "read_by",
+            text("Nobody. CYFR sends it to the addresses here and nowhere else."),
+        ),
     ];
     let details = details.map(|(name, detail)| (name.to_owned(), detail));
     // Beside them, what its secret is bound to, as a home's own card shows

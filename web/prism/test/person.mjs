@@ -44,11 +44,15 @@ async function watched(ms) {
 
 /** In the kernel: fills the secret form and submits it. */
 export function fill(kind, name, secret, hosts) {
+  const of = document.querySelector("dialog.form select");
+  of.value = kind;
+  of.dispatchEvent(new Event("change"));
   const [named, typed, to] = document.querySelectorAll("dialog.form input");
-  document.querySelector("dialog.form select").value = kind;
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
+  if (to) to.value = hosts;
+  // The form fills in where in a request it goes, as the hosts are typed.
+  to?.dispatchEvent(new Event("input"));
   document.querySelector("dialog.form form").requestSubmit();
 }
 

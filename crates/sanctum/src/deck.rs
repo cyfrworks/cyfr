@@ -41,13 +41,13 @@ use crate::grants;
 use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
-use crate::people::RETURN_PATH;
+use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
 use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{VaultEntry, known};
+use crate::vault::{NO_ENTRY, NOT_NEXT, VaultEntry, known};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -136,7 +136,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
 );
-const NO_CREDENTIAL: Refusal = Refusal::new(
+pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
@@ -387,14 +387,30 @@ pub(crate) fn is_used_up(
         return Ok(false);
     };
     let row = rows.card_asked(athanor.id, &asker, number)?;
+    let is_as_entered = row.as_ref().map(|row| is_as_entered(rows, row));
+    let is_as_entered = is_as_entered.transpose()?.unwrap_or(true);
     Ok(row.is_some_and(|row| match row.state {
         CardState::Spent => true,
         CardState::Settled => match row.verdict {
-            Some(Verdict::AllowOnce) => lapsed(&row, now),
+            Some(Verdict::AllowOnce) => lapsed(&row, now) || !is_as_entered,
             verdict => verdict == Some(Verdict::AllowAlways),
         },
         CardState::Open | CardState::Left | CardState::Expired | CardState::Withdrawn => false,
     }))
+}
+
+/// Whether the credential `row` asked about, if it asked about one, is the one
+/// its person entered then (`grants::same`): what they allowed is the use of
+/// that one.
+fn is_as_entered(rows: &Rows<'_, '_>, row: &CardRow) -> Result<bool, Refusal> {
+    let Some(entry) = row.entry else {
+        return Ok(true);
+    };
+    match grants::same(rows, entry, row.entry_revision.unwrap_or_default()) {
+        Ok(_) => Ok(true),
+        Err(why) if [NOT_NEXT, NO_ENTRY].contains(&why) => Ok(false),
+        Err(why) => Err(why),
+    }
 }
 
 /// Ends the time in which what was allowed on `row` may be used, however the
@@ -402,6 +418,17 @@ pub(crate) fn is_used_up(
 pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.deadline = Some(0);
     keep(rows, row)
+}
+
+/// The same of every call that `athanor`'s person signed for or allowed once
+/// and that nobody made yet. A card they allowed for good says so by the
+/// answer it left, which is not ended by this.
+pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
+    let given = rows.cards_allowed(athanor)?.into_iter();
+    for mut row in given.filter(|row| row.deadline != Some(0)) {
+        lapse(rows, &mut row)?;
+    }
+    Ok(())
 }
 
 /// How the card of a line names who asked it: one attempt of a run, which is
@@ -855,8 +882,11 @@ pub(crate) fn fresh(
     }
     // Nobody is asked, or asked again, for what cannot be done.
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
+    crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
+    let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
+    let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let row = current(&rows, row, now).map_err(read)?;
@@ -877,8 +907,10 @@ pub(crate) fn fresh(
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
+    also.extend(replacing);
     also.extend(broadening);
     also.extend(naming);
+    also.extend(through);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let preview = preview(home.clone(), athanor.name, decl, asked, &called, also)
         .map_err(|why| unshowable(&why))?;
@@ -905,6 +937,7 @@ pub(crate) fn fresh(
         manifest: None,
         line: None,
         entry: None,
+        entry_revision: None,
         shown: signing.kept()?,
         thread: None,
         audience_rev: None,
@@ -1142,19 +1175,29 @@ fn secret_line(entry: EntryId, field: &str) -> String {
     format!("secret:{entry}:{field}")
 }
 
-/// Whether `entry` is in use, and one that is attached to what is asked for
-/// its person: a key or an account.
-fn attached(entry: &EntryRow) -> bool {
-    entry.live() && matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+/// Whether `entry` is one that is attached to what is asked for its person: a
+/// key or an account.
+pub(crate) const fn is_sent(entry: &EntryRow) -> bool {
+    matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth)
 }
 
-/// Whether `entry` is in use, and one its person lets code read.
-fn read(entry: &EntryRow) -> bool {
+/// Whether `entry` is one its person lets code read.
+pub(crate) const fn is_read(entry: &EntryRow) -> bool {
     let kind = matches!(
         entry.kind,
         CredentialKind::ApiKey | CredentialKind::Bundle | CredentialKind::Oauth
     );
-    entry.live() && entry.disclosable && kind
+    entry.disclosable && kind
+}
+
+/// Whether `entry` is in use, and attached to what is asked for its person.
+fn attached(entry: &EntryRow) -> bool {
+    entry.live() && is_sent(entry)
+}
+
+/// Whether `entry` is in use, and code may read it.
+fn read(entry: &EntryRow) -> bool {
+    entry.live() && is_read(entry)
 }
 
 fn storage_line(action: StorageAction, prefix: &str) -> String {
@@ -1204,8 +1247,9 @@ fn named(
     let offers = || -> Result<Vec<Offer>, Refusal> {
         let own = rows.entries(found.athanor)?.into_iter();
         let mut offers: Vec<_> = own.map(|entry| Offer { entry, share: None }).collect();
-        let shared = core.judge.offered(rows, found.person)?.into_iter();
-        offers.extend(shared.map(|(share, entry)| Offer {
+        let belief = Belief::of(core, tx);
+        let shared = core.judge.offered(rows, belief, found.person)?;
+        offers.extend(shared.into_iter().map(|(share, entry)| Offer {
             entry,
             share: Some(share.id),
         }));
@@ -1634,11 +1678,10 @@ fn broadening(
     let id = asked.get("answer").and_then(json::Value::as_text);
     let answer = narrow(rows, found.athanor, id.unwrap_or_default(), now)
         .map_err(|why| why.at(Stage::Fresh))?;
-    let also = |name, label, value| Also { name, label, value };
     Ok(vec![
-        also("allows", "Always allows", answer.about),
-        also("until_now", "Until now for", answer.named),
-        also("from_now", "From now on for", ANYONE.to_owned()),
+        Also::says("allows", "Always allows", answer.about),
+        Also::says("until_now", "Until now for", answer.named),
+        Also::says("from_now", "From now on for", ANYONE),
     ])
 }
 
@@ -1687,6 +1730,7 @@ fn attaching(
     Ok(Allowed {
         line,
         credential: Some(Box::new(attachable(core, rows, entry)?)),
+        lent: None,
         disclosure: None,
     })
 }
@@ -1703,6 +1747,7 @@ fn allow(
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     if let Some(offer) = &way.offer {
@@ -1713,10 +1758,12 @@ fn allow(
         } else {
             // What another shares is used as often as its owner lets it be,
             // and each use is counted in the commit that allows it.
-            if let (Some(share), Some(person)) = (offer.share, line.by.person()) {
+            let lent = offer.share.zip(line.by.person());
+            if let Some((share, person)) = lent {
                 core.judge.count(rows, share, person, shares::day(now))?;
             }
-            return attaching(core, rows, line.digest, &offer.entry);
+            let attached = attaching(core, rows, line.digest, &offer.entry)?;
+            return Ok(Allowed { lent, ..attached });
         }
     }
     Ok(allowed)
@@ -2000,7 +2047,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
             LineKind::Credential { placement, .. } if asked.is_none() => Refusal {
                 message: format!(
                     "{} It needs one that is sent as {placement}. Add one under Credentials in \
-                     Settings, or enter yours again there.",
+                     Settings, or replace yours there.",
                     NO_CREDENTIAL.message
                 )
                 .into(),
@@ -2032,6 +2079,11 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         let (true, Some(way)) = (allows_once(&row, now), ways.first()) else {
             return Err(DENIED.into());
         };
+        // What was entered since is another credential: it is asked about anew.
+        if !is_as_entered(&rows, &row)? {
+            lapse(&rows, &mut row)?;
+            return Err(NOT_NEXT.into());
+        }
         let allowed = allow(core, &rows, line, way, now)?;
         // What it allowed is done once.
         row.state = CardState::Spent;
@@ -2055,7 +2107,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         digest: line.digest,
         manifest: Some(line.manifest),
         line: Some(best.line),
-        entry: best.offer.map(|offer| offer.entry.id),
+        entry: best.offer.as_ref().map(|offer| offer.entry.id),
+        entry_revision: best.offer.map(|offer| offer.entry.revision),
         shown,
         thread,
         audience_rev,
@@ -2183,8 +2236,14 @@ pub(crate) fn settle(
             if answers.is_empty() {
                 return Ok(Err(NOT_HERE));
             }
-            for answer in &answers {
-                rows.put_answer(answer)?;
+            // What is shared with its person no more leaves none. Whoever
+            // asked is told that there is no such credential as it asks again.
+            let share = answers.iter().find_map(|answer| answer.share);
+            let stands = |share| shares::stands(core, tx, found.person, share);
+            if share.map_or(Ok(true), stands)? {
+                for answer in &answers {
+                    rows.put_answer(answer)?;
+                }
             }
         }
         // What was asked for is not to be had by it any more.
@@ -2230,15 +2289,19 @@ fn kept_for_a_registry(
 }
 
 /// What a pull or a push allows: the credential its person keeps for a
-/// registry, attached to one request to it in `placement`.
+/// registry, attached to one request to it in `placement`. A turn has `leave`
+/// for the revision its person let it use, and for none that was entered since.
 pub(crate) fn registry(
     core: &Core,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
-    entry: EntryId,
+    (entry, leave): (EntryId, Option<u64>),
     placement: &Placement,
 ) -> Result<Allowed, Refusal> {
     let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NO_CREDENTIAL)?;
+    if let Some(revision) = leave {
+        drop(grants::same(rows, entry, revision)?);
+    }
     placed(&kept, placement)?;
     let line = Digest::of(entry.to_string().as_bytes());
     attaching(core, rows, line, &kept)
@@ -2305,7 +2368,7 @@ fn goes_in(entry: &EntryRow, placement: &Placement) -> bool {
 }
 
 /// The same, or why it is not given to what reads it in `placement`. Where it
-/// goes is as it was sealed: its person has to enter it again. Nothing is said
+/// goes is as it was sealed: its person has to replace it. Nothing is said
 /// of the credential itself, since code may be what is told.
 fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     if goes_in(entry, placement) {
@@ -2313,7 +2376,7 @@ fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     }
     let message = format!(
         "This needs a credential that is sent as {placement}, and the one it has is not. \
-         Enter it again under Credentials in Settings, sent so, and use the new one here."
+         Replace it under Credentials in Settings, sent so."
     );
     Err(Refusal {
         message: message.into(),
@@ -2685,6 +2748,7 @@ pub(crate) fn program_session(
         Ok(Allowed {
             line: Digest::of(line.as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(recorded)),
         })
     });

@@ -1046,6 +1046,44 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
     asked_card(home.checks(line()).await);
 }
 
+/// What was allowed once is the use of the credential as it was when its person
+/// was asked: one that was replaced or narrowed since goes out by no leave that
+/// was given before, and is asked about anew. An account whose tokens were
+/// renewed is as it was.
+#[tokio::test]
+async fn leave_for_one_use_ends_with_the_credential_it_was_given_for() {
+    let home = home();
+    let me = home.alice().await;
+    let line = |number| asks(&me, number, "code", credential("openai"));
+    let changed = "revision_not_next";
+    home.stores(&me, a_key("Key", "api_key", KEY, 1)).await;
+
+    // Replaced once it was allowed, and while the card waited.
+    home.asked_and(&me, line(1), "allow_once").await;
+    home.stores(&me, a_key("Key", "api_key", KEY, 2)).await;
+    assert_eq!(refused(home.checks(line(1)).await), changed);
+    let card = asked_card(home.checks(line(2)).await);
+    home.stores(&me, a_key("Key", "api_key", KEY, 3)).await;
+    answer(home.says(&me, card, "allow_once").await);
+    assert_eq!(refused(home.checks(line(2)).await), changed);
+    // Its number is used up: the same thing again is another question.
+    let used = home.sanctum.store().read({
+        let (cards, line) = (home.sanctum.cards(), line(2));
+        move |tx| cards.is_used_up(tx, line.by, line.fence, line.number)
+    });
+    assert!(used.await.unwrap());
+    home.asked_and(&me, line(3), "allow_once").await;
+    assert!(is_allowed(&home.checks(line(3)).await));
+
+    makes(&home.sanctum, id(KEY), CredentialKind::Oauth, None, false).await;
+    home.asked_and(&me, line(4), "allow_once").await;
+    renews(&home.sanctum, id(KEY)).await;
+    assert!(is_allowed(&home.checks(line(4)).await));
+    home.asked_and(&me, line(5), "allow_once").await;
+    enters_anew(&home.sanctum, id(KEY)).await;
+    assert_eq!(refused(home.checks(line(5)).await), changed);
+}
+
 /// An answer that ends at a time ends there: the call asks again, and the
 /// answer is neither listed nor taken back.
 #[tokio::test]

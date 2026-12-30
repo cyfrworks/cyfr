@@ -92,6 +92,33 @@ test("every page shows what the home holds, and none of what an outsider wrote i
   }
 });
 
+test("Runs shows the next step for each refused call", async () => {
+  const cases = [
+    ["call_missing_argument", "Supply all required inputs"],
+    ["call_unknown_function", "Choose one it exports"],
+  ] as const;
+  const refused = cases.map(([call_refusal], index) => ({
+    run: `exec_${index}`, entry: "r:local.http", function: "api#read",
+    state: "failed", origin: "interactive", started_at: 1, call_refusal,
+  }));
+  const { ground: on } = await ground({
+    "run.list": { runs: { runs: refused } },
+    "run.get": ({ run: id }: Json) => ({ run: { run: refused.find((one) => one.run === id), uncertain: [] } }),
+  });
+  const list = automation(on);
+  const listed = await shown(list);
+  for (const [index, [, next]] of cases.entries()) {
+    assert.ok(listed.textContent.includes(next), next);
+    const view = run(on, refused[index]!.run);
+    const details = await shown(view);
+    assert.ok(details.textContent.includes(next), next);
+    const output = details.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Output");
+    assert.equal(output?.hidden, true);
+    view.end?.();
+  }
+  list.end?.();
+});
+
 test("a page whose home answers nothing says so in a sentence, and is there all the same", async () => {
   const { ground: on, kernel } = await ground();
   kernel.answers = {};
@@ -135,25 +162,61 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: "ent_1" }]);
 });
 
-test("a credential that says no place in a request is not said to be sent, and its person is led to give it again", async () => {
-  const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
-  const listed = [of("key", "api_key"), of("account", "oauth"), of("seen", "api_key", { disclosable: true }), of("parts", "bundle", { disclosable: true }), of("signs", "signing"), of("client", "oauth_client")];
-  const destination = { hosts: ["api.example"], scheme: "https", port: 443, methods: ["POST"], paths: [] };
+test("what a credential holds is replaced in the kernel's form, and code is kept from it on the page", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
+  const account = { ...listed, entry: "ent_2", name: "Mail", kind: "oauth", disclosable: false };
+  const ended = { ...listed, entry: "ent_3", name: "Old", state: "revoked" };
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] };
   const { ground: on, kernel } = await ground({
-    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed.find((it) => it.entry === entry), destination } } } : { entries: { entries: listed, more: false } }),
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...(entry === "ent_1" ? listed : account), destination } } } : { entries: { entries: [listed, account, ended], more: false } }),
+    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
   });
   const made = await shown(settings(on, "credentials"));
-  const rows = made.classed("row").slice(0, listed.length);
-  const said = rows.map((row) => /not sent until it is entered again|sent in no request|sent to api\.example/.exec(row.textContent)?.[0]);
-  assert.deepEqual(said, ["not sent until it is entered again", "not sent until it is entered again", "sent in no request", "sent in no request", "sent in no request", "sent to api.example"]);
-  assert.deepEqual(rows.map((row) => row.textContent.includes("Enter it again")), [true, true, false, false, false, false]);
-  made.button("Enter it again").click();
+  const labels = made.classed("row").map((row) => row.tagged("button").map((button) => button.textContent));
+  assert.deepEqual(labels.map((of) => of.filter((label) => label !== "End this credential")), [["Change", "Replace"], ["Change", "Connect again"], ["Change"]]);
+  const reads = kernel.asked("vault.list").length;
+  kernel.comes = { state: "done" };
+  for (const label of ["Replace", "Connect again"]) made.button(label).click();
   await settle();
-  assert.deepEqual(kernel.hosted, [["secret_form", "key"]]);
-  for (const [nth, says] of ["in none until it is entered again.", "in none until it is entered again.", "in none until it is entered again.", "Code you let see it reads it.", "is sent to nobody.", "Its secret goes to the address its accounts’ tokens are fetched from"].entries()) {
-    rows[nth]!.tagged("button").find((it) => it.textContent === "Change")!.click();
+  assert.deepEqual(kernel.hosted, [["secret_form", "ent_1"], ["secret_form", "ent_2"]]);
+  assert.ok(kernel.asked("vault.list").length > reads, "what is there is read again");
+
+  made.button("Change").click();
+  await settle();
+  await fill(made, "Change OpenAI", { "Code may see it": false });
+  assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", disclosable: false }]);
+});
+
+test("a credential that says no place in a request is not said to be sent, and is given again where it is", async () => {
+  const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing", { hosts: [] })];
+  const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries: listed, more: false } } });
+  const made = await shown(settings(on, "credentials"));
+  const rows = made.classed("row") as Page[];
+  const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined]);
+  rows[0]!.button("Replace").click();
+  rows[1]!.button("Connect again").click();
+  await settle();
+  assert.deepEqual(kernel.hosted, [["secret_form", "key"], ["secret_form", "account"]]);
+});
+
+test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
+  const of = (entry: string, kind: string, more: Json) => ({ entry, name: entry, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
+  const held = [of("Signs", "signing", {}), of("Pair", "bundle", { disclosable: true, provider: "one.example" }), of("Loose", "bundle", { disclosable: true })];
+  const { ground: on } = await ground({
+    "vault.list": ({ entry }: Json) => {
+      const { hosts, ...whole } = held.find((it) => it.entry === entry) ?? held[0] as Json;
+      return entry ? { entry: { entry: whole } } : { entries: { entries: held, more: false } };
+    },
+  });
+  const made = await shown(settings(on, "credentials"));
+  assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("used first")), [false, true, false]);
+  assert.ok(!made.textContent.includes("cannot be read back"));
+  for (const [nth, ticks] of [[0, 0], [1, 1], [2, 0]] as const) {
+    (made.classed("row")[nth] as Page).button("Change").click();
     await settle();
-    assert.ok(made.textContent.includes(says), listed[nth]!.entry);
+    assert.equal(made.tagged("input").filter((input) => input.getAttribute("type") === "checkbox").length, ticks, held[nth]?.name);
   }
 });
 
@@ -244,6 +307,18 @@ test("a program is given a provider's key by the provider's own address, or anot
     { provider: "openai", entry: credential, url: "https://gateway.example/v1" },
     { provider: "what is this", entry: "", url: "" },
   ]);
+  view.end?.();
+});
+
+test("a program that can no longer be used says so, and is there to be removed", async () => {
+  const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
+  await twice(made, "Remove this program");
+  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
   view.end?.();
 });
 

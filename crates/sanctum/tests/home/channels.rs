@@ -532,7 +532,7 @@ async fn a_chat_is_paired_by_a_credential_that_may_go_where_its_bridge_sends_it(
         let told = &*refusal.message;
         assert!(told.starts_with(&begins), "{told}");
         assert!(
-            told.ends_with("add the token again, with that allowed."),
+            told.ends_with("replace the token, with that allowed."),
             "{told}"
         );
         for part in says {

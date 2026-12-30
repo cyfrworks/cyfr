@@ -3,15 +3,18 @@
 
 //! A chat platform's WebSocket, whose first message has the bot's token.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use prima::mask::MIN_LAG_BYTES;
 use prima::placement::Placement;
 use prima::teller::{
     Answer, Control, CredentialKind, Flow, Frame, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
     RequestHead, TellerRefusal, Template,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::Notify;
 
 use crate::ending::{end_of, gone, held};
 use crate::support::{Authority, binding_of, opening};
@@ -456,7 +459,7 @@ fn a_platform_whose_socket_is_refused_is_reset() {
 fn a_socket_that_is_left_is_reset_whatever_was_on_its_way() {
     run(async {
         let authority = Authority::new();
-        let looked = std::sync::Arc::new(tokio::sync::Notify::new());
+        let looked = Arc::new(Notify::new());
         let look = looked.clone();
         let server = platform(&authority, move |mut stream| {
             let look = look.clone();
@@ -572,5 +575,45 @@ fn a_home_that_leaves_closes_the_socket() {
         let rig = Rig::new(Some(server.address), &authority);
         drop(opened(&rig).await);
         assert!(server.did.await.unwrap().1);
+    });
+}
+
+/// Whoever has the platform say what they choose guesses at the token's next
+/// byte, in a message that is not over when its first bytes are read. A right
+/// guess and a wrong one come through alike: all that came but a set length
+/// of its end, and that once the message has ended.
+#[test]
+fn how_much_of_a_message_came_through_says_nothing_of_the_token() {
+    run(async {
+        for guess in [&TOKEN[..10], &format!("{}?", &TOKEN[..9])] {
+            let authority = Authority::new();
+            // A text message of which the last forty bytes come later.
+            let said = format!("{}{guess}", "x".repeat(1_500));
+            let mut first = vec![0x81, 126];
+            first.extend(((said.len() + 40) as u16).to_be_bytes());
+            first.extend(said.as_bytes());
+            let end = Arc::new(Notify::new());
+            let (came, until) = (first.clone(), end.clone());
+            let server = platform(&authority, move |mut stream| {
+                let (came, until) = (came.clone(), until.clone());
+                async move {
+                    stream.write_all(&came).await.unwrap();
+                    stream.flush().await.unwrap();
+                    until.notified().await;
+                    stream.write_all(&[b'x'; 40]).await.unwrap();
+                    stream.flush().await.unwrap();
+                    let _ = stream.read(&mut [0; 9]).await;
+                }
+            })
+            .await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let mut client = opened(&rig).await;
+
+            let (clear, kept) = first.split_at(first.len() - MIN_LAG_BYTES);
+            assert_eq!(exactly(&mut client, clear.len()).await, clear, "{guess}");
+            end.notify_one();
+            let rest = [kept, &[b'x'; 40]].concat();
+            assert_eq!(exactly(&mut client, rest.len()).await, rest, "{guess}");
+        }
     });
 }

@@ -9,14 +9,18 @@ import { click, says } from "../../web/prism/test/browser.mjs";
 import { APP, FORM, person as prisms } from "../../web/prism/test/person.mjs";
 
 /** In the kernel: fills the secret form and submits it. */
-function fill(kind, name, secret, hosts, methods, placement) {
-  const [named, typed, to, , by, as] = document.querySelectorAll("dialog.form input");
-  document.querySelector("dialog.form select").value = kind;
+function fill(kind, name, secret, hosts, methods) {
+  const of = document.querySelector("dialog.form select");
+  of.value = kind;
+  of.dispatchEvent(new Event("change"));
+  const [named, typed, to, , by] = document.querySelectorAll("dialog.form input");
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
-  by.value = methods;
-  as.value = placement;
+  // A signing secret is sent nowhere, and its form asks for no address. Where in
+  // a request any other goes the form fills in, as the hosts are typed.
+  if (to) to.value = hosts;
+  to?.dispatchEvent(new Event("input"));
+  if (by) by.value = methods;
   document.querySelector("dialog.form form").requestSubmit();
 }
 
@@ -35,12 +39,12 @@ export function person(page, kernel) {
   const { sign, answer } = prisms(page, kernel);
   const threadView = () => page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
 
-  /** Stores a credential that may be sent to `hosts` by `methods`, in the one place `placement` says of a request, through the application's button, the kernel's form and a signature. */
-  async function store(kind, name, secret, hosts, methods = "POST", placement = "authorization: Bearer {}") {
+  /** Stores a credential that may be sent to `hosts` by `methods`, through the application's button, the kernel's form and a signature. */
+  async function store(kind, name, secret, hosts, methods = "POST") {
     await threadView();
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
-    await page.call(kernel, fill, kind, name, secret, hosts, methods, placement);
+    await page.call(kernel, fill, kind, name, secret, hosts, methods);
     await answer("Store this credential", "Sign");
     await sign();
     await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");

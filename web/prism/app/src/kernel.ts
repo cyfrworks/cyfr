@@ -153,9 +153,14 @@ export class Kernel {
     return this.#ask({ t: "asset", thread, blob }, called) as Promise<AssetBytes>;
   }
 
-  /** Asks the kernel for one of its own forms: for a secret, the one of entering the credential `again` where one is named. The application learns only how it ended. */
-  form(act: "secret_form" | "pair_form" | "share_form", again?: string): Promise<Filled> {
-    return this.#ask(act === "secret_form" && again !== undefined ? { t: "host", act, arg: again } : { t: "host", act }) as Promise<Filled>;
+  /** Asks the kernel for one of its own forms. The application learns only how it ended. */
+  form(act: "secret_form" | "pair_form" | "share_form"): Promise<Filled> {
+    return this.#ask({ t: "host", act }) as Promise<Filled>;
+  }
+
+  /** Asks the kernel for its form for what the credential `entry` holds instead. */
+  replace(entry: string): Promise<Filled> {
+    return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;
   }
 
   /** Asks to open a web page in a tab of its own, which its person allows in the kernel's bar. Resolves to whether they did. */

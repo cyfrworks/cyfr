@@ -265,7 +265,7 @@ fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusa
         .map_or_else(|| "any path".to_owned(), |path| format!("the path {path}"));
     let message = format!(
         "{} needs the {token} sent as {} by {} to {} at {below}, and this credential may not go so. \
-         Where a credential may go is never widened: add the token again, with that allowed.",
+         Where a credential may go is never widened: replace the token, with that allowed.",
         platform.name(),
         need.placement,
         methods.join(" and "),

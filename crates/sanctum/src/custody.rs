@@ -927,9 +927,7 @@ pub(crate) trait Kept: Send + Sync {
     /// Every credential any field of which `to` was disclosed, each once.
     fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>>;
 
-    /// The client the account `of` is authorized as at its provider, or `of`
-    /// itself where it is a client: a grant is begun before its account is
-    /// there.
+    /// The client `of`, as which a grant is begun.
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
 
     /// Spends the attempt at authorizing `of` that was begun with `state`,
@@ -937,9 +935,17 @@ pub(crate) trait Kept: Send + Sync {
     /// none.
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
 
-    /// The tokens the account `of` has now, for whoever has leave to use its
-    /// `revision`. One that is another account since is refused.
-    fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>>;
+    /// What the account `of` is renewed with, as all of it stands at one
+    /// moment, for whoever has leave to use its `revision`. One that is
+    /// another account since is refused.
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>>;
+}
+
+/// The tokens an account has, and the client it is authorized as at its
+/// provider.
+pub(crate) struct Renewal {
+    pub(crate) client: Held,
+    pub(crate) account: Held,
 }
 
 /// An attempt at an account's grant, as it was begun.
@@ -1345,8 +1351,7 @@ impl Custody {
                 (tokens.await?, binding)
             }
             GrantStep::Refresh { revision, address } => {
-                let client = kept.client(entry).await?;
-                let account = kept.account(entry, revision).await?;
+                let Renewal { client, account } = kept.renewal(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);

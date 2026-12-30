@@ -6,67 +6,56 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import { type Ground, type Listing, type Page, asks, part, row, several } from "../parts.ts";
+import { type Ground, type Page, asks, fills, part, row, several } from "../parts.ts";
 
-type Listed = { kind: string; hosts: readonly string[]; placement?: string | undefined; disclosable: boolean };
+/** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
+const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
 
-/** Whether a credential says no place in a request, though its kind goes in them and code does not see it: it is of no use until its person enters it again. */
-const lacksAPlace = ({ kind, placement, disclosable }: Listed) => !placement && !disclosable && !["bundle", "signing", "oauth_client"].includes(kind);
-
-/** Where a credential goes, in a few words. */
-function goes(of: Listed): string {
-  if (lacksAPlace(of)) return "not sent until it is entered again";
-  return of.placement || of.kind === "oauth_client" ? `sent to ${of.hosts.join(", ") || "nowhere"}` : "sent in no request";
-}
-
-/** How it goes there, or what has to be done before it does. */
-function sentAs(kind: string, placement?: string): string {
-  if (placement) return `Sent as ${placement}`;
-  if (kind === "oauth_client") return "Its secret goes to the address its accounts’ tokens are fetched from, and in no other request.";
-  if (kind === "signing") return "It checks what is posted to your CYFR, and is sent to nobody.";
-  if (kind === "bundle") return "Sent in no request. Code you let see it reads it.";
-  return "It does not say where in a request it goes, so it goes in none until it is entered again.";
+/** Where a credential goes, in a few words. One that says no place in a request goes with none, until its person gives it again. */
+function goes({ kind, hosts, placement }: { kind: string; hosts: readonly string[]; placement?: string | undefined }): string {
+  if (!placement && kind !== "oauth_client") return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
+  return `sent to ${hosts.join(", ")}`;
 }
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const details = el("div", { class: "setting-detail" });
-  const list: Listing = page.list(
+  const list = page.list(
     async (after) => {
       const answer = await kernel.call("vault.list", after ? { after } : {});
       if (!("entries" in answer)) return { items: [] };
       const { entries, more } = answer.entries;
       return { items: entries, next: more ? entries.at(-1)?.entry : undefined };
     },
-    ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, read) =>
+    ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, again) =>
       row(
         name,
-        [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement, disclosable }), first && "used first", disclosable && "code may see it"].filter(Boolean).join(" · "),
-        state !== "revoked" && lacksAPlace({ kind, hosts, placement, disclosable }) && asks(ground, page, "Enter it again", "secret_form", list, entry),
-        button("Change", () => change(entry, read)),
-        state !== "revoked" && page.act("vault.revoke", { entry }, read),
+        [kind.replace("_", " "), provider, state !== "live" && state, hosts.length > 0 && goes({ kind, hosts, placement }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
+        button("Change", () => change(entry, again)),
+        state !== "revoked" && button(kind === "oauth" ? "Connect again" : "Replace", () => fills(page, () => kernel.replace(entry), again)),
+        state !== "revoked" && page.act("vault.revoke", { entry }, again),
       ),
     "You stored none.",
   );
-  const change = async (entry: string, read: () => unknown) => {
+  const change = async (entry: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));
     if (!answer || !("entry" in answer)) return;
-    const { name, kind, destination, placement, default: first } = answer.entry.entry;
+    const { name, kind, provider, destination, placement, disclosable, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, { name: "default", kind: "check", value: first }, { name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") }],
+      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
       (filled) => {
-        const narrowed = { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
+        const narrowed = destination && { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
-        return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === first ? {} : { default: filled.default }), ...(isSame ? {} : { destination: narrowed }) };
+        return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === undefined || filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }), ...(filled.disclosable === false ? { disclosable: false } : {}) };
       },
-      () => (details.replaceChildren(), read()),
+      () => (details.replaceChildren(), again()),
       `Change ${name}`,
     );
     form.setAttribute("open", "");
-    details.replaceChildren(el("p", { class: "quiet" }, sentAs(kind, placement)), form);
+    details.replaceChildren(...(placement ? [el("p", { class: "quiet" }, `Sent as ${placement}`)] : []), form);
   };
   page.actions(asks(ground, page, "Add a credential", "secret_form", list)).add(
-    part("Stored credentials", el("p", { class: "quiet" }, "You enter secrets in your CYFR’s secure form. Their values cannot be read back."), list.element, details),
+    part("Stored credentials", el("p", { class: "quiet" }, "You enter secrets in your CYFR’s secure form. This page never shows them."), list.element, details),
   );
 }

@@ -30,6 +30,8 @@ export interface Options {
   signedIn?: boolean;
   port?: number;
   accountPort?: number;
+  /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
+  accounts?: string;
 }
 
 /** A secret the stub's teller opened, and the binding it opened under. */
@@ -41,6 +43,8 @@ export interface Opened {
 export interface StubHome {
   origin: string;
   accounts: string;
+  /** What `/account/sign` serves there. */
+  signPage: string;
   /** Every secret stored, opened as a teller opens it. */
   opened: Opened[];
   /** Every text frame a kernel sent over `/sync`, in order. */
@@ -55,6 +59,8 @@ export interface StubHome {
   say(data: Json, thread?: string): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
+  /** The word of an invitation's link, which lets one person in. */
+  invite(): string;
   /** A device's one-time ticket, as its shell gets one over the device channel. */
   ticket(): string;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
@@ -194,6 +200,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const own = options.signedIn ? id("ses") : undefined;
   const challenges = new Set<string>();
   const tickets = new Set<string>();
+  const invitations = new Set<string>();
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
   const journals = new Map<string, { seq: number; data: Json }[]>();
@@ -323,16 +330,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
       case "vault.put": {
-        const waits = fresh(frame, "Store this credential", "It is sent only to the addresses below, and nobody can read it back.", [
+        const waits = fresh(frame, "Store this credential", "Below is where CYFR sends it, and who can read it.", [
           fact("Name", args.name),
           fact("Kind", args.kind),
-          fact("Where it may be sent", args.destination.hosts.join(", ")),
+          ...(args.destination ? [fact("Where it may be sent", args.destination.hosts.join(", "))] : []),
           ...(args.placement ? [fact("Sent as", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination, placement, disclosable, sealed } = args;
-        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, ...(placement ? { placement } : {}), disclosable };
+        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, placement, disclosable, client, sealed } = args;
+        const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, ...(placement ? { placement } : {}), disclosable, ...oauth };
         try {
           const plain = await open(
             teller,
@@ -345,11 +353,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
+        const { provider } = args;
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
+      case "vault.providers":
+        return { ok: { providers: { providers: [], more: false } } };
       case "vault.list":
-        return { ok: { entries: { entries: [...entries.values()], more: false } } };
+        if (args.entry) {
+          const held = entries.get(args.entry);
+          const { hosts: _, ...entry } = held ?? {};
+          return held ? { ok: { entry: { entry } } } : { refusal: refusal("not_found", "credential_not_found", "There is no such credential in your vault.", "handler") };
+        }
+        return { ok: { entries: { entries: [...entries.values()].map(({ destination: _, client: __, ...listed }) => listed), more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
@@ -604,9 +620,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
     if (request.method === "GET" && /^\/_k\/[0-9a-f]+\.js$/.test(pathname)) {
       return file(response, `${options.dist}${pathname}`, { "cache-control": "public, max-age=31536000, immutable" });
     }
-    if (request.method === "POST" && pathname === "/auth/sign-in") {
+    if (request.method === "POST" && ["/auth/sign-in", "/auth/invite"].includes(pathname)) {
       if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      const { signed } = await body(request);
+      const { signed, code } = await body(request);
       if (signed === undefined) {
         const challenge = toBase64Url(randomBytes(32));
         challenges.add(challenge);
@@ -616,6 +632,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       const answer = JSON.parse(new TextDecoder().decode(fromBase64Url(String(signed)) ?? utf8("{}")));
       if (!challenges.delete(answer.challenge)) return void response.writeHead(401, shared).end();
+      if (pathname === "/auth/invite" && !invitations.delete(code)) return void response.writeHead(401, shared).end();
       const token = toBase64Url(randomBytes(32));
       sessions.set(token, id("ses"));
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
@@ -682,11 +699,12 @@ document.getElementById("sign").onclick = () => {
     response.writeHead(found ? 200 : 404, { "content-type": TYPES.html! }).end(found ? signPage : "");
   });
   origin = `http://127.0.0.1:${await listen(home, options.port ?? 0)}`;
-  accounts = `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
+  accounts = options.accounts ?? `http://127.0.0.1:${await listen(account, options.accountPort ?? 0)}`;
 
   return {
     origin,
     accounts,
+    signPage,
     opened,
     heard,
     probes,
@@ -700,6 +718,11 @@ document.getElementById("sign").onclick = () => {
     },
     say: (data, of) => void say(data, of),
     raise: (card) => raise(card).verdict,
+    invite() {
+      const code = toBase64Url(randomBytes(32));
+      invitations.add(code);
+      return code;
+    },
     ticket() {
       const ticket = toBase64Url(randomBytes(32));
       tickets.add(ticket);

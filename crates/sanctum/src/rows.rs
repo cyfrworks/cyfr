@@ -44,13 +44,21 @@ pub(crate) struct PersonRow {
 
 impl PersonRow {
     /// Has the account be a closed one, until its directory serves its log
-    /// again: all of it waits, and no reading of it is believed.
+    /// again: all of it waits, and no reading of it is believed. What they
+    /// were admitted to before stands on the row as it was.
     pub(crate) fn close(&mut self) {
         (self.paused, self.read_at) = (Paused::All, 0);
+        self.rev += 1;
     }
 
     pub(crate) fn is_closed(&self) -> bool {
         self.paused == Paused::All && self.read_at == 0
+    }
+
+    /// Whether they administer the home: someone it lets in, whose account
+    /// is not closed.
+    pub(crate) fn administers(&self) -> bool {
+        self.administrator && self.admitted && !self.is_closed()
     }
 }
 
@@ -58,8 +66,9 @@ impl PersonRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Paused {
     No,
-    /// What they are reached by from outside: a chat and a webhook.
-    /// Whoever is on the home's own machine goes on beside them.
+    /// What they are reached by: from outside by a chat and a webhook, and
+    /// by others here through what they share. Whoever is on the home's own
+    /// machine goes on beside them.
     Reached,
     /// All of it: a session or a device of theirs is at an address others
     /// reach.
@@ -472,7 +481,7 @@ impl fmt::Display for Subject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
     Person(PersonId),
-    /// Whoever sits in the thread at each use.
+    /// Whoever sits in the thread at each use, while its owner does.
     Thread(SharedThreadId),
     /// Everyone the home lets in.
     Everyone,
@@ -571,8 +580,10 @@ pub(crate) struct CardRow {
     /// The code that asks a line, and what a standing answer to it names.
     pub(crate) manifest: Option<Digest>,
     pub(crate) line: Option<String>,
-    /// The credential a line would attach.
+    /// The credential a line would attach, and its revision as it was asked
+    /// about.
     pub(crate) entry: Option<EntryId>,
+    pub(crate) entry_revision: Option<u64>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,

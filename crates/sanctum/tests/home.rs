@@ -524,7 +524,7 @@ fn a_key(name: &str, kind: &str, entry: &str, revision: u64) -> Value {
         },
         "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
     });
-    if !matches!(kind, "oauth_client" | "signing") {
+    if !matches!(kind, "oauth_client" | "signing" | "bundle") {
         key["placement"] = json!("authorization: Bearer {}");
     }
     key

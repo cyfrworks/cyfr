@@ -833,7 +833,7 @@ async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
             let refused = refused.unwrap_err();
             assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
             let said = &refused.message;
-            let is_told = ["sent as authorization: Bearer {}", "Enter it again"];
+            let is_told = ["sent as authorization: Bearer {}", "Replace it"];
             let is_told = is_told.iter().all(|it| said.contains(it));
             assert!(is_told && !said.contains("Work"), "{said}");
         }

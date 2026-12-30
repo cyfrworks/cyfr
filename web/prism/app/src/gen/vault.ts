@@ -10,20 +10,33 @@ export interface VaultListArgs {
 }
 export type VaultListAnswer = { entries: { entries: Array<Listed>; more: boolean } } | { entry: { entry: Entry } };
 
+/** The providers you can connect an account at. */
+export interface VaultProvidersArgs {
+  after?: Provider;
+}
+export type VaultProvidersAnswer = { providers: { more: boolean; providers: Array<ProviderHere> } };
+
 /** End a credential for good. */
 export interface VaultRevokeArgs {
   entry: EntryId;
 }
 export type VaultRevokeAnswer = { revoked: { entry: EntryId } };
 
-/** Rename a credential, make it the one used first, or narrow where it may be sent. */
+/** Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it. */
 export interface VaultUpdateArgs {
   default?: boolean;
   destination?: Destination;
+  disclosable?: boolean;
   entry: EntryId;
   name?: string;
 }
 export type VaultUpdateAnswer = { updated: { entry: EntryId; revision: number } };
+
+export interface Client {
+  exchange_url: string;
+  id: string;
+  sign_in_url: string;
+}
 
 export interface Destination {
   hosts: Array<string>;
@@ -34,8 +47,9 @@ export interface Destination {
 }
 
 export interface Entry {
+  client?: Client;
   default: boolean;
-  destination: Destination;
+  destination?: Destination;
   disclosable: boolean;
   entry: EntryId;
   kind: EntryKind;
@@ -43,6 +57,7 @@ export interface Entry {
   placement?: Placement;
   provider?: Provider;
   revision: number;
+  scopes?: Scopes;
   state: EntryState;
 }
 
@@ -69,8 +84,15 @@ export type Placement = string;
 
 export type Provider = string;
 
+export interface ProviderHere {
+  provider: Provider;
+}
+
+export type Scopes = Array<string>;
+
 export interface Operations {
   "vault.list": { args: VaultListArgs; answer: VaultListAnswer };
+  "vault.providers": { args: VaultProvidersArgs; answer: VaultProvidersAnswer };
   "vault.revoke": { args: VaultRevokeArgs; answer: VaultRevokeAnswer };
   "vault.update": { args: VaultUpdateArgs; answer: VaultUpdateAnswer };
 }
@@ -84,6 +106,13 @@ export const operations = {
     "words": {
       "labels": {},
       "title": "Credentials"
+    }
+  },
+  "vault.providers": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Providers"
     }
   },
   "vault.revoke": {
@@ -101,6 +130,7 @@ export const operations = {
       "labels": {
         "default": "Used first",
         "destination": "Where it may be sent",
+        "disclosable": "Whether code may see it",
         "entry": "Credential",
         "name": "Name"
       },

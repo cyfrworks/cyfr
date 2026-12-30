@@ -21,19 +21,24 @@ use prima::identity::grammar::Home;
 use prima::secret::eq_ct;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
-use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, StandingId};
+use prima::{
+    AthanorId, Class, EntryId, Generation, OpDecl, Operation, Reason, Refusal, Stage, StandingId,
+};
 use tokio::sync::Mutex as Turns;
 
 use crate::authority::StandingKind;
-use crate::cards::{Allowed, Attachable, Disclosure, recipient};
+use crate::cards::{Allowed, Also, Arguments, Attachable, Disclosure, recipient};
 use crate::channels;
 use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
+    Renewal,
 };
 use crate::entropy;
 use crate::gate::{Basis, Caller};
+use crate::handlers::{BINDING, read};
+use crate::instead::{STAYS, instead};
 use crate::live::whose;
-use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer};
+use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
 use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::{self, NO_ENTRY, NOT_NEXT, VAULT, Vault, VaultEntry};
@@ -280,7 +285,7 @@ pub(crate) fn administers(rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<boo
         return Ok(false);
     };
     let person = rows.person(athanor.person)?;
-    Ok(person.is_some_and(|row| row.admitted && row.administrator))
+    Ok(person.is_some_and(|row| row.administers()))
 }
 
 /// The client that serves the home and that `fits`: the one its
@@ -295,6 +300,21 @@ fn client(rows: &Rows<'_, '_>, fits: impl Fn(&EntryRow) -> bool) -> Result<Entry
     Err(NO_CLIENT)
 }
 
+/// Every provider the home has a client at, once each by its name in lower
+/// case, as whichever client serves it spells it.
+pub(crate) fn providers(rows: &Rows<'_, '_>) -> Result<BTreeMap<String, String>, Refusal> {
+    let mut providers = BTreeMap::new();
+    for row in rows.clients()? {
+        if administers(rows, row.athanor)?
+            && let Some(provider) = row.provider
+        {
+            let name = provider.to_ascii_lowercase();
+            providers.entry(name).or_insert(provider);
+        }
+    }
+    Ok(providers)
+}
+
 /// A credential as it is handed to the teller by this opening of the home.
 fn attachable(core: &Core, held: Held) -> Attachable {
     Attachable {
@@ -307,7 +327,11 @@ fn attachable(core: &Core, held: Held) -> Attachable {
 /// `entry` as it is now, for whoever has leave to use its `revision`. What its
 /// person entered, authorized or narrowed since is another credential, which
 /// that leave is not for.
-fn same(rows: &Rows<'_, '_>, entry: EntryId, revision: u64) -> Result<EntryRow, Refusal> {
+pub(crate) fn same(
+    rows: &Rows<'_, '_>,
+    entry: EntryId,
+    revision: u64,
+) -> Result<EntryRow, Refusal> {
     let row = rows.entry(entry)?.filter(EntryRow::live);
     let row = row.ok_or(NO_ENTRY)?;
     (row.entered <= revision).then_some(row).ok_or(NOT_NEXT)
@@ -391,15 +415,7 @@ impl Kept for KeptRows {
     }
 
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| {
-            let row = rows.entry(of)?.filter(EntryRow::live).ok_or(NO_ENTRY)?;
-            let found = if row.kind == CredentialKind::OauthClient {
-                client(rows, |client| client.id == row.id)?
-            } else {
-                client(rows, |client| client.oauth == row.oauth)?
-            };
-            held(rows, &found)
-        })
+        self.read(move |rows| held(rows, &client(rows, |client| client.id == of)?))
     }
 
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
@@ -455,19 +471,43 @@ impl Kept for KeptRows {
         }))
     }
 
-    fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| held(rows, &same(rows, of, revision)?))
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
+        self.read(move |rows| {
+            let row = same(rows, of, revision)?;
+            Ok(Renewal {
+                client: held(rows, &client(rows, |client| client.oauth == row.oauth)?)?,
+                account: held(rows, &row)?,
+            })
+        })
     }
 }
 
-/// What `call` asks for, if everything about it may be so in `tx`.
-fn asked<'x>(
-    core: &Core,
-    tx: &impl Tx<'x>,
-    call: &Admitted<VaultAuthorize>,
-) -> Result<(AthanorId, AskedGrant, String), Refusal> {
-    let athanor = call.enter(tx)?.athanor();
-    let (rows, args) = (core.rows(tx), call.args());
+/// The client that an account is authorized with, as its person is shown it.
+struct Through {
+    id: EntryId,
+    revision: u64,
+    /// Whose it is.
+    athanor: AthanorId,
+    provider: String,
+    oauth: OauthBinding,
+    sign_in_url: String,
+}
+
+impl Through {
+    /// What a confirmation is bound to of it: this client as it is now, and
+    /// not another that says the same addresses.
+    fn bound(&self) -> String {
+        Digest::of(format!("{}@{}", self.id, self.revision).as_bytes()).to_string()
+    }
+}
+
+/// The client `args` ask for an account through, if `athanor` may ask for it
+/// as the rows stand.
+fn through(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    args: &VaultAuthorizeArgs,
+) -> Result<Through, Refusal> {
     let there = rows.entry(args.entry)?;
     vault::next(there.as_ref(), athanor, args.revision)?;
     let at = |provider: Option<&String>| {
@@ -478,19 +518,96 @@ fn asked<'x>(
     if !made.is_none_or(same) {
         return Err(ANOTHER_ACCOUNT);
     }
-    vault::free(&rows, athanor, args.entry, &args.name)?;
-    vault::is_placed(CredentialKind::Oauth, Some(&args.placement), false)?;
+    vault::free(rows, athanor, args.entry, &args.name)?;
+    vault::is_placed(CredentialKind::Oauth, Some(&args.placement))?;
     let is_word = |b: u8| b.is_ascii_graphic() && b != b'"' && b != b'\\';
-    let scopes = args.scopes.clone().unwrap_or_default();
-    if !scopes.iter().all(|scope| scope.bytes().all(is_word)) {
+    let mut scopes = args.scopes.iter().flatten();
+    if !scopes.all(|scope| scope.bytes().all(is_word)) {
         return Err(SCOPE_UNREAD);
     }
-    let client = client(&rows, |row| at(row.provider.as_ref()))?;
+    let at = |its: &String| its.eq_ignore_ascii_case(&args.provider);
+    let client = client(rows, |row| row.provider.as_ref().is_some_and(at))?;
     let (Some(oauth), Some(sign_in_url), Some(provider)) =
         (client.oauth, client.sign_in_url, client.provider)
     else {
         return Err(NO_CLIENT);
     };
+    Ok(Through {
+        id: client.id,
+        revision: client.revision,
+        athanor: client.athanor,
+        provider,
+        oauth,
+        sign_in_url,
+    })
+}
+
+/// What its person is shown of the account that `args` ask for through
+/// `client`: where they sign in, where its tokens come from, who said so, what
+/// stands there now that it takes the place of, and which client it is bound
+/// to.
+fn shown(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    args: &VaultAuthorizeArgs,
+    client: &Through,
+) -> Result<Vec<Also>, Refusal> {
+    let by = if client.athanor == athanor {
+        "You"
+    } else {
+        "An administrator of this CYFR"
+    };
+    let tokens = client.oauth.token_endpoint.as_str();
+    let mut shown = vec![
+        Also::says("sign_in_url", "You sign in at", client.sign_in_url.as_str()),
+        Also::says("exchange_url", "Its tokens come from", tokens),
+        Also::says("set_by", "Who set those two addresses", by),
+    ];
+    if let Some(held) = rows.entry(args.entry)? {
+        let now = EntryRow {
+            name: args.name.clone(),
+            provider: Some(client.provider.clone()),
+            destination: args.destination.clone(),
+            placement: Some(args.placement.clone()),
+            oauth: Some(client.oauth.clone()),
+            scopes: each_once(args.scopes.clone().unwrap_or_default()),
+            state: EntryState::Live,
+            ..held.clone()
+        };
+        shown.extend(instead(rows, Some(&held), &now, STAYS)?);
+    }
+    shown.push(Also::says(BINDING, "Bound as", client.bound()));
+    Ok(shown)
+}
+
+/// What a confirmation of `decl` shows its person of the account they connect
+/// (`shown`). Fails for what is refused however it is signed. Any other
+/// operation shows nothing of this.
+pub(crate) fn confirming(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    if decl.name != VaultAuthorize::NAME {
+        return Ok(Vec::new());
+    }
+    let args = read(asked)?;
+    let client = through(rows, athanor, &args).map_err(|why| why.at(Stage::Fresh))?;
+    shown(rows, athanor, &args, &client)
+}
+
+/// What `call` asks for, if everything about it may be so in `tx`, the page
+/// its person signs in at, and what their confirmation has to show.
+fn asked<'x>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    call: &Admitted<VaultAuthorize>,
+) -> Result<(AthanorId, AskedGrant, String, Vec<Also>), Refusal> {
+    let athanor = call.enter(tx)?.athanor();
+    let (rows, args) = (core.rows(tx), call.args());
+    let client = through(&rows, athanor, args)?;
+    let shows = shown(&rows, athanor, args, &client)?;
     // Back to where they are signed in, which is where they are known.
     let session = call.session().ok_or(NO_SESSION)?;
     let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
@@ -500,14 +617,14 @@ fn asked<'x>(
         client_revision: client.revision,
         revision: args.revision,
         name: args.name.clone(),
-        provider,
+        provider: client.provider,
         destination: args.destination.clone(),
         placement: args.placement.clone(),
-        oauth,
-        scopes,
+        oauth: client.oauth,
+        scopes: args.scopes.clone().unwrap_or_default(),
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
     };
-    Ok((athanor, asked, sign_in_url))
+    Ok((athanor, asked, client.sign_in_url, shows))
 }
 
 /// Begins the grant `call` asks for: its person is to go to the address this
@@ -517,7 +634,7 @@ pub(crate) async fn begin(
     call: Admitted<VaultAuthorize>,
 ) -> Result<VaultAuthorizeAnswer, Refusal> {
     let call = Arc::new(call);
-    let (_, before, sign_in_url) = core
+    let (_, before, sign_in_url, _) = core
         .store
         .read({
             let (core, call) = (core.clone(), call.clone());
@@ -536,13 +653,16 @@ pub(crate) async fn begin(
     let begun = core.store.write(Lane::Normal, {
         let core = core.clone();
         move |tx| {
-            let (athanor, asked, _) = asked(&core, tx, &call)?;
+            let (athanor, asked, _, shows) = asked(&core, tx, &call)?;
             if asked != before {
                 return Err(CLIENT_CHANGED);
             }
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it.
-            drop(call.consume_confirmation(tx)?);
+            let signed = call.consume_confirmation(tx)?;
+            if !signed.shows(&shows) {
+                return Err(CLIENT_CHANGED);
+            }
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
             let entry = call.args().entry;
             vault::make_room(&rows, athanor, entry, &asked.name, now)?;

@@ -62,7 +62,7 @@ impl Asking for Allow {
         core: &Core,
         _rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, _): (EntryId, Option<u64>),
         placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         let kind = CredentialKind::Registry;
@@ -70,6 +70,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line: Digest::of(entry.to_string().as_bytes()),
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -108,6 +109,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line,
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -156,6 +158,7 @@ impl Asking for Allow {
                 Allowed {
                     line: Digest::of(entry.to_string().as_bytes()),
                     credential: None,
+                    lent: None,
                     disclosure: Some(Box::new(Disclosure::unrecorded(held, field.clone(), to))),
                 }
             });
@@ -216,7 +219,7 @@ impl Asking for Refuse {
         _core: &Core,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
-        _entry: EntryId,
+        _entry: (EntryId, Option<u64>),
         _placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())

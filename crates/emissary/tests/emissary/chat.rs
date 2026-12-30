@@ -193,8 +193,9 @@ pub fn sealed() -> Result<Answer, Refusal> {
 }
 
 /// What puts a credential for `host` in its person's vault.
+/// A secret that signs is sent nowhere.
 pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
-    let mut credential = json!({
+    let mut args = json!({
         "entry": entry, "revision": 1, "name": kind, "kind": kind,
         "destination": {
             "hosts": [host], "scheme": "https", "port": 443, "methods": ["POST"], "paths": [],
@@ -204,11 +205,12 @@ pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
             "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
         },
     });
-    // What signs what is posted goes in no request.
-    if kind != "signing" {
-        credential["placement"] = "/bot{}".into();
+    if kind == "signing" {
+        args.as_object_mut().unwrap().remove("destination");
+    } else {
+        args["placement"] = "/bot{}".into();
     }
-    credential
+    args
 }
 
 /// The secret what WhatsApp posts is signed with, in Alice's vault.

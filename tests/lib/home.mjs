@@ -244,13 +244,14 @@ export class Session {
     return this.first("system.cards", {}, (item) => (item.card === card ? item : undefined));
   }
 
-  /** Stores a credential: `fields` sealed to the teller's own key, bound to all that is said beside it. One that goes in requests goes in their `authorization` header, unless `placement` says where else. */
+  /** Stores a credential: `fields` sealed to the teller's own key, bound to all that is said beside it. A bundle and a secret that signs are given no `destination`: neither is sent anywhere. One that is sent goes in the `authorization` header, unless `placement` says where else, and a client's secret in no request a home asks for. */
   async stores({ name, kind = "api_key", fields, destination, placement = "authorization: Bearer {}", disclosable = false, provider }) {
     const { intake } = await this.call("vault.intake", {});
     const entry = `ent_${uuidv7()}`;
-    const goes = !["bundle", "signing", "oauth_client"].includes(kind);
-    const bound = { entry, revision: 1, kind, destination, ...(goes ? { placement } : {}), disclosable };
-    const binding = { home: intake.home, athanor: intake.athanor, ...bound };
+    const goes = destination && kind !== "oauth_client";
+    const bound = { entry, revision: 1, kind, ...(destination ? { destination } : {}), ...(goes ? { placement } : {}), disclosable };
+    const nowhere = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] };
+    const binding = { home: intake.home, athanor: intake.athanor, destination: nowhere, ...bound };
     const secret = await sealed(intake, canonical(binding), canonical(fields));
     const { stored } = await this.confirmed("vault.put", { ...bound, name, ...(provider ? { provider } : {}), sealed: secret });
     return stored;
@@ -296,6 +297,18 @@ const CREDIT = 1024;
 /** The streams of the first lane, which take no credit. */
 const FIRST_LANE = ["system.cards"];
 
+/** How long a stream or a socket may be open still once the right it stands on is gone (architecture/ARCHITECTURE.md §6.5). */
+export const ENDS_WITHIN_MS = 5_000;
+
+/** What `ending`, a stream's `ended` or a socket's `over`, comes to, where that is in time from now on: whoever calls was just told that the right it stands on is gone. */
+export function endsInTime(ending) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`it was open ${ENDS_WITHIN_MS} ms after its right was gone`)), ENDS_WITHIN_MS);
+  });
+  return Promise.race([ending, late]).finally(() => clearTimeout(timer));
+}
+
 /**
  * One stream as it was heard, from its first item on. Nothing here sleeps and
  * looks again: whoever waits is told by the item, the end or the socket that
@@ -309,6 +322,8 @@ const FIRST_LANE = ["system.cards"];
 export class Stream {
   /** Every item heard, `{ seq, data }`. */
   items = [];
+  /** What the home said of it after it had ended it, which is nothing where the home keeps its word. */
+  late = [];
   /** Why it ended, once it has: the home's reason, or `closed` with its socket or by its reader. */
   ended;
   #ends;
@@ -353,6 +368,7 @@ export class Stream {
 
   /** An item of it, as its socket heard it. */
   hears({ seq, data }) {
+    if (this.#why) return void this.late.push({ seq, data });
     const at = this.items.push({ seq, data }) - 1;
     for (const wait of [...this.#waits]) wait(at);
     // By half at a time, as a kernel does, unless whoever waited for this one reads no more.
@@ -448,13 +464,17 @@ export class Sync {
   sub(stream, args = {}, { cursor, credit } = {}) {
     const id = this.#next++;
     const ahead = credit === undefined && !FIRST_LANE.includes(stream) ? CREDIT : undefined;
-    const read = new Stream(stream, { ahead, within: this.#home.within, says: (frame) => this.#socket.say({ ...frame, id }) });
+    const says = (frame) => {
+      // What crosses its reader's last word on the way is nobody's to hear. One the home ends is listened to still.
+      if (frame.t === "unsub") this.#streams.delete(id);
+      this.#socket.say({ ...frame, id });
+    };
+    const read = new Stream(stream, { ahead, within: this.#home.within, says });
     if (this.#ended) {
       read.over("closed", this.#ended);
       return read;
     }
     this.#streams.set(id, read);
-    void read.ended.then(() => this.#streams.delete(id));
     const asked = { cursor, credit: credit ?? ahead };
     this.#socket.say({ t: "sub", id, stream, args, ...Object.fromEntries(Object.entries(asked).filter(([, said]) => said !== undefined)) });
     return read;
