@@ -897,7 +897,7 @@ fn first(more: &[arca::Statement]) -> DomainSpec {
 const LATER_TABLES: [(&str, &str); 2] = [
     (
         "compendium_source_revisions",
-        "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id)",
+        "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id, revision)",
     ),
     (
         "compendium_changes",
