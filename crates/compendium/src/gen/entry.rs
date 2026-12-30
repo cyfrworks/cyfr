@@ -350,6 +350,12 @@ pub mod entry {
                 skip_serializing_if = "Option::is_none"
             )]
             source: Option<Source>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            unused: Option<Vec<Unused>>,
             versions: Vec<Stored>,
         },
         #[serde(rename = "file")]
@@ -1091,6 +1097,33 @@ pub mod entry {
                 9007199254740991,
             )?;
             ::prima::op::check_text("version", &self.version, 5, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unused {
+        pub address: bool,
+        pub default: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub version: Option<String>,
+    }
+    ::prima::object_only!(Unused);
+    impl ::std::fmt::Debug for Unused {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unused")
+        }
+    }
+    impl ::prima::op::Bounded for Unused {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("default", &self.default, 0, 64)?;
+            if let Some(value) = &self.version {
+                ::prima::op::check_text("version", value, 5, 64)?;
+            }
             Ok(())
         }
     }

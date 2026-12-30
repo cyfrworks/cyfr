@@ -105,7 +105,7 @@ struct Ran {
     /// What it drew on.
     read: ScopeSet,
     /// The defaults its person changed that have its key go somewhere else.
-    moved: Vec<String>,
+    moved: Option<String>,
 }
 
 impl Ran {
@@ -114,7 +114,7 @@ impl Ran {
         Self {
             end: RunEnd::Uncertain,
             read: ScopeSet::new(),
-            moved: Vec::new(),
+            moved: None,
         }
     }
 }
@@ -1147,7 +1147,11 @@ impl Engine {
                 let Some(view) = runs.get(rows, run)? else {
                     return Ok(None);
                 };
-                let moved = runs.moved(rows, run)?;
+                // It is asked of one that is over alone.
+                let moved = match view.state {
+                    RunState::Ended(_) => runs.moved(rows, run)?,
+                    _ => None,
+                };
                 Ok(Some((view, moved)))
             });
             match seen.await? {
@@ -1368,19 +1372,16 @@ struct Thinking {
 
 /// Has a model that no key fits be told from one whose person had it asked
 /// somewhere else: what they changed is named, and how to undo it.
-fn named(why: &mut Refusal, moved: &[String]) {
-    const MOST: usize = 4;
+fn named(why: &mut Refusal, moved: Option<&str>) {
     const CHARS: usize = 64;
-    if why.reason != Reason::new(NO_KEY) || moved.is_empty() {
+    let Some(moved) = moved.filter(|_| why.reason == Reason::new(NO_KEY)) else {
         return;
-    }
-    let name = |name: &String| -> String { name.escape_debug().take(CHARS).collect() };
-    let names: Vec<_> = moved.iter().take(MOST).map(name).collect();
+    };
+    let name: String = moved.escape_debug().take(CHARS).collect();
     why.reason = Reason::new("model_key_elsewhere");
     why.message = format!(
-        "No key fits where this model is asked. You changed {}: add a key for that address, or \
-         undo the change on the reagent's page under Entries.",
-        names.join(", ")
+        "No key fits where this model is asked. You changed {name}: add a key for that address, or \
+         undo the change on the reagent's page under Entries."
     )
     .into();
 }
@@ -1527,7 +1528,7 @@ fn brain_said(came: Came) -> Vec<TurnEvent> {
                 let mut said = vec![TurnEvent::BrainDrew(read)];
                 said.extend(heard(&json::write(&answer)));
                 if let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last_mut() {
-                    named(why, &moved);
+                    named(why, moved.as_deref());
                 }
                 return said;
             }
@@ -1633,7 +1634,7 @@ mod tests {
         let said = brain_said(Came::Ran(Ran {
             end: RunEnd::Completed(answer),
             read: lent.clone(),
-            moved: Vec::new(),
+            moved: None,
         }));
         assert_eq!(said[0], TurnEvent::BrainDrew(lent));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
@@ -1648,13 +1649,13 @@ mod tests {
 
     #[test]
     fn a_model_no_key_fits_names_what_its_person_changed() {
-        let said = |kind: &str, moved: &[&str]| {
+        let said = |kind: &str, moved: Option<&str>| {
             let answer =
                 format!(r#"{{"err":{{"kind":"{kind}","message":"No.","provider":null}}}}"#);
             let said = brain_said(Came::Ran(Ran {
                 end: RunEnd::Completed(json::read(answer.as_bytes()).unwrap()),
                 read: ScopeSet::new(),
-                moved: moved.iter().map(|it| (*it).to_owned()).collect(),
+                moved: moved.map(str::to_owned),
             }));
             let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last() else {
                 panic!("{said:?}")
@@ -1664,7 +1665,7 @@ mod tests {
                 why.message.clone().into_owned(),
             )
         };
-        let changed = &["base_url"][..];
+        let changed = Some("base_url");
         let (reason, message) = said("secret-denied", changed);
         assert_eq!(reason, "model_key_elsewhere");
         assert_eq!(
@@ -1672,7 +1673,7 @@ mod tests {
             "No key fits where this model is asked. You changed base_url: add a key for that \
              address, or undo the change on the reagent's page under Entries."
         );
-        assert_eq!(said("secret-denied", &[]).0, NO_KEY);
+        assert_eq!(said("secret-denied", None).0, NO_KEY);
         assert_eq!(said("overloaded", changed).0, "model_unavailable");
     }
 }

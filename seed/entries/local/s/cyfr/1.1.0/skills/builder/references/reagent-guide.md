@@ -912,7 +912,7 @@ models: async func() -> result<list<model>, declined>;
 
 The two are one crate with two builds. Each makes the request itself and names its `api_key` need as the `connection`, so the key stays with CYFR.
 
-**`describe`** says what the reagent can do. Asked of no model it needs no key. Asked of one, `{"model": "gpt-5.5"}`, it adds that model's limits:
+**`describe`** says what the reagent can do. Asked of no model it needs no key. Asked of one, `{"model": "gpt-5.5"}`, it adds that model's limits, which `openrouter` reads from its provider's list with the person's key:
 
 ```json
 {"ok": {
@@ -925,7 +925,7 @@ The two are one crate with two builds. Each makes the request itself and names i
 
 `options` names what a caller may set in a request, each with a `name`, a `kind` and a `default`. Aqua asks `describe` of no model, and reads which kinds of picture the reagent takes from `media-types`.
 
-**`models`** lists the provider's models. OpenRouter's list needs no key, so it proves nothing of one.
+**`models`** lists the provider's models. It asks with the person's key, so without one that fits it is declined `secret-denied`. OpenRouter lists its models to any key, so a list from it proves nothing of the key.
 
 **`chat`** is one turn. Its arguments:
 

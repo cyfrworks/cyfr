@@ -9,10 +9,10 @@ use arca::{Quota, StorageCeiling};
 use compendium::ops::entry::{Content, Follows, Kind, Origin};
 use compendium::ops::source::Content as Written;
 use compendium::ops::{
-    EntryActivate, EntryActivateArgs, EntryFork, EntryForkAnswer, EntryForkArgs, EntryHandlers,
-    EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryRemove, EntryRemoveArgs, EntrySearch,
-    EntrySearchAnswer, EntrySearchArgs, SourceHandlers, SourceWrite, SourceWriteAnswer,
-    SourceWriteArgs,
+    EntryActivate, EntryActivateArgs, EntryDeactivate, EntryDeactivateArgs, EntryFork,
+    EntryForkAnswer, EntryForkArgs, EntryHandlers, EntryInspect, EntryInspectAnswer,
+    EntryInspectArgs, EntryRemove, EntryRemoveArgs, EntrySearch, EntrySearchAnswer,
+    EntrySearchArgs, SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
@@ -378,6 +378,78 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
     );
 }
 
+/// What was changed and does nothing in the version in use is said, with the
+/// latest version that uses it. An address is so too where the version has it
+/// and sends to a host of its own: nobody hears of that otherwise.
+#[tokio::test]
+async fn an_entry_says_what_was_changed_and_is_used_for_nothing() {
+    let home = Home::new();
+    let sends = |host: &str| {
+        format!(
+            r#","caps":{{"egress":{{"domains":["{host}"]}}}},"defaults":{{"at":"https://a.example","days":3}}"#
+        )
+    };
+    holds(&home, "asks", "1.0.0", &sends("a.example")).await;
+    holds(&home, "asks", "2.0.0", &sends("{at}")).await;
+    holds(&home, "asks", "2.1.0", &sends("{at}")).await;
+    holds(&home, "asks", "3.0.0", r#","defaults":{"weeks":3}"#).await;
+    let says = async |version: &str, changes: &str| {
+        let args = EntryActivateArgs {
+            entry: entry(&format!("r:local.asks:{version}")),
+            changes: Some(Document::parse(changes).unwrap()),
+        };
+        let call = home.admit::<EntryActivate>(args).await;
+        let activated = EntryHandlers::activate(&*home.compendium, call).await;
+        activated.unwrap();
+        let answer = inspect(&home, "r:local.asks").await.unwrap();
+        let EntryInspectAnswer::Entry { unused, .. } = answer else {
+            panic!("an entry")
+        };
+        let unused = unused.unwrap_or_default().into_iter();
+        let said = unused.map(|it| (it.default, it.address, it.version));
+        said.collect::<Vec<_>>()
+    };
+    let at = r#"{"at":"https://gw.example","days":4}"#;
+    let latest = |version: &str| Some(version.to_owned());
+    let moved = ("at".to_owned(), true, latest("2.1.0"));
+    assert_eq!(says("1.0.0", at).await, [moved]);
+    assert_eq!(says("2.0.0", at).await, []);
+    assert_eq!(says("1.0.0", r#"{"days":4}"#).await, []);
+    // One that has none of it, and the other way about.
+    let days = ("days".to_owned(), false, latest("2.1.0"));
+    assert_eq!(says("3.0.0", r#"{"days":4,"weeks":4}"#).await, [days]);
+    let weeks = ("weeks".to_owned(), false, latest("3.0.0"));
+    assert_eq!(says("2.0.0", r#"{"days":4,"weeks":4}"#).await, [weeks]);
+}
+
+/// Whoever asks for an entry that is there and switched off is told so, and of
+/// one that never was that it is not there.
+#[tokio::test]
+async fn an_entry_that_is_switched_off_is_told_from_one_that_is_not_there() {
+    let home = Home::new();
+    holds(&home, "kept", "1.0.0", "").await;
+    let args = EntryDeactivateArgs {
+        entry: entry("r:local.kept"),
+    };
+    let call = home.admit::<EntryDeactivate>(args).await;
+    let off = EntryHandlers::deactivate(&*home.compendium, call).await;
+    off.unwrap();
+    for (named, why) in [
+        ("r:local.kept", Some("entry_not_active")),
+        ("r:local.kept:1.0.0", None),
+        ("r:local.kept:2.0.0", Some("entry_not_found")),
+        ("r:local.gone", Some("entry_not_found")),
+    ] {
+        let named = entry(named);
+        let read = home.read(athanor_of(me()), move |compendium, rows| {
+            compendium.entries().runnable(rows, &named).map(drop)
+        });
+        let said = read.await.err();
+        assert_eq!(said.as_ref().map(|it| it.reason.as_str()), why);
+    }
+    inspect(&home, "r:local.kept").await.unwrap();
+}
+
 #[tokio::test]
 async fn what_was_changed_waits_for_a_version_that_has_it() {
     let home = Home::new();
@@ -586,11 +658,11 @@ async fn an_entry_that_is_switched_off_is_kept_whole_and_can_be_used_again() {
     let refused = home.deactivate("r:local.never").await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "entry_not_found");
     // Somebody else's is told as one that never was.
-    let args = compendium::ops::EntryDeactivateArgs {
+    let args = EntryDeactivateArgs {
         entry: entry("r:local.kept"),
     };
     let other = person(people().seated[1]);
-    let call = home.admit_as::<compendium::ops::EntryDeactivate>(&other, args);
+    let call = home.admit_as::<EntryDeactivate>(&other, args);
     let theirs = EntryHandlers::deactivate(&*home.compendium, call.await).await;
     assert_eq!(theirs.err(), Some(refused));
 }

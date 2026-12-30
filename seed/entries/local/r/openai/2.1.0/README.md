@@ -8,13 +8,13 @@ It exports `model:chat/chat@1.0.0`, whose WIT is `src/wit/chat.wit`. Any later m
 
 - `chat` answers a request whole. While it runs, the answer streams on the run's events: `text.delta`, `tool_call.start`, `tool_call.delta`, `tool_call.end`, `usage`, `stop`, and `declined` when the model or its provider does not answer.
 - `describe` says what the reagent can do, without a key. Asked about a model, it adds that model's context window and output ceiling from a table in `src/src/openai.rs` (OpenAI's model listing reports neither), and declines a model it does not know as `unknown-model`.
-- `models` lists the models the bound key reaches.
+- `models` lists the models the key reaches.
 
 A provider's refusal is the result's `declined` case, part of the reagent's answer, never CYFR's error. A request that sets no `max-tokens` is sent 16,384, the default `describe` reports.
 
 ## The source
 
-The source is one crate, `src/`, built for this reagent with `--features openai`. The openrouter reagent is built from the same source with `--features openrouter`. What the two share is in `src/src/chat.rs`, `stream.rs` and `ids.rs`; this provider's mapping is in `src/src/openai.rs`. Its library tests (`cargo test --lib --features openai` in `src/`) read the shared vector `tests/fixtures/model_chat.json`; `scripts/test-catalysts.sh` runs them for both builds.
+The source is one crate, `src/`, built for this reagent with `--features openai`. The openrouter reagent is built from the same source with `--features openrouter`. What the two share is in `src/src/chat.rs`, `stream.rs` and `ids.rs`; this provider's mapping is in `src/src/openai.rs`. Its library tests read the vector that every model reagent shares, `contracts/vectors/model_chat.json` in CYFR's repository, where `scripts/test-reagents.sh` puts it beside a copy of the crate and runs them for both builds.
 
 ## Where it asks
 
@@ -22,4 +22,4 @@ One default may be changed: `base_url`, `https://api.openai.com` as it ships. It
 
 ## Credentials
 
-The reagent declares one need, `api_key`, which a person binds to a key of theirs in the reagent's grant sheet. Every request it makes names that need as its `connection`. CYFR attaches the bound key as `Authorization: Bearer {value}`, and only to a request the key's destination admits, so the reagent never holds the key. With no key that fits the request, `chat` and `models` are declined `secret-denied`.
+The reagent declares one need, `api_key`. A person stores a key of theirs under **Settings → Credentials**, with the host it may be sent to: `api.openai.com`, or that of the address they changed `base_url` to. Every request the reagent makes names the need as its `connection`. CYFR looks for a key whose own destination covers the request, asks the person whether it may be used, and attaches it as `Authorization: Bearer {value}`, so the reagent never holds it. With no key that fits, `chat` and `models` are declined `secret-denied`.

@@ -187,11 +187,12 @@ build() {
   echo "building $label from $crate${feature:+ with $feature}"
   # The paths rustc embeds are named apart from where they are here: the
   # crate, the Cargo home, and std's sources, which are its commit's.
-  local cargo_home rust_src rust_commit
+  local cargo_home rust_src rust_commit unit=$'\x1f'
   cargo_home="$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd -P)"
   rust_src="$(cd "$crate" && rustc --print sysroot)/lib/rustlib/src/rust"
   rust_commit="$(cd "$crate" && rustc -vV | sed -n 's/^commit-hash: //p')"
-  (cd "$crate" && RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/reagent --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rust_src=/rustc/$rust_commit" \
+  # Each is one argument, whatever is in the path.
+  (cd "$crate" && env -u RUSTFLAGS CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/reagent$unit--remap-path-prefix=$cargo_home=/cargo$unit--remap-path-prefix=$rust_src=/rustc/$rust_commit" \
     cargo build --release --target wasm32-wasip2 --quiet ${feature:+--features "$feature"})
   built="$(ls "$crate"/target/wasm32-wasip2/release/*.wasm | head -1)"
   # Everybody gets these bytes, and none of them says who built them.

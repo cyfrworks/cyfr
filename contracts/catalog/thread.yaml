@@ -349,8 +349,10 @@ $defs:
       - provider_silent
       # The answer was empty, or could not be read.
       - nothing_said
-      # The reagent that asks the model is not here, or not switched on.
+      # The reagent that asks the model is not here.
       - reagent_missing
+      # It is here, and its person switched it off.
+      - reagent_off
       # There is no such program, or it is none to think with.
       - program_missing
       # The program is not installed, or not in a version that works.

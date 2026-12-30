@@ -140,7 +140,7 @@ async fn a_changed_address_that_no_credential_is_for_is_named() {
         said.push(fields.contains("It goes to example.com because you changed at:"));
     }
     assert_eq!(said, [false, true]);
-    assert_eq!(moved, [vec![], vec!["at".to_owned()]]);
+    assert_eq!(moved, [None, Some("at".to_owned())]);
     assert!(home.custody.asked().is_empty());
 }
 
@@ -166,6 +166,55 @@ async fn a_need_that_goes_there_by_itself_blames_no_change() {
         .await;
     let (_, fields) = refused.refused();
     assert!(fields.contains("No credential fits.\""), "{fields}");
+}
+
+/// Of a run that could use no credential but by the one address its person
+/// changed, whoever started it learns which that was. Where any goes elsewhere
+/// too it may have lacked that one, and no change is blamed.
+#[tokio::test]
+async fn a_change_is_named_only_where_every_key_goes_by_it() {
+    let (ships, moved) = ("https://api.openai.com/v1", "https://example.com/v1");
+    let key = |hosts: &[&str]| {
+        let mut key = addressed()["needs"]["key"].clone();
+        key["hosts"] = json!(hosts);
+        key
+    };
+    let at = json!({ "at": moved });
+    for (needs, changes, named) in [
+        (vec![key(&["{at}"])], at.clone(), Some("at")),
+        (vec![key(&["{at}"]), key(&["{at}"])], at.clone(), Some("at")),
+        (vec![key(&["{at}"])], json!({}), None),
+        // Another goes to the very host by itself, or to one of its own.
+        (
+            vec![key(&["example.com"]), key(&["{at}"])],
+            at.clone(),
+            None,
+        ),
+        (vec![key(&["{at}"]), key(&["a.example"])], at.clone(), None),
+        // The same one goes to a second host.
+        (vec![key(&["{at}", "a.example"])], at.clone(), None),
+        (vec![key(&["{at}", "example.com"])], at, None),
+        // Each goes by a change of its own.
+        (
+            vec![key(&["{at}"]), key(&["{to}"])],
+            json!({ "at": moved, "to": "https://b.example" }),
+            None,
+        ),
+    ] {
+        let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+        let mut asks = addressed();
+        asks["caps"]["egress"]["domains"] = json!(["*"]);
+        asks["defaults"]["to"] = json!(ships);
+        let all = needs.iter().enumerate();
+        let all = all.map(|(n, need)| (format!("key{n}"), need.clone()));
+        asks["needs"] = serde_json::Value::Object(all.collect());
+        let said = asks["needs"].to_string();
+        home.holds_reagent("asks", asks).await;
+        home.changes("r:local.asks:1.0.0", changes).await;
+        let run = home.start(ASKS, "api#go", json!({})).await;
+        worker.started.recv().await.unwrap();
+        assert_eq!(home.moved(run).await.as_deref(), named, "{said}");
+    }
 }
 
 /// A run is of the build it began with. Its name may be another's by the time

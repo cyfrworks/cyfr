@@ -16,7 +16,6 @@ const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
-const kindOf = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "list" : typeof value);
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
 /** What a version that is another by now is refused with. */
@@ -97,7 +96,7 @@ export function entry(ground: Ground, named: string): View {
   };
   const input = (fields: object) => fields as Record<string, unknown>;
 
-  function drawn({ entry, active, offered, follows, origin, build, described, source, versions, changes }: Inspected): HTMLElement[] {
+  function drawn({ entry, active, offered, follows, origin, build, described, source, versions, changes, unused }: Inspected): HTMLElement[] {
     const using = active ? at(entry, active) : undefined;
     const stored = versions.map(({ version, digest, origin, stored_at }) => row(
       version,
@@ -126,10 +125,9 @@ export function entry(ground: Ground, named: string): View {
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) {
-      // What another version has and this one has not, or as another kind of value, does nothing here.
-      const own = (described?.manifest.defaults ?? {}) as Record<string, unknown>;
-      const idle = Object.keys(changes).filter((name) => !Object.hasOwn(own, name) || kindOf(own[name]) !== kindOf(changes[name]));
-      parts.push(part("Changed defaults", facts(changes), described !== undefined && idle.length > 0 && el("p", { class: "quiet" }, `Not used by version ${described.version}: ${idle.join(", ")}.`)));
+      const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
+        `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : "No version here does."}`));
+      parts.push(part("Changed defaults", facts(changes), ...idle));
     }
     // A scroll has no defaults, and nothing runs one.
     if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));

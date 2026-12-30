@@ -33,7 +33,7 @@ export interface EntryInspectArgs {
   functions?: boolean;
   log?: BuildId;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
@@ -134,6 +134,12 @@ export interface Stored {
   origin: Origin;
   stored_at: number;
   version: Version;
+}
+
+export interface Unused {
+  address: boolean;
+  default: string;
+  version?: Version;
 }
 
 export type Version = string;

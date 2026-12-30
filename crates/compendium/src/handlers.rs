@@ -17,6 +17,7 @@ use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::bundle;
 use crate::entries;
+use crate::manifest::Manifest;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
@@ -27,7 +28,7 @@ use crate::ops::{
     SourceWriteAnswer, build, entry,
 };
 use crate::registry::Published;
-use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
+use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, Sources};
 use crate::version::Origin;
@@ -216,7 +217,7 @@ fn described(
     let held = match core.held(rows, asked) {
         Ok(held) => Some(held),
         // It may be written and not built, or run at no version.
-        Err(why) if why == NOT_FOUND && asked.version().is_none() => None,
+        Err(why) if (why == NOT_FOUND || why == NOT_ACTIVE) && asked.version().is_none() => None,
         Err(why) => return Err(why),
     };
     let versions = rows::versions(rows, &name)?;
@@ -248,6 +249,15 @@ fn described(
             version: held.manifest.entry.version().unwrap_or_default().to_owned(),
         })
     };
+    let unused = match (&activated, &changes) {
+        (Some(activated), Some(changes)) => {
+            let versions = rows::manifests(rows, &name)?;
+            let uses = |it: &&Manifest| it.entry.version() == Some(&*activated.active.version);
+            let uses = versions.iter().find(uses).ok_or(CORRUPT)?;
+            uses.unused(&versions, &changes.text)?
+        }
+        _ => Vec::new(),
+    };
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
@@ -260,6 +270,7 @@ fn described(
         origin: rows::origin(rows, &name)?.map(Into::into),
         described: held.map(describe).transpose()?,
         source: None,
+        unused: (!unused.is_empty()).then_some(unused),
         entry: name,
         versions: versions
             .into_iter()

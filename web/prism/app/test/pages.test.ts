@@ -252,14 +252,16 @@ test("a run says what its person had changed of the reagent's defaults as it beg
 });
 
 test("an entry says which of the changed defaults its version does not use", async () => {
-  const of = (changes: Json) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes, described: { version: "1.0.0", digest: "sha256:0", manifest: { defaults: { at: "https://a.example", days: 3 } } }, versions: [] } });
-  const said = async (changes: Json) => {
-    const { ground: on } = await ground({ "entry.inspect": of(changes) });
+  const of = (unused?: Json[]) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes: { at: "https://gw.example", weeks: 1 }, ...(unused && { unused }), versions: [] } });
+  const said = async (unused?: Json[]) => {
+    const { ground: on } = await ground({ "entry.inspect": of(unused) });
     const parts = (await shown(entry(on, "r:local.asks"))).classed("part");
     return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent ?? "";
   };
-  assert.match(await said({ at: "https://gw.example", weeks: 1, days: "3" }), /Not used by version 1\.0\.0: weeks, days\./);
-  assert.doesNotMatch(await said({ at: "https://gw.example" }), /Not used/);
+  const both = await said([{ default: "at", address: true, version: "2.0.0" }, { default: "weeks", address: false }]);
+  assert.match(both, /Version 1\.0\.0, which is in use, does not send to your at: it has an address of its own\. Version 2\.0\.0 does send there\./);
+  assert.match(both, /does not use your weeks\. No version here does\./);
+  assert.doesNotMatch(await said(), /in use/);
 });
 
 test("whoever is let in may be made an administrator or removed, and what someone left is erased while it is there", async () => {

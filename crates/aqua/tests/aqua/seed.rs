@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use aqua::ops::crew::Brain;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer, CrewSetArgs};
 use aqua::seed::Shipped;
 use aqua::testkit::{Stands, changes_rules, keeps_file, older, stands};
@@ -513,6 +514,61 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     let left = "SELECT m.name || '.' || c.name FROM sqlite_schema m, pragma_table_info(m.name) c
         WHERE m.name LIKE 'aqua_crew%' AND c.name IN ('digest', 'holder', 'size', 'dropped')";
     assert_eq!(place.says(left), [""; 0]);
+}
+
+/// A home wrote the model it began with beside whatever its person changed of
+/// their crew. Nobody chose that, and it is the release's again. What they did
+/// choose stays, also where it differs from that by its version alone.
+#[tokio::test]
+async fn a_brain_that_nobody_chose_is_the_release_s_again() {
+    let (place, release) = (Place::new(), Release::of("v1"));
+    let before = DomainSpec {
+        migrations: &aqua::DOMAIN.migrations[..6],
+        ..aqua::DOMAIN
+    };
+    let (home, lease) = place.opens_with(before, &release);
+    testing::resident(&home.sanctum, me()).await;
+    assert_eq!(opens_anew(&home).await, Ok(1));
+    let brain = |reagent: &str, model: &str| {
+        let brain = json!({ "model": { "model": model, "reagent": reagent } });
+        serde_json::from_value::<Brain>(brain).unwrap()
+    };
+    let set = |name: &str, brain: Brain| CrewSetArgs {
+        brain: Some(brain),
+        name: name.to_owned(),
+        retired: None,
+        seen: None,
+        text: Some("Mine.".to_owned()),
+        tools: None,
+    };
+    let chosen = [
+        ("ada", brain("r:local.openai:2.0.3", "gpt-5.2-mini")),
+        ("bob", brain("r:local.openai:2.1.0", "gpt-5.2")),
+        ("eve", brain("r:local.openrouter:2.0.4", "gpt-5.2")),
+    ];
+    let mut writes_all = vec![set(SOUL, brain("r:local.openai:2.0.3", "gpt-5.2"))];
+    writes_all.extend(chosen.iter().map(|(name, brain)| set(name, brain.clone())));
+    writes(&home, move |rows| {
+        for args in &writes_all {
+            Crew::set(rows, args)?;
+        }
+        Ok(())
+    })
+    .await;
+    drop(home);
+    lease.release().await.unwrap();
+
+    let (home, _lease) = place.opens(&release);
+    let who = async |name: Option<&'static str>| {
+        let who = writes(&home, move |rows| Crew::who(rows, name)).await;
+        (who.text, who.brain)
+    };
+    let (text, thinks) = who(None).await;
+    assert!(text.starts_with("Mine."), "{text}");
+    assert_eq!(thinks, brain("r:local.openai", "gpt-5.2"));
+    for (name, brain) in chosen {
+        assert_eq!(who(Some(name)).await.1, brain, "{name}");
+    }
 }
 
 /// What each revision of `name` says of its tools: the text its row has, or

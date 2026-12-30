@@ -1623,6 +1623,10 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
             Err(refused(Class::NotFound, "entry_not_found")),
             Unanswered::ReagentMissing,
         ),
+        (
+            Err(refused(Class::NotFound, "entry_not_active")),
+            Unanswered::ReagentOff,
+        ),
     ];
     for (failure, why) in failures {
         let home = home(Scripted::default().then(failure));

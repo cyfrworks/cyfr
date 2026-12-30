@@ -36,7 +36,10 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "Its model gave no answer that could be read. Ask again, or choose another model."
         }
         "reagent_missing" => {
-            "The reagent that asks its model is not here, or is switched off. Switch it on, or choose another."
+            "The reagent that asks its model is not here. Get it under Entries, or choose another."
+        }
+        "reagent_off" => {
+            "The reagent that asks its model is switched off. Choose a version of it under Entries, then ask again."
         }
         "program_missing" => {
             "There is no program here that it can think with under the name chosen. Add that program, or choose another."

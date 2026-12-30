@@ -315,6 +315,7 @@ mkdir -p "$scratch/bin" "$scratch/home/.cargo"
 cat > "$scratch/bin/cargo" <<'EOF'
 #!/bin/sh
 [ "$1" = build ] || exit 0
+[ -z "${FLAGS:-}" ] || printf '%s\n' "${RUSTFLAGS:-none}" "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' '\n' > "$FLAGS"
 mkdir -p target/wasm32-wasip2/release && printf '%s' "$BUILT" > target/wasm32-wasip2/release/model.wasm
 EOF
 cat > "$scratch/bin/rustc" <<'EOF'
@@ -330,6 +331,17 @@ if [ "$code" -eq 1 ] && has_err "holds a path below $scratch/home" && [ "$(cat "
 else
   fail "$label"
 fi
+
+# Cargo splits RUSTFLAGS at its spaces, and CARGO_ENCODED_RUSTFLAGS at none.
+label="a build in a folder with a space in its name gives rustc each path whole"
+stamp_repo
+mv "$repo" "$scratch/a repo" && cd "$scratch/a repo" || exit 1
+at=$(pwd -P)
+PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT=built FLAGS="$scratch/flags" run "$stamp_check" "$ra" --feature one
+wants=$(printf '%s\n' none "--remap-path-prefix=$at/$ra/src=/reagent" \
+  "--remap-path-prefix=$(cd "$scratch/home/.cargo" && pwd -P)=/cargo" \
+  "--remap-path-prefix=/sysroot/lib/rustlib/src/rust=/rustc/0")
+if [ "$code" -eq 0 ] && [ "$(cat "$scratch/flags")" = "$wants" ]; then pass "$label"; else fail "$label"; fi
 
 label="the stamp check refuses a stamp naming a missing source"
 stamp_repo
