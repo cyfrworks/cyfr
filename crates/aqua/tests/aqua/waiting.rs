@@ -827,6 +827,7 @@ mod of_the_homes_own {
     use std::time::Duration;
 
     use aqua::Aqua;
+    use aqua::ops::thread::ThreadEvent;
     use aqua::ops::{
         CrewHandlers, CrewSet, CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
     };
@@ -834,7 +835,8 @@ mod of_the_homes_own {
     use opus::RunState;
     use opus::testkit::Scripted;
     use prima::task::Exit;
-    use prima::{CardId, Refusal, StandingId, ThreadId};
+    use prima::{Actor, CardId, Refusal, StandingId, ThreadId, TurnId};
+    use sanctum::cards::Withdrawal;
     use sanctum::ops::system::Card;
     use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
     use sanctum::testing::{self, alice};
@@ -843,7 +845,7 @@ mod of_the_homes_own {
     use serde_json::value::to_raw_value;
 
     use super::super::assistant::hears;
-    use super::super::live::{live, live_in_a_file, opened, say, signs_in};
+    use super::super::live::{closes, live, live_in_a_file, opened, say, signs_in};
     use super::super::turns::{Home, calls, ended, in_a_word, raw, says, until_it_waits, waiting};
 
     fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
@@ -886,10 +888,15 @@ mod of_the_homes_own {
 
     /// `who` allows once what they are asked on, and whoever asked hears.
     async fn allows(sanctum: &Sanctum, aqua: &Aqua, who: &Caller) {
+        settles_as(sanctum, aqua, who, "allow_once").await;
+    }
+
+    /// The same, with `verdict`.
+    async fn settles_as(sanctum: &Sanctum, aqua: &Aqua, who: &Caller, verdict: &str) {
         let mut cards = cards_of(sanctum, who).await;
         let asked = in_time(cards.next()).await.expect("they are asked").data;
         let (card, revision) = (asked.card, asked.revision);
-        let verdict = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
+        let verdict = json!({ "card": card, "revision": revision, "verdict": verdict });
         let raw = RawCall::new(to_raw_value(&verdict).unwrap().into());
         let settle = sanctum.gate().admit::<SystemSettle>(who, raw).await;
         SystemHandlers::settle(sanctum, settle.unwrap())
@@ -982,10 +989,10 @@ mod of_the_homes_own {
     }
 
     /// A home that is updated had a turn of a schedule's going on, a note that
-    /// waited behind it, a turn that waited for its person at a card, and a note
-    /// nobody had heard of. All of it goes on where its schedule was never
-    /// stopped, and none of it where that was paused and given back since,
-    /// though nobody had heard of that either.
+    /// waited behind it, and a turn that waited for its person at a card. All of
+    /// it goes on where its schedule was never stopped, and none of it where
+    /// that was paused and given back since, though nobody had heard of that
+    /// either.
     #[tokio::test]
     async fn what_an_older_home_had_waiting_goes_on_by_the_right_it_has_still() {
         for is_lost in [false, true] {
@@ -1048,7 +1055,12 @@ mod of_the_homes_own {
             home.carry().await;
             hears(&home, "aqua.wake").await;
             home.carry().await;
+            // Nobody knows the words of what an older release told as it
+            // fired: it is not said, and the next is.
+            assert_eq!(script.started().len(), if is_lost { 2 } else { 3 });
             if !is_lost {
+                fires(&home, says_it, 2).await;
+                home.carry().await;
                 allows(&home.sanctum, &home.aqua, &me).await;
             }
             home.carry().await;
@@ -1225,6 +1237,58 @@ mod of_the_homes_own {
         hears(&home, "aqua.standing").await;
         fires(&home, schedule, 3).await;
         assert!(home.begun().is_some());
+    }
+
+    /// Such a turn waits as her account is closed and read again. Her no to its
+    /// card then, or a card that is withdrawn, is no new asking: the turn from
+    /// before ends, and her model is not asked again.
+    #[tokio::test]
+    async fn a_card_that_ends_without_a_yes_takes_up_nothing_from_before_a_closing() {
+        for is_withdrawn in [false, true] {
+            let script = Scripted::default()
+                .then(writes_a_file("notes/list.md"))
+                .then(ended(&says("Then not.")));
+            let (home, _teller) = live(script);
+            let (me, _) = signs_in(&home, &alice()).await;
+            writes_files(&home, &me).await;
+            let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
+            fires(&home, schedule, 1).await;
+            home.carry().await;
+            assert_eq!(last(&home, &me, thread).await, "Waiting");
+            let id = turn_of(&home, &me, thread).await;
+
+            closes(&home, &alice()).await;
+            let person = me.person().unwrap();
+            testing::resumes(&home.sanctum, person).await;
+            let (me, _) = signs_in(&home, &alice()).await;
+            if is_withdrawn {
+                let sanctum = home.sanctum.clone();
+                let withdrawn = home.sanctum.store().write(Lane::Control, move |tx| {
+                    let asker = Actor::Turn { id, person };
+                    sanctum.cards().withdraw(tx, asker, Withdrawal::Superseded)
+                });
+                withdrawn.await.unwrap();
+                hears(&home, "aqua.card").await;
+            } else {
+                settles_as(&home.sanctum, &home.aqua, &me, "deny").await;
+            }
+            hears(&home, "aqua.next").await;
+            home.carry().await;
+            let on = format!("withdrawn: {is_withdrawn}");
+            assert!(card_of(&home.sanctum, &me).await.is_none(), "{on}");
+            assert_eq!(last(&home, &me, thread).await, "Stopped", "{on}");
+            assert_eq!(home.runs.started().len(), 1, "{on}");
+        }
+    }
+
+    /// The first turn of `thread`.
+    async fn turn_of(home: &Home, me: &Caller, thread: ThreadId) -> TurnId {
+        let mut events = home.events(me, thread, None).await.unwrap();
+        loop {
+            if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
+                return turn.id;
+            }
+        }
     }
 
     /// She says yes as soon as she is asked, and stops the turn before the
