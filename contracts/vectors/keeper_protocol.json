@@ -407,6 +407,7 @@
     { "v": 18, "type": "identified", "id": "60", "name": "loc_c56becd6b425f543725007c8c3d3440c", "tls_seed": "8c8c196285b4e61cb38cc4e715e6026f9f770712a1fcb1bd8abf5b2a338a496f" },
     { "v": 18, "type": "home_keyed", "id": "61", "key": "6f57f476c56fa5b23d3b6002a8d59c7866659a80e942550a69fe97f962822799" },
     { "v": 18, "type": "error", "id": "62", "code": "unknown_home" },
+    { "v": 18, "type": "error", "id": "62", "code": "unread_home" },
     { "v": 18, "type": "vouched", "id": "63", "name": "loc_c56becd6b425f543725007c8c3d3440c", "signature": "S98eHtBTnD6d05PHSmyLWcQvsCSC4FlZ11ataCJtEgNRU3vE6s6Lvb5bRkVBoU6tsDccgpRLd20K70BUwtWDBw" },
     { "v": 18, "type": "attested", "id": "64", "vm": { "disk_incarnation": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "checkpoint_seq": 3, "vm_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "signature": "tmvGWqbLcYw9wcYINcIuBOuGmMRQnxWf9D6YOJnISyy5e2zPzPU7PNtq1NRMoGNRgk1wO1jGjUuTQ5yxfzoMBg" } },
     { "v": 18, "type": "attested", "id": "65" }

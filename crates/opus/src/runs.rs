@@ -89,6 +89,21 @@ pub(crate) const RUNNER_EXITED: Refusal = Refusal::new(
     Reason::new("runner_exited"),
     "What ran this stopped before it was done.",
 );
+pub(crate) const RUN_TOO_LARGE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("run_memory_exceeded"),
+    "This needed more memory than a run is given.",
+);
+pub(crate) const MEMORY_RAN_OUT: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("memory_ran_out"),
+    "Memory ran out while this ran. Try again when less is running.",
+);
+pub(crate) const MEMORY_LIMIT_MET: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("memory_limit_met"),
+    "This ran out of memory. It may need more than a run is given, or too much ran at once.",
+);
 pub(crate) const INPUT_TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_too_large"),
@@ -102,7 +117,7 @@ pub(crate) const UNDELIVERABLE: Refusal = Refusal::new(
     Reason::new("reagent_too_large"),
     "This reagent is too large to be run.",
 );
-const REFUSED_BY_LOCUS: Refusal = Refusal::new(
+pub(crate) const REFUSED_BY_LOCUS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("locus_refused"),
     "Nothing can run just now.",
