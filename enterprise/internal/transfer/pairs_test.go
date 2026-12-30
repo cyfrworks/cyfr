@@ -87,21 +87,30 @@ func (p *trip) kept() bool {
 	})
 }
 
-// settles waits until the nodes have nothing more to do by themselves.
+// settles waits until the nodes have nothing more to do by themselves: nothing changes for a while, and
+// each transfer that is not over says what it waits for, which it does once its step is done, however
+// long that takes a machine that has much to do.
 func (p *trip) settles() {
 	p.Helper()
-	is := func() (all string) {
+	is := func() (all string, says bool) {
+		says = true
 		for _, s := range p.sides {
 			if s.runs {
-				rows, err := s.rows.Transfers()
+				rows, err := s.Transfers.List()
+				for i, row := range rows {
+					says = says && (row.State.Finished() || row.Why != "")
+					rows[i].Why = "" // It may be told in other words each time.
+				}
 				all += fmt.Sprint(rows, err, s.state(p.home))
 			}
 		}
-		return fmt.Sprint(all, lettersIn(p.bucket), claimOf(p.T, p.bucket, p.home).Owner)
+		return fmt.Sprint(all, lettersIn(p.bucket), claimOf(p.T, p.bucket, p.home).Owner), says
 	}
-	last, since := is(), time.Now()
-	for until := time.Now().Add(15 * time.Second); time.Since(since) < 400*time.Millisecond && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
-		if now := is(); now != last {
+	last, says := is()
+	since := time.Now()
+	for until := time.Now().Add(15 * time.Second); (!says || time.Since(since) < 400*time.Millisecond) && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		now, saysNow := is()
+		if says = saysNow; now != last {
 			last, since = now, time.Now()
 		}
 	}

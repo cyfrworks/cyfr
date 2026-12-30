@@ -357,7 +357,7 @@ func (s *side) is() fakehome.Answer {
 // eventually waits for what is to be so, and fails the test where it never is.
 func eventually(t *testing.T, what string, is func() bool, sides ...*side) {
 	t.Helper()
-	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(2 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {
 			for _, one := range sides {
 				all, _ := one.Standbys.List()

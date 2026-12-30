@@ -1111,7 +1111,10 @@ func TestAHomeIsNotHandedOverToAKeyThatIsLost(t *testing.T) {
 	a.comes(id, store.TransferShipped)
 	first := a.transfer(id).KID
 	back()
-	eventually(t, "it has made another", func() bool { kid := b.transfer(id).KID; return kid != "" && kid != first }, b)
+	eventually(t, "it has made another, and told it", func() bool {
+		text := bucket.Get("group/transfers/" + id + "/" + importKey)
+		return text != nil && heard(t, text).Key.KID != first
+	}, b)
 	free()
 	a.says(id, "another key", "transfer abandon")
 	if claim := claimOf(t, bucket, home); claim.OfferedTo != "" {

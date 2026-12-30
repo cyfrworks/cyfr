@@ -121,10 +121,11 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 }
 
 // standsFor is how long a claim has to stand here before a home is taken by it, and renewsEach how often a
-// home that is open writes its own, which is four times as often as in cyfrd by that.
+// home that is open writes its own: six times as often, where it is four times in cyfrd. Each of those is
+// work for the machine, of which hundreds of cases have some home open.
 const (
 	standsFor  = 600 * time.Millisecond
-	renewsEach = 40 * time.Millisecond
+	renewsEach = 100 * time.Millisecond
 )
 
 func (s *side) starts() {
@@ -321,7 +322,7 @@ func (s *side) why(id string) string {
 // eventually waits for what is to be so, and fails the test where it never is.
 func eventually(t *testing.T, what string, is func() bool, sides ...*side) {
 	t.Helper()
-	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(2 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {
 			for _, one := range sides {
 				t.Logf("%s wrote down\n%s", one.root, one.log)
