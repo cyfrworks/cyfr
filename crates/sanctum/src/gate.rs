@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use arca::{
-    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, SharedRead, StandingRev, Store, Tx,
-    WallTime, WriteTx,
+    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json::{self, Members};
@@ -34,7 +33,6 @@ use crate::cards::{Arguments, Confirmed};
 use crate::deck;
 use crate::devices::Connection;
 use crate::live::{Holder, holder};
-use crate::ops::shared_thread::Sitting;
 use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
@@ -2138,27 +2136,18 @@ impl<S: Stream> Grant<S> {
         self.core.read(tx, &self.basis, self.reach)
     }
 
-    /// The shared threads its person sits in, each as they have it and with
-    /// its rows, where `read` would open their own athanor: a stream that is
-    /// of one thread says nothing of the others.
-    pub fn sittings<'t, 'x>(
-        &self,
-        tx: &'t ReadTx<'x>,
-    ) -> Result<Vec<(Sitting, SharedRead<'t, 'x>)>, Refusal> {
+    /// Every shared thread its person has a seat in, where `read` would open
+    /// their own athanor: a stream that is of one thread learns nothing of the
+    /// others.
+    pub fn seats(&self, tx: &ReadTx<'_>) -> Result<Vec<SharedThreadId>, Refusal> {
         if self.ends.revoked.is_cancelled() {
             return Err(ENDED);
         }
         if self.reach != Reach::Own {
             return Err(NO_ROWS);
         }
-        let seats = self.core.seats(tx, &self.basis)?;
-        let rows = self.core.rows(tx);
-        let sitting = |seat: &SeatCheck<'x>| {
-            let judge = &self.core.judge;
-            let sits = judge.how(&rows, seat.thread(), seat.person())?;
-            Ok((sits, tx.shared(seat)))
-        };
-        seats.iter().map(sitting).collect()
+        drop(self.core.enter(tx, &self.basis)?);
+        self.core.judge.seats_of(&self.core.rows(tx), self.person())
     }
 }
 

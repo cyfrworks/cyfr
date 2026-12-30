@@ -42,7 +42,7 @@ use arca::{
     AthanorGrant, Consumer, ConsumerSpec, Delivered, Domain, DomainSpec, EitherRead, Export, Head,
     Lane, Migration, Opening, OutboxRecord, PurgeCap, Reaction, Record, RecordKind, Row,
     ScopedRead, ScopedTx, SeatCheck, SecurityCap, Shape, StandingRev, Statements, Store,
-    StoreError, Table, TableScope, Tx as _, Value, WriteTx,
+    StoreError, Table, TableScope, Tx as _, Value, Watch, WriteTx,
 };
 use prima::{AthanorId, PersonId, Refusal, Revision, ScopeId, SharedThreadId};
 
@@ -434,7 +434,11 @@ async fn a_signal_of_one_scope_rises_for_whoever_watches_that_one() {
     let [own, shared] = [ScopeId::Athanor(athanor), ScopeId::Shared(thread)];
     let store = testkit::store();
     let everywhere = store.signal(HEAD);
-    let heard = [own, shared].map(|scope| store.signal(HEAD.within(scope)));
+    let mut heard = [own, shared].map(|scope| {
+        let mut watch = store.watch();
+        watch.of([HEAD.within(scope)]);
+        watch
+    });
     let writes = async |scope| {
         let written = store.write(Lane::Normal, move |tx| {
             tx.athanor(&testkit::athanor(tx, athanor))
@@ -444,16 +448,8 @@ async fn a_signal_of_one_scope_rises_for_whoever_watches_that_one() {
         written.await.unwrap();
     };
     writes(own).await;
-    assert_eq!(heard.each_ref().map(|it| *it.borrow()), [1, 0]);
+    assert_eq!(heard.each_mut().map(Watch::has_risen), [true, false]);
     assert_eq!(*everywhere.borrow(), 0);
-    // Once nobody watches it, it is as one that never rose.
-    drop(heard);
-    writes(own).await;
-    let mut again = store.signal(HEAD.within(own));
-    assert!(!again.has_changed().unwrap());
-    writes(own).await;
-    assert!(again.has_changed().unwrap());
-    again.mark_unchanged();
 }
 
 #[tokio::test]

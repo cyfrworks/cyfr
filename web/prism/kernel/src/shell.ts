@@ -106,7 +106,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
   const stage = el("main");
 
-  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; focus(): void; unmount(): void } | undefined;
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
   /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
@@ -335,6 +335,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
+      // Whoever looks at it has it before them: it has the focus unless something of the kernel's took it.
+      if (!spoke && !asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
       [spoke, silent] = [true, SILENT_MS];
       bridge.heard(data);
     };

@@ -31,8 +31,10 @@ export interface ThreadStopArgs {
 export type ThreadStopAnswer = { idle: Record<string, never> } | { stopped: { turn: TurnId } };
 
 /** In which of your threads there is something you have not seen. */
-export type ThreadUnreadArgs = Record<string, never>;
-export type ThreadUnreadAnswer = { unread: { more: boolean; threads: Array<ThreadRef> } };
+export interface ThreadUnreadArgs {
+  after?: string;
+}
+export type ThreadUnreadAnswer = { unread: { more: boolean; threads: Array<Unread> } };
 
 /** Rename a thread of yours, or put it away. */
 export interface ThreadUpdateArgs {
@@ -42,7 +44,7 @@ export interface ThreadUpdateArgs {
 }
 export type ThreadUpdateAnswer = { updated: { thread: Thread } };
 
-/** That your threads, those you share, or what is unread there are not as they were. */
+/** That your threads, those you share, or what is unread there may not be as they were. */
 export type ThreadChangesSubject = Record<string, never>;
 
 /** What is said and done in a thread, in order. */
@@ -59,7 +61,7 @@ export interface Attached {
 export type Author = { person: PersonId } | { aqua: PersonId } | { home: PersonId };
 
 export interface Lists {
-  mark: string;
+  change: number;
 }
 
 export type MessageId = string;
@@ -127,6 +129,12 @@ export type TurnId = string;
 
 export type Unanswered = "key_missing" | "key_elsewhere" | "key_refused" | "model_unknown" | "not_taken" | "too_much" | "model_unsure" | "told_to_wait" | "provider_silent" | "nothing_said" | "reagent_missing" | "reagent_off" | "program_missing" | "program_not_ready" | "program_signed_out" | "program_denied" | "folder_full" | "program_failed" | "program_unsure" | "nobody_allowed" | "run_stopped" | "no_room" | "nothing_runs" | "spent" | "too_long" | "fault";
 
+export interface Unread {
+  archived: boolean;
+  seq: number;
+  thread: ThreadRef;
+}
+
 export interface Operations {
   "thread.create": { args: ThreadCreateArgs; answer: ThreadCreateAnswer };
   "thread.list": { args: ThreadListArgs; answer: ThreadListAnswer };
@@ -184,7 +192,9 @@ export const operations = {
   "thread.unread": {
     "replay": "safe",
     "words": {
-      "labels": {},
+      "labels": {
+        "after": "After"
+      },
       "title": "Unread threads"
     }
   },

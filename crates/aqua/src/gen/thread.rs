@@ -313,7 +313,14 @@ pub mod thread {
     pub struct ThreadUnread;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct ThreadUnreadArgs {}
+    pub struct ThreadUnreadArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<String>,
+    }
     ::prima::object_only!(ThreadUnreadArgs);
     impl ::std::fmt::Debug for ThreadUnreadArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -322,6 +329,9 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for ThreadUnreadArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_text("after", value, 1, 64)?;
+            }
             Ok(())
         }
     }
@@ -329,7 +339,7 @@ pub mod thread {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ThreadUnreadAnswer {
         #[serde(rename = "unread")]
-        Unread { more: bool, threads: Vec<::prima::ThreadRef> },
+        Unread { more: bool, threads: Vec<Unread> },
     }
     ::prima::object_only!(ThreadUnreadAnswer);
     impl ::std::fmt::Debug for ThreadUnreadAnswer {
@@ -354,7 +364,7 @@ pub mod thread {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
             resource: None,
-            labels: &[],
+            labels: &[("after", "After")],
             summary: "In which of your threads there is something you have not seen.",
             args_schema: None,
             title: "Unread threads",
@@ -452,7 +462,7 @@ pub mod thread {
             Some(::prima::ThreadRef::Own(args.thread))
         }
     }
-    /// That your threads, those you share, or what is unread there are not as they were.
+    /// That your threads, those you share, or what is unread there may not be as they were.
     pub struct ThreadChanges;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -583,7 +593,7 @@ pub mod thread {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Lists {
-        pub mark: String,
+        pub change: u64,
     }
     ::prima::object_only!(Lists);
     impl ::std::fmt::Debug for Lists {
@@ -593,7 +603,12 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for Lists {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("mark", &self.mark, 71, 71)?;
+            ::prima::op::check_integer(
+                "change",
+                i128::from(self.change),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -890,6 +905,31 @@ pub mod thread {
         Fault,
     }
     ::prima::name_only!(Unanswered);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unread {
+        pub archived: bool,
+        pub seq: u64,
+        pub thread: ::prima::ThreadRef,
+    }
+    ::prima::object_only!(Unread);
+    impl ::std::fmt::Debug for Unread {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unread")
+        }
+    }
+    impl ::prima::op::Bounded for Unread {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer(
+                "seq",
+                i128::from(self.seq),
+                1,
+                9007199254740991,
+            )?;
+            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            Ok(())
+        }
+    }
     /// What answers for `thread`. `cyfrd` binds each method to its name.
     pub trait ThreadHandlers: Send + Sync + 'static {
         /// Begin a thread of your own, for some work or with one of your crew.
@@ -927,7 +967,7 @@ pub mod thread {
             &self,
             call: ::sanctum::Admitted<ThreadUpdate>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadUpdateAnswer, ::prima::Refusal>>;
-        /// That your threads, those you share, or what is unread there are not as they were.
+        /// That your threads, those you share, or what is unread there may not be as they were.
         fn changes(
             &self,
             grant: ::sanctum::Grant<ThreadChanges>,

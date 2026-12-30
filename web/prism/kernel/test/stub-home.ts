@@ -175,6 +175,8 @@ interface Reading {
   /** Lane 0 has none. */
   credit?: number;
   waiting: Json[];
+  /** The last number it was told, of a stream that says no more. */
+  change?: number;
 }
 
 export async function stubHome(options: Options): Promise<StubHome> {
@@ -298,16 +300,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
     publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
   }
 
-  /** How far the person has seen each thread, and those with something after that which is not theirs. What an Aqua is at work on is none yet. */
+  /** How far the person has seen each thread, and those with something after that which is not theirs, with the place of the last of it. What an Aqua is at work on is none yet. */
   const seen = new Map<string, number>();
-  const unread = () => [...journals.keys()].filter((of) => journalOf(of).some(({ seq, data }) => seq > (seen.get(of) ?? 0) && !(turn && of === thread) && ((data.message && data.message.author.person !== ME) || data.turn?.state === "failed")));
+  const unread = () => [...journals].sort(([one], [other]) => (one < other ? -1 : 1)).flatMap(([of, journal]) => {
+    const last = journal.findLast(({ seq, data }) => seq > (seen.get(of) ?? 0) && !(turn && of === thread) && ((data.message && data.message.author.person !== ME) || data.turn?.state === "failed"));
+    const archived = [...threads, ...sharedThreads].find((held) => (held.id ?? held.thread) === of)?.archived ?? false;
+    return last ? [{ thread: of, seq: last.seq, archived }] : [];
+  });
 
-  /** One mark of all the lists, as a home has it: another one with every change of either. */
-  const listsMark = () => `sha256:${createHash("sha256").update(JSON.stringify([threads, sharedThreads, unread()])).digest("hex")}`;
-  let marked = "";
+  /** Tells whoever follows the lists that they may be others, by the next number. */
   function listsChanged(): void {
-    const mark = listsMark();
-    if (mark !== marked) publish("thread.changes", ++listsSeq, { item: { refresh: false, data: { mark: (marked = mark) } } });
+    for (const reading of readings) if (reading.stream === "thread.changes") deliver(reading, ++listsSeq, { item: { refresh: false, data: { change: (reading.change = (reading.change ?? 1) + 1) } } });
   }
 
   function say(data: Json, of = thread): number {
@@ -514,7 +517,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
       case "thread.unread":
-        return { ok: { unread: { threads: unread(), more: false } } };
+        return { ok: { unread: { threads: unread().filter((news) => args.after === undefined || news.thread > args.after), more: false } } };
       case "thread.seen":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
         seen.set(args.thread, Math.max(seen.get(args.thread) ?? 0, Math.min(args.seq, journalOf(args.thread).length)));
@@ -646,7 +649,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
-            deliver(reading, ++listsSeq, { item: { refresh: true, data: { mark: (marked = listsMark()) } } });
+            deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
             deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });

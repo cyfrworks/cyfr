@@ -17,6 +17,7 @@ use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
 use crate::engine::Engine;
 use crate::hand::Doing;
+use crate::lists::News;
 use crate::messages::{self, Attaching, By, Messages};
 use crate::notes::{self, NoteBy, Notes};
 use crate::ops::card::{
@@ -24,7 +25,7 @@ use crate::ops::card::{
     CardStands, Now,
 };
 use crate::ops::note::{Note, NoteBy as Wrote};
-use crate::ops::thread::{Lists, Thread, ThreadEvent, ThreadKind as Kind};
+use crate::ops::thread::{Lists, Thread, ThreadEvent, ThreadKind as Kind, Unread};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
     CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
@@ -259,7 +260,7 @@ impl MessageHandlers for Aqua {
     }
 }
 
-pub(crate) fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
+fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
     let member = row.member.as_deref();
     let answers = member
         .map(|name| Crew::answers_there(rows, name))
@@ -374,13 +375,33 @@ impl ThreadHandlers for Aqua {
         &self,
         call: Admitted<ThreadUnread>,
     ) -> BoxFuture<'_, Result<ThreadUnreadAnswer, Refusal>> {
+        let shared_threads = self.engine.sanctum.shared_threads();
         Box::pin(self.engine.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let seats = call.seats(tx)?;
             let shared = seats.iter().map(|seat| (seat.thread(), tx.shared(seat)));
-            let mut threads = lists::unread(call.person(), &rows, shared)?;
-            let more = threads.len() > threads::UNREAD;
-            threads.truncate(threads::UNREAD);
+            let mut news = lists::unread(call.person(), &rows, shared)?;
+            if let Some(after) = &call.args().after {
+                news.retain(|news| news.thread.to_string() > *after);
+            }
+            let more = news.len() > threads::UNREAD;
+            news.truncate(threads::UNREAD);
+            let sits = |thread| seats.iter().find(|seat| seat.thread() == thread);
+            let threads = news.into_iter().map(|News { thread, seq }| {
+                let archived = match thread {
+                    ThreadRef::Own(own) => Threads::get(&rows, own)?.archived,
+                    ThreadRef::Shared(shared) => match sits(shared) {
+                        Some(seat) => shared_threads.is_put_away(tx, seat)?,
+                        None => false,
+                    },
+                };
+                Ok(Unread {
+                    archived,
+                    seq: seq.0,
+                    thread,
+                })
+            });
+            let threads = threads.collect::<Result<_, Refusal>>()?;
             Ok(ThreadUnreadAnswer::Unread { more, threads })
         }))
     }

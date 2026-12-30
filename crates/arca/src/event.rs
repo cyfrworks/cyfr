@@ -27,7 +27,7 @@ use crate::wait::first;
 use crate::witness::Brand;
 
 /// A kind of outbox record: `opus.run.ended`. Its owner declares it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RecordKind(&'static str);
 
 impl RecordKind {
@@ -620,7 +620,7 @@ pub fn unheard(domains: &[DomainSpec]) -> Vec<String> {
 
 /// Something a reader watches: a counter that says only that there is more
 /// to read. Losing one costs time and never a fact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Head {
     name: &'static str,
     /// The one kind of record it is of, where `name` is a consumer's.
@@ -641,8 +641,9 @@ impl Head {
         }
     }
 
-    /// The same for `scope` alone: whoever watches it is woken by nothing
-    /// that happens elsewhere. It rises where it is signalled itself.
+    /// The same for `scope` alone: whoever watches it (`Store::watch`) is
+    /// woken by nothing that happens elsewhere. It rises where it is signalled
+    /// itself.
     pub const fn within(self, scope: ScopeId) -> Self {
         Self {
             within: Some(scope),

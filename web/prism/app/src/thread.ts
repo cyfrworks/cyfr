@@ -122,10 +122,8 @@ export class Thread {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
   }
 
-  /** The place of the last thing that happened in it. */
-  get last(): number {
-    return Math.max(this.state.items.at(-1)?.place ?? 0, this.#changes.at(-1)?.place ?? 0);
-  }
+  /** How far its stream has said it. What a send answers is no part of that: what others said before it may be on its way still. */
+  last = 0;
 
   /** This is the thread that was meant where none was named. */
   adopt(thread: string): void {
@@ -203,6 +201,7 @@ export class Thread {
   }
 
   #apply(event: ThreadEvent, place: number): void {
+    this.last = Math.max(this.last, place);
     if ("turn" in event) return this.#turns(event.turn, place);
     if ("card" in event) return this.#hear({ place, ...this.#whose({ place, card: event.card }), card: event.card });
     const { id, author, body, at, attachments } = event.message;
@@ -244,6 +243,7 @@ export class Thread {
   /** Nothing is held of it any more: it is read from its start. */
   #clear(change: { trouble?: undefined } = {}): void {
     this.#changes = [];
+    this.last = 0;
     this.#set({ items: [], turn: undefined, ...change });
   }
 

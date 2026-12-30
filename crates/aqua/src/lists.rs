@@ -2,38 +2,25 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person has not seen of their threads and of those they share, and
-//! `thread.changes`: that any of these lists is not as it was. That never says
-//! what is another: whoever hears it reads the lists again, by the right they
-//! have then.
+//! `thread.changes`: that any of these lists may not be as it was. That never
+//! says what is another, nor whether anything is: whoever hears it reads the
+//! lists again, by the right they have then.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::future::poll_fn;
-use std::pin::pin;
+use std::collections::VecDeque;
 use std::sync::Arc;
-use std::task::Poll;
 
-use arca::{AthanorTx, Head, ReadTx, ScopedRead, ScopedTx, SharedRead, Store, Value};
-use prima::digest::Digest;
+use arca::{AthanorTx, Head, ScopedRead, ScopedTx, SharedRead, Store, Value, Watch};
 use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Class, PersonId, Reason, Refusal, ScopeId, Seq, SharedThreadId, ThreadId, ThreadRef};
-use sanctum::{Event, Grant, Items, SHARED_THREADS, Source};
-use tokio::sync::watch::Receiver;
+use prima::{PersonId, Refusal, ScopeId, Seq, SharedThreadId, ThreadRef};
+use sanctum::{Event, Grant, Items, SEAT_CHANGED, SHARED_THREADS, Source};
 
-use crate::handlers;
 use crate::ops::ThreadChanges;
 use crate::ops::thread::Lists;
 use crate::tables::{
-    ADD_SEEN, CardRow, LISTED, MessageRow, NEWER_CARD, NEWER_MESSAGE, NamedRow, SEEN, SET_SEEN,
-    SeenRow, UNSEEN, integer,
+    ADD_SEEN, CardRow, LISTED, MessageRow, NEWER_CARD, NEWER_MESSAGE, SEEN, SET_SEEN, SeenRow,
+    UNSEEN, UnseenRow, integer,
 };
-use crate::threads::Threads;
-
-const UNREADABLE: Refusal = Refusal::new(
-    Class::Internal,
-    Reason::new("lists_unreadable"),
-    "Something went wrong.",
-);
 
 /// How far their person, whose rows `own` are, has seen `thread`.
 fn seen(own: &impl ScopedRead, thread: ThreadRef) -> Result<Option<Seq>, Refusal> {
@@ -69,15 +56,27 @@ pub(crate) fn sees(
     Ok(())
 }
 
+/// Something that stands in a thread and that its person has not seen.
+#[derive(Clone, Copy)]
+pub(crate) struct News {
+    pub(crate) thread: ThreadRef,
+    /// The place of the last of it.
+    pub(crate) seq: Seq,
+}
+
 /// The threads in which something stands that `person` has not seen, of their
-/// `own` and of the `shared` ones they sit in.
+/// `own` and of the `shared` ones they sit in, in the order of their ids.
 pub(crate) fn unread<'t, 'x: 't>(
     person: PersonId,
     own: &impl ScopedRead,
     shared: impl IntoIterator<Item = (SharedThreadId, SharedRead<'t, 'x>)>,
-) -> Result<Vec<ThreadRef>, Refusal> {
-    let mine: Vec<NamedRow<ThreadId>> = own.many(UNSEEN, ())?;
-    let mut unread: Vec<_> = mine.into_iter().map(|it| ThreadRef::Own(it.0)).collect();
+) -> Result<Vec<News>, Refusal> {
+    let mine: Vec<UnseenRow> = own.many(UNSEEN, ())?;
+    let news = |UnseenRow { thread, seq }: UnseenRow| News {
+        thread: ThreadRef::Own(thread),
+        seq,
+    };
+    let mut unread: Vec<News> = mine.into_iter().map(news).collect();
     let person = person.to_string();
     for (thread, rows) in shared {
         let thread = ThreadRef::Shared(thread);
@@ -88,158 +87,121 @@ pub(crate) fn unread<'t, 'x: 't>(
             ("person", Value::Text(&person)),
         ];
         let said: Option<MessageRow> = rows.one(NEWER_MESSAGE, of)?;
-        let put: Option<CardRow> = match said {
-            Some(_) => None,
-            None => rows.one(NEWER_CARD, of)?,
-        };
-        if said.is_some() || put.is_some() {
-            unread.push(thread);
-        }
+        let put: Option<CardRow> = rows.one(NEWER_CARD, of)?;
+        let last = said.map(|it| it.seq).max(put.map(|it| it.seq));
+        unread.extend(last.map(|seq| News { thread, seq }));
     }
+    unread.sort_by_key(|news| news.thread.to_string());
     Ok(unread)
 }
 
-/// All these lists by one mark, and the scopes they are of: its person's athanor
-/// and each thread they sit in. What `thread.list`, `shared_thread.list` and
-/// `thread.unread` answer is the same for as long as the mark is.
-fn look(tx: &ReadTx<'_>, grant: &Grant<ThreadChanges>) -> Result<(String, Vec<ScopeId>), Refusal> {
-    let rows = grant.read(tx)?;
-    let own = Threads::every(&rows)?.into_iter();
-    let own = own.map(|row| handlers::thread(&rows, row));
-    let own = own.collect::<Result<Vec<_>, _>>()?;
-    let (sits, theirs): (Vec<_>, Vec<_>) = grant.sittings(tx)?.into_iter().unzip();
-    let there = sits.iter().map(|sits| ScopeId::Shared(sits.thread));
-    let scopes = std::iter::once(rows.scope()).chain(there).collect();
-    let shared = sits.iter().map(|sits| sits.thread).zip(theirs);
-    let unread = unread(grant.person(), &rows, shared)?;
-    let lists = serde_json::to_vec(&(own, sits, unread)).map_err(|_| UNREADABLE)?;
-    Ok((Digest::of(&lists).to_string(), scopes))
-}
-
+/// A count of the changes in the scopes its person's lists are of: their own
+/// athanor, and each shared thread they have a seat in. Nothing is read to
+/// make it.
 struct Changes {
     store: Store,
     grant: Arc<Grant<ThreadChanges>>,
-    /// What tells that one of the lists may be another, in each scope they
-    /// are of.
-    heard: BTreeMap<ScopeId, [Receiver<u64>; 2]>,
-    /// The mark its reader has.
-    mark: String,
+    /// Rises as they are given a seat or lose one: which threads there are is
+    /// read again then, and at no other time.
+    seats: Watch,
+    /// Rises with every other change.
+    lists: Watch,
+    count: u64,
     seq: Seq,
     waiting: VecDeque<Projected<Lists>>,
 }
 
 impl Changes {
-    fn watches(&self, scope: ScopeId) -> [Receiver<u64>; 2] {
-        [LISTED, SHARED_THREADS].map(|head: Head| self.store.signal(head.within(scope)))
+    /// Watches the scopes its person's lists are of, as they are now.
+    async fn watches(&mut self) -> Result<(), Refusal> {
+        let grant = self.grant.clone();
+        let read = self.store.read(move |tx| {
+            let own = grant.read(tx)?.scope();
+            Ok::<_, Refusal>((own, grant.seats(tx)?))
+        });
+        let (own, threads) = read.await?;
+        let there = threads.into_iter().map(ScopeId::Shared);
+        let there = there.flat_map(|thread| [LISTED, SHARED_THREADS].map(|it| it.within(thread)));
+        let own = [LISTED, SHARED_THREADS].map(|head| head.within(own));
+        self.lists.of(own.into_iter().chain(there));
+        Ok(())
     }
 
-    /// Looks again, and says whether the mark is another.
-    async fn looks(&mut self) -> Result<bool, Refusal> {
-        loop {
-            // What changes from here on is heard at the next look.
-            for heads in self.heard.values_mut() {
-                heads.iter_mut().for_each(Receiver::mark_unchanged);
-            }
-            let grant = self.grant.clone();
-            let read = self.store.read(move |tx| look(tx, &grant));
-            let (mark, scopes) = read.await?;
-            self.heard.retain(|scope, _| scopes.contains(scope));
-            let new = scopes.into_iter();
-            let new: Vec<_> = new.filter(|it| !self.heard.contains_key(it)).collect();
-            if new.is_empty() {
-                let is_other = mark != self.mark;
-                self.mark = mark;
-                return Ok(is_other);
-            }
-            // What happened there before it was watched is read once more.
-            for scope in new {
-                let heads = self.watches(scope);
-                self.heard.insert(scope, heads);
-            }
+    fn lists(&self) -> Lists {
+        Lists { change: self.count }
+    }
+
+    /// Waits for the next change, with all there are by then. None once there
+    /// is none to wait for.
+    async fn changes(&mut self) -> Option<()> {
+        let revoked = self.grant.revoked().clone();
+        let (is_open, is_seat) = tokio::select! {
+            () = revoked.cancelled() => return None,
+            is_open = self.seats.rises() => (is_open, true),
+            is_open = self.lists.rises() => (is_open, false),
+        };
+        if !is_open {
+            return None;
         }
-    }
-
-    /// Waits until any of them rises or the right ends.
-    async fn rises(&mut self) {
-        let mut ends = pin!(self.grant.revoked().cancelled());
-        let mut heard: Vec<_> = self
-            .heard
-            .values_mut()
-            .flatten()
-            .map(|head| Box::pin(head.changed()))
-            .collect();
-        poll_fn(|cx| {
-            let ended = ends.as_mut().poll(cx).is_ready();
-            if ended
-                || heard
-                    .iter_mut()
-                    .any(|head| head.as_mut().poll(cx).is_ready())
-            {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
+        // What happens in a thread before it is watched is before the number
+        // that tells of it, as all that has risen by now.
+        if is_seat || self.seats.has_risen() {
+            self.watches().await.ok()?;
+        }
+        self.lists.has_risen();
+        Some(())
     }
 }
 
 impl Items<Event<Projected<Lists>>> for Changes {
     fn next(&mut self) -> BoxFuture<'_, Option<Event<Projected<Lists>>>> {
         Box::pin(async move {
-            loop {
-                if self.grant.revoked().is_cancelled() {
-                    return None;
-                }
-                if let Some(data) = self.waiting.pop_front() {
-                    self.seq = Seq(self.seq.0 + 1);
-                    let seq = self.seq;
-                    return Some(Event { seq, data });
-                }
-                self.rises().await;
-                // Whoever reads comes back, and is told the mark anew.
-                if self.looks().await.ok()? {
-                    self.waiting.push_back(Projected::Item {
-                        refresh: false,
-                        data: self.lists(),
-                    });
-                }
+            if self.waiting.is_empty() {
+                self.changes().await?;
+                self.count += 1;
+                self.waiting.push_back(Projected::Item {
+                    refresh: false,
+                    data: self.lists(),
+                });
             }
+            if self.grant.revoked().is_cancelled() {
+                return None;
+            }
+            self.seq = Seq(self.seq.0 + 1);
+            let (seq, data) = (self.seq, self.waiting.pop_front()?);
+            Some(Event { seq, data })
         })
     }
 }
 
-impl Changes {
-    fn lists(&self) -> Lists {
-        Lists {
-            mark: self.mark.clone(),
-        }
-    }
-}
-
-/// The mark as it is now, and each time it is another. A reader that was
-/// `after` some place already is told that it begins anew.
+/// A reader that was `after` some place already is told that it begins anew.
 pub(crate) async fn open(
     store: &Store,
     grant: Grant<ThreadChanges>,
     after: Option<Seq>,
 ) -> Result<Source<Event<Projected<Lists>>>, Refusal> {
+    let grant = Arc::new(grant);
+    let held = grant.clone();
+    let own = store.read(move |tx| Ok::<_, Refusal>(held.read(tx)?.scope()));
+    let mut seats = store.watch();
+    seats.of([Head::of(SEAT_CHANGED).within(own.await?)]);
     let mut changes = Changes {
         store: store.clone(),
-        grant: Arc::new(grant),
-        heard: BTreeMap::new(),
-        mark: String::new(),
+        grant,
+        seats,
+        lists: store.watch(),
+        count: 1,
         seq: after.unwrap_or_default(),
         waiting: after.map(|_| Projected::Resync {}).into_iter().collect(),
     };
-    changes.looks().await?;
+    changes.watches().await?;
     let (at, data) = (store.now().0, changes.lists());
-    changes.waiting.extend([
-        Projected::Item {
-            refresh: true,
-            data,
-        },
-        Projected::Snapshot { at, revision: 0 },
-    ]);
+    let data = Projected::Item {
+        refresh: true,
+        data,
+    };
+    changes
+        .waiting
+        .extend([data, Projected::Snapshot { at, revision: 0 }]);
     Ok(Source::new(changes))
 }

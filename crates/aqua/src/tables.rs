@@ -55,8 +55,6 @@ arca::statements! { AquaTables;
     THREADS = query "SELECT t.* FROM own_aqua_threads t
         WHERE t.archived = :archived AND t.thread_id < :before
         ORDER BY t.thread_id DESC LIMIT :limit";
-    // Those put away among them.
-    EVERY_THREAD = query "SELECT t.* FROM own_aqua_threads t ORDER BY t.thread_id";
     ADD_THREAD = insert aqua_threads (thread_id, kind, day, title, archived, member, idem, at);
     SET_THREAD = update aqua_threads set "title = :title, archived = :archived"
         where "thread_id = :thread";
@@ -260,33 +258,38 @@ arca::statements! { AquaTables;
     ADD_SEEN = insert aqua_seen (thread_id, seq);
     SET_SEEN = update aqua_seen set "seq = :seq" where "thread_id = :thread";
     // Of a person's own: those in which something that is not their own words
-    // stands after what they have seen. What a turn did stands once it ended.
-    UNSEEN = query "SELECT t.thread_id FROM own_aqua_threads t
-        LEFT JOIN own_aqua_seen s ON s.thread_id = t.thread_id
-        WHERE EXISTS (
-            SELECT 1 FROM own_aqua_messages m
-            WHERE m.thread_id = t.thread_id AND m.seq > coalesce(s.seq, 0)
-                AND m.author != 'person' AND NOT EXISTS (
-                    SELECT 1 FROM own_aqua_turns l WHERE l.turn_id = m.turn_id AND l.live = 1
+    // stands after what they have seen, with the place of the last of it. What
+    // a turn did stands once it ended.
+    UNSEEN = query "SELECT t.thread_id, max(
+            coalesce((
+                SELECT max(m.seq) FROM own_aqua_messages m
+                WHERE m.thread_id = t.thread_id AND m.seq > coalesce(s.seq, 0)
+                    AND m.author != 'person' AND NOT EXISTS (
+                        SELECT 1 FROM own_aqua_turns l WHERE l.turn_id = m.turn_id AND l.live = 1
+                    )
+            ), 0),
+            coalesce((
+                SELECT max(c.seq) FROM own_aqua_cards c
+                WHERE c.thread_id = t.thread_id AND c.seq > coalesce(s.seq, 0) AND NOT EXISTS (
+                    SELECT 1 FROM own_aqua_turns l WHERE l.turn_id = c.turn_id AND l.live = 1
                 )
-        ) OR EXISTS (
-            SELECT 1 FROM own_aqua_cards c
-            WHERE c.thread_id = t.thread_id AND c.seq > coalesce(s.seq, 0) AND NOT EXISTS (
-                SELECT 1 FROM own_aqua_turns l WHERE l.turn_id = c.turn_id AND l.live = 1
-            )
-        ) OR EXISTS (
-            SELECT 1 FROM own_aqua_turns u
-            WHERE u.thread_id = t.thread_id AND u.seq > coalesce(s.seq, 0)
-                AND u.shown = 'failed'
-        ) ORDER BY t.thread_id DESC";
-    // Of a shared one: the first thing after `:seen` that is none of
+            ), 0),
+            coalesce((
+                SELECT max(u.seq) FROM own_aqua_turns u
+                WHERE u.thread_id = t.thread_id AND u.seq > coalesce(s.seq, 0)
+                    AND u.shown = 'failed'
+            ), 0)
+        ) AS latest FROM own_aqua_threads t
+        LEFT JOIN own_aqua_seen s ON s.thread_id = t.thread_id
+        WHERE latest > 0";
+    // Of a shared one: the last thing after `:seen` that is none of
     // `:person`'s, nor of their Aqua's.
     NEWER_MESSAGE = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.seq > :seen AND m.person_id != :person
-        ORDER BY m.seq LIMIT 1";
+        ORDER BY m.seq DESC LIMIT 1";
     NEWER_CARD = query "SELECT c.* FROM own_aqua_cards c
         WHERE c.thread_id = :thread AND c.seq > :seen AND c.person_id != :person
-        ORDER BY c.seq LIMIT 1";
+        ORDER BY c.seq DESC LIMIT 1";
 
     ADD_NOTE = insert aqua_notes (
         number, gone, body, person_id, author, turn_id, source_scopes, idem, at
@@ -458,6 +461,22 @@ pub(crate) struct NamedRow<Id>(pub(crate) Id);
 impl Record for NamedRow<ThreadId> {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         parsed(row, "thread_id").map(Self)
+    }
+}
+
+/// A thread of a person's own with something they have not seen, and where the
+/// last of it stands.
+pub(crate) struct UnseenRow {
+    pub(crate) thread: ThreadId,
+    pub(crate) seq: Seq,
+}
+
+impl Record for UnseenRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            thread: parsed(row, "thread_id")?,
+            seq: Seq(number(row, "latest")?),
+        })
     }
 }
 

@@ -5,12 +5,12 @@
 //! by reading that the opening still holds the home.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use prima::{Activation, Generation, HomeId, Mark, PersonId, RestoreId, ScopeId, Seq};
@@ -47,27 +47,119 @@ pub(crate) trait Machine: Send + Sync {
 
 /// The counters whoever reads on watches.
 #[derive(Default)]
-pub(crate) struct Heads(Mutex<HashMap<Head, watch::Sender<u64>>>);
+pub(crate) struct Heads(Mutex<Watched>);
+
+#[derive(Default)]
+struct Watched {
+    everywhere: HashMap<Head, watch::Sender<u64>>,
+    /// Who watches a head within one scope, for as long as anybody does.
+    within: HashMap<Head, BTreeSet<u64>>,
+    /// The counter of each of those, which rises with any head they watch.
+    watchers: HashMap<u64, watch::Sender<u64>>,
+    /// The last of them.
+    last: u64,
+}
 
 impl Heads {
-    pub(crate) fn of(&self, head: Head) -> watch::Sender<u64> {
-        let mut heads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let sender = heads.entry(head).or_insert_with(|| watch::Sender::new(0));
-        sender.clone()
+    fn held(&self) -> MutexGuard<'_, Watched> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells whoever watches `head`. What is of one scope is kept for as long
-    /// as somebody does: there may be as many as there are scopes.
+    pub(crate) fn everywhere(&self, head: Head) -> watch::Receiver<u64> {
+        let mut held = self.held();
+        let sender = held.everywhere.entry(head);
+        sender.or_insert_with(|| watch::Sender::new(0)).subscribe()
+    }
+
+    /// Tells whoever watches `head`.
     fn rises(&self, head: Head) {
-        let mut heads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.held();
         if !head.is_scoped() {
-            let sender = heads.entry(head).or_insert_with(|| watch::Sender::new(0));
+            let sender = held.everywhere.entry(head);
+            let sender = sender.or_insert_with(|| watch::Sender::new(0));
+            return sender.send_modify(|count| *count += 1);
+        }
+        let watching = held.within.get(&head).into_iter().flatten();
+        for sender in watching.filter_map(|watcher| held.watchers.get(watcher)) {
             sender.send_modify(|count| *count += 1);
-        } else if let Some(sender) = heads.get(&head) {
-            if sender.receiver_count() == 0 {
-                heads.remove(&head);
-            } else {
-                sender.send_modify(|count| *count += 1);
+        }
+    }
+}
+
+/// Watches any number of heads, each within one scope, by one counter: what
+/// it costs to wait does not grow with them. It lets go of them as it goes.
+pub struct Watch {
+    watcher: u64,
+    of: BTreeSet<Head>,
+    rose: watch::Receiver<u64>,
+    /// None is left once the store is closed, and nothing rises any more.
+    heads: Weak<Heads>,
+}
+
+impl Watch {
+    pub(crate) fn new(heads: &Arc<Heads>) -> Self {
+        let mut held = heads.held();
+        held.last += 1;
+        let (watcher, sender) = (held.last, watch::Sender::new(0));
+        let rose = sender.subscribe();
+        held.watchers.insert(watcher, sender);
+        Self {
+            watcher,
+            of: BTreeSet::new(),
+            rose,
+            heads: Arc::downgrade(heads),
+        }
+    }
+
+    /// Watches `heads` from now on, and no other. What rose of one that is
+    /// watched still is heard.
+    pub fn of(&mut self, heads: impl IntoIterator<Item = Head>) {
+        let now: BTreeSet<Head> = heads.into_iter().collect();
+        if let Some(all) = self.heads.upgrade() {
+            let mut held = all.held();
+            for head in now.difference(&self.of) {
+                held.within.entry(*head).or_default().insert(self.watcher);
+            }
+            for head in self.of.difference(&now) {
+                held.lets_go(*head, self.watcher);
+            }
+        }
+        self.of = now;
+    }
+
+    /// Waits until one of them has risen since this was asked last. False once
+    /// the store is closed.
+    pub async fn rises(&mut self) -> bool {
+        self.rose.changed().await.is_ok()
+    }
+
+    /// Whether one has, and is not heard of yet. Asking hears of it.
+    pub fn has_risen(&mut self) -> bool {
+        let has_risen = self.rose.has_changed().unwrap_or(false);
+        self.rose.mark_unchanged();
+        has_risen
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let Some(all) = self.heads.upgrade() else {
+            return;
+        };
+        let mut held = all.held();
+        held.watchers.remove(&self.watcher);
+        for head in &self.of {
+            held.lets_go(*head, self.watcher);
+        }
+    }
+}
+
+impl Watched {
+    fn lets_go(&mut self, head: Head, watcher: u64) {
+        if let Some(watching) = self.within.get_mut(&head) {
+            watching.remove(&watcher);
+            if watching.is_empty() {
+                self.within.remove(&head);
             }
         }
     }
@@ -1024,5 +1116,80 @@ fn value(column: ValueRef<'_>) -> Option<Value<'_>> {
         ValueRef::Real(_) => None,
         ValueRef::Text(text) => std::str::from_utf8(text).ok().map(Value::Text),
         ValueRef::Blob(bytes) => Some(Value::Blob(bytes)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: Head = Head::new("note.changed");
+
+    fn scope(nth: u8) -> ScopeId {
+        ScopeId::Shared(prima::SharedThreadId::mint(1, [nth; 10]))
+    }
+
+    /// One counter rises with any head it is of, and with no other. What
+    /// nobody watches any more is not held.
+    #[test]
+    fn a_watch_rises_with_its_heads_alone_and_leaves_none_behind() {
+        let heads = Arc::new(Heads::default());
+        let [mut one, mut other] = [Watch::new(&heads), Watch::new(&heads)];
+        one.of((0..100).map(|nth| HEAD.within(scope(nth))));
+        other.of([HEAD.within(scope(7))]);
+        heads.rises(HEAD.within(scope(3)));
+        assert_eq!([one.has_risen(), other.has_risen()], [true, false]);
+        heads.rises(HEAD.within(scope(7)));
+        assert_eq!([one.has_risen(), other.has_risen()], [true, true]);
+        heads.rises(HEAD);
+        heads.rises(HEAD.within(scope(200)));
+        assert_eq!([one.has_risen(), other.has_risen()], [false, false]);
+        // It watches others from here on, and hears still what rose before.
+        heads.rises(HEAD.within(scope(3)));
+        one.of([HEAD.within(scope(200))]);
+        assert!(one.has_risen());
+        heads.rises(HEAD.within(scope(3)));
+        assert!(!one.has_risen());
+        assert_eq!(heads.held().within.len(), 2);
+        drop((one, other));
+        let held = heads.held();
+        assert_eq!((held.within.len(), held.watchers.len()), (0, 0));
+    }
+
+    /// Whoever comes as others go and as it rises hears of the next change,
+    /// and of nothing where there is none.
+    #[test]
+    fn whoever_begins_to_watch_as_it_rises_hears_of_the_next_change_and_no_more() {
+        let heads = Arc::new(Heads::default());
+        let head = HEAD.within(scope(1));
+        let done = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    heads.rises(head);
+                }
+            });
+            for _ in 0..2_000 {
+                let mut watch = Watch::new(&heads);
+                watch.of([head]);
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        let mut watch = Watch::new(&heads);
+        watch.of([head]);
+        assert!(!watch.has_risen());
+        heads.rises(head);
+        assert!(watch.has_risen() && !watch.has_risen());
+    }
+
+    #[tokio::test]
+    async fn a_watch_ends_with_the_store() {
+        let heads = Arc::new(Heads::default());
+        let mut watch = Watch::new(&heads);
+        watch.of([HEAD.within(scope(1))]);
+        heads.rises(HEAD.within(scope(1)));
+        assert!(watch.rises().await);
+        drop(heads);
+        assert!(!watch.rises().await);
     }
 }

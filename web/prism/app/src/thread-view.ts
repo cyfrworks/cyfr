@@ -52,6 +52,8 @@ export interface Kept extends Stands {
   asked?(thread: string): void;
   /** All of it up to `place` is in its person's view, in the window they are at. */
   sees?(place: number): void;
+  /** Whether something lies over this page. */
+  isCovered?(): boolean;
   /** Its person left it, or who sits in it is another. */
   changed(change: { gone?: true }): void;
 }
@@ -70,6 +72,8 @@ export interface ThreadView extends View {
   reach(live: boolean, restarted: boolean): void;
   /** The home said how it stands, or a change of it is on its way. */
   stands(now: Stands): void;
+  /** What lay over it is gone. */
+  uncovered(): void;
 }
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).at("")): ThreadView {
@@ -209,7 +213,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let read = 0;
   /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
   function sees(): void {
-    if (over || isAway() || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
+    if (over || isAway() || kept.isCovered?.() || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
     if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) kept.sees?.(thread.last);
   }
 
@@ -645,6 +649,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   return {
     element,
     adopt: (of) => thread.adopt(of),
+    uncovered: sees,
     stands(now) {
       is = now;
       // Today's is empty for as long as there is none.
@@ -840,11 +845,12 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     listens.checked = is.aqua_listens === true;
     listens.disabled = is.asks === true;
     listening.hidden = is.aqua_listens === undefined;
-    // Somebody was given a seat or left, whoever did that.
-    const isOther = is.seated !== undefined && known.seated !== undefined && (is.seated !== known.seated || is.others?.join() !== known.others?.join());
+    // Somebody may have been given a seat or have left. The row of a large group does not say all of it: whoever looks at the list of them is shown it as it is.
+    const isAnew = known.asking !== undefined && is.asking !== known.asking;
+    const isOther = is.seated !== known.seated || is.others?.join() !== known.others?.join();
     known = is;
     if (shared) shows();
-    if (shared && isOther) read();
+    if (shared && isAnew && (isOther || folded.open)) read();
     whoSits();
   }
   stands(kept);
