@@ -12,10 +12,10 @@ use arca::{Head, Lane};
 use prima::op::{Reduces, ScopeClass};
 use prima::testkit::contracts_json;
 use prima::{
-    Class, GateRejection, Generation, Operation, Plane, RunId, SharedThreadId, Stage, Stream,
-    TurnId,
+    Class, GateRejection, Generation, Operation, Plane, Refusal, RunId, SharedThreadId, Stage,
+    Stream, TurnId,
 };
-use sanctum::testing::{AllowGate, Fences, Parts, people, person};
+use sanctum::testing::{self, AllowGate, Fences, Parts, people, person};
 use sanctum::{
     AUTHORITY_REDUCED, Admitted, Caller, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
 };
@@ -135,7 +135,7 @@ fn in_a_seat(args: &Value) -> Value {
 /// Holds each operation and stream to its examples. The generated roster
 /// calls it for every one there is.
 pub(crate) struct Examples {
-    sanctum: Sanctum,
+    sanctum: Arc<Sanctum>,
     /// One on each plane.
     callers: Vec<Caller>,
     /// Each name, and how many calls were made of it.
@@ -173,19 +173,29 @@ fn offered<'a>(callers: &'a [Caller], planes: &[Plane]) -> Vec<&'a Caller> {
 impl Examples {
     /// Enters `call` in a transaction as its owner does, whichever crate that
     /// is: no owner writes in one it did not. One that is declared to take
-    /// authority away is counted by that alone, with the record for the home's
-    /// witness, and no other is.
+    /// authority away is counted by that and by what changes there, with the
+    /// record for the home's witness. No other is, and neither is one that
+    /// finds nothing to take.
     async fn counts<O: Operation>(&mut self, call: Admitted<O>) {
-        let store = self.sanctum.store();
+        let (call, store) = (Arc::new(call), self.sanctum.store());
         let records = store.signal(Head::of(AUTHORITY_REDUCED));
-        let before = (store.mark().await.unwrap().authority_rev, *records.borrow());
-        let entered = store.write(Lane::Control, move |tx| call.enter(tx).map(drop));
-        entered.await.unwrap();
-        let after = (store.mark().await.unwrap().authority_rev, *records.borrow());
         let reduces = O::DECL.reduces_authority == Reduces::Yes;
-        let by = u64::from(reduces);
         let name = O::NAME.to_string();
-        assert_eq!(after, (before.0 + by, before.1 + by), "{name}");
+        for changes in [false, true] {
+            let before = (store.mark().await.unwrap().authority_rev, *records.borrow());
+            let (call, sanctum) = (call.clone(), self.sanctum.clone());
+            let entered = store.write(Lane::Control, move |tx| {
+                drop(call.enter(tx)?);
+                if changes {
+                    testing::changes(&sanctum, tx)?;
+                }
+                Ok::<_, Refusal>(())
+            });
+            entered.await.unwrap();
+            let after = (store.mark().await.unwrap().authority_rev, *records.borrow());
+            let by = u64::from(reduces && changes);
+            assert_eq!(after, (before.0 + by, before.1 + by), "{name}");
+        }
         if reduces {
             self.reduced.insert(name);
         }
@@ -256,7 +266,7 @@ async fn every_example_is_read_or_refused_as_it_says() {
         ..Parts::default()
     });
     let mut held = Examples {
-        sanctum,
+        sanctum: Arc::new(sanctum),
         callers,
         made: BTreeMap::new(),
         reduced: BTreeSet::new(),

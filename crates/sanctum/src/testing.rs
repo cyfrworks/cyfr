@@ -1146,6 +1146,13 @@ pub async fn athanor_kept(sanctum: &Sanctum, person: PersonId) -> AthanorId {
     read.await.expect("the person has an athanor")
 }
 
+/// Changes a row in `tx` that is nobody's, in the place of what a call's owner
+/// changes there.
+pub fn changes(sanctum: &Sanctum, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+    sanctum.core.rows_mut(tx).skip_decision()?;
+    Ok(())
+}
+
 /// The home lets `person` in no more from here on in `tx`: all of what the
 /// door ends when it removes someone.
 pub fn departs(sanctum: &Sanctum, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
