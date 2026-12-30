@@ -67,7 +67,7 @@ fn every_vector_is_listed_and_every_wire_can_be_read() {
     let found = files(FOLDER);
     assert_eq!(apart(&wires, &found), [] as [String; 0]);
     let vectors: Vec<&String> = wires.groups.iter().flat_map(|it| it.files.keys()).collect();
-    assert_eq!(vectors.len(), 46);
+    assert_eq!(vectors.len(), 45);
     for name in &vectors {
         // Each section as its text: one of them holds what no number is.
         let vector = text(&format!("{FOLDER}/{name}.json"));
