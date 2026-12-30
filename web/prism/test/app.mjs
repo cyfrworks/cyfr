@@ -237,7 +237,8 @@ await proof(async (keep) => {
   // ── what the kernel does for it ────────────────────────────
   await press("the docs", "button.link");
   await barred(`Open ${new URL(home.accounts).host}`);
-  await sleep(GUARD_MS);
+  // The press comes once the guard is over, with some room.
+  await sleep(GUARD_MS + 50);
   // A tab is opened by a press of the pointer, and by no script's.
   const { x, y } = await page.call(KERNEL, () => {
     const { x, y, width, height } = document.querySelector("header aside a").getBoundingClientRect();
