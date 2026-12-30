@@ -48,10 +48,10 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "The program it thinks with is not installed, does not start, or is too old to be used here. Install it or bring it up to date, or have it think with something else until then."
         }
         "program_signed_out" => {
-            "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have your Aqua think with something else."
+            "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have it think with something else."
         }
         "program_denied" => {
-            "The program it thinks with asked for leave that nobody can give while it answers, and went no further. Ask for it another way, or have your Aqua think with something else."
+            "The program it thinks with asked for leave that nobody can give while it answers, and went no further. Ask for it another way, or have it think with something else."
         }
         "folder_full" => {
             "The folder of the program it thinks with is full. Give it more room under Programs, then ask again."
