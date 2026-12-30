@@ -1570,6 +1570,24 @@ describe("/account/new terms", () => {
   }
   const accepting = (net) => net.sent.filter((request) => request.operation === "policy.accept").map((request) => request.body.policy_version)
 
+  test("shows a version's digest short, and accepts it whole", async () => {
+    const version = `v2-${"1f0c9a2b".repeat(8)}`
+    const doc = documentFor("new")
+    const net = world({policy: {version, url: `${ORIGIN}/terms`}})
+    const env = servingTerms({...environment(await authenticator(identity.keys.passkey_1, null), net), location: {hash: ""}}, termsAnswer)
+    await createdRun(doc, env)
+    await settled()
+    assert.equal(doc.getElementById("policy-version").textContent, ", version v2-1f0c9a2b")
+    doc.getElementById("name").value = "alice"
+    doc.getElementById("accept").checked = true
+    doc.getElementById("accept").handlers.change()
+    await doc.getElementById("create").click()
+    await doc.getElementById("saved").click()
+    await settled()
+    assert.deepEqual(accepting(net), [version])
+    assert.deepEqual([...net.handles.keys()], ["alice"])
+  })
+
   test("asks with an empty box after every change, and accepts nothing while it is empty", async () => {
     const doc = documentFor("new")
     const policy = {version: "v1", url: `${ORIGIN}/terms`}
