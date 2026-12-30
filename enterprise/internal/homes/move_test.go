@@ -228,7 +228,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 					t.Error("what the storage has of one that has gone is taken away")
 				}
 			}
-			if err := b.node.Depart(b.Context(), "one"); (err == nil) != departs {
+			if err := b.node.Depart(b.Context(), "one", true); (err == nil) != departs {
 				t.Errorf("one that is %s has gone from here: %v", state, err)
 			}
 			if !departs {
@@ -237,7 +237,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 				return
 			}
 			b.did("row removed", "unmake, disks too", "row gone")
-			if err := b.node.Depart(b.Context(), "one"); err != nil {
+			if err := b.node.Depart(b.Context(), "one", true); err != nil {
 				t.Error(err)
 			}
 			b.did()

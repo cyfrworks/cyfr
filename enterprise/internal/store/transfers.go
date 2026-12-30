@@ -101,11 +101,19 @@ func addTransfer(tx *sql.Tx, t Transfer) error {
 // MoveTransfer writes down the state a transfer is in, and with it, in one
 // step, the generations and the key that are known by then. The rest of the
 // row is as it was made, and one that is over stays as it is.
+//
+// A home that was handed over by then is held for no restore any more, in the same step:
+// nothing of it opens here again, so there is nothing to declare of it.
 func (s *Store) MoveTransfer(t Transfer) error {
 	return s.write(func(tx *sql.Tx) error { return moveTransfer(tx, t) })
 }
 
 func moveTransfer(tx *sql.Tx, t Transfer) error {
+	if t.State == TransferHandedOff {
+		if _, err := tx.Exec("UPDATE homes SET held = 0 WHERE id = ? AND state = ?", t.Home, Moving); err != nil {
+			return err
+		}
+	}
 	return one(tx, "transfer "+t.ID+" that is under way", `UPDATE transfers SET state = ?2, predecessor_generation = ?3, claimed_generation = ?4, kid = ?5
 		WHERE id = ?1 AND state NOT IN ('done', 'abandoned')`, t.ID, t.State, t.Predecessor, t.Claimed, t.KID)
 }

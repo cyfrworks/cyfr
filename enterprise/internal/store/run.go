@@ -278,10 +278,6 @@ func (s *Store) Trusts() (nodes []string, err error) {
 // ErrHolds is of a restore that homes wait for yet.
 var ErrHolds = errors.New("homes are held for a restore yet, and no other node is trusted before `cyfr-hostd node unbar` has declared each, or `cyfr-hostd home remove` taken it away")
 
-// Waives has a home be waited for no more that is held and on its way, and that is another
-// node's by its claim: nothing of it opens here again.
-func (s *Store) Waives(id string) error { return s.change(id, "held = 0") }
-
 // Declared writes down that the restore of a home is declared that was barred, or that is
 // held and on its way: it is closed, if it was barred, and its next opening here runs the
 // restore.

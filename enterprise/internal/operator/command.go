@@ -344,6 +344,8 @@ heeded only by that key. Typed again with another, it is asked there from then o
 		more: `Has this node heed nothing that the other one says from now on, and send no home
 to it. It is refused while a home is on its way between the two, which ` + "`transfer list`" + `
 says, and while one stands by for a home of the other's: ` + "`standby list`" + ` says which.
+One that is held for a restore goes all the same: no home goes to it by what was under way
+then, it stands by for none, and one that it was handed is gone from here by its claim.
 
 What runs here of that node's homes ends within seconds, and what runs there of this
 one's is that node's to end: type it there too. The disks that are kept stay. Those that

@@ -829,7 +829,11 @@ func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
 		b.is(store.Closed)
 
 		b = with(t, []store.Home{held}, lives)
-		if err := b.node.Waives(t.Context(), "one"); err != nil {
+		broken := errors.New("the disk says no")
+		if err := b.node.Waives(t.Context(), "one", func() error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
+			t.Errorf("it is held no more, and that is not written down: %v", err)
+		}
+		if err := b.node.Waives(t.Context(), "one", func() error { return nil }); err != nil {
 			t.Error(err)
 		}
 		b.is(store.Moving)
