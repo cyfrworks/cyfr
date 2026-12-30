@@ -62,7 +62,7 @@ func TestAHomeThatIsHandedOverOpensForNobody(t *testing.T) {
 		}
 		time.Sleep(24 * time.Hour)
 		b.is(store.Moving)
-		b.did()
+		b.did("restore begun")
 		if err := b.node.Reclaim(b.Context(), "one", func() error { return b.rows.write("row closed, and its transfer") }); err != nil {
 			t.Error(err)
 		}
