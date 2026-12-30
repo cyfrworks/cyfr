@@ -626,10 +626,12 @@ async fn that_a_chat_missed_something_is_said_once_by_the_next_opening() {
     thread.aqua_says("One.");
     assert_eq!(chats.hears().await, said("One."));
     chats.hears_nothing().await;
-    chats.refuses([BridgeError::CannotWriteNow]);
+    let fails = chats.holds_the_next();
     thread.aqua_says("Two.");
     let gone = thread.aqua_says("Three.");
     thread.forgets(gone);
+    assert_eq!(chats.hears().await, said(NOT_TAKEN));
+    fails.send(BridgeError::CannotWriteNow).unwrap();
     chats.hears_nothing().await;
     chats.closes().await;
     chats.opens_again();
