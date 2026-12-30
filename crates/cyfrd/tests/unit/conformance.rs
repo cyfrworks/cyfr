@@ -176,22 +176,22 @@ impl Examples {
     /// authority away is counted by that and by what changes there, with the
     /// record for the home's witness. No other is, and neither is one that
     /// finds nothing to take.
-    async fn counts<O: Operation>(&mut self, call: Admitted<O>) {
-        let (call, store) = (Arc::new(call), self.sanctum.store());
+    async fn counts<O: Operation>(&mut self, mut call: Admitted<O>) {
+        let store = self.sanctum.store();
         let records = store.signal(Head::of(AUTHORITY_REDUCED));
         let reduces = O::DECL.reduces_authority == Reduces::Yes;
         let name = O::NAME.to_string();
         for changes in [false, true] {
             let before = (store.mark().await.unwrap().authority_rev, *records.borrow());
-            let (call, sanctum) = (call.clone(), self.sanctum.clone());
+            let sanctum = self.sanctum.clone();
             let entered = store.write(Lane::Control, move |tx| {
                 drop(call.enter(tx)?);
                 if changes {
                     testing::changes(&sanctum, tx)?;
                 }
-                Ok::<_, Refusal>(())
+                Ok::<_, Refusal>(call)
             });
-            entered.await.unwrap();
+            call = entered.await.unwrap();
             let after = (store.mark().await.unwrap().authority_rev, *records.borrow());
             let by = u64::from(reduces && changes);
             assert_eq!(after, (before.0 + by, before.1 + by), "{name}");
