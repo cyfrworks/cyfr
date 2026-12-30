@@ -22,6 +22,8 @@
 #   sign-in       a sign-in in a browser that fails, whose passkey is in no file
 #                 of the output folder after
 #   outline       a failed answer's text, which has no session in it
+#   hosted        a hosting machine's image that was given, where there is no
+#                 BusyBox to be had; and what is seen of a home that is open
 #
 # After each: no directory runs, no container is left, every teller's folder is
 # this user's again and the scratch folder is gone.
@@ -285,6 +287,39 @@ printf 'custody first locus stop\n' >>"$scratch/closed/cell/locus-first.log"
 if closed || ! grep -qF 'teller-second.log lacks its start line' "$scratch/closed.said"; then
   wrong "the closed custody proof did not refuse an empty Teller log"
 fi
+
+# Of the proofs of many homes: a docker that has the image it is given, and no
+# other to be had.
+mkdir "$scratch/hosted" "$scratch/hosted/bin"
+cat >"$scratch/hosted/bin/docker" <<'SH'
+#!/bin/sh
+echo "$*" >>"$HOSTED_CALLS"
+[ "$*" = 'image inspect given:image' ]
+SH
+printf '#!/bin/sh\n' >"$scratch/hosted/bin/sleep"
+chmod +x "$scratch/hosted/bin/docker" "$scratch/hosted/bin/sleep"
+export HOSTED_CALLS="$scratch/hosted/calls"
+# hosted COMMAND...: it, in a run that was given an image.
+hosted() (
+  set -euo pipefail
+  PATH="$scratch/hosted/bin:$PATH" WORK="$scratch/hosted" HOSTED_IMAGE=given:image
+  source "$root/tests/release-boot/release.sh"
+  source "$root/tests/multi-home-smoke/hosted.sh"
+  : >"$HOSTED_CALLS"
+  "$@"
+) >"$scratch/hosted/said" 2>&1
+hosted hosted_build || wrong "an image that was given needs another: $(cat "$scratch/hosted/said")"
+! grep -q busybox "$HOSTED_CALLS" || wrong "an image that was given has BusyBox asked for: $(cat "$HOSTED_CALLS")"
+if hosted hosted_traces "$scratch/hosted" || ! grep -qF 'could not pull busybox' "$scratch/hosted/said"; then
+  wrong "what looks about beside an image does not say that there is no BusyBox: $(cat "$scratch/hosted/said")"
+fi
+seen=$'/proc/1/root/var/lib/cyfr-hostd/homes/x\n/proc/1/root/sys/fs/cgroup/homes/x'
+hosted hosted_untraced "$seen"
+[ "$(cat "$scratch/hosted/said")" = process ] || wrong "a home whose processes nobody saw is taken for seen: $(cat "$scratch/hosted/said")"
+hosted hosted_untraced "$seen"$'\n/proc/7/cgroup'
+[ ! -s "$scratch/hosted/said" ] || wrong "a home that was seen whole is not: $(cat "$scratch/hosted/said")"
+hosted hosted_untraced ''
+[ "$(paste -sd ' ' "$scratch/hosted/said")" = 'folder group process' ] || wrong "nothing at all is taken for something: $(cat "$scratch/hosted/said")"
 
 [ "$failed" = 0 ] || exit 1
 echo "release-test: all cases passed"

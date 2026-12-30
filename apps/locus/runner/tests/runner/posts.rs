@@ -442,7 +442,7 @@ fn a_dropped_calls_answer_is_never_opened() {
     );
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     service.assign(
         &job,

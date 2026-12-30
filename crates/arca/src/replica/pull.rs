@@ -194,15 +194,8 @@ pub(crate) fn pull(
 
 /// Has every blob be here that somebody holds by the file at `path`.
 fn blobs(place: &Path, path: &Path, terms: &Terms<'_>, bucket: &Bucket) -> Result<(), OpenError> {
-    let live = "SELECT DISTINCT scope_id, digest, size FROM blobs WHERE state = 'live'";
     let db = Db::open(Site::Still(path), Arc::new(Names::of(&[])));
-    let live = db.and_then(|db| {
-        db.rows(live, [], |row| {
-            let scope = read_back(ScopeId::parse(&row.get::<_, String>(0)?))?;
-            let digest = read_back(Digest::parse(&row.get::<_, String>(1)?))?;
-            Ok(((scope, digest), unsigned(row, 2)?))
-        })
-    });
+    let live = db.and_then(|db| live_blobs(&db));
     let live: Vec<(Object, u64)> = live.map_err(|_| OpenError::Unrestorable)?;
     let objects = Objects::open(place.join("blobs")).map_err(|why| terms.unwritable(why))?;
     let is_it = |object: &Object, bytes: &[u8]| Digest::of(bytes) == object.1;
@@ -236,4 +229,14 @@ fn blobs(place: &Path, path: &Path, terms: &Terms<'_>, bucket: &Bucket) -> Resul
             put.map_err(|why| terms.unwritable(why))
         },
     )
+}
+
+/// The objects a standalone SQLite snapshot refers to.
+pub(crate) fn live_blobs(db: &Db) -> rusqlite::Result<Vec<(Object, u64)>> {
+    let live = "SELECT DISTINCT scope_id, digest, size FROM blobs WHERE state = 'live'";
+    db.rows(live, [], |row| {
+        let scope = read_back(ScopeId::parse(&row.get::<_, String>(0)?))?;
+        let digest = read_back(Digest::parse(&row.get::<_, String>(1)?))?;
+        Ok(((scope, digest), unsigned(row, 2)?))
+    })
 }

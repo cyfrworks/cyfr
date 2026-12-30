@@ -99,6 +99,10 @@ export async function start({ alice, sync, cards }, args) {
     said(finds) {
       return events.until(({ said }) => (said === undefined ? undefined : finds(said) || undefined));
     },
+    /** How the home says the run stands now. */
+    async stands() {
+      return (await alice.call("run.get", { run })).run.run.state;
+    },
     async output() {
       const state = await events.until(({ state }) => ["completed", "failed", "stopped", "lapsed", "uncertain"].includes(state?.state) ? state.state : undefined);
       assert.equal(state, "completed");
