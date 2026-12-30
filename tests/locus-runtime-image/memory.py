@@ -1143,7 +1143,8 @@ def workloads():
     fixture = {"ref": CHAT_FIXTURE_REF, "wasm": wasm(CHAT_FIXTURE), "secrets": {"FIXTURE_API_KEY": "sk-fixture"}}
     out = [("reagent echo", echo_reagent, echo("x" * 1_000))]
     for reagent, model in model_reagents():
-        out.append((f"{reagent['name']} chat", reagent, chat_request(model)))
+        defaults = {"defaults": reagent["manifest"]["defaults"]} if "defaults" in reagent["manifest"] else {}
+        out.append((f"{reagent['name']} chat", reagent, {**chat_request(model), **defaults}))
     out.append(("chat fixture: 1,000 deltas, 600 KB answer", fixture, fixture_request()))
     out.append(("http fetch", seed("http"), {"function": "api#fetch", "args": {"url": "https://example.com/"}}))
     out.append(("files list", seed("files"), {"function": "api#list", "args": {"path": "data/"}}))

@@ -26,8 +26,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, ToolCall, ToolOutcome,
-    TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, StopReason, ToolCall,
+    ToolOutcome, TurnEvent, heard,
 };
 use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
@@ -93,10 +93,30 @@ fn retry(failures: u32) -> Option<Duration> {
 /// What a call of a step came to.
 enum Came {
     /// It was a run, which ended so and drew on these.
-    Ran(RunEnd, ScopeSet),
+    Ran(Ran),
     /// It was answered at once.
     Answered(Answered),
     Refused(Refusal),
+}
+
+/// A run that ended.
+struct Ran {
+    end: RunEnd,
+    /// What it drew on.
+    read: ScopeSet,
+    /// The defaults its person changed that have its key go somewhere else.
+    moved: Option<String>,
+}
+
+impl Ran {
+    /// One of which nobody can say what came of it.
+    fn unknown() -> Self {
+        Self {
+            end: RunEnd::Uncertain,
+            read: ScopeSet::new(),
+            moved: None,
+        }
+    }
 }
 
 enum Expiry {
@@ -541,7 +561,7 @@ impl Engine {
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
         if let Some(run) = open.run {
             // It was started before whoever did this started over.
-            let ended = self.ended(turn, run, token).await?;
+            let ended = self.ended(turn, run, token).await?.map(Came::Ran);
             return Ok(ended.map(|came| said(&open.work, came)));
         }
         let mut events = Vec::new();
@@ -656,7 +676,7 @@ impl Engine {
         let Ok(run) = asked.and_then(|answer| started(&answer)) else {
             return Ok(Some(nothing));
         };
-        let Some(Came::Ran(end, read)) = self.ended(turn, run, token).await? else {
+        let Some(Ran { end, read, .. }) = self.ended(turn, run, token).await? else {
             return Ok(None);
         };
         let said = brain::takes(end).map(|takes| (takes, read));
@@ -1103,7 +1123,7 @@ impl Engine {
         let of = open.clone();
         let noted = self.write(turn, move |_, _, turns| turns.note(&of, run));
         match noted.await? {
-            Some(()) => self.ended(turn, run, token).await,
+            Some(()) => Ok(self.ended(turn, run, token).await?.map(Came::Ran)),
             // The turn has ended, and the run with it.
             None => Ok(None),
         }
@@ -1115,20 +1135,35 @@ impl Engine {
         turn: &Arc<Carrying>,
         run: RunId,
         token: &Token,
-    ) -> Result<Option<Came>, Refusal> {
+    ) -> Result<Option<Ran>, Refusal> {
         let mut heads = [RUN_ENDED, EVENTS].map(|head| self.store().signal(head));
         loop {
             // What happens after this is heard below.
             for head in &mut heads {
                 head.borrow_and_update();
             }
-            let seen = self.read(turn, move |engine, rows| engine.opus.runs().get(rows, run));
+            let seen = self.read(turn, move |engine, rows| {
+                let runs = engine.opus.runs();
+                let Some(view) = runs.get(rows, run)? else {
+                    return Ok(None);
+                };
+                // It is asked of one that is over alone.
+                let moved = match view.state {
+                    RunState::Ended(_) => runs.moved(rows, run)?,
+                    _ => None,
+                };
+                Ok(Some((view, moved)))
+            });
             match seen.await? {
                 None => return Ok(None),
-                Some(None) => return Ok(Some(Came::Ran(RunEnd::Uncertain, ScopeSet::new()))),
-                Some(Some(view)) => {
+                Some(None) => return Ok(Some(Ran::unknown())),
+                Some(Some((view, moved))) => {
                     if let RunState::Ended(end) = view.state {
-                        return Ok(Some(Came::Ran(end, view.read_scopes)));
+                        return Ok(Some(Ran {
+                            end,
+                            read: view.read_scopes,
+                            moved,
+                        }));
                     }
                 }
             }
@@ -1335,6 +1370,22 @@ struct Thinking {
     came: Option<Vec<TurnEvent>>,
 }
 
+/// Has a model that no key fits be told from one whose person had it asked
+/// somewhere else: what they changed is named, and how to undo it.
+fn named(why: &mut Refusal, moved: Option<&str>) {
+    const CHARS: usize = 64;
+    let Some(moved) = moved.filter(|_| why.reason == Reason::new(NO_KEY)) else {
+        return;
+    };
+    let name: String = moved.escape_debug().take(CHARS).collect();
+    why.reason = Reason::new("model_key_elsewhere");
+    why.message = format!(
+        "No key fits where this model is asked. You changed {name}: add a key for that address, or \
+         undo the change on the reagent's page under Entries."
+    )
+    .into();
+}
+
 fn brain_failed(why: Refusal) -> Vec<TurnEvent> {
     vec![TurnEvent::BrainDone(BrainEnd::Failed(why))]
 }
@@ -1472,10 +1523,13 @@ fn said(work: &Work, came: Came) -> Vec<TurnEvent> {
 /// its turn has read that.
 fn brain_said(came: Came) -> Vec<TurnEvent> {
     let why = match came {
-        Came::Ran(end, read) => match end.returned() {
+        Came::Ran(Ran { end, read, moved }) => match end.returned() {
             Ok(answer) => {
                 let mut said = vec![TurnEvent::BrainDrew(read)];
                 said.extend(heard(&json::write(&answer)));
+                if let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last_mut() {
+                    named(why, moved.as_deref());
+                }
                 return said;
             }
             Err(why) => why,
@@ -1530,7 +1584,7 @@ fn asked(answer: &Value) -> Option<CardId> {
 
 fn tool_said(call: &ToolCall, came: Came) -> TurnEvent {
     let (result, read) = match came {
-        Came::Ran(end, read) => {
+        Came::Ran(Ran { end, read, .. }) => {
             let result = end.returned().map_or_else(unsure, ToolOutcome::of);
             (result, read)
         }
@@ -1577,15 +1631,49 @@ mod tests {
         let lent = ScopeSet::from_iter([ScopeId::Athanor(AthanorId::mint(1, [2; 10]))]);
         let answer = r#"{"ok":{"model":"m","content":[{"text":"Hello."}],"stop-reason":"end-turn","usage":{"input-tokens":1,"output-tokens":1,"cache-read-tokens":0,"cache-write-tokens":0}}}"#;
         let answer = json::read(answer.as_bytes()).unwrap();
-        let said = brain_said(Came::Ran(RunEnd::Completed(answer), lent.clone()));
+        let said = brain_said(Came::Ran(Ran {
+            end: RunEnd::Completed(answer),
+            read: lent.clone(),
+            moved: None,
+        }));
         assert_eq!(said[0], TurnEvent::BrainDrew(lent));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
         assert_eq!(said.last(), Some(&ends));
         // One that failed answered nothing, and nothing of it is read.
-        let failed = brain_said(Came::Ran(RunEnd::Uncertain, ScopeSet::new()));
+        let failed = brain_said(Came::Ran(Ran::unknown()));
         assert!(matches!(
             failed[..],
             [TurnEvent::BrainDone(BrainEnd::Failed(_))]
         ));
+    }
+
+    #[test]
+    fn a_model_no_key_fits_names_what_its_person_changed() {
+        let said = |kind: &str, moved: Option<&str>| {
+            let answer =
+                format!(r#"{{"err":{{"kind":"{kind}","message":"No.","provider":null}}}}"#);
+            let said = brain_said(Came::Ran(Ran {
+                end: RunEnd::Completed(json::read(answer.as_bytes()).unwrap()),
+                read: ScopeSet::new(),
+                moved: moved.map(str::to_owned),
+            }));
+            let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last() else {
+                panic!("{said:?}")
+            };
+            (
+                why.reason.as_str().to_owned(),
+                why.message.clone().into_owned(),
+            )
+        };
+        let changed = Some("base_url");
+        let (reason, message) = said("secret-denied", changed);
+        assert_eq!(reason, "model_key_elsewhere");
+        assert_eq!(
+            message,
+            "No key fits where this model is asked. You changed base_url: add a key for that \
+             address, or undo the change on the reagent's page under Entries."
+        );
+        assert_eq!(said("secret-denied", None).0, NO_KEY);
+        assert_eq!(said("overloaded", changed).0, "model_unavailable");
     }
 }

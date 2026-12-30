@@ -331,14 +331,17 @@ test("a run says what its person had changed of the reagent's defaults as it beg
 });
 
 test("an entry says which of the changed defaults its version does not use", async () => {
-  const of = (changes: Json) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes, described: { version: "1.0.0", digest: "sha256:0", manifest: { defaults: { at: "https://a.example", days: 3 } } }, versions: [] } });
-  const said = async (changes: Json) => {
-    const { ground: on } = await ground({ "entry.inspect": of(changes) });
+  const of = (unused?: Json[]) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes: { at: "https://gw.example", weeks: 1 }, ...(unused && { unused }), versions: [] } });
+  const said = async (unused?: Json[]) => {
+    const { ground: on } = await ground({ "entry.inspect": of(unused) });
     const parts = (await shown(entry(on, "r:local.asks"))).classed("part");
     return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent ?? "";
   };
-  assert.match(await said({ at: "https://gw.example", weeks: 1, days: "3" }), /Not used by version 1\.0\.0: weeks, days\./);
-  assert.doesNotMatch(await said({ at: "https://gw.example" }), /Not used/);
+  const both = await said([{ default: "at", address: true, version: "2.0.0" }, { default: "weeks", address: false }, { default: "to", address: true }]);
+  assert.match(both, /Version 1\.0\.0, which is in use, does not send to your at: it has an address of its own\. Version 2\.0\.0 does send there\./);
+  assert.match(both, /does not use your weeks\. No version here does\./);
+  assert.match(both, /does not send to your to: it has an address of its own\. No version here can send to what you wrote\./);
+  assert.doesNotMatch(await said(), /in use/);
 });
 
 test("whoever is let in may be made an administrator or removed, and what someone left is erased while it is there", async () => {
@@ -1374,6 +1377,29 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   view.end?.();
 });
 
+test("whoever is asked by one version of a reagent is shown that a later one is here, and goes by it only where their person says so", async () => {
+  const member = (reagent: string) => ({ name: "ada", brain: { model: { reagent, model: "gpt-5.2" } }, retired: false, revision: 3, shipped: false, text: "You count.", tools: [] });
+  const crew = async (reagent: string, held: string[], active?: string) => {
+    const versions = held.map((version) => ({ version, digest: "sha256:0", origin: "seed", stored_at: 1 }));
+    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member(reagent)] } }, "crew.set": { set: { member: member(reagent) } }, "entry.inspect": { entry: { entry: "r:local.openai", ...(active && { active }), versions } } });
+    return { made: await shown(settings(on, "aqua")), kernel };
+  };
+  const { made, kernel } = await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"], "2.1.0");
+  assert.match(made.textContent, /ada thinks by version 2\.0\.3 of r:local\.openai, and by no other\. Version 2\.1\.0 is here\./);
+  assert.match(made.textContent, /To have them go by the version in use \(2\.1\.0\), press Change and take the version out of the reagent: r:local\.openai\./);
+  assert.deepEqual(kernel.asked("crew.set"), []);
+  // What they may use was chosen by nobody, and is not sent as if it was.
+  made.button("Change").click();
+  await fill(made, "Change ada", { "For a model: the reagent that asks it": "r:local.openai" });
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 3, text: "You count.", retired: false, brain: { model: { model: "gpt-5.2", reagent: "r:local.openai" } } }]);
+  // Nothing is told to do that would not think, and nothing is said where there is no later one or none is named.
+  const off = (await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"])).made;
+  assert.match(off.textContent, /Version 2\.1\.0 is here/);
+  assert.doesNotMatch(off.textContent, /the version in use/);
+  for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], ["r:local.openai:2.0.3", ["2.1.0"]]] as const)
+    assert.doesNotMatch((await crew(reagent, [...held], "2.1.0")).made.textContent, /is here/);
+});
+
 test("whoever changes what an Aqua thinks with is sent as they chose, and nothing of the other is kept or dropped unsaid", async () => {
   const model = { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } };
   const program = { program: { name: "claude", model: "opus", effort: "high", access: "full" } };
@@ -2162,7 +2188,7 @@ function writes(entry: string, held: Json = {}) {
   };
   return { files, state, answers };
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.0.0/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.1.0/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;

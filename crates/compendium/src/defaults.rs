@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use prima::dest::{HostPattern, PathPrefix};
-use prima::entry::EntryKind;
+use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Members, Value};
 use prima::locus::authority::Egress;
 use prima::net::domain_allowed;
@@ -21,13 +21,14 @@ use sanctum::cards::Fact;
 use serde::Serialize;
 
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, NO_DEFAULT, Need, TOO_LARGE};
+use crate::ops::entry;
 use crate::rows::{CORRUPT, Changes};
 
 const NOT_AN_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("default_not_an_address"),
     "This default is an address: https:// and the name of a host, and a path if it needs one. It \
-     has no port, no question mark and no / at its end.",
+     has no port and no question mark. A / at its end makes no difference.",
 );
 
 const DO_NOT_FIT: Reason = Reason::new("changes_do_not_fit");
@@ -35,6 +36,8 @@ const DO_NOT_FIT: Reason = Reason::new("changes_do_not_fit");
 /// The most names a refusal says, and the most characters of each.
 const MAX_NAMED: usize = 4;
 const MAX_NAMED_CHARS: usize = 64;
+/// The most of them that an entry's page says are used for nothing.
+const MAX_UNUSED: usize = 64;
 /// The most bytes of an address.
 const MAX_ADDRESS_BYTES: usize = 512;
 
@@ -289,6 +292,14 @@ fn host_of(value: &Value) -> Option<&str> {
     host_in(value.as_text()?)
 }
 
+/// The address a person wrote, if it is one: what is asked is added to it, so
+/// one that ends in `/` is the same as one that does not.
+fn written(value: &Value) -> Option<&str> {
+    let address = value.as_text()?;
+    let address = address.strip_suffix('/').unwrap_or(address);
+    host_in(address).map(|_| address)
+}
+
 /// What kind of value one is, which no change of it is of another than.
 fn kind(value: &Value) -> u8 {
     match value {
@@ -331,7 +342,41 @@ impl Manifest {
             return Some(NO_DEFAULT);
         }
         let is_address = self.addresses().contains(name);
-        (is_address && host_of(value).is_none()).then_some(NOT_AN_ADDRESS)
+        (is_address && written(value).is_none()).then_some(NOT_AN_ADDRESS)
+    }
+
+    /// What of `changes` a run of this version makes nothing of, and the latest
+    /// of `versions` that would use it. One that has the default, and names no
+    /// host by it where another does, sends to a host of its own all the same,
+    /// also where what is written there is an address to none of them.
+    pub(crate) fn unused(
+        &self,
+        versions: &[Self],
+        changes: &str,
+    ) -> Result<Vec<entry::Unused>, Refusal> {
+        let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
+        let mut unused = Vec::new();
+        for (name, value) in changes.as_object().ok_or(CORRUPT)?.iter() {
+            let is_own = self.unfit(name, value).is_none();
+            let sends = |it: &Self| it.addresses().contains(name);
+            if is_own && sends(self) {
+                continue;
+            }
+            let uses = |it: &&Self| it.unfit(name, value).is_none() && (!is_own || sends(it));
+            let of = |it: &Self| it.entry.version().map(str::to_owned);
+            let latest = versions.iter().filter(uses).filter_map(of);
+            let latest = latest.max_by(|a, b| compare_versions(a, b));
+            if is_own && !versions.iter().any(sends) {
+                continue;
+            }
+            unused.push(entry::Unused {
+                address: is_own,
+                default: name.chars().take(MAX_NAMED_CHARS).collect(),
+                version: latest,
+            });
+        }
+        unused.truncate(MAX_UNUSED);
+        Ok(unused)
     }
 
     /// What a person changes of the version's defaults, held to them: each
@@ -406,7 +451,9 @@ impl Manifest {
         let (mut own, mut unused, mut unfit) = (Members::new(), Vec::new(), Vec::new());
         for (name, value) in changes.as_object().ok_or(CORRUPT)?.iter() {
             if self.unfit(name, value).is_none() {
-                own.insert(name.to_owned(), value.clone());
+                let address = written(value).filter(|_| addresses.contains(name));
+                let value = address.map_or_else(|| value.clone(), Value::from);
+                own.insert(name.to_owned(), value);
             } else if addresses.contains(name) {
                 unfit.push(name);
             } else {

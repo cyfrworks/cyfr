@@ -869,7 +869,7 @@ async fn a_message_is_answered_with_what_a_tool_found() {
         .iter()
         .map(|run| (run.entry.to_string(), run.function.as_str()))
         .collect();
-    let brain = ("r:local.openai:2.0.3".to_owned(), prima::model::CHAT);
+    let brain = ("r:local.openai".to_owned(), prima::model::CHAT);
     let http = ("r:local.http:2.0.4".to_owned(), "api#read");
     assert_eq!(named, [brain.clone(), http, brain]);
     // The brain is told what it said, what it asked for and what that found.
@@ -1654,6 +1654,10 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         (
             Err(refused(Class::NotFound, "entry_not_found")),
             Unanswered::ReagentMissing,
+        ),
+        (
+            Err(refused(Class::NotFound, "entry_not_active")),
+            Unanswered::ReagentOff,
         ),
     ];
     for (failure, why) in failures {

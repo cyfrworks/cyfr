@@ -305,11 +305,11 @@ CREDENTIAL_HEADER_REFUSED = refused("credential_header_refused",
 FIELD_NAME_REFUSED = refused("invalid_request", "A field's name is 1 to 256 bytes with no control character")
 # The shipped model reagents, each run as its seed artifact: the seed refs
 # this suite names.
-SHIPPED_MODELS = {"openai": "2.0.3", "openrouter": "2.0.4"}
+SHIPPED_MODELS = {"openai": "2.1.0", "openrouter": "2.1.0"}
 SHIPPED = {name: os.path.join(ROOT, "seed", "entries", "local", "r", name, version)
            for name, version in SHIPPED_MODELS.items()}
 SHIPPED_MANIFESTS = {}
-# The interface both export (seed/entries/local/r/openai/2.0.3/src/wit/chat.wit).
+# The interface both export (seed/entries/local/r/openai/2.1.0/src/wit/chat.wit).
 MODEL_CHAT = "model:chat/chat@1.0.0"
 # The model a shipped reagent's chat names, and the paths its `models` and
 # its `chat` ask its provider for.
@@ -1070,8 +1070,10 @@ def test_shipped_model_attached_request(stack, plane):
         for name, version in SHIPPED_MODELS.items():
             manifest = SHIPPED_MANIFESTS[name]
             need = manifest["needs"]["api_key"]
-            hosts = manifest["caps"]["egress"]["domains"]
-            expect(need.get("hosts") == hosts and "attach" in need and not need.get("disclose"),
+            left = manifest["caps"]["egress"]["domains"]
+            # Its host is the one of the address its person may change.
+            hosts = [urllib.parse.urlsplit(manifest["defaults"]["base_url"]).hostname]
+            expect(left == ["{base_url}"] and need.get("hosts") == left and "attach" in need and not need.get("disclose"),
                    f"{name} {version}: its one need is attached by CYFR, to its egress hosts", need)
             host, rule = hosts[0], need["attach"]
             value = f"sk-shipped-{name}-" + secrets.token_hex(12)
@@ -1091,7 +1093,8 @@ def test_shipped_model_attached_request(stack, plane):
                 what = f"{name} {function}"
                 before = len(provider.seen())
                 attempt = plane.mint(stack.boot, ref, WASM["shipped:" + name],
-                                     {"function": f"{MODEL_CHAT}#{function}", "args": call_args}, athanor, 30_000,
+                                     {"function": f"{MODEL_CHAT}#{function}", "args": call_args,
+                                      "defaults": manifest["defaults"]}, athanor, 30_000,
                                      authority=authority, attached=attached)
                 expect(stack.start(attempt)[1] == {"v": 5, "ok": True}, f"{what}: {ref} starts")
                 output = closed_output(plane, attempt, what)

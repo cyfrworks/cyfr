@@ -9,7 +9,7 @@ use arca::{
     AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, OutboxRecord, Reaction, RecordKind,
     ScopedRead, ScopedTx, WriteTx,
 };
-use compendium::Runnable;
+use compendium::{Moved, Runnable};
 use prima::digest::Digest;
 use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
@@ -353,6 +353,33 @@ impl Runs<'_> {
             #[cfg(feature = "testkit")]
             Engine::Scripted(script) => Ok(script.of(rows.scope(), id)),
         }
+    }
+
+    /// The default that `id`'s person had changed as it began, by name, where
+    /// each credential it could use goes to the host of that alone. None where
+    /// one goes anywhere else: which it lacked is not known then. Nor of a run
+    /// whose entry was made anew since.
+    pub fn moved(&self, rows: &impl ScopedRead, id: RunId) -> Result<Option<String>, Refusal> {
+        let run = match &self.opus.engine {
+            Engine::Locus => rows::run(rows, id)?.filter(|run| run.changes.is_some()),
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(_) => None,
+        };
+        let Some(run) = run else {
+            return Ok(None);
+        };
+        let runnable = match run.runnable(&self.opus.compendium.entries(), rows) {
+            Ok(runnable) => runnable,
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        };
+        let by_it = |moved: &Moved| {
+            let mut needs = runnable.needs.iter();
+            needs.all(|need| need.hosts == [&*moved.host] && moved.needs.contains(&need.name))
+        };
+        let mut moved = runnable.moved.iter();
+        let moved = moved.find(|it| !it.needs.is_empty() && by_it(it));
+        Ok(moved.map(|it| it.default.clone()))
     }
 
     /// What it said after `after`, in order.

@@ -3,7 +3,8 @@
 
 //! What the reagent asks of CYFR, behind one trait so that its logic runs
 //! in a test against a scripted host: a request whose body is read as it
-//! arrives, an event on the run's stream, a timer, and the time.
+//! arrives, an event on the run's stream, a timer, the time, and what the
+//! person set of the manifest's defaults.
 
 use std::future::Future;
 use std::time::Instant;
@@ -35,6 +36,9 @@ pub trait Host {
 
     /// Milliseconds since a fixed point of this call.
     fn now(&self) -> u64;
+
+    /// The manifest's defaults as the run has them, a JSON object.
+    fn defaults(&self) -> Option<String>;
 }
 
 /// A response body, read as it arrives.
@@ -83,6 +87,10 @@ impl Host for Cyfr {
 
     fn now(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn defaults(&self) -> Option<String> {
+        std::env::var("CYFR_DEFAULTS").ok()
     }
 }
 

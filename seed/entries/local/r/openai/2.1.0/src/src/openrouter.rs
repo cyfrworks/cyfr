@@ -20,7 +20,6 @@ use crate::ids;
 use crate::stream::{self, Assemble, Deltas, Frame};
 
 pub const NAME: &str = "openrouter";
-const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 // ---------------------------------------------------------------------------
 // Models
@@ -35,7 +34,7 @@ pub fn model_id(model: &str) -> bool {
 /// A model's limits, as the model listing reports them, asked on the
 /// connection. A model the listing does not hold is unknown.
 pub async fn limits<H: Host>(host: &H, model: &str) -> Result<ModelLimits, Declined> {
-    let listing = chat::get_json(host, models_url()).await?;
+    let listing = chat::get_json(host, models_url(&chat::base_url(host)?)).await?;
     let found = models(&listing)
         .into_iter()
         .find(|m| m.id == model)
@@ -55,8 +54,8 @@ pub async fn limits<H: Host>(host: &H, model: &str) -> Result<ModelLimits, Decli
 }
 
 /// The model listing's address, which `describe` of a model reads too.
-pub fn models_url() -> String {
-    format!("{BASE_URL}/models")
+pub fn models_url(base: &str) -> String {
+    format!("{base}/models")
 }
 
 /// The listing as the interface's models, with the limits it reports.
@@ -86,11 +85,11 @@ pub fn models(listing: &Value) -> Vec<Model> {
 // ---------------------------------------------------------------------------
 
 /// The streamed Chat Completions request a chat becomes, usage included.
-pub fn chat_request(chat: &Chat) -> HttpRequest {
+pub fn chat_request(base: &str, chat: &Chat) -> HttpRequest {
     let mut body = build_body(chat);
     body["stream"] = json!(true);
     body["stream_options"] = json!({"include_usage": true});
-    chat::request(Method::Post, format!("{BASE_URL}/chat/completions"), body.to_string().into_bytes())
+    chat::request(Method::Post, format!("{base}/chat/completions"), body.to_string().into_bytes())
 }
 
 /// The Chat Completions body for a chat.
@@ -751,8 +750,8 @@ mod tests {
         assert_eq!(tools[0]["type"], "function");
         assert_eq!(tools[0]["function"]["name"], "files.read");
 
-        let sent = chat_request(&chat);
-        assert_eq!(sent.url, "https://openrouter.ai/api/v1/chat/completions");
+        let sent = chat_request("https://gw.example/router", &chat);
+        assert_eq!(sent.url, "https://gw.example/router/chat/completions");
         let sent: Value = serde_json::from_slice(&sent.body).unwrap();
         assert_eq!(sent["stream"], true);
         assert_eq!(sent["stream_options"]["include_usage"], true);

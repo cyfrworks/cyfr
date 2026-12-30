@@ -77,6 +77,8 @@ pub struct Fake {
     pub emitted: RefCell<Vec<Emitted>>,
     /// The ordinals (from 0) of the emits the host refuses.
     pub refuse: RefCell<BTreeSet<usize>>,
+    /// The run's defaults; none has those that ship.
+    pub defaults: RefCell<Option<Option<String>>>,
 }
 
 /// A reply's body: chunks, each at its time, then how it ends.
@@ -165,7 +167,18 @@ impl Host for Fake {
     fn now(&self) -> u64 {
         self.clock.now.get()
     }
+
+    fn defaults(&self) -> Option<String> {
+        let ships = || Some(serde_json::json!({"base_url": SHIPS}).to_string());
+        self.defaults.borrow().clone().unwrap_or_else(ships)
+    }
 }
+
+/// The `base_url` this build's manifest ships with.
+#[cfg(feature = "openai")]
+pub const SHIPS: &str = "https://api.openai.com";
+#[cfg(feature = "openrouter")]
+pub const SHIPS: &str = "https://openrouter.ai/api/v1";
 
 /// A scripted body. A read takes its chunk when it starts, as a real read
 /// may: a read dropped before it answers loses that chunk.

@@ -164,13 +164,21 @@ impl Core {
     }
 
     /// The version `entry` names in `rows`, or the refusal of one that is
-    /// not there.
+    /// not there, or that is switched off where it names none.
     fn held(&self, rows: &impl arca::ScopedRead, entry: &EntryRef) -> Result<rows::Held, Refusal> {
         #[cfg(feature = "testkit")]
         if let Some(shelf) = &self.listed {
             return shelf.held(entry).ok_or(rows::NOT_FOUND);
         }
-        rows::find(rows, entry)?.ok_or(rows::NOT_FOUND)
+        if let Some(held) = rows::find(rows, entry)? {
+            return Ok(held);
+        }
+        let is_there = entry.version().is_none() && rows::origin(rows, entry)?.is_some();
+        Err(if is_there {
+            rows::NOT_ACTIVE
+        } else {
+            rows::NOT_FOUND
+        })
     }
 
     /// What the person of `rows` changed of the defaults of `entry`, which is
