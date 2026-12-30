@@ -350,7 +350,7 @@ Egress rules:
   - A session that ends takes its hosts with it: a connection to a host that no live session of the person's VM names is reset at once. One the guard passed unread, while a session without named hosts was live, passes nothing more from the program: the next packet it sends resets it.
   - The guard reads the name a connection asks for, never the requests inside it. A server that answers for another of its names inside a connection made for an allowed one (domain fronting) is not caught by the guard: only that server can refuse it.
   - A route passes at most 96 connections at once and the guard 240 together, each with buffers of a set size, so no program that stops reading ends the guard. One past either bound is reset.
-  - A private host the operator allowlists is reached directly, by address and at any port, whatever hosts a session names.
+  - A private host the operator allowlists is reached directly, by address, whatever hosts a session names. A session or build that names hosts reaches it at any port but 53: a DNS server there, a home router's among them, would pass any name on. What else such a host passes on, as a proxy or as encrypted DNS, the guard does not hold.
 - URL userinfo and guest-supplied framing, routing, or method-override headers are rejected.
 
 ## 9. Browser and client host

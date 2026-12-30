@@ -168,7 +168,8 @@ const (
 // host's resolv.conf names it asks from the host's.
 const azureResolver = "168.63.129.16:53"
 
-// resolverPort is the one port of a metadata address that may be a resolver.
+// resolverPort is where a DNS server answers: the one port of a metadata
+// address that may be a resolver.
 const resolverPort = 53
 
 // rule is one static rule: the family's tool and its arguments.
@@ -773,6 +774,12 @@ func routeChain(r *route, st static) string {
 		line("-A %s -j REJECT --reject-with %s", rc, reject4)
 	default:
 		line("-A %s -j %s", rc, chainRefuse)
+		if r.reach == ReachHosts {
+			// The guard alone answers its names (known.go): a private host
+			// that answers DNS too would pass any other on.
+			line("-A %s -p udp --dport %d -j REJECT --reject-with %s", rc, resolverPort, reject4)
+			line("-A %s -p tcp --dport %d -j REJECT --reject-with tcp-reset", rc, resolverPort)
+		}
 		for _, t := range st.targets {
 			if family(t) == 4 {
 				line("-A %s -d %s -j %s", rc, t, pc)
