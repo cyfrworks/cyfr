@@ -239,11 +239,24 @@ impl Sources {
     /// read. Room for it is found before anyone is asked, and nothing is put
     /// there until they said yes.
     pub async fn write(&self, op: Admitted<SourceWrite>) -> Result<Acted<SourceWritten>, Refusal> {
-        let op = Arc::new(op);
-        let entry = op.args().entry.clone();
-        if entry.version().is_some() {
+        if op.args().entry.version().is_some() {
             return Err(VERSIONED);
         }
+        let op = Arc::new(op);
+        loop {
+            if let Some(written) = self.writes(&op).await? {
+                return Ok(written);
+            }
+        }
+    }
+
+    /// Writes it once. None where the source became another meanwhile: what
+    /// that comes to is told by what the source holds then.
+    async fn writes(
+        &self,
+        op: &Arc<Admitted<SourceWrite>>,
+    ) -> Result<Option<Acted<SourceWritten>>, Refusal> {
+        let (op, entry) = (op.clone(), op.args().entry.clone());
         let content = content(op.args())?;
         let read = self.core.store().read({
             let (op, entry) = (op.clone(), entry.clone());
@@ -270,10 +283,10 @@ impl Sources {
         // What the source has already is not written again, whoever wrote it:
         // the answer to the write before this one may have been lost.
         if same && tree.is_some() {
-            return Ok(Acted::Done(SourceWritten::Written(stands)));
+            return Ok(Some(Acted::Done(SourceWritten::Written(stands))));
         }
         if stands != at {
-            return Ok(Acted::Done(SourceWritten::Changed(stands)));
+            return Ok(Some(Acted::Done(SourceWritten::Changed(stands))));
         }
         let core = self.core.clone();
         let fits = core.fits(payer(scope)?, bundle::write(&files)).await?;
@@ -287,25 +300,23 @@ impl Sources {
             }
         });
         if let Some(card) = asked.await? {
-            return Ok(Acted::Asked(card));
+            return Ok(Some(Acted::Asked(card)));
         }
         let staged = core.put(scope, fits).await?;
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let stands = find(&rows, &entry)?;
-            if stands != tree {
-                let stands = revision(stands.as_ref());
-                return Ok(Acted::Done(SourceWritten::Changed(stands)));
+            if find(&rows, &entry)? != tree {
+                return Ok(None);
             }
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
-                return Ok(Acted::Asked(card));
+                return Ok(Some(Acted::Asked(card)));
             }
             let revision = if tree.is_none() {
                 add(&rows, &entry, staged, None)?
             } else {
                 set(&rows, &entry, at, staged)?
             };
-            Ok::<_, Refusal>(Acted::Done(SourceWritten::Written(revision)))
+            Ok::<_, Refusal>(Some(Acted::Done(SourceWritten::Written(revision))))
         });
         written.await
     }
