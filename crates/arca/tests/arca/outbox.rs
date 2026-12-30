@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use arca::{Delivery, MAX_FAILURES, Parked, RECORDS_KEPT, Unseen};
+use arca::{Delivery, MAX_FAILURES, Parked, RECORDS_KEPT};
 use prima::Seq;
 use prima::task::Token;
 
@@ -586,7 +586,8 @@ async fn whoever_waits_for_one_that_gave_up_gives_up_too() {
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
         reason: Some(why.to_owned()),
-        undone: Some(Copier::SPEC.undone),
+        undone: Copier::SPEC.undone,
+        erases: false,
     };
     let both = vec![
         of("note.copier", "store_failed"),
@@ -881,7 +882,8 @@ async fn records_that_everyone_passed_are_deleted_once_they_are_old() {
 }
 
 /// A later release may have neither the consumer that gave up on it nor its
-/// kind. It is still there for a person, long after it was due to go.
+/// kind. Nobody lists it then, and it is still there, long after it was due to go,
+/// until whoever opens the home lets go of it.
 #[tokio::test]
 async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     let (folder, clock) = (Folder::new(), testkit::clock());
@@ -901,7 +903,8 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
         reason: Some("store_failed".to_owned()),
-        undone: Some(Copier::SPEC.undone),
+        undone: Copier::SPEC.undone,
+        erases: false,
     }];
     assert_eq!(store.parked().await, Ok(given_up.clone()));
     let well = owe(&store, "b", serde_json::json!({})).await.unwrap();
@@ -922,15 +925,6 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     };
     soon(pruned()).await;
     assert_eq!(kept(&folder), [lost.0 as i64]);
-    // Nobody here can say what it had to do, or do it. It can be let go of.
-    let unknown = Parked {
-        undone: None,
-        ..given_up[0].clone()
-    };
-    assert_eq!(later.store.parked().await, Ok(vec![unknown.clone()]));
-    assert_eq!(later.store.retry(lost).await, Err(Unseen::Unheard));
-    assert_eq!(later.store.dismiss(lost).await, Ok(vec![unknown]));
-    assert_eq!(later.store.parked().await, Ok(vec![]));
 }
 
 #[tokio::test]

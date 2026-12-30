@@ -23,7 +23,7 @@ use crate::ops::registry::Registry;
 use crate::registry;
 use crate::rows::{self, Activated, Changes, Held};
 use crate::scroll::{self, SCROLL_BOUNDS};
-use crate::seed::FETCHED;
+use crate::seed::{self, FETCHED};
 use crate::version::{Content, Provenance, Version, page_files};
 use crate::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
@@ -225,18 +225,17 @@ impl EntryFacts for Facts {
     }
 }
 
-/// Stores `shipped` in `athanor` and has each run there, as an athanor is
-/// filled when it is made.
+/// Stores `shipped` in `athanor`, and has each run there that nothing of its entry
+/// did before.
 pub async fn fill(
     compendium: &Arc<Compendium>,
     athanor: AthanorId,
     shipped: &[Shipped],
 ) -> Result<Vec<VersionId>, Refusal> {
     let filling = compendium.seed().stage(athanor, shipped).await?;
-    let of = compendium.clone();
     let filled = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
-        of.seed().fill(tx, &grant, filling)
+        seed::stores(tx, &tx.athanor(&grant), filling)
     });
     filled.await
 }

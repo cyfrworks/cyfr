@@ -243,16 +243,18 @@ impl Consumer for Purge {
                 // One that is not being erased is not erased by a record
                 // that says it was.
                 let erasing = |row: &AthanorRow| row.state == AthanorState::Purging;
-                if let Some(athanor) = rows.athanor(id)?.filter(erasing)
-                    && !rows.purge_athanor(athanor.id, athanor.person, BATCH)?
-                {
-                    return Ok(Reaction::More);
+                if let Some(athanor) = rows.athanor(id)?.filter(erasing) {
+                    if !rows.purge_athanor(athanor.id, athanor.person, BATCH)? {
+                        return Ok(Reaction::More);
+                    }
+                    tx.forgets_parked(record)?;
                 }
             }
             Some(ScopeId::Shared(id)) => {
                 let erasing = |row: &SharedThreadRow| row.state == ThreadState::Purging;
                 if let Some(thread) = rows.thread(id)?.filter(erasing) {
                     rows.purge_thread(thread.id)?;
+                    tx.forgets_parked(record)?;
                 }
             }
             None => {}

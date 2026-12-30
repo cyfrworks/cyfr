@@ -4,7 +4,7 @@
 //! A home's parts, each made from those before it. Nothing is made later,
 //! and a part that lacks one it needs does not compile.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -380,10 +380,12 @@ impl GivenUp {
     }
 
     /// A line for each consumer that gave up on any that `before` does not
-    /// have. It names no record and nobody: `cyfrd admin dump` lists them.
-    pub(crate) fn since(&self, before: &Self) -> Vec<String> {
+    /// have. It names no record and nobody: the command `dumps` lists them.
+    pub(crate) fn since(&self, before: &Self, dumps: Option<&str>) -> Vec<String> {
+        let named = |it: &Parked| (it.consumer.clone(), it.seq.0, it.at.0);
+        let had: BTreeSet<_> = before.parked.iter().map(named).collect();
         let mut new = BTreeMap::<&str, Vec<&Parked>>::new();
-        for parked in self.parked.iter().filter(|it| !before.parked.contains(it)) {
+        for parked in self.parked.iter().filter(|it| !had.contains(&named(it))) {
             new.entry(&parked.consumer).or_default().push(parked);
         }
         let lines = new.into_iter().filter_map(|(consumer, new)| {
@@ -392,24 +394,70 @@ impl GivenUp {
                 1 => "a record".to_owned(),
                 many => format!("{many} records"),
             };
+            let or_not = if new.iter().all(|it| it.erases) {
+                ""
+            } else {
+                " or let go of"
+            };
+            let lists = dumps.map(|dumps| {
+                format!(" `{dumps}` lists what was given up on, to be tried again{or_not}")
+            });
             Some(format!(
-                "{consumer} gave up on {records} at {}, for {}. {} `cyfrd admin dump` lists what \
-                 was given up on, to be tried again or let go of",
+                "{consumer} gave up on {records} at {}, for {}. {}{}",
                 opus::utc(first.at.0),
                 last.reason
                     .as_deref()
                     .unwrap_or("a reason nobody wrote down"),
-                last.undone
-                    .unwrap_or("This release does not say what that leaves undone."),
+                last.undone,
+                lists.unwrap_or_default(),
             ))
         });
         lines.collect()
     }
 }
 
-/// Says once of each record that a consumer gives up on that it did, of those
-/// from before the home opened too, and has whoever asks told what there is.
-async fn tells((store, told): (Store, watch::Sender<GivenUp>), token: Token) -> Exit {
+/// What is said of the records that were let go of as the home opened, since no
+/// consumer of this release hears them.
+fn unheard(gone: BTreeMap<String, u64>) -> Vec<String> {
+    let lines = gone.into_iter().map(|(consumer, records)| {
+        let (records, any) = match records {
+            1 => ("a record".to_owned(), "it"),
+            many => (format!("{many} records"), "them"),
+        };
+        format!(
+            "this release lets go of {records} that {consumer} gave up on: nothing takes {any} \
+             any more"
+        )
+    });
+    lines.collect()
+}
+
+/// Lets go of what no consumer of this release hears, and says so. Then it says
+/// once of each record that a consumer gives up on that it did, of those from
+/// before the home opened too, and has whoever asks told what there is.
+async fn tells(
+    (store, told, dumps): (Store, watch::Sender<GivenUp>, Option<String>),
+    token: Token,
+) -> Exit {
+    loop {
+        let gone = tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            gone = store.dismiss_unheard() => gone,
+        };
+        match gone {
+            Ok(gone) => {
+                for line in unheard(gone) {
+                    eprintln!("cyfrd: {line}");
+                }
+                break;
+            }
+            Err(StoreError::NotOwner) => return Exit::Done,
+            Err(_) => tokio::select! {
+                () = token.cancelled() => return Exit::Done,
+                () = sleep(READ_AGAIN) => {}
+            },
+        }
+    }
     let mut rises = store.signal(Head::PARKED);
     loop {
         rises.mark_unchanged();
@@ -419,7 +467,7 @@ async fn tells((store, told): (Store, watch::Sender<GivenUp>), token: Token) -> 
         };
         let is_read = match read {
             Ok(now) => {
-                for line in now.since(&told.borrow()) {
+                for line in now.since(&told.borrow(), dumps.as_deref()) {
                     eprintln!("cyfrd: {line}");
                 }
                 told.send_replace(now);
@@ -492,8 +540,9 @@ impl Home {
         Ok(())
     }
 
-    /// Starts what each part does by itself, in the same order.
-    pub(crate) fn start(&self) {
+    /// Starts what each part does by itself, in the same order. `dumps` is the
+    /// command that whoever looks after the home is told of.
+    pub(crate) fn start(&self, dumps: Option<String>) {
         self.sanctum.start();
         self.compendium.start();
         self.opus.start();
@@ -505,7 +554,7 @@ impl Home {
         self.scopes.files.run("blobs", work(store, collects));
         let notices = self.sanctum.notices();
         self.scopes.files.run("notices", work(notices, notes));
-        let given_up = (self.sanctum.store().clone(), self.given_up.clone());
+        let given_up = (self.sanctum.store().clone(), self.given_up.clone(), dumps);
         self.scopes.files.run("given-up", work(given_up, tells));
         let emissary = self.emissary.clone();
         self.scopes.chat.run("gateway", work(emissary, carries));

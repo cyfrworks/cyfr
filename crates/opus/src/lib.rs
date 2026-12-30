@@ -259,6 +259,6 @@ impl Opus {
         self.sanctum
             .consumes(files::LostSeats(self.sanctum.clone()));
         self.sanctum.consumes(purge::Purge(self.as_ref().clone()));
-        self.sanctum.consumes(usage::Counted);
+        self.sanctum.consumes(usage::Counted(self.sanctum.clone()));
     }
 }

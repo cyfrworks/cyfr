@@ -126,7 +126,8 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         kind: "a.settled".to_owned(),
         at: since,
         reason: Some("store_corrupt".to_owned()),
-        undone: Some("It was not told."),
+        undone: "It was not told.",
+        erases: seq == 2,
     };
     gives_up.send_replace(GivenUp {
         parked: (1..=21).map(parked).collect(),
@@ -151,8 +152,10 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     assert_eq!(of["undone"], "It was not told.");
     assert_eq!(of["first"].as_array().unwrap().len(), LISTED);
     let first = json!({ "record": 1, "kind": "a.settled", "scope": null,
-        "at": "2026-09-13T13:14:09.602Z", "reason": "store_corrupt" });
+        "at": "2026-09-13T13:14:09.602Z", "reason": "store_corrupt",
+        "dismissible": true });
     assert_eq!(of["first"][0], first);
+    assert_eq!(of["first"][1]["dismissible"], false);
     let done = json!([{ "record": 9, "consumer": "a.card", "kind": "a.settled", "scope": null,
         "what": "dismissed", "at": "2026-09-13T13:14:09.602Z" }]);
     assert_eq!(told["seen_to"], done);
@@ -178,45 +181,79 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     assert_eq!(asked(&at, b"roster\n").await, as_said("closing"));
 }
 
-/// A line for each consumer, once: with how many, since when, why and what that
-/// leaves undone. One that was tried again and given up on again is news.
+/// A line for each consumer, once: with how many, since when, why, what that
+/// leaves undone and how the records are read. One that was tried again and given
+/// up on again is news.
 #[test]
 fn what_a_consumer_gave_up_on_is_said_once() {
-    let parked = |consumer: &str, seq, at, known: bool| Parked {
+    let parked = |consumer: &str, seq, at, reason: Option<&str>| Parked {
         consumer: consumer.to_owned(),
         seq: Seq(seq),
         scope: None,
         kind: "a.kind".to_owned(),
         at: arca::WallTime(at),
-        reason: known.then(|| "store_corrupt".to_owned()),
-        undone: known.then_some("It was not told."),
+        reason: reason.map(str::to_owned),
+        undone: "It was not told.",
+        erases: false,
     };
     let of = |parked: Vec<Parked>| GivenUp {
         parked,
         seen_to: Vec::new(),
     };
-    let (one, two) = (parked("a.card", 1, 0, true), parked("a.card", 2, 9, true));
-    let gone = parked("b.gone", 1, 0, false);
+    let why = Some("store_corrupt");
+    let (one, two) = (parked("a.card", 1, 0, why), parked("a.card", 2, 9, why));
     let none = GivenUp::default();
-    let all = of(vec![one.clone(), two.clone(), gone]);
-    let lists = "`cyfrd admin dump` lists what was given up on, to be tried again or let go of";
+    let all = of(vec![one.clone(), two.clone(), parked("b.run", 1, 0, None)]);
+    let lists = "`reads it` lists what was given up on, to be tried again or let go of";
     let both = [
         format!(
             "a.card gave up on 2 records at 1970-01-01T00:00:00.000Z, for store_corrupt. It was \
              not told. {lists}"
         ),
         format!(
-            "b.gone gave up on a record at 1970-01-01T00:00:00.000Z, for a reason nobody wrote \
-             down. This release does not say what that leaves undone. {lists}"
+            "b.run gave up on a record at 1970-01-01T00:00:00.000Z, for a reason nobody wrote \
+             down. It was not told. {lists}"
         ),
     ];
-    assert_eq!(all.since(&none), both);
-    assert_eq!(all.since(&all), Vec::<String>::new());
-    assert_eq!(none.since(&all), Vec::<String>::new());
-    let again = parked("a.card", 1, 50, true);
-    let said = of(vec![again, two]).since(&all);
-    assert_eq!(said.len(), 1);
-    assert!(said[0].starts_with("a.card gave up on a record at 1970-01-01T00:00:00.050Z"));
+    let reads = Some("reads it");
+    assert_eq!(all.since(&none, reads), both);
+    assert_eq!(all.since(&all, reads), Vec::<String>::new());
+    assert_eq!(none.since(&all, reads), Vec::<String>::new());
+    let again = of(vec![parked("a.card", 1, 50, why), two]);
+    // Where nobody can read them, no command is named.
+    let said = "a.card gave up on a record at 1970-01-01T00:00:00.050Z, for store_corrupt. It was \
+                not told.";
+    assert_eq!(again.since(&all, None), [said]);
+    // Nobody is told to let go of what something is being erased by.
+    let erasing = Parked {
+        erases: true,
+        ..one
+    };
+    let said = of(vec![erasing]).since(&none, reads);
+    assert!(said[0].ends_with("lists what was given up on, to be tried again"));
+}
+
+/// The command is one that can be typed as it is: in CYFR's folder, of the home
+/// that a release's container serves.
+#[test]
+fn the_command_that_is_told_is_whole() {
+    let mut description = described(&least()).ok().unwrap();
+    assert_eq!(dumps(&description), None);
+    for (path, whole) in [
+        (
+            "/srv/cyfr/home/home.json",
+            "docker compose exec cyfrd cyfrd admin dump --description /srv/cyfr/home/home.json",
+        ),
+        (
+            "/a/home.json",
+            "cyfrd admin dump --description /a/home.json",
+        ),
+    ] {
+        description.path = Some(path.to_owned());
+        assert_eq!(dumps(&description).as_deref(), Some(whole));
+    }
+    let image = include_str!("../../../../Dockerfile");
+    assert!(image.contains(&format!(r#""--description", "{IN_THE_IMAGE}""#)));
 }
 
 /// What `setup-link` has of a home that nobody serves.

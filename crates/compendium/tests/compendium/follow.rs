@@ -1057,3 +1057,33 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
         format!("SELECT sum(stored_bytes) FROM compendium_changes WHERE changes = '{changes}'");
     assert_eq!(place.count(&kept), changes.len() as u64);
 }
+
+/// That an athanor was made may be tried again long after it was, once the next
+/// opening has given it what is shipped. What its person removed since does not
+/// come back by that, and what they lack is theirs.
+#[tokio::test]
+async fn an_entry_that_was_removed_does_not_come_back_by_a_late_record() {
+    let all = ["r:local.gone:1.0.0", "r:local.kept:1.0.0"];
+    let place = Place::made(&ships(&all)).await;
+    let (open, alice) = place.followed(&ships(&all)).await;
+    let hers = open.athanor(&alice).await;
+    open.removes(&alice, "r:local.gone").await;
+    open.closes().await;
+    let made = format!(
+        "SELECT seq FROM outbox WHERE kind = 'sanctum.athanor.made' AND scope_id = '{hers}'"
+    );
+    let made = place.count(&made);
+    let planted = format!("INSERT INTO compendium_parked VALUES ('compendium.fill', {made}, 1)");
+    by_hand(&place.0, &planted);
+
+    let (open, _) = place.followed(&ships(&all)).await;
+    open.sanctum.store().retry(prima::Seq(made)).await.unwrap();
+    open.closes().await;
+    // The next opening hands it out before what it owes by itself.
+    let (open, _) = place.followed(&ships(&all)).await;
+    let done = open.sanctum.store().seen_to(1).await.unwrap();
+    assert_eq!(done[0].what, arca::Became::Passed);
+    assert_eq!(open.runs(hers, "r:local.gone").await, None);
+    let kept = open.runs(hers, "r:local.kept").await;
+    assert_eq!(kept, Some("1.0.0".to_owned()));
+}

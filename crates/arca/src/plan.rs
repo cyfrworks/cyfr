@@ -74,6 +74,8 @@ pub(crate) struct Kept {
     pub(crate) sql: String,
     /// Takes the record `?2` that `?1` gave up on out of it.
     pub(crate) drop: String,
+    /// Takes every record of the scope `?1` out of it.
+    pub(crate) forget: String,
 }
 
 /// Deletes the records that nobody is owed any more.
@@ -161,6 +163,12 @@ impl Plans {
     /// The consumers of `kind`.
     pub(crate) fn hearing(&self, kind: &str) -> impl Iterator<Item = &Owed> {
         self.owed.iter().filter(move |owed| owed.hears(kind))
+    }
+
+    /// Whether something is being erased by a record of `kind`.
+    pub(crate) fn erases(&self, kind: &str) -> bool {
+        let mut kinds = self.owed.iter().flat_map(|owed| owed.spec.subscribes);
+        kinds.any(|it| it.name() == kind && it.erases())
     }
 
     /// The consumers of `kind` but `spec`.
@@ -479,12 +487,23 @@ fn kept(db: &Db, domain: &DomainSpec) -> Result<Option<Kept>, Problem> {
         "DELETE FROM main.{} WHERE consumer = ?1 AND seq = ?2",
         sql::name(table.name)
     );
-    for sql in [&sql, &drop] {
+    let forget = format!(
+        "DELETE FROM main.{} WHERE seq IN (SELECT given.seq FROM main.{} AS given \
+         JOIN main.outbox AS had ON had.seq = given.seq WHERE had.scope_id = ?1)",
+        sql::name(table.name),
+        sql::name(table.name)
+    );
+    for sql in [&sql, &drop, &forget] {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| Problem::new(table.name, why))?;
     }
     let table = table.name;
-    Ok(Some(Kept { table, sql, drop }))
+    Ok(Some(Kept {
+        table,
+        sql,
+        drop,
+        forget,
+    }))
 }
 
 /// What runs a consumer, once its two tables are found to be as Arca

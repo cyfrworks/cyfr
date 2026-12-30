@@ -242,7 +242,8 @@ fn what_a_consumer_gave_up_on_is_told_of_and_seen_to() {
          INSERT INTO opus_parked VALUES ('opus.card', 901, 1000), ('opus.card', 902, 2000);
          INSERT INTO outbox_log (consumer, seq, kind, what, reason, at) VALUES
              ('opus.card', 901, 'sanctum.card.settled', 'parked', 'store_corrupt', 1000),
-             ('opus.card', 902, 'sanctum.card.settled', 'parked', 'store_timeout', 2000);"
+             ('opus.card', 902, 'sanctum.card.settled', 'parked', 'store_timeout', 2000);
+         INSERT INTO aqua_parked VALUES ('aqua.gone', 901, 3000);"
     );
     arca::testkit::by_hand(&place.at("home"), &planted);
 
@@ -280,15 +281,14 @@ fn what_a_consumer_gave_up_on_is_told_of_and_seen_to() {
     let done = dump["seen_to"].as_array().unwrap().iter();
     let done: Vec<_> = done.map(|it| (&it["record"], &it["what"])).collect();
     let [passed, retried] = [json!("passed"), json!("retried")];
-    let (one, two) = (json!(901), json!(902));
-    assert_eq!(
-        done,
-        [
-            (&two, &json!("dismissed")),
-            (&one, &passed),
-            (&one, &retried)
-        ]
-    );
+    let (one, two, dismissed) = (json!(901), json!(902), json!("dismissed"));
+    let expected = [
+        (&two, &dismissed),
+        (&one, &passed),
+        (&one, &retried),
+        (&one, &dismissed),
+    ];
+    assert_eq!(done, expected);
 
     // Nothing is done twice, nor by what is no number of a record.
     let none = sees_to("dismiss", "901", &description);
@@ -306,12 +306,25 @@ fn what_a_consumer_gave_up_on_is_told_of_and_seen_to() {
     started.tells(Signal::TERM);
     let (code, said) = started.ended();
     assert_eq!(code, 0);
-    let lines = said.lines().filter(|line| line.contains("gave up on"));
+    let lines = said
+        .lines()
+        .filter(|line| line.contains("opus.card gave up on"));
     let [line] = lines.collect::<Vec<_>>()[..] else {
         panic!("{said}")
     };
     assert!(line.starts_with("cyfrd: opus.card gave up on 2 records at 1970-01-01T00:00:01.000Z"));
     assert!(line.contains(undone), "{line}");
+    // What it says to type is what `asks` did.
+    let typed = format!("`cyfrd admin dump --description {}`", description.display());
+    assert!(line.contains(&typed), "{line}");
+    // One that nothing here takes is let go of by itself, and that is said once.
+    let gone = "cyfrd: this release lets go of a record that aqua.gone gave up on: nothing takes it \
+                any more";
+    assert_eq!(
+        said.lines().filter(|line| *line == gone).count(),
+        1,
+        "{said}"
+    );
     let nobody = sees_to("retry", "901", &description);
     assert_eq!((nobody.code, &*nobody.out), (75, ""));
 }

@@ -29,7 +29,7 @@ use prima::json::MAX_SAFE_INTEGER;
 use prima::locus::pool::HolderKind;
 use prima::task::{BoxFuture, Exit, Work};
 use prima::{AthanorId, PersonId, Refusal, ScopeId};
-use sanctum::{ATHANOR_MADE, AthanorMade};
+use sanctum::{ATHANOR_MADE, AthanorMade, Sanctum};
 
 use crate::Opus;
 use crate::core::usage::{
@@ -65,8 +65,9 @@ pub struct Usage<'o> {
 }
 
 /// Writes down each athanor the home makes and whose it is: its work may be
-/// counted from then on. No row of it is entered.
-pub(crate) struct Counted;
+/// counted from then on. No row of it is entered. Of one that is erased by the
+/// time this hears of it nothing is.
+pub(crate) struct Counted(pub(crate) Arc<Sanctum>);
 
 impl Consumer for Counted {
     type Domain = OpusTables;
@@ -79,7 +80,9 @@ impl Consumer for Counted {
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        if let Some(ScopeId::Athanor(made)) = record.scope() {
+        if let Some(ScopeId::Athanor(made)) = record.scope()
+            && self.0.reactions().is_there(tx, record)?
+        {
             let AthanorMade { person } = record.read()?;
             counts(&tx.home(), made, person)?;
         }

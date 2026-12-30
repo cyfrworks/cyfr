@@ -4,6 +4,7 @@
 //! The records that a consumer gave up on, and what whoever looks after the
 //! home does about each: it is tried again, or let go of.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use rusqlite::params;
 
 use crate::engine::{Engine, read_back, unsigned};
 use crate::error::StoreError;
-use crate::event::{Head, Others, scope, through};
+use crate::event::{ConsumerSpec, Delivered, Head, Others, scope, through};
 use crate::points::Point;
 use crate::schema::number;
 use crate::store::{Lane, Store, WallTime};
@@ -26,7 +27,6 @@ pub const LOG_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// it is of is told and not what it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parked {
-    /// This release may not have it.
     pub consumer: String,
     pub seq: Seq,
     /// Whose it is, or none for the home's own.
@@ -37,9 +37,11 @@ pub struct Parked {
     /// Why it did, by the home's own name for that. None of one that an
     /// earlier release parked, which did not say.
     pub reason: Option<String>,
-    /// What is not done for as long as it is so (`ConsumerSpec::undone`). None
-    /// of a consumer that this release does not have.
-    pub undone: Option<&'static str>,
+    /// What is not done for as long as it is so (`ConsumerSpec::undone`).
+    pub undone: &'static str,
+    /// Whether something is being erased by it, so that nobody lets go of it
+    /// (`RecordKind::erasing`).
+    pub erases: bool,
 }
 
 /// What became of a record once its consumer had given up on it.
@@ -84,8 +86,8 @@ pub struct SeenTo {
 pub enum Unseen {
     /// No consumer has given up on it.
     NotParked,
-    /// This release has none of those that did, or they do not hear it now.
-    Unheard,
+    /// Something is being erased by it, and is until it is through.
+    Erases,
     /// Another consumer is not through with it, and may be waiting to hear how
     /// the others are.
     Owed,
@@ -102,7 +104,9 @@ impl fmt::Display for Unseen {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotParked => f.write_str("nobody has given up on that record"),
-            Self::Unheard => f.write_str("nobody in this release takes that record"),
+            Self::Erases => f.write_str(
+                "something is being erased by that record, so it can only be tried again",
+            ),
             Self::Owed => f.write_str("somebody is not through with that record yet"),
             Self::Store(why) => why.fmt(f),
         }
@@ -123,8 +127,9 @@ impl Store {
     /// Every record that a consumer of this home gave up on and that is still
     /// kept for a person, each consumer's in their order. `Head::PARKED` rises
     /// with each one, once it is there to be read: whoever watches that and
-    /// reads this misses none, not one of an earlier opening either, nor one
-    /// of a consumer that this release does not have.
+    /// reads this misses none, not one of an earlier opening either. One of a
+    /// consumer that this release does not have is not among them
+    /// (`Store::dismiss_unheard`).
     pub async fn parked(&self) -> Result<Vec<Parked>, StoreError> {
         let read = |engine: &Engine| engine.look(|_| parked(engine));
         self.ask(Lane::Normal, true, read).await
@@ -169,10 +174,20 @@ impl Store {
     /// answers which: what each had to do for it is not done, and will not be.
     /// Nobody has it to read from then on, as if they had passed it.
     ///
-    /// Not while another consumer has it still: one that waits for the others
-    /// would take them to be through with it.
+    /// Not where something is being erased by it, and not while another consumer
+    /// has it still: one that waits for the others would take them to be through
+    /// with it.
     pub async fn dismiss(&self, seq: Seq) -> Result<Vec<Parked>, Unseen> {
         self.sees_to(seq, Became::Dismissed).await
+    }
+
+    /// Lets go of every record that is parked or is to be tried again for a
+    /// consumer that this release does not have, or that does not hear it any
+    /// more, and answers how many there were of each: nobody could do anything
+    /// about one of those. It is for whoever opens the home, who says so.
+    pub async fn dismiss_unheard(&self) -> Result<BTreeMap<String, u64>, StoreError> {
+        let does = |engine: &Engine| engine.transact(Point::Write, Lane::Control, unheard);
+        self.ask(Lane::Control, false, does).await
     }
 
     async fn sees_to(&self, seq: Seq, what: Became) -> Result<Vec<Parked>, Unseen> {
@@ -183,27 +198,103 @@ impl Store {
     }
 }
 
-/// Every record that is parked, in the snapshot that is open.
+impl WriteTx<'_> {
+    /// The scope of `record` is erased by that very record, and nothing is there
+    /// any more that anybody could do something about: whatever a consumer gave
+    /// up on there goes with it, and whatever is to be tried again but `record`
+    /// itself, which its consumer has still. What was written down of them stays
+    /// for its time.
+    pub fn forgets_parked(&self, record: &Delivered<'_>) -> Result<(), StoreError> {
+        let engine = self.engine();
+        let Some(scope) = record.scope().map(|scope| scope.to_string()) else {
+            return Ok(());
+        };
+        let mut gone = 0;
+        for kept in &engine.plans.kept {
+            gone += engine.own(kept.table, |db| db.run(&kept.forget, [&scope]))?;
+        }
+        let again = "DELETE FROM main.outbox_again WHERE seq <> ?2 AND seq IN (SELECT again.seq \
+                     FROM main.outbox_again AS again JOIN main.outbox AS had \
+                     ON had.seq = again.seq WHERE had.scope_id = ?1)";
+        engine.own("outbox_again", |db| {
+            db.run(again, params![scope, number(record.seq().0)?])
+        })?;
+        if gone > 0 {
+            self.raise(Head::PARKED);
+        }
+        Ok(())
+    }
+}
+
+/// The consumer of that name, if this release has it and it hears `kind`.
+fn heard_by<'e>(engine: &'e Engine, consumer: &str, kind: &str) -> Option<&'e ConsumerSpec> {
+    let mut hearing = engine.plans.hearing(kind).map(|owed| &owed.spec);
+    hearing.find(|spec| spec.name == consumer)
+}
+
+/// Lets go of what nobody in this release hears.
+fn unheard(tx: &WriteTx<'_>) -> Result<BTreeMap<String, u64>, StoreError> {
+    const AGAIN: (&str, &str, &str) = (
+        "outbox_again",
+        "SELECT again.consumer, again.seq, had.scope_id, had.kind \
+         FROM main.outbox_again AS again JOIN main.outbox AS had ON had.seq = again.seq",
+        "DELETE FROM main.outbox_again WHERE consumer = ?1 AND seq = ?2",
+    );
+    let engine = tx.engine();
+    let kept = engine.plans.kept.iter();
+    let kept = kept.map(|kept| (kept.table, &*kept.sql, &*kept.drop));
+    let mut gone = BTreeMap::new();
+    for (table, all, drop) in kept.chain([AGAIN]) {
+        let all = engine.own(table, |db| {
+            db.rows(all, [], |row| {
+                let of = (Seq(unsigned(row, 1)?), scope(row, 2)?);
+                Ok((row.get::<_, String>(0)?, of, row.get::<_, String>(3)?))
+            })
+        })?;
+        for (consumer, (seq, scope), kind) in all {
+            if heard_by(engine, &consumer, &kind).is_some() {
+                continue;
+            }
+            engine.own(table, |db| db.run(drop, params![consumer, number(seq.0)?]))?;
+            logs(
+                tx,
+                &consumer,
+                (seq, &kind, scope),
+                (Became::Dismissed, None),
+            )?;
+            *gone.entry(consumer).or_default() += 1;
+        }
+    }
+    if !gone.is_empty() {
+        tx.raise(Head::PARKED);
+    }
+    Ok(gone)
+}
+
+/// Every record that is parked, in the snapshot that is open, by somebody who is
+/// there to be handed it again.
 fn parked(engine: &Engine) -> Result<Vec<Parked>, StoreError> {
     let mut parked = Vec::new();
     for kept in &engine.plans.kept {
         let given = engine.own(kept.table, |db| {
             db.rows(&kept.sql, [], |row| {
-                let consumer: String = row.get(0)?;
-                let mut known = engine.plans.consumers().map(|owed| owed.spec);
-                let known = known.find(|spec| spec.name == consumer);
-                Ok(Parked {
+                let (consumer, kind): (String, String) = (row.get(0)?, row.get(3)?);
+                let Some(spec) = heard_by(engine, &consumer, &kind) else {
+                    return Ok(None);
+                };
+                Ok(Some(Parked {
                     seq: Seq(unsigned(row, 1)?),
                     scope: scope(row, 2)?,
-                    kind: row.get(3)?,
+                    erases: engine.plans.erases(&kind),
+                    kind,
                     at: WallTime(unsigned(row, 4)?),
                     reason: row.get(5)?,
-                    undone: known.map(|spec| spec.undone),
+                    undone: spec.undone,
                     consumer,
-                })
+                }))
             })
         })?;
-        parked.extend(given);
+        parked.extend(given.into_iter().flatten());
     }
     Ok(parked)
 }
@@ -217,12 +308,10 @@ fn resolve(tx: &WriteTx<'_>, seq: Seq, what: Became) -> Result<Vec<Parked>, Unse
         return Err(Unseen::NotParked);
     };
     let hearing: Vec<_> = engine.plans.hearing(&first.kind).collect();
-    if what == Became::Retried {
-        given.retain(|parked| hearing.iter().any(|it| it.spec.name == parked.consumer));
-        if given.is_empty() {
-            return Err(Unseen::Unheard);
+    if what == Became::Dismissed {
+        if first.erases {
+            return Err(Unseen::Erases);
         }
-    } else {
         for owed in &hearing {
             if through(engine, std::iter::once(*owed), seq)? == Others::Behind {
                 return Err(Unseen::Owed);

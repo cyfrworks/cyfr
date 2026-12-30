@@ -297,6 +297,16 @@ What `cyfr up` starts:
 
 CYFR is published on `127.0.0.1` alone. `GET /api/health/ready` answers whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never cross. `cyfr down` stops it.
 
+A part of CYFR that fails at something ten times in a row gives up on it and goes on with the next. The log then says that it `gave up on a record`, why, and what that leaves undone. In CYFR's folder, the first of these lists such records with their numbers, the second has one tried again, and the third lets go of one for good and says what stays undone:
+
+```bash
+docker compose exec cyfrd cyfrd admin dump --description /srv/cyfr/home/home.json
+docker compose exec cyfrd cyfrd admin retry --description /srv/cyfr/home/home.json --record 12
+docker compose exec cyfrd cyfrd admin dismiss --description /srv/cyfr/home/home.json --record 12
+```
+
+A record by which something is being erased can only be tried again.
+
 ### Settings
 
 Settings are lines of `.env` in CYFR's folder. Each start reads them, so change a line, then run `cyfr up`. `.env.example` beside it explains every one.

@@ -85,7 +85,7 @@ const BUSY: &str = r#"{"t":"busy"}"#;
 async fn a_home_says_that_it_rests_once_it_has_and_that_it_works_at_once() {
     let (home, root) = crate::wiring::tests::opened();
     home.settle().await.unwrap();
-    home.start();
+    home.start(None);
     let (status, mut heard) = Heard::new();
     let (home, open) = (&home, home.open());
     let test = async move {

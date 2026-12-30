@@ -187,7 +187,7 @@ impl Consumer for Reductions {
         subscribes: &[AUTHORITY_REDUCED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
-        undone: "The home's rollback witness was not told that something was taken away.",
+        undone: "The home's rollback witness was not told by this that something was taken away.",
     };
     /// It gives nobody anything, and goes on where the disk is full.
     const REDUCES_AUTHORITY: bool = true;

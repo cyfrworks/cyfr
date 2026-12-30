@@ -204,13 +204,14 @@ fn given_up_by(of: &GivenUp) -> Vec<Value> {
                 "scope": it.scope.map(|scope| scope.to_string()),
                 "at": opus::utc(it.at.0),
                 "reason": it.reason,
+                "dismissible": !it.erases,
             })
         });
         json!({
             "consumer": consumer,
             "records": all.len(),
             "since": all.iter().map(|it| it.at.0).min().map(opus::utc),
-            "undone": all.first().and_then(|it| it.undone),
+            "undone": all.first().map(|it| it.undone),
             "first": listed.collect::<Vec<_>>(),
         })
     });
@@ -230,6 +231,23 @@ fn seen_to(of: &GivenUp) -> Vec<Value> {
         })
     });
     told.collect()
+}
+
+/// Where the image of a release has the home's description, which its container
+/// is started with (`Dockerfile`).
+const IN_THE_IMAGE: &str = "/srv/cyfr/home/home.json";
+
+/// What whoever looks after the home that `d` describes types to read `dump`: in
+/// CYFR's folder, where the home is in the container of a release. None where
+/// nobody can, as of a home that is hosted, whose description only it has read.
+pub(crate) fn dumps(d: &Description) -> Option<String> {
+    let path = d.path.as_deref()?;
+    let within = if path == IN_THE_IMAGE {
+        "docker compose exec cyfrd "
+    } else {
+        ""
+    };
+    Some(format!("{within}cyfrd admin {DUMP} --description {path}"))
 }
 
 /// The home's end of its own socket.
@@ -393,11 +411,11 @@ fn sees_to(d: &Description, what: &str, seq: Seq) -> Result<(), Stop> {
     }];
     lines.extend(given.iter().map(|it| {
         let consumer = it["consumer"].as_str().unwrap_or_default();
-        match (what, it["undone"].as_str()) {
-            (RETRY, _) => format!("  {consumer}"),
-            (_, Some(undone)) => format!("  {consumer}: {undone}"),
-            (_, None) => format!("  {consumer}: this release does not say what"),
+        if what == RETRY {
+            return format!("  {consumer}");
         }
+        let undone = it["undone"].as_str().unwrap_or_default();
+        format!("  {consumer}: {undone}")
     }));
     says(format_args!("{}", lines.join("\n")))
 }

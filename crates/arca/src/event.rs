@@ -29,15 +29,32 @@ use crate::witness::Brand;
 
 /// A kind of outbox record: `opus.run.ended`. Its owner declares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RecordKind(&'static str);
+pub struct RecordKind {
+    name: &'static str,
+    erases: bool,
+}
 
 impl RecordKind {
     pub const fn new(name: &'static str) -> Self {
-        Self(name)
+        Self {
+            name,
+            erases: false,
+        }
+    }
+
+    /// One by which everything in the record's scope is being erased. Nobody
+    /// lets go of such a record (`Store::dismiss`): the scope would be left half
+    /// erased for good, open to nobody.
+    pub const fn erasing(name: &'static str) -> Self {
+        Self { name, erases: true }
     }
 
     pub const fn name(self) -> &'static str {
-        self.0
+        self.name
+    }
+
+    pub(crate) const fn erases(self) -> bool {
+        self.erases
     }
 }
 
@@ -654,7 +671,7 @@ impl Head {
 
     /// The head of a kind of record, which rises with each one.
     pub const fn of(kind: RecordKind) -> Self {
-        Self::new(kind.0)
+        Self::new(kind.name)
     }
 
     /// The head of what a consumer passed of a kind, which rises with each
