@@ -295,6 +295,18 @@ const CREDIT = 1024;
 /** The streams of the first lane, which take no credit. */
 const FIRST_LANE = ["system.cards"];
 
+/** How long a stream or a socket may be open still once the right it stands on is gone (architecture/ARCHITECTURE.md §6.5). */
+export const ENDS_WITHIN_MS = 5_000;
+
+/** What `ending`, a stream's `ended` or a socket's `over`, comes to, where that is in time from now on: whoever calls was just told that the right it stands on is gone. */
+export function endsInTime(ending) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`it was open ${ENDS_WITHIN_MS} ms after its right was gone`)), ENDS_WITHIN_MS);
+  });
+  return Promise.race([ending, late]).finally(() => clearTimeout(timer));
+}
+
 /**
  * One stream as it was heard, from its first item on. Nothing here sleeps and
  * looks again: whoever waits is told by the item, the end or the socket that

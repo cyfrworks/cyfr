@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { channel, newDevice, readCard } from "../browser/device.mjs";
-import { Home, Refused, canonical, passkeySigns, sealed, virtualCredential } from "./home.mjs";
+import { ENDS_WITHIN_MS, Home, Refused, canonical, endsInTime, passkeySigns, sealed, virtualCredential } from "./home.mjs";
 
 const vectors = (path) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"));
 const wire = vectors("contracts/vectors/directory_wire.json");
@@ -265,6 +265,16 @@ test("what a device asked over a channel that ends is answered so, and what it a
   await ch.opened;
   const told = [await readCard(ch, "cnr_x"), await readCard(ch, "cnr_x")].map(({ error }) => [error.class, error.message]);
   assert.deepEqual(told, Array(2).fill(["closed", "the channel is over: 4403"]));
+});
+
+test("what a right that is gone held open ends in time, or is said to have been open still", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [after, says] of [[ENDS_WITHIN_MS - 1, "revoked"], [ENDS_WITHIN_MS + 1, undefined]]) {
+    const ends = endsInTime(new Promise((resolve) => setTimeout(resolve, after, "revoked")));
+    const told = says ? ends.then((why) => assert.equal(why, says)) : assert.rejects(ends, /it was open 5000 ms after its right was gone/);
+    t.mock.timers.tick(after);
+    await told;
+  }
 });
 
 test("whoever waits is told when the session or the socket is over, and nobody waits after", async (t) => {
