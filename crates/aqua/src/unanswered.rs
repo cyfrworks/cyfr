@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Why a turn came to no answer, as whoever reads its thread is told: one of
+//! the few reasons `thread.yaml` names. What a provider, a program or a
+//! reagent wrote of it is in none of them.
+
+use aqua_core::{EndReason, Phase};
+use prima::{Class, Refusal};
+
+use crate::ops::thread::Unanswered;
+
+/// Why the turn at `phase` failed. None of one that did not.
+pub(crate) fn why(phase: &Phase) -> Option<Unanswered> {
+    match phase {
+        Phase::Ended(EndReason::Failed(why)) => Some(of(why)),
+        Phase::Ended(EndReason::Budget) => Some(Unanswered::Spent),
+        Phase::Ended(EndReason::Timeout) => Some(Unanswered::TooLong),
+        Phase::Ended(EndReason::Answered | EndReason::Stopped | EndReason::Waiting)
+        | Phase::Idle
+        | Phase::AwaitBrain
+        | Phase::AwaitTool
+        | Phase::AwaitCard => None,
+    }
+}
+
+/// What a brain's refusal is to its person. What nothing here names is the
+/// program's where it is of one, and is told by its class where it is not: it
+/// may pass, or it is a fault.
+fn of(why: &Refusal) -> Unanswered {
+    match why.reason.as_str() {
+        "model_key_missing" => Unanswered::KeyMissing,
+        "model_key_elsewhere" => Unanswered::KeyElsewhere,
+        "model_key_refused" => Unanswered::KeyRefused,
+        "model_unknown" | "program_model_unknown" => Unanswered::ModelUnknown,
+        "model_refused_request" | "program_refused_request" => Unanswered::NotTaken,
+        "question_too_long" | "input_too_large" => Unanswered::TooMuch,
+        "model_rate_limited" | "program_rate_limited" => Unanswered::ToldToWait,
+        "model_unavailable" => Unanswered::ProviderSilent,
+        "model_answer_unreadable" | "model_said_nothing" | "program_said_nothing" => {
+            Unanswered::NothingSaid
+        }
+        "entry_not_found" | "entry_not_active" => Unanswered::ReagentMissing,
+        "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,
+        "program_signed_out" => Unanswered::ProgramSignedOut,
+        "program_not_ready" | "program_outdated" | "program_unrunnable" => {
+            Unanswered::ProgramNotReady
+        }
+        "program_permission_denied" => Unanswered::ProgramDenied,
+        "program_folder_full" => Unanswered::FolderFull,
+        "program_post_uncertain" | "program_uncertain" => Unanswered::ProgramUnsure,
+        "program_no_room" => Unanswered::NothingRuns,
+        "run_uncertain" => Unanswered::ModelUnsure,
+        "run_lapsed" => Unanswered::NobodyAllowed,
+        "run_stopped" => Unanswered::RunStopped,
+        "storage_depleted" => Unanswered::NoRoom,
+        "session_ended" => Unanswered::ProgramFailed,
+        of if of.starts_with("program_") || of.starts_with("brain_") => Unanswered::ProgramFailed,
+        _ => match why.class {
+            Class::Unavailable | Class::Timeout => Unanswered::NothingRuns,
+            Class::RateLimited => Unanswered::ToldToWait,
+            _ => Unanswered::Fault,
+        },
+    }
+}

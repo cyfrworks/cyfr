@@ -30,7 +30,7 @@ pub async fn known(sanctum: &Sanctum, callers: &[&Caller]) {
                     log: "{}".to_owned(),
                     read_at: tx.now().0,
                     paused: crate::rows::Paused::No,
-                    closed_at: 0,
+                    closed_after: None,
                 })?;
                 rows.add_athanor(&AthanorRow {
                     id: athanor_of(id),

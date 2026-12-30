@@ -15,7 +15,7 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import type { Ground } from "../src/parts.ts";
+import { type Ground, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
@@ -166,6 +166,25 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: "ent_1" }]);
 });
 
+test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
+  const of = (entry: string, kind: string, more: Json) => ({ entry, name: entry, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
+  const held = [of("Signs", "signing", {}), of("Pair", "bundle", { disclosable: true, provider: "one.example" }), of("Loose", "bundle", { disclosable: true })];
+  const { ground: on } = await ground({
+    "vault.list": ({ entry }: Json) => {
+      const { hosts, ...whole } = held.find((it) => it.entry === entry) ?? held[0] as Json;
+      return entry ? { entry: { entry: whole } } : { entries: { entries: held, more: false } };
+    },
+  });
+  const made = await shown(settings(on, "credentials"));
+  assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("used first")), [false, true, false]);
+  assert.ok(!made.textContent.includes("cannot be read back"));
+  for (const [nth, ticks] of [[0, 0], [1, 1], [2, 0]] as const) {
+    (made.classed("row")[nth] as Page).button("Change").click();
+    await settle();
+    assert.equal(made.tagged("input").filter((input) => input.getAttribute("type") === "checkbox").length, ticks, held[nth]?.name);
+  }
+});
+
 test("what waits for a signature says so, and what is refused says why", async () => {
   const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
   const made = await shown(settings(on, "devices"));
@@ -255,6 +274,19 @@ test("whoever is let in may be made an administrator or removed, and what someon
   });
   const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [erase]], [["Purging"], []], [["Erased"], []], [["Erased"], [promote, deny]]]);
+});
+
+test("a decision that stands for many says how many more there were, and until when", async () => {
+  const at = Date.UTC(2026, 11, 30, 9, 0);
+  const until = at + 20 * 60_000;
+  const decision = { operation: "vault.list", actor: "person", admitted: false, class: "invalid_argument", at };
+  const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
+  const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
+  const made = await shown(settings(on, "home"));
+  const said = made.classed("setting-meta").map((meta) => meta.textContent);
+  assert.equal(said.length, 2);
+  assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
+  assert.ok(said[1]?.endsWith(when(at)), said[1]);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
@@ -737,6 +769,29 @@ test("a thread is said in, its cards named, its text copied by the kernel, and w
   assert.equal(kernel.reading.size, 0);
 });
 
+test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
+  const { ground: on, kernel, gone } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const told = () => (made.classed("turn")[0] as Page).textContent;
+  const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
+  ends("key_missing", 1);
+  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  made.button("Add a credential").click();
+  await settle();
+  assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
+  ends("model_unknown", 2);
+  assert.ok(!told().includes("Add a credential"));
+  made.button("Open Your Aqua").click();
+  assert.deepEqual(gone, [{ page: "settings", section: "aqua" }]);
+  // What passes by itself leads nowhere, and what goes on again says nothing of the last one.
+  kernel.says(THREAD, { turn: { id: "t", state: "failed" } }, 2);
+  assert.equal(told(), "Your Aqua could not answer.");
+  ends("provider_silent", 3);
+  assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 4);
+  assert.equal(told(), "Your Aqua is working…");
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
@@ -798,6 +853,37 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   await press(1, "Save");
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} m1 1`]]);
   view.end?.();
+});
+
+test("whoever changes what an Aqua thinks with is sent as they chose, and nothing of the other is kept or dropped unsaid", async () => {
+  const model = { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } };
+  const program = { program: { name: "claude", model: "opus", effort: "high", access: "full" } };
+  const [Thinks, Reagent, Model, Program] = ["Thinks with", "For a model: the reagent that asks it", "Which model", "For a program: its name"] as const;
+  /** What is sent of what an Aqua thinks with, or why nothing is and the form stays. */
+  const changes = async (brain: Json, values: Record<string, string>) => {
+    const member = { name: "aqua", brain, retired: false, revision: 2, shipped: true, text: "You are Aqua.", tools: [] };
+    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member] } }, "crew.set": { set: { member } } });
+    const made = await shown(settings(on, "aqua"));
+    made.button("Change").click();
+    assert.match(form(made, "Change aqua").textContent, /with the one you choose here, and with the other no more/);
+    await fill(made, "Change aqua", values);
+    const [sent] = kernel.asked("crew.set");
+    if (!sent) return form(made, "Change aqua").classed("trouble")[0]?.textContent;
+    const { brain: chosen, ...rest } = sent;
+    assert.deepEqual(rest, { name: "aqua", seen: 2, text: "You are Aqua.", retired: false });
+    return chosen;
+  };
+  for (const brain of [model, program]) assert.equal(await changes(brain, {}), undefined);
+  assert.deepEqual(await changes(model, { [Model]: "gpt-5.2" }), { model: { ...model.model, model: "gpt-5.2" } });
+  assert.deepEqual(await changes(model, { [Thinks]: "program", [Program]: "claude" }), { program: { name: "claude" } });
+  assert.deepEqual(await changes(program, { [Model]: "sonnet" }), { program: { ...program.program, model: "sonnet" } });
+  assert.deepEqual(await changes(program, { [Program]: "codex", [Model]: "" }), { program: { name: "codex" } });
+  assert.deepEqual(await changes(program, { [Thinks]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), model);
+  // What was filled in for the one that is not chosen is asked about.
+  assert.equal(await changes(program, { [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), "You named a reagent, and chose a program. Choose the model, or take the reagent out.");
+  assert.equal(await changes(model, { [Program]: "claude" }), "You named a program, and chose a model. Choose the program, or take its name out.");
+  assert.equal(await changes(program, { [Thinks]: "model" }), "Say which model it is, and which reagent asks it.");
+  assert.equal(await changes(model, { [Thinks]: "program" }), "Say which program of yours it is.");
 });
 
 test("a crew member's tools are sent only where they were changed, and one who is added is given none unless some are named", async () => {

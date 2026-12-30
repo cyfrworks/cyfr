@@ -196,8 +196,9 @@ pub fn sealed() -> Result<Answer, Refusal> {
 }
 
 /// What puts a credential for `host` in its person's vault.
+/// A secret that signs is sent nowhere.
 pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
-    json!({
+    let mut args = json!({
         "entry": entry, "revision": 1, "name": kind, "kind": kind,
         "destination": {
             "hosts": [host], "scheme": "https", "port": 443, "methods": ["POST"], "paths": [],
@@ -206,7 +207,11 @@ pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
         "sealed": {
             "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
         },
-    })
+    });
+    if kind == "signing" {
+        args.as_object_mut().unwrap().remove("destination");
+    }
+    args
 }
 
 /// The secret what WhatsApp posts is signed with, in Alice's vault.
@@ -610,9 +615,11 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     let cookie = chats.cookie.clone();
     let sent = chats.house.calls(&cookie, "message.send", &args).await;
     assert_eq!(sent.status, 200);
-    thread.turn("failed");
-    let failed = "Your Aqua could not answer.".to_owned();
-    assert_eq!(chats.hears().await, ("77".to_owned(), failed));
+    // One that could not answer says why, and what its person can do.
+    thread.fails("key_refused");
+    let failed = "Your Aqua could not answer. The model’s provider did not take the key. \
+                  Replace it with one that works, then ask again.";
+    assert_eq!(chats.hears().await, ("77".to_owned(), failed.to_owned()));
     chats.hears_nothing().await;
 }
 

@@ -14,10 +14,11 @@ import { canvasPort } from "./canvas/port.ts";
 import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
+import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
 import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
+import { UNANSWERED } from "./unanswered.ts";
 
 /** The most files a message carries. */
 const FILES = 2;
@@ -61,7 +62,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let empty = kept.fresh === true;
   const flask = brew();
   const turnWords = el("span");
-  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords);
+  /** Where its person goes to have their Aqua answer again. */
+  const turnWay = el("span");
+  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
   const files = icon("Attach files", "attach", chooseFiles);
@@ -277,11 +280,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.spoke();
     }
     showHistory(state);
-    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
+    const failed = state.turn?.why && UNANSWERED[state.turn.why];
+    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
     const notice = [state.elsewhere, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
-    if (noticeChanged) turnWords.textContent = notice;
+    if (noticeChanged) {
+      turnWords.textContent = notice;
+      turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+    }
     turn.hidden = notice === "";
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
     flask.toggleAttribute("hidden", !thread.working || waiting);
@@ -291,6 +298,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
     if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
+  }
+
+  /** A button to where something is put right. */
+  function leads([label, to]: NonNullable<(typeof UNANSWERED)[Unanswered]["way"]>): HTMLElement {
+    return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
   const drawItem = (item: Item) => ("said" in item ? drawSaid(item.said) : drawCard(item.card));

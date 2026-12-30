@@ -4,19 +4,23 @@
 //! A program that thinks for a turn: one of its person's own, in a session
 //! of its own, told the question and what its calls came to.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
 use opus::ops::{ProgramCreate, ProgramHandlers};
-use opus::testkit::locus::backends::FakeBackends;
+use opus::testkit::locus::backends::{Code, FakeBackends, Operation};
 use opus::testkit::programs::brain::FakeBrain;
 use prima::ScopeSet;
-use sanctum::testing::{athanor_of, person};
+use sanctum::authority::StandingKind;
+use sanctum::testing::{self, athanor_of, person};
 use serde_json::{Value, json};
 
-use super::turns::{Home, home_with_programs, lines, me, raw, turn};
+use super::assistant::hears;
+use super::turns::{Home, home_with_programs, lines, me, raw, turn, unanswered};
 
 const COMMAND: &str = "cyfr-claude-code";
 const DENIED: &str =
@@ -146,6 +150,8 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
         assert_eq!(last(&home, thread).await, status);
         if !takes_reply {
             assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
+            let why = unanswered(&home, thread).await;
+            assert_eq!(why, Some(Unanswered::ProgramDenied));
         }
         let read = home.read(me(), thread).await;
         assert!(
@@ -299,6 +305,8 @@ async fn program_permission_denial_has_one_reason() {
             .unwrap();
         assert_eq!(last(&home, thread).await, "Failed");
         assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
+        let why = unanswered(&home, thread).await;
+        assert_eq!(why, Some(Unanswered::ProgramDenied));
     }
 }
 
@@ -439,6 +447,96 @@ async fn last(home: &Home, thread: prima::ThreadId) -> String {
     home.read(me(), thread).await.pop().unwrap().1
 }
 
+/// A program that cannot answer says why in its driver's own closed words,
+/// and its person is told that, and nothing the program wrote.
+#[tokio::test]
+async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_signed_in() {
+    // One it is to take later is given to it again once its turn is over.
+    let refused = |told: &Value, how: &str, is: &str, again: bool| {
+        if how.starts_with("later ") && !again {
+            return vec![
+                json!({ "t": "later", "id": told["id"] }),
+                json!({ "t": "idle", "answered": [], "stop": "end_turn" }),
+            ];
+        }
+        let mut refused = FakeBrain::refuses(&told["id"], "not done", "sk-secret");
+        refused[how.trim_start_matches("later ")] = is.into();
+        vec![refused]
+    };
+    let failed = |told: &Value, kind: &str| {
+        let id = &told["id"];
+        vec![
+            json!({ "t": "accepted", "id": id }),
+            json!({ "t": "error", "type": kind, "message": "sk-secret" }),
+            json!({ "t": "idle", "answered": [id], "stop": "error" }),
+        ]
+    };
+    for (how, is, why) in [
+        ("program", "missing", Unanswered::ProgramNotReady),
+        ("account", "signed_out", Unanswered::ProgramSignedOut),
+        // It may have it, whether that is said at once or later.
+        ("why", "uncertain", Unanswered::ProgramUnsure),
+        ("later why", "uncertain", Unanswered::ProgramUnsure),
+        ("", "authentication", Unanswered::ProgramSignedOut),
+        ("", "usage_limited", Unanswered::ToldToWait),
+        ("", "unknown_model", Unanswered::ModelUnknown),
+        ("", "provider_error", Unanswered::ProgramFailed),
+    ] {
+        let posted = AtomicBool::new(false);
+        let script = move |told: &Value| {
+            (told["t"] == "post").then(|| match how {
+                "" => failed(told, is),
+                how => refused(told, how, is, posted.swap(true, Ordering::Relaxed)),
+            })
+        };
+        let (home, _, _service) = thinking(script).await;
+        let thread = home.say("k1", "Hello.").await;
+        home.carry().await;
+        assert_eq!(last(&home, thread).await, "Failed", "{how} {is}");
+        assert_eq!(unanswered(&home, thread).await, Some(why), "{how} {is}");
+    }
+}
+
+/// A driver looks at its program before it asks it anything. One that is not
+/// there or too old ends there, and is no program that broke down. One whose folder is full
+/// is not opened at all.
+#[tokio::test]
+async fn a_program_that_does_not_start_says_what_would_have_it_start() {
+    for ends in ["outdated", "unrunnable"] {
+        let ending = move |told: &Value| {
+            (told["t"] == "start").then(|| vec![json!({ "t": "ending", "why": ends })])
+        };
+        let (home, program, _service) = thinking(ending).await;
+        let thread = home.say("k1", "Hello.").await;
+        home.carry().await;
+        let why = unanswered(&home, thread).await;
+        assert_eq!(why, Some(Unanswered::ProgramNotReady), "{ends}");
+        assert!(program.heard("post").is_empty());
+    }
+
+    let (home, _, service) = thinking(|_| None).await;
+    service.refuses(Operation::Open, Code::HomeOverCap);
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::FolderFull));
+}
+
+/// One that is taken away leaves an Aqua that has nothing to think with.
+#[tokio::test]
+async fn a_program_that_is_not_there_is_said_to_be_missing() {
+    let (home, _, _service) = thinking(|_| None).await;
+    let with = json!({ "name": "aqua", "brain": { "program": { "name": "another" } } });
+    let caller = person(me());
+    let call = home.sanctum.gate();
+    let call = call.admit::<CrewSet>(&caller, raw(&with, "c2")).await;
+    CrewHandlers::set(&*home.aqua, call.unwrap()).await.unwrap();
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::ProgramMissing));
+}
+
 fn card() -> prima::CardId {
     prima::CardId::mint(1, [5; 10])
 }
@@ -514,6 +612,55 @@ async fn a_program_is_told_what_was_said_since_it_last_spoke() {
     assert_eq!(texts(&posts[1]["content"]), ["What is she called?"]);
     let before = ["Your person said:\nMy sister is called Ada."];
     assert_eq!(texts(&posts[1]["context"]), before);
+}
+
+/// What a chat asked waited for its person's account, and what she asked behind
+/// it was answered. The program is told the chat's once: as what it is asked
+/// once it may be, or, where she stopped it, before what she says next.
+#[tokio::test]
+async fn a_program_is_told_once_what_waited_while_others_were_answered() {
+    for is_stopped in [false, true] {
+        let (home, program, _service) = thinking(|_| None).await;
+        testing::resident(&home.sanctum, me()).await;
+        let made = testing::Made {
+            number: 1,
+            kind: StandingKind::Channel,
+            by_token: true,
+            suspended: None,
+            revoked: false,
+        };
+        let bot = prima::EntryId::mint(1, [1; 10]);
+        let chat = testing::stands(&home.sanctum, me(), bot, made).await;
+        let thread = home.say("k1", "Hi").await;
+        home.carry().await;
+        testing::pauses_from_outside(&home.sanctum, me()).await;
+        let asks = json!({ "body": "Water the plants" });
+        let chat = testing::channel(chat, me());
+        home.send(&chat, "chat", asks).await.unwrap();
+        assert!(home.begun().is_none());
+        home.say("k2", "And tidy up").await;
+        home.carry().await;
+        if is_stopped {
+            home.stop(me(), thread).await.unwrap();
+            home.say("k3", "Go on").await;
+        } else {
+            testing::resumes(&home.sanctum, me()).await;
+            hears(&home, "aqua.next").await;
+        }
+        home.carry().await;
+        let posts = program.heard("post");
+        assert_eq!(posts.len(), 3);
+        let [context, content] = ["context", "content"].map(|it| texts(&posts[2][it]));
+        let told: Vec<_> = context.iter().chain(&content).collect();
+        let once = told.iter().filter(|it| it.contains("Water the plants"));
+        assert_eq!(once.count(), 1, "{is_stopped}: {told:?}");
+        let asked = if is_stopped {
+            "Go on"
+        } else {
+            "Water the plants"
+        };
+        assert_eq!(content, [asked], "{told:?}");
+    }
 }
 
 /// A driver whose program is slow to answer the first it is asked, and has

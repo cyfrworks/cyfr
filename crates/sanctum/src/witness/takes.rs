@@ -211,7 +211,7 @@ mod tests {
             log: "{}".to_owned(),
             read_at: 5,
             paused: Paused::No,
-            closed_at: 0,
+            closed_after: None,
         };
         held(
             &row,
@@ -224,7 +224,7 @@ mod tests {
                     false,
                 ),
                 ("paused", |it| it.paused = Paused::Reached, true, false),
-                ("closed", |it| it.close(9), true, false),
+                ("closed", |it| it.close(prima::Seq(9)), true, false),
                 (
                     "read again",
                     |it| (it.read_at, it.rev) = (9, 2),
