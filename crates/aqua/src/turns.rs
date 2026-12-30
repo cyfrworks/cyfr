@@ -149,6 +149,21 @@ pub(crate) struct Open {
     pub(crate) since: u64,
 }
 
+impl Open {
+    /// The step that speaks, with everything its turn has drawn on by now.
+    pub(crate) fn speaking(&self, turn: &TurnRow, fence: Generation) -> OpenStep {
+        OpenStep {
+            turn: turn.id,
+            fence,
+            seq: self.seq,
+            person: turn.person,
+            standing: turn.standing,
+            member: turn.member.clone(),
+            read: turn.state.read_scopes.clone(),
+        }
+    }
+}
+
 /// Where a turn is once a step of it has landed.
 pub(crate) enum Landed {
     /// It goes on.
@@ -622,8 +637,12 @@ impl Turns<'_, '_, '_> {
     /// Says what the step `of` came to, and begins the next turn if this
     /// one's end leaves something unanswered. The turn is at that step, by
     /// which these rows were entered.
-    pub(crate) fn land(&self, of: &Open, events: Vec<TurnEvent>) -> Result<Landed, Refusal> {
-        let mut turn = self.turn(of.turn)?;
+    pub(crate) fn land(
+        &self,
+        mut turn: TurnRow,
+        of: &Open,
+        events: Vec<TurnEvent>,
+    ) -> Result<Landed, Refusal> {
         for event in &events {
             match event {
                 // A program that answers, or calls for something, has heard
@@ -651,11 +670,7 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Ends the turn without settling the open step, so its run is stopped.
-    pub(crate) fn time_out(&self, of: &Open) -> Result<Landed, Refusal> {
-        let turn = self.turn(of.turn)?;
-        if turn.since != of.since {
-            return Ok(Landed::On);
-        }
+    pub(crate) fn time_out(&self, turn: TurnRow) -> Result<Landed, Refusal> {
         let turn = self.take(turn, None, vec![TurnEvent::Timeout(TimerId::Turn)])?;
         self.landed(turn)
     }
@@ -676,20 +691,6 @@ impl Turns<'_, '_, '_> {
         let committing = committing.ok_or(BEING_STOPPED)?;
         self.tx.after_commit(move || drop(committing));
         Ok(landed)
-    }
-
-    /// The step of `of`'s turn that speaks, with all the turn has drawn on.
-    pub(crate) fn speaking(&self, of: &Open, fence: Generation) -> Result<OpenStep, Refusal> {
-        let turn = self.turn(of.turn)?;
-        Ok(OpenStep {
-            turn: turn.id,
-            fence,
-            seq: of.seq,
-            person: turn.person,
-            standing: turn.standing,
-            member: turn.member,
-            read: turn.state.read_scopes,
-        })
     }
 
     /// Ends what goes on in `thread` because its person said so, from the chat
