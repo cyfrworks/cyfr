@@ -1414,6 +1414,31 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
   assert.deepEqual([message.textContent, retry.hidden, installed.classed("row").length], ["", true, 2]);
 });
 
+test("what a page calls a thing by is a person's word for it, or says what the word means", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+  });
+  const credentials = await shown(settings(on, "credentials"));
+  credentials.button("Change").click();
+  await settle();
+  const paths = form(credentials, "Change OpenAI").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
+  // It says what the rule does: whole parts of a path, and a wildcard that covers what is taken out beside it.
+  assert.match(paths?.tagged("small")[0]?.textContent ?? "", /\/v1\/chat, and not \/v10/);
+  assert.match(form(credentials, "Change OpenAI").textContent, /api\.example\.com stays allowed for as long as that is here/);
+  // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
+  for (const none of ["", " , "]) {
+    await fill(credentials, "Change OpenAI", { "Paths, of those it may now": none });
+    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change OpenAI").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
+  }
+
+  for (const made of [await shown(entries(on)), await shown(entry(on, "r:local.http"))]) {
+    assert.ok(made.textContent.includes("came with CYFR"));
+    assert.doesNotMatch(made.textContent, /\bseed\b/);
+  }
+});
+
 test("each entry is called what it is, and scrolls are found by their kind", async () => {
   const found = ["r:local.http", "s:local.cyfr", "t:local.kanban"].map((entry) => ({ entry, active: "1.0.0", description: "One.", origin: "seed" }));
   const { ground: on, kernel } = await ground({ "entry.search": ({ kind }: Json) => ({ entries: { more: false, entries: found.filter(({ entry }) => !kind || entry[0] === kind[0]) } }) });

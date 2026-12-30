@@ -828,6 +828,7 @@ summary::-webkit-details-marker { display: none; }
 .named-rows { width: 100%; }
 .named-row { display: flex; gap: var(--space-2); width: 100%; }
 .named-row input { flex: 1; min-width: 0; }
+.filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
