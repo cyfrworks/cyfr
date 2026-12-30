@@ -58,7 +58,7 @@ import (
 
 const (
 	// Version is the protocol every body and answer carries.
-	Version = 13
+	Version = 14
 	// Service is the service's name within the MAC domain.
 	Service = "backends"
 	// Label is the label every key derives over and every signature's
@@ -101,6 +101,7 @@ const (
 	NonceWindowMs        = WindowMs
 	StderrTailBytes      = 65_536
 	StderrTailSlackBytes = 4_096
+	StderrEndBytes       = 8_192
 	CrashWindowMs        = 600_000
 	MaxCrashes           = 5
 	MaxLeaseMs           = 60_000

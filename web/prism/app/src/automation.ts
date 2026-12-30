@@ -49,8 +49,8 @@ export function automation(ground: Ground): View {
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
   const threads = new Choices("You have no thread of your own but the days'. Begin one first.");
   const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
-  void threads.offer(ownChoices(ground));
-  void secrets.offer(credentialChoices(ground, "signing"));
+  void threads.offer(() => ownChoices(ground));
+  void secrets.offer(() => credentialChoices(ground, "signing"));
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. */
   const starting: Field[] = [
     { name: "entry", label: "Reagent", optional: true, like: "r:local.http" },

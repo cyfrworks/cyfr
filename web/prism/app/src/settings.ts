@@ -88,5 +88,5 @@ export function settings(ground: Ground, section: Section): View {
     toggle.focus();
   });
   const end = SHOWS[section](ground, page);
-  return { element: el("div", { class: "settings" }, navigation, page.element), ...(end ? { end } : {}) };
+  return { element: el("div", { class: "settings" }, navigation, page.element), reach: (live, restarted) => page.reach(live, restarted), ...(end ? { end } : {}) };
 }

@@ -28,6 +28,10 @@ const BLANK: Draft = { text: "", aside: false, files: [] };
 const isBlank = ({ text, aside, files, pointing }: Draft): boolean => text === "" && !aside && files.length === 0 && pointing === undefined;
 const EARLIER = "You wrote this before, and did not send it.";
 
+/** In which order drafts were written, whatever became of them since. */
+const written = new WeakMap<Draft, number>();
+let writes = 0;
+
 /** Where one thread's drafts lie. The page of that thread shows it, whichever page of it is open. */
 export class Desk {
   /** What is being written. */
@@ -38,20 +42,44 @@ export class Desk {
   unsent: Unsent[] = [];
   /** What became of the last one, until the next is sent: where it went, or why it is written again. */
   last: Outcome | undefined;
+  /** Its person chooses files for what is being written. They are that draft's from when they are asked for: it is not sent before they are there, or are let go of. */
+  picking: AbortController | undefined;
   /** Its person sits in the thread no more: nothing is written there. */
   isOver = false;
   /** The page that shows it, told whenever anything lies here otherwise than it wrote itself. */
   shows: (() => void) | undefined;
-  readonly #changed: (how?: "written") => void;
+  readonly #changed: () => void;
 
-  constructor(changed: (how?: "written") => void) {
+  constructor(changed: () => void) {
     this.#changed = changed;
   }
 
   write(draft: Draft): void {
     if (this.isOver) return;
+    written.set(draft, ++writes);
     this.draft = draft;
-    this.#changed("written");
+    this.#changed();
+  }
+
+  /** Has files chosen by `pick` for what is being written, once at a time. Why there are none is said as what became of the last one. */
+  async picks(pick: (called: AbortSignal) => Promise<{ files: readonly Attachment[]; why?: string }>): Promise<void> {
+    if (this.picking || this.isOver) return;
+    const mine = (this.picking = new AbortController());
+    this.#tells();
+    const { files, why } = await pick(mine.signal);
+    // Let go of meanwhile, they are no draft's.
+    if (this.picking !== mine) return;
+    this.picking = undefined;
+    if (files.length > 0) this.write({ ...this.draft, files: [...this.draft.files, ...files] });
+    if (why !== undefined) this.last = { why };
+    this.#tells();
+  }
+
+  /** What is being written goes without the files that are chosen just now. */
+  without(): void {
+    this.picking?.abort();
+    this.picking = undefined;
+    this.#tells();
   }
 
   /**
@@ -60,6 +88,7 @@ export class Desk {
    */
   async send(say: (draft: Draft) => Promise<Outcome>, again?: Unsent): Promise<Outcome | undefined> {
     if (this.sending || this.isOver) return undefined;
+    if (!again && this.picking) return undefined;
     const draft = again?.draft ?? this.draft;
     if (again) this.unsent = this.unsent.filter((one) => one !== again);
     else this.draft = BLANK;
@@ -85,7 +114,7 @@ export class Desk {
 
   /** Gives one back, and says whether it is what is being written now. */
   gives(unsent: Unsent): boolean {
-    const isFree = isBlank(this.draft);
+    const isFree = isBlank(this.draft) && !this.picking;
     if (isFree) this.draft = unsent.draft;
     else this.unsent = [...this.unsent, unsent];
     return isFree;
@@ -100,7 +129,7 @@ export class Desk {
   /** Nothing lies here any more, and nothing will. */
   ends(): void {
     [this.isOver, this.draft, this.unsent, this.last] = [true, BLANK, [], undefined];
-    this.#tells();
+    this.without();
   }
 
   /** All that is not said yet. */
@@ -117,7 +146,6 @@ export class Desk {
 
 /** The desks of all the threads. The host holds their words, for the application that is loaded next in this session. */
 export class Drafts {
-  /** By their threads, the one written at last at the end. */
   readonly #desks = new Map<string, Desk>();
   readonly #kernel: Pick<Kernel, "draft">;
   /** What the host was given last. */
@@ -130,15 +158,15 @@ export class Drafts {
   /** Takes up what the host held. Another release of the application may have written it, in a way this one does not read. */
   restore(held: string): void {
     this.#given = held;
-    for (const [thread, text, aside] of read(held)) this.at(thread).gives({ draft: { text, aside, files: [] }, why: EARLIER });
+    const drafts = read(held).map(([thread, text, aside]) => ({ thread, draft: { text, aside, files: [] } as Draft }));
+    for (const { draft } of drafts) written.set(draft, ++writes);
+    // What was written last is written on, and what else there is of its thread lies apart.
+    for (const { thread, draft } of drafts.reverse()) this.at(thread).gives({ draft, why: EARLIER });
   }
 
   /** The desk of `thread`. */
   at(thread: string): Desk {
-    const desk = this.#desks.get(thread) ?? new Desk((how) => {
-      if (how) this.#last(desk);
-      this.#hold();
-    });
+    const desk = this.#desks.get(thread) ?? new Desk(() => this.#hold());
     if (!this.#desks.has(thread)) this.#desks.set(thread, desk);
     return desk;
   }
@@ -169,18 +197,11 @@ export class Drafts {
     }
   }
 
-  /** `desk` was written at last. */
-  #last(desk: Desk): void {
-    for (const [thread, one] of this.#desks) {
-      if (one !== desk) continue;
-      this.#desks.delete(thread);
-      return void this.#desks.set(thread, desk);
-    }
-  }
-
-  /** Has the host hold the words of all of them, or as many as it holds: the oldest give way. */
+  /** Has the host hold the words of all of them, or as many as it holds: whichever was written longest ago gives way, on its way, given back or not. */
   #hold(): void {
-    const held = [...this.#desks].flatMap(([thread, desk]) => desk.held().flatMap(({ draft: { text, aside } }): Held[] => (text === "" ? [] : [[thread, text, aside]])));
+    const all = [...this.#desks].flatMap(([thread, desk]) => desk.held().map(({ draft }) => ({ thread, draft }))).filter(({ draft }) => draft.text !== "");
+    all.sort((one, other) => (written.get(one.draft) ?? 0) - (written.get(other.draft) ?? 0));
+    const held = all.map(({ thread, draft }): Held => [thread, draft.text, draft.aside]);
     for (;;) {
       const words = held.length > 0 ? JSON.stringify(held) : "";
       if (words === this.#given || this.#kernel.draft(words)) return void (this.#given = words);

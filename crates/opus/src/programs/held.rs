@@ -17,6 +17,7 @@ use prima::{AthanorId, Generation, RunId};
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
 use super::brain::Rests;
+use super::errors::Wrote;
 use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
 use super::resume::Resumes;
@@ -61,6 +62,8 @@ pub(crate) struct Live {
     pub(super) is_shown: bool,
     /// whether it is run with its person's packs,
     pub(super) loads_packs: bool,
+    /// whether it has its folder and nothing else of its person's,
+    pub(super) apart: bool,
     /// and the providers it asks with a key it is shown nothing of. A program
     /// that is given others is another version, which ends this.
     pub(super) asks: Vec<Key>,
@@ -113,6 +116,7 @@ pub(super) struct New {
     pub(super) way: Way,
     pub(super) is_shown: bool,
     pub(super) loads_packs: bool,
+    pub(super) apart: bool,
     pub(super) asks: Vec<Key>,
     pub(super) folder: Option<String>,
     pub(super) process_key: String,
@@ -134,6 +138,7 @@ impl Live {
             way: new.way,
             is_shown: new.is_shown,
             loads_packs: new.loads_packs,
+            apart: new.apart,
             kept: (!new.asks.is_empty()).then(Kept::default),
             asks: new.asks,
             folder: new.folder,
@@ -371,6 +376,8 @@ pub(crate) struct Held {
     pub(super) resumes: Resumes,
     /// The room there is for what programs ask their providers.
     pub(super) room: Room,
+    /// What they last wrote of their errors.
+    pub(super) errors: Wrote,
 }
 
 /// Marks its program as it goes.
@@ -403,6 +410,7 @@ impl Default for Held {
             rests: Rests::default(),
             resumes: Resumes::default(),
             room: Room::default(),
+            errors: Wrote::default(),
         }
     }
 }
@@ -486,6 +494,12 @@ impl Held {
         let live = known.live.values().map(|live| live.athanor);
         let owners = known.owners.values().map(|owner| owner.of.athanor);
         live.chain(owners).collect()
+    }
+
+    /// The version of the program `server` that the service runs, if it runs
+    /// any.
+    pub(super) fn runs(&self, server: &str) -> Option<Arc<Owner>> {
+        self.known().owners.get(server).cloned()
     }
 
     /// Every version the service runs for this opening, and whether anything
@@ -664,6 +678,7 @@ impl Held {
 
     pub(crate) fn erases(&self, athanor: AthanorId) {
         self.known().erased.insert(athanor);
+        self.errors.is_erased(athanor);
         self.left_a_folder();
     }
 
@@ -698,6 +713,7 @@ pub(super) mod tests {
             way,
             is_shown,
             loads_packs: false,
+            apart: false,
             asks: Vec::new(),
             folder: None,
             process_key: "one".to_owned(),
