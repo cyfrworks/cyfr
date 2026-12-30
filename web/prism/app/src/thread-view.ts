@@ -15,10 +15,12 @@ import { Cards, cardView } from "./cards.ts";
 import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Attached, PlacedCard, Thread as Listed } from "./gen/thread.ts";
+import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, bytes, facts, row, when } from "./parts.ts";
-import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, isShared, why } from "./thread.ts";
+import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
+import { messageSendHasWords } from "./gen/message.ts";
+import { UNANSWERED } from "./unanswered.ts";
 
 /** The most files a message carries. */
 const FILES = 2;
@@ -65,7 +67,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let empty = kept.fresh === true;
   const flask = brew();
   const turnWords = el("span");
-  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords);
+  /** Where its person goes to have their Aqua answer again. */
+  const turnWay = el("span");
+  const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
   const files = icon("Attach files", "attach", chooseFiles);
@@ -197,6 +201,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   const thread = new Thread(kernel, draw, named, people.me?.person, live, drafts);
+  function updateSend(sending = thread.state.sending): void {
+    send.disabled = sending || !hasMessage(body.value, attached);
+  }
+
   function audience(): void {
     if (!isShared(named)) return;
     body.setAttribute("placeholder", aside.checked ? "Ask your Aqua privately" : "Say something to everyone here");
@@ -239,10 +247,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
   const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
+  const spokenText = ({ body, attachments }: Said): string =>
+    messageSendHasWords(body) ? body : (attachments?.length ? `Attached ${attachments.map(({ name }) => name).join(", ")}.` : "");
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>
-    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : people.by(item.said.author), says: item.said.body, ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: people.by(item.card.author), says: item.card.title, at: item.card.at }));
+    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : people.by(item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: people.by(item.card.author), says: item.card.title, at: item.card.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -305,20 +315,29 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.spoke();
     }
     showHistory(state);
-    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? "Your Aqua could not answer." : "";
+    const failed = state.turn?.why && UNANSWERED[state.turn.why];
+    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
     const notice = [state.elsewhere, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
-    if (noticeChanged) turnWords.textContent = notice;
+    if (noticeChanged) {
+      turnWords.textContent = notice;
+      turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+    }
     turn.hidden = notice === "";
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
     flask.toggleAttribute("hidden", !thread.working || waiting);
     trouble.textContent = state.trouble ?? "";
-    send.disabled = state.sending;
+    updateSend(state.sending);
     stop.hidden = !thread.working;
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
     if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
+  }
+
+  /** A button to where something is put right. */
+  function leads([label, to]: NonNullable<(typeof UNANSWERED)[Unanswered]["way"]>): HTMLElement {
+    return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
   const drawItem = (item: Item): Shown => ("said" in item ? { item, element: drawSaid(item.said) } : { item, ...drawCard(item.card) });
@@ -330,9 +349,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const by = isShared(known) && !mine ? el("span", { class: "by" }, who) : undefined;
     const here = sentHere.get(id) ?? [];
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
-    const what = isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body];
+    const hasWords = messageSendHasWords(message.body);
+    const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
     const attributes = { class: cls, "data-by": by ? undefined : who, title: [who, when(at)].filter(Boolean).join(", ") };
-    return el("li", attributes, by, ...what, ...with_, copyButton("Copy", () => ground.asks.copy(message.body)));
+    return el("li", attributes, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
@@ -379,7 +399,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   async function say(): Promise<void> {
     const text = body.value;
     const carried = attached;
-    if (thread.state.sending || (text.trim() === "" && carried.length === 0)) return;
+    if (thread.state.sending || !hasMessage(text, carried)) return;
     const draft = composing;
     body.value = "";
     attach([]);
@@ -398,6 +418,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // What was not said is not lost: it is there to be said again.
     if (!over && composing === draft) body.value = text;
     if (attached.length === 0) attach(carried);
+    else updateSend();
   }
   aside.addEventListener("change", () => {
     toWhom++;
@@ -406,6 +427,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   body.addEventListener("input", () => {
     composing++;
     thread.editDraft(body.value);
+    updateSend();
   });
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -418,17 +440,21 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     attached = files;
     chosen.hidden = files.length === 0;
     chosen.replaceChildren(...files.map((file) => button(`${file.name} ×`, () => attach(attached.filter((held) => held !== file)), { "aria-label": `Take ${file.name} off` })));
+    updateSend();
   }
   async function chooseFiles(): Promise<void> {
     files.disabled = true;
     const picked = await asked(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
     files.disabled = false;
     if (over || !picked?.length) return;
-    const tooBig = picked.find(({ size }) => size > FILE_BYTES);
+    const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
+    const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
+    const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
     if (tooBig) return void (trouble.textContent = `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.`);
-    if (attached.length + picked.length > FILES) return void (trouble.textContent = `A message carries ${FILES} files at most.`);
-    const read = picked.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
+    if (attached.length + withBytes.length > FILES) return void (trouble.textContent = `A message carries ${FILES} files at most.`);
+    const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
     attach([...attached, ...read]);
+    if (empty) trouble.textContent = `${empty.name} is empty. Choose a file with content.`;
   }
 
   const shared = isShared(named);
@@ -466,6 +492,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   keepMessages(true);
   shows("talk");
   showHistory(thread.state);
+  updateSend();
   if (known) draws(known);
   addEventListener("resize", looked);
   return {
@@ -488,6 +515,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       if (composing !== 0) return;
       body.value = draft;
       thread.restoreDraft(draft);
+      updateSend();
     },
     end() {
       over = true;

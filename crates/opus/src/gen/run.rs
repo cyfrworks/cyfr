@@ -47,6 +47,12 @@ pub mod run {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
+            changes: Option<::prima::json::Document>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
             input: Option<String>,
             #[serde(
                 default,

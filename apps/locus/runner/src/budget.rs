@@ -117,10 +117,21 @@ pub const OPENING_BYTES: u64 = LARGE_ANSWER_BYTES / 4 * 3;
 /// crossing and one opening in progress.
 pub const RESERVE_BYTES: u64 = HOST_BUDGET_BYTES - CROSSING_BYTES - OPENING_BYTES;
 
-/// The ceiling of a child's answer: its admission (its call document at a
-/// host call's bound) or its output (a close's room), one after the other,
-/// each read whole.
+/// The ceiling of a child's output, a close's room, which its admission has at
+/// least (`child_room`): one after the other, each read whole.
 pub const CHILD_ANSWER_BYTES: u64 = envelope::MAX_BODY_BYTES as u64 + 64 * 1024;
+
+/// A child's answer room, `embedded` being its call document as its admission has
+/// it, a string of the answer: that sealed, a third more, beside what admits the
+/// child, where that is more than its output may be.
+pub const fn child_room(embedded: u64) -> u64 {
+    let admission = (embedded + 64 * 1024 + 256).div_ceil(3) * 4;
+    if admission > CHILD_ANSWER_BYTES {
+        admission
+    } else {
+        CHILD_ANSWER_BYTES
+    }
+}
 
 /// What a listed name holds as the typed value Wasmtime is handed: its
 /// `String` and its text in an allocation of at least 32 bytes. A list of

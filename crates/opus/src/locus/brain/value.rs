@@ -25,7 +25,7 @@ texts! {
     Detail: |text| written(text) <= MAX_DETAIL_BYTES;
 
     /// A program's words for its person, in a question.
-    Text: |text| text.len() <= MAX_QUESTION_BYTES;
+    Text: |text| written(text) <= MAX_QUESTION_BYTES;
 
     /// An account's plan. No email and no address is spelled so.
     Plan: |text| {

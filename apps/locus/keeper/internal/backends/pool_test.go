@@ -106,7 +106,7 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 	homes := newTestHomes()
 	homes.knows(vectorHome, v.Wire.KeyHex)
 	homes.mute[unsaid] = true
-	svc := New(context.Background(), Options{Keys: homes.keys(), Boot: "bb_pool", Keeper: k, Count: count.New(int64(locusroles.Backends.Memory.Answering)),
+	svc := New(context.Background(), Options{Keys: homes.keys(), Boot: "bb_pool", Keeper: k, Count: count.New(int64(*locusroles.Backends.Memory.Answering)),
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

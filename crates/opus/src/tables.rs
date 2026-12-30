@@ -120,13 +120,13 @@ arca::statements! { OpusTables;
 
     // A run of this athanor, with how its attempt stands while it is open. Of
     // a tree that is being deleted nobody is told, whatever is left of it.
-    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+    RUN = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.most_output, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
         r.read_scopes, r.started_at, r.ended_at, r.output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id AND NOT EXISTS (SELECT 1 FROM opus_trees t
             WHERE t.root_id = r.root_id AND t.state = 'going')";
-    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+    RUNS = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.most_output, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
         r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
@@ -147,7 +147,7 @@ arca::statements! { OpusTables;
         ORDER BY r.run_id DESC LIMIT :most";
     // The column `connection` is written and read by nothing: to drop it would
     // write every run there is anew as the home opens.
-    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, thread_id, parent_id,
+    ADD_RUN = insert opus_runs (run_id, entry, manifest, artifact, changes, most_output, function, origin, standing_id, thread_id, parent_id,
         root_id, depth, call_key, call_digest, read_scopes, started_at, ended, refusal,
         output, ended_at, input, answered);
     // The first end stands.
@@ -309,6 +309,7 @@ arca::statements! { OpusTables;
     DROP_ATTEMPTS = delete opus_attempts where "run_id = :run_id AND generation IN
         (SELECT a.generation FROM own_opus_attempts a WHERE a.run_id = :run_id LIMIT :most)";
     RUN_BYTES = query "SELECT coalesce(length(CAST(r.input AS BLOB)), 0)
+            + coalesce(length(CAST(r.changes AS BLOB)), 0)
             + coalesce(length(CAST(r.output AS BLOB)), 0) AS bytes
         FROM own_opus_runs r WHERE r.run_id = :run_id";
     DROP_RUN = delete opus_runs where "run_id = :run_id";
@@ -562,8 +563,9 @@ arca::statements! { OpusTables;
     ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, read_scopes,
         snapshot, holder, state, thread_rev, offered_at, expires_at, call_key);
     // The first end stands, and lets the copies go.
-    END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
-        where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
+    END_OFFER = end opus_file_offers by offer_id of (sender, recipient)
+        from state "offered" to "ended" since thread_rev until expires_at
+        letting go of snapshot held by holder;
 
     RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place
         FROM own_opus_file_receipts r WHERE r.offer_id = :offer_id ORDER BY r.n";

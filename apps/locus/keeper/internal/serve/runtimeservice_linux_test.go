@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
@@ -58,7 +57,6 @@ func TestTheRuntimeServesTheHomesTheKeeperKnowsUntilTheirFilesAreGone(t *testing
 	})
 	svc, err := runtime.StartService(ctx, runtime.ServiceOptions{
 		ServiceID: runtimeService, Boot: runtimeBoot, Keeper: keeper, Command: []string{"/bin/sh", "-c", holdRunner},
-		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
 		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000, Log: log,
 	})
 	if err != nil {

@@ -81,7 +81,8 @@ const UNREAD_MS: u64 = 60 * 1_000;
 /// How long no tree goes after somebody read it, or was told that it is over:
 /// they may be about to read on, or to say that they wait for it.
 const LATELY_MS: u64 = 10 * 60 * 1_000;
-/// How long readings that go on without such a pause hold a tree at the most.
+/// How long readings hold a tree at the most, from the first of them, and how
+/// long nobody has to have read it before the next is a first again.
 const HELD_MS: u64 = 60 * 60 * 1_000;
 const TROUBLE_MS: u64 = 60 * 1_000;
 const NOT_IN_MS: u64 = 60 * 60 * 1_000;
@@ -173,9 +174,10 @@ impl Record for GivesWay {
 /// Which trees that are over somebody read of late, by their roots, as this
 /// opening knows. A result is read a piece at a time, and nobody says that they
 /// are through: a tree goes only once nobody has read any of it for a while. It
-/// is not theirs to keep so: readings that follow one another hold it for so
-/// long from the first of them, whichever of its runs each is of, and then for
-/// no longer.
+/// is not theirs to keep so: readings hold it for so long from the first of
+/// them, whichever of its runs each is of, and then for no longer. The first is
+/// known until nobody has read any of it for as long again, so that however far
+/// apart they are the sweep has had its time with it before one holds it anew.
 #[derive(Default)]
 pub(crate) struct Lately {
     /// When the home opened.
@@ -220,7 +222,7 @@ impl Lately {
     /// Some of the tree under `root` is read now.
     pub(crate) fn reads(&self, root: RunId, now: u64) {
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        read.retain(|_, of| now.saturating_sub(of.last) < LATELY_MS);
+        read.retain(|_, of| now.saturating_sub(of.last) < HELD_MS);
         let readings = read.entry(root).or_insert(Readings {
             first: now,
             last: now,

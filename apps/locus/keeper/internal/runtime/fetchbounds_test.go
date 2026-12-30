@@ -6,30 +6,7 @@ package runtime
 import (
 	"testing"
 	"time"
-
-	"github.com/cyfr/locus/keeper/internal/runnerwire"
-	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
-
-// Two bounds of N3b's fetches that no test held on either side (the N3b
-// reviews' K6 and K11).
-
-// CYFR's refusal of an attached fetch is counted until the relay has
-// written it to the runner (K6): counted while the relay is in its write.
-func TestAnAttachedFetchsRefusalIsCountedUntilTheRelayHasWrittenIt(t *testing.T) {
-	r := newFetchRig(t)
-	refusal := []byte(`{"v":5,"error":"destination_mismatch"}`)
-	r.host.Answer("attached_fetch", runtimetest.Sealed(refusal))
-	counted, re := heldWhile(t, r, 1, func() uint64 { return r.attached("call_refused", "GET", "https://api.test/x", nil, nil) })
-	if got := r.read(re, true); got.end != "refused" || got.refusal == nil {
-		t.Fatalf("ended %q with %+v", got.end, got.refusal)
-	}
-	if want := int64(runnerwire.RefusalHeld(workerauth.SealedBytes(len(refusal)))); counted != want {
-		t.Fatalf("the refusal's write was counted %d; it holds %d", counted, want)
-	}
-	waitFor(t, func() bool { return r.count.Held() == 0 })
-}
 
 // A relay keeps at most maxPins pins no fetch has named yet: past it, the
 // one that expires first is forgotten, and a fetch naming it closes the

@@ -330,7 +330,7 @@ func TestPastItsBudgetARunnersEventsAreDroppedAndItsBudgetRegainsItsRate(t *test
 // its newline, and one byte more is no frame.
 func TestAPartialLineIsHeldToTheBound(t *testing.T) {
 	e := newEventsRig(t)
-	e.writeRaw(bytes.Repeat([]byte("a"), runnerwire.MaxLineBytes))
+	e.writeRaw(bytes.Repeat([]byte("a"), runnerLine))
 	if n := e.told(e.h, RunnerFailed); n != 0 {
 		t.Fatalf("a partial line of exactly the bound failed the runner")
 	}

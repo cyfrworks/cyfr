@@ -94,7 +94,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, lets, lets_in, makes, renews, revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, renames, renews,
+    revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -104,7 +105,8 @@ pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
 pub use shares::{
-    lend, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat, unseat,
+    lend, lends_to, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat,
+    unseat,
 };
 pub use vault::store;
 
@@ -230,8 +232,6 @@ struct Taken {
     standings: BTreeMap<StandingId, standings::Stood>,
     /// The chats a test tells of, each by the hash of its token.
     tokens: Vec<(Digest, StandingId)>,
-    /// The shares a test made.
-    shares: BTreeMap<ShareId, shares::Lent>,
     /// The credentials a test keeps, each with its owner.
     vault: BTreeMap<EntryId, (PersonId, VaultEntry)>,
 }
@@ -582,6 +582,9 @@ impl Decisions {
                 Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
             };
         }
+        if met.is_forgotten(row.at) {
+            return Err(NOT_KNOWN);
+        }
         rows.push(row);
         // At work before anyone else can read the row.
         let record = RecordId(rows.len() as u64 - 1);
@@ -703,7 +706,7 @@ impl Judge for Allow {
             let asked = Content {
                 args: asked,
                 called: &Called::new(),
-                first: first.await?.first,
+                first: first.await?.said,
                 also,
             };
             signatures.hold(found.person, decl, met, asked)
@@ -813,8 +816,11 @@ impl Judge for Allow {
         Ok(found.person == self.people.administrator && found.via.is_none())
     }
 
-    fn stands(&self, _rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
+    fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal> {
         let found = &basis.found;
+        if !basis.reduces {
+            crate::people::unpaused(rows, found.person, found.via)?;
+        }
         if lock(&self.rights.0).denied.contains(&found.person) {
             Err(NOBODY.at(Stage::Whose))
         } else {
@@ -842,6 +848,7 @@ fn attachable(
     };
     Attachable {
         generation: core.store.generation(),
+        bound: Digest::of(b"as it stands"),
         binding: Binding {
             home: core.store.home(),
             athanor,
@@ -1008,7 +1015,8 @@ impl Judge for Refuse {
 /// whose guarded calls are all allowed until a test scripts them. Each part
 /// is a handle a test keeps to look or to act while the Gate is at work.
 ///
-/// It reads none of Sanctum's rows: what `deny`, `archive` and `stop` end is
+/// It reads none of Sanctum's rows but whether somebody waits until their
+/// account is read again (`pauses`): what `deny`, `archive` and `stop` end is
 /// told to whoever waits for it, and the Gate lets them in all the same.
 /// `Rights::deny` has it refuse them too.
 #[derive(Default)]
@@ -1045,30 +1053,61 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
 /// Settles the card a scripted line raised for `person`: whoever asked is
 /// owed the record of it, as they are when a home's own card is answered.
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
+    let gone = false;
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, athanor_of(person), said).await;
+}
+
+/// Tells whoever asked `person` on `card` that the credential it was for is no
+/// more, in a home that keeps them.
+pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) {
+    let (allowed, gone) = (false, true);
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, athanor_kept(sanctum, person).await, said).await;
+}
+
+/// Owes whoever asked in `athanor` the record that says `said` of a card.
+async fn owes(sanctum: &Sanctum, athanor: AthanorId, said: crate::CardSettled) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let said = crate::CardSettled { card, allowed };
         let record = arca::OutboxRecord {
             kind: crate::CARD_SETTLED,
-            source_id: card.to_string(),
+            source_id: said.card.to_string(),
             source_revision: Revision(1),
             payload: serde_json::to_value(said).map_err(|_| arca::StoreError::Internal)?,
         };
-        core.rows_mut(tx).emit(athanor_of(person), record)
+        core.rows_mut(tx).emit(athanor, record)
     });
     settled.await.expect("the card's record is written");
 }
 
 impl AllowGate {
     pub fn sanctum(self, parts: Parts) -> Sanctum {
+        parts.assemble(self.judge())
+    }
+
+    /// The same over `base`, for a home that is kept in a folder.
+    pub fn over(self, base: Foundation, parts: Parts) -> Sanctum {
+        Sanctum::assemble(base, self.judge(), parts.ports())
+    }
+
+    fn judge(self) -> Box<dyn Judge> {
         let lines = self.lines.map(|lines| Mutex::new(lines.into()));
-        parts.assemble(Box::new(Allow {
+        Box::new(Allow {
             people: people(),
             rights: self.rights,
             decisions: self.decisions,
             signatures: self.signatures,
             lines,
-        }))
+        })
     }
 
     /// One admitted call of `O` by `caller`, in a home of its own. An attempt
@@ -1882,6 +1921,7 @@ pub mod custody {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: Some(Box::new(Attachable {
                 generation,
+                bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
@@ -1915,6 +1955,7 @@ pub mod custody {
     ) -> Allowed {
         let shown = Attachable {
             generation,
+            bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
         };
