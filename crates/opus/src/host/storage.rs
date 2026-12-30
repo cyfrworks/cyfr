@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{AthanorGrant, AthanorTx, Charge, ScopedRead, WriteTx};
+use arca::{AthanorGrant, AthanorTx, Charge, Lane, ScopedRead, WriteTx};
 use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
@@ -31,28 +31,76 @@ use crate::{Opus, rows};
 
 /// The attempt whose act a tree performs.
 #[derive(Clone)]
-pub(crate) struct By(Of);
+pub(crate) struct By {
+    of: Of,
+    opus: Opus,
+}
+
+/// What a file was to have holds a credential that the run which writes it
+/// was shown. None of it is stored.
+const HOLDS_WHAT_WAS_SHOWN: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("file_holds_credential"),
+    "This holds a credential the run was shown, which is written to no file.",
+);
+
+/// The teller could not look through what a file was to have, so nobody can
+/// say what is in it. None of it is stored.
+const UNLOOKED: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("file_unlooked"),
+    "Nobody could look through this just now, and it was not written.",
+);
 
 impl By {
-    /// Lets it into the athanor its files are in, if in `tx` the attempt is
-    /// still the one open and answered for. A tree enters by this in every
-    /// transaction that performs some of the act, and by nothing else.
-    pub(crate) fn enter<'x>(&self, tx: &WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
+    /// The attempt, if in `tx` it is still the one open and answered for.
+    fn live<'t, 'x>(&self, tx: &'t WriteTx<'x>) -> Result<Live<'t, 'x>, Refusal> {
         const OVER: Refusal = Refusal::new(
             Class::Stale,
             Reason::new("attempt_over"),
             "What asked for this has ended.",
         );
-        match self.0.live(tx, false) {
-            Ok(live) => Ok(live.grant),
+        match self.of.live(tx, false) {
+            Ok(live) => Ok(live),
             Err(Gone::Failed(why)) => Err(why),
             Err(Gone::Lost | Gone::Ended) => Err(OVER),
         }
     }
 
+    /// Lets it into the athanor its files are in, if in `tx` the attempt is
+    /// still the one open and answered for. A tree enters by this in every
+    /// transaction that performs some of the act, and by nothing else.
+    pub(crate) fn enter<'x>(&self, tx: &WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> {
+        Ok(self.live(tx)?.grant)
+    }
+
     /// Whose act it is, for what the act's answer has it read.
     pub(crate) fn run(&self) -> RunId {
-        self.0.run
+        self.of.run
+    }
+
+    /// Whether a file may have `whole`. An attempt that was shown a
+    /// credential has the teller look through all the file is to have, what
+    /// it has now with what is added, and is refused where masking would
+    /// change any of it: a file is no text to mask a part of. A tree asks
+    /// this before it stores any of it, so what a run was shown is in no
+    /// file, however many writes it came in. Where the teller cannot look,
+    /// nothing is written.
+    pub(crate) async fn keeps(&self, whole: &[u8]) -> Result<(), Refusal> {
+        let by = self.clone();
+        let store = self.opus.sanctum.store();
+        let shown: Result<bool, Refusal> = store
+            .write(Lane::Normal, move |tx| Ok(by.live(tx)?.holder))
+            .await;
+        if !shown? {
+            return Ok(());
+        }
+        let of = (self.of.run, self.of.fence);
+        match self.opus.masked(of, whole, false).await {
+            Ok(masked) if masked == whole => Ok(()),
+            Ok(_) => Err(HOLDS_WHAT_WAS_SHOWN),
+            Err(_) => Err(UNLOOKED),
+        }
     }
 }
 
@@ -115,8 +163,9 @@ pub(crate) trait Tree: Send + Sync {
 
     /// Stores what the file at `path` is to have, in the `room` there is for
     /// it: `contents`, whatever it has now, or those behind that where `act`
-    /// adds to it, which keeps what it drew on. It is in no file until it is
-    /// put there.
+    /// adds to it, which keeps what it drew on. None of it is stored before
+    /// the attempt may have a file hold all of it (`By::keeps`), and it is in
+    /// no file until it is put there.
     fn brings<'a>(
         &'a self,
         by: &'a By,
@@ -191,6 +240,9 @@ fn too_large(what: &str, bytes: u64, most: u64) -> Answer {
 /// What a guest is told of an act that was not done, or nothing where nobody
 /// can say.
 fn refused(why: &Refusal) -> Answer {
+    if *why == HOLDS_WHAT_WAS_SHOWN {
+        return Answer::guest("storage_denied", &why.message);
+    }
     let kind = match why.class {
         Class::Uncertain => return Answer::Unsure,
         Class::NotFound => "not_found",
@@ -211,6 +263,14 @@ fn refused(why: &Refusal) -> Answer {
 }
 
 impl Opus {
+    /// The attempt `of`, as a tree performs its act.
+    fn by(&self, of: &Of) -> By {
+        By {
+            of: of.clone(),
+            opus: self.clone(),
+        }
+    }
+
     /// One act on one path of the run's person's files.
     pub(super) async fn stored(&self, of: Of, args: &Members) -> Answer {
         let Some(stored) = read_storage(args) else {
@@ -235,7 +295,7 @@ impl Opus {
     /// A yes to a write is to the file there was, and with another there its
     /// person is asked again. What is added goes behind the file there is.
     async fn brought(&self, of: Of, stored: &Arc<Stored>) -> Answer {
-        let (by, tree, act) = (By(of.clone()), &self.tree, stored.act);
+        let (by, tree, act) = (self.by(&of), &self.tree, stored.act);
         let contents = stored.contents.clone().unwrap_or_default();
         let bytes = contents.len() as u64;
         for _ in 0..TRIES {
@@ -350,7 +410,7 @@ impl Opus {
 
     /// Tells what is there, once its person lets that be told.
     async fn told(&self, of: Of, stored: &Arc<Stored>) -> Answer {
-        let (by, tree, named) = (By(of.clone()), &self.tree, stored.path.as_str());
+        let (by, tree, named) = (self.by(&of), &self.tree, stored.path.as_str());
         let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
         let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
             let live = at.live(tx, false)?;
@@ -424,9 +484,18 @@ impl Opus {
     }
 
     /// What its guest is told of an act that was not done, for `why`.
-    /// Refused because the attempt is over, it is told so by its rows.
+    /// Refused because the attempt is over, it is told so by its rows. That
+    /// a file was to hold what the run was shown is said where the run's
+    /// person reads what it does, as any other act that was denied.
     async fn undone(&self, of: Of, why: &Refusal) -> Answer {
-        let still = self.step(move |tx| Ok(of.live(tx, false).map(drop)?));
+        let told = *why == HOLDS_WHAT_WAS_SHOWN;
+        let still = self.step(move |tx| {
+            let live = of.live(tx, false)?;
+            if told {
+                denied(&live, "storage_denied")?;
+            }
+            Ok(())
+        });
         match still.await {
             Ok(()) => refused(why),
             Err(answer) => answer,

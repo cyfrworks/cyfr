@@ -170,6 +170,7 @@ impl Tree for Kept {
             } else {
                 (contents, None, ScopeSet::new())
             };
+            by.keeps(&whole).await?;
             let size = whole.len() as u64;
             let charge = match room.of(size) {
                 Some(charge) => charge,

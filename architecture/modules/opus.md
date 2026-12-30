@@ -218,6 +218,7 @@ Opus never holds a `Secret<T>`.
 - **Disclosure.** Opus commits the attempt's credential-holder flag first, then calls `Custody::disclose` for the key its runner named, with the Locus's signature for that. Teller returns the secret sealed to that key as the answer to this one call, and Opus relays it unopened.
 - **Credential-holder restriction.** Once an attempt becomes a credential holder, it may invoke no further reagents or tools.
 - **Masking.** A credential holder's emitted events and final result pass through Teller's mask stream before storage.
+- **Files.** Before any of a file that a credential holder writes is stored, Teller looks through all the file is to have: what was brought, behind what the file has now where it is added to. Where masking would change it the write is refused as `storage_denied`, nothing is stored, and the run's events say that a write was denied. A file is not masked: that would break one that is no text. Where Teller cannot look, nothing is written.
 - **Recipient-only sealing.** Opus has no key that opens what it relays, and Teller seals to none it could name itself ([teller.md](teller.md) §4.6). A program's environment goes the same way, to the key the backends service greeted the home with. An environment that has no credential in it is sent as it is: nobody's secret is in it.
 
 ### 4.7 Reading across scopes

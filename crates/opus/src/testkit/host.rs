@@ -192,7 +192,7 @@ impl Tree for Papers {
 
     fn brings<'a>(
         &'a self,
-        _by: &'a By,
+        by: &'a By,
         path: &'a str,
         act: Act,
         contents: Vec<u8>,
@@ -201,6 +201,20 @@ impl Tree for Papers {
         Box::pin(async move {
             self.allowed(act.name(), path).await;
             let (papers, path) = (self.clone(), path.to_owned());
+            // All the file is to have, as it stands now.
+            let (entered, shelf, at) = (by.clone(), self.shelf.clone(), path.clone());
+            let there = self.store.write(Lane::Normal, move |tx| {
+                let at = (entered.enter(tx)?.athanor(), at);
+                let there = lock(&shelf)
+                    .get(&at)
+                    .filter(|_| act == Act::Append)
+                    .cloned();
+                Ok(there.map_or_else(Vec::new, |paper| paper.bytes))
+            });
+            let there: Result<Vec<u8>, Refusal> = there.await;
+            let mut whole = there?;
+            whole.extend(&contents);
+            by.keeps(&whole).await?;
             let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
                 if let Some(why) = lock(&papers.refuses).pop_front() {
                     return Err(why);
