@@ -1088,8 +1088,10 @@ async fn asks_in(home: &Home, thread: prima::ThreadId, body: &str) -> prima::Tur
     let key = Digest::of(body.as_bytes()).hex();
     home.send(&person(me()), &key, said).await.unwrap();
     home.carry().await;
-    assert_eq!(last(home, thread).await, "Answered");
-    *turns_of(home, thread).await.last().unwrap()
+    let turn = *turns_of(home, thread).await.last().unwrap();
+    let said = failed_reason(home, turn).await;
+    assert_eq!(last(home, thread).await, "Answered", "{body} {said}");
+    turn
 }
 
 /// `me` asks in `thread`, where the program is told what came from the
