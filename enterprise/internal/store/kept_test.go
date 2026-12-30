@@ -217,6 +217,13 @@ func TestAHomeComesToWhatIsHereByItsOwnNodesWordAlone(t *testing.T) {
 			}
 			must(t, s.Untrust(of["lost"].ID()))
 			before := credentials(t, s)
+			took := 0
+			s.Unknown = func(home string) error {
+				if took++; home != other {
+					t.Errorf("%s is known no more", home)
+				}
+				return nil
+			}
 			comes := func() error {
 				row := coming
 				if way == "standby" {
@@ -228,7 +235,20 @@ func TestAHomeComesToWhatIsHereByItsOwnNodesWordAlone(t *testing.T) {
 				row.State, by.From, by.To = Moving, from.ID(), "here"
 				return s.Expect(row, one.kept, shown, by, from.Public())
 			}
+			// What the Locus knew it by goes with whoever's word that was, and before the home is
+			// here: where it does not, the home does not come.
+			if one.comes && one.by != "from" {
+				goes := s.Unknown
+				s.Unknown = func(string) error { return errors.New("the disk says no") }
+				if err := comes(); err == nil || !strings.Contains(err.Error(), "the disk says no") || !reflect.DeepEqual(credentials(t, s), before) || len(rows(t, s)) != 0 {
+					t.Errorf("%s, by a %s: what it was known by does not go: %v, and it holds %+v", what, way, err, credentials(t, s))
+				}
+				s.Unknown = goes
+			}
 			err := comes()
+			if want := one.comes && one.by != "from"; want != (took == 1) || took > 1 {
+				t.Errorf("%s, by a %s: what it was known by was taken away %d times", what, way, took)
+			}
 			got := credentials(t, s)
 			if !one.comes {
 				is := new(Elses)

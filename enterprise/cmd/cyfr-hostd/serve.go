@@ -120,6 +120,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		o.host.Identities = locus.Identities()
 	}
 	h.locus, h.says = locus, says
+	h.rows.Unknown = locus.Take
 	o.host.Elsewhere, o.host.Unplaced = h, h.unplaced
 	// Before there is a home that wakes, which is given a credential then.
 	if err := h.sweeps(o.kvm != ""); err != nil {

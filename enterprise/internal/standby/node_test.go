@@ -26,6 +26,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
@@ -144,6 +145,9 @@ func (s *side) starts() {
 	stands := Config{Key: s.key, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now}
 	if s.change != nil {
 		s.change(&config, &stands)
+	}
+	if locus, is := s.host.Locus.(*locusdir.Locus); is {
+		rows.Unknown = locus.Take
 	}
 	if s.Node, err = homes.New(s.Context(), config); err != nil {
 		s.Fatal(err)

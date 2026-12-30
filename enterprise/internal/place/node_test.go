@@ -203,6 +203,7 @@ func (n *node) opens() {
 	must(n.T, err)
 	says := slog.New(slog.NewTextHandler(n.log, nil))
 	n.locus = &locusdir.Locus{At: n.locus.At, Folder: n.locus.Folder, Log: says}
+	n.rows.Unknown = n.locus.Take
 	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now, Book: n.books(says)}
 	if n.gauge != nil {
 		config.Gauge = n.gauge

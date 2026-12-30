@@ -81,7 +81,8 @@ type Home struct {
 	Replicated bool
 	// Theirs is a home that is another node's, whatever is made of it here: this one
 	// stands by for it, or it is yet to be handed to this one. It is this node's from
-	// then on, and where it goes from here until all of it is gone.
+	// then on, and where it goes from here until all of it is gone. It is so as the row was
+	// read: it changes with the standby and the transfer.
 	Theirs bool
 	// Standby is the node that is to stand by for the home, by the home's next claim
 	// too, or empty where none is: what standbys has of that.
@@ -224,6 +225,11 @@ type Store struct {
 	where  int64
 	// found is what was held as it was opened, where it had been put back.
 	found *Found
+
+	// Unknown has the node's Locus know a home no more, by whomever's word it did, and fails
+	// while it may. It is asked in the very step by which that word counts no more (gives),
+	// and is nil where the node has no Locus. It is there before anything is written.
+	Unknown func(home string) error
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error

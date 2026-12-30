@@ -370,7 +370,8 @@ node that keeps the disks.
 HOME-ID is the home's id, as ` + "`cyfr-hostd home list`" + ` prints it on NODE. This node has
 to trust NODE (` + "`node trust`" + `), and whoever runs that one can reach all that the home keeps
 here by this: be sure that it has the home. A home that is this node's own is refused, and
-so is one of which nothing is here.
+so is one of which nothing is here. One that this node stands by for, or that is on its way
+here, is that node's which has it, and is made no other's before that is over.
 
 If the home is known here by the old node's word still, all that it runs here ends
 first, which takes a few seconds. Nothing that the old node says of it is heeded after.`,

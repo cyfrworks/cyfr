@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math/big"
 	"net"
@@ -1020,6 +1021,8 @@ func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
 	row := store.Home{ID: home, Host: home + ".example", UIDCyfrd: 50_000, UIDTeller: 50_001, Folder: "/srv/" + home, Replicated: true}
 	for what, one := range map[string]struct {
 		comes, then func(a, k *node) error
+		// gives is whether it is that node's by then, in one step.
+		gives bool
 	}{
 		"it stands by": {
 			func(a, k *node) error {
@@ -1030,7 +1033,7 @@ func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
 				by := by
 				by.State, by.Pinned = store.StandbyTaking, "v1"
 				return k.rows.MoveStand(by)
-			},
+			}, true,
 		},
 		"it is to have it": {
 			func(a, k *node) error {
@@ -1041,7 +1044,7 @@ func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
 				moves := moves
 				moves.State = store.TransferHandedOff
 				return k.rows.MoveTransfer(moves)
-			},
+			}, true,
 		},
 		"it was to have it, and not all is gone": {
 			func(a, k *node) error {
@@ -1053,7 +1056,7 @@ func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
 				moves, row := moves, row
 				moves.State, row.State = store.TransferAbandoned, store.Removed
 				return errors.Join(k.rows.Remove(home), k.rows.MoveTransfer(moves), k.rows.Add(row))
-			},
+			}, false,
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -1089,11 +1092,92 @@ func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
 			}
 			asks = a.opened(home)
 			asks.is("opened again", asks.place(question{node: k.self}), placed, k)
-			must(t, one.then(a, k))
+			was := k.knows(home)
+			if one.gives {
+				// It is that node's from the step on by which what it is known by goes, and not
+				// where that does not go.
+				k.rows.Unknown = func(string) error { return errors.New("the disk says no") }
+				if err := one.then(a, k); err == nil || k.knows(home) != was || !k.credential(home, k).Live {
+					t.Errorf("it is that node's: %v, and known by %q", err, k.knows(home))
+				}
+				asks.is("it is not that node's", asks.place(question{node: k.self}), placed, k)
+				k.rows.Unknown = k.locus.Take
+				must(t, one.then(a, k))
+				if k.knows(home) != "" || k.credential(home, k).Live {
+					t.Errorf("once it is that node's it is known by %q, and as %+v", k.knows(home), k.credential(home, k))
+				}
+			} else {
+				must(t, one.then(a, k))
+			}
 			asks.is("once it is that node's", asks.place(question{node: k.self}), unavailable, nil)
+			// It is withdrawn then, before the home opens here or after.
+			own := k.locus.Admit(store.Home{ID: home})
+			if own == nil {
+				t.Fatal("it does not open here")
+			}
+			a.over(asks.opening)
+			a.settle(t.Context())
+			if a.credential(home, k).Live || k.knows(home) != string(own.Secret) {
+				t.Errorf("it is withdrawn, and known by %q", k.knows(home))
+			}
 			if !k.isKept(home) {
 				t.Error("what it keeps there went")
 			}
 		})
+	}
+}
+
+// The home was once placed here by a node that is trusted no more, and nothing of it was kept.
+// That node is trusted again, and the home is another's since, which signed nothing of that:
+// it is placed here by the word of the one that has it, and by its operator's too.
+func TestAnOldWordKeepsAHomeFromNoNodeThatHasIt(t *testing.T) {
+	t.Parallel()
+	for what, stands := range map[string]bool{"it stands by": true, "it is to have it": false} {
+		for _, rebinds := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, and its operator says so: %v", what, rebinds), func(t *testing.T) {
+				t.Parallel()
+				before, runs := pair(t, 1)
+				k := runs[0]
+				before.claims(home, 3, "")
+				before.sees()
+				was := before.opened(home)
+				was.is("before", was.place(question{node: k.self}), placed, k)
+				before.over(was.opening)
+				before.settle(t.Context())
+				must(t, k.Untrust(t.Context(), before.self))
+				a := begins(t, "a2", 0)
+				trust(t, k, a)
+				taken(t, home, before, a)
+				row := store.Home{ID: home, Host: home + ".example", State: store.Moving, UIDCyfrd: 50_000, UIDTeller: 50_001, Folder: "/srv/" + home, Replicated: true}
+				if stands {
+					row.State = store.Standby
+					must(t, k.rows.StandBy(row, false, nil, store.Stand{ID: strings.Repeat("0", 32), Home: home, Host: row.Host, Primary: a.self, Node: k.self, State: store.StandbyStanding, Started: 1}, a.key.Public()))
+				} else {
+					must(t, k.rows.Expect(row, false, nil, store.Transfer{ID: strings.Repeat("0", 32), Home: home, Host: row.Host, From: a.self, To: k.self, State: store.TransferPreparing, Started: 1}, a.key.Public()))
+				}
+				trust(t, k, before)
+				if rebinds {
+					must(t, k.Rebind(t.Context(), home, a.self))
+					if is := k.credential(home, k); is.By != a.self || is.Live {
+						t.Errorf("it is written down as %+v", is)
+					}
+				}
+				a.sees()
+				now := a.opened(home)
+				now.is("by the node that has it", now.place(question{node: k.self}), placed, k)
+				// It is nobody else's to have here, and why is said, and what ends that.
+				is, known := k.credential(home, k), k.knows(home)
+				says := "`cyfr-hostd standby clear " + home + "`"
+				if !stands {
+					says = "`cyfr-hostd transfer abandon " + strings.Repeat("0", 32) + "`, typed there"
+				}
+				if err := k.Rebind(t.Context(), home, before.self); err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), a.self) || strings.Contains(err.Error(), "node rebind") {
+					t.Errorf("it is another's by its operator's word: %v", err)
+				}
+				if k.credential(home, k) != is || k.knows(home) != known {
+					t.Errorf("it is written down as %+v, known by %q", k.credential(home, k), k.knows(home))
+				}
+			})
+		}
 	}
 }
