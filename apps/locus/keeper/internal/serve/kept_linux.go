@@ -506,7 +506,7 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 		return sp, code
 	}
 	s.log.Info("spawn %s: kept uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
-	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
+	s.announce(sp, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
 	go s.watchLeader(sp)
 	return sp, ""
 }

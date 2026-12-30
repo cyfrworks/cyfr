@@ -262,6 +262,8 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
+A program that names hosts may ask for others, and sees only a name there is not. Locus says in the answers to `recv` and `output` which hosts a process asked for by name and did not reach, and why (`refused_hosts`): it is none of the program's, or it has no IPv4 address. Opus keeps the last 16 of a program until it is changed, also once its sessions have ended, for as long as the home is open, and `program.refusals` tells them to its person with the reason of each. It is offered on the `external` plane alone: a refused name is text the program chose.
+
 Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `way` is `browser` is listed with no way: it is neither opened nor changed (`program_no_use`), and its person removes it.
 
 - **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. One that waits goes on across its VM's sleep only by its Locus's word that the VM is the same (§4.17).

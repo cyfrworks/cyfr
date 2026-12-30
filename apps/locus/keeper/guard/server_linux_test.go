@@ -221,13 +221,13 @@ func TestTheGuardAnswersTheVectors(t *testing.T) {
 			// The next admit of the vectors names the same spawn: this one
 			// is cleared so the next is answered as a new one. A change
 			// that follows a machine's admit changes that route.
-			if c := r.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+testSpawn+`"}`)); c.Type != TypeCleared {
+			if c := r.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); c.Type != TypeCleared {
 				t.Fatalf("clear: %+v", c)
 			}
 		}
 	}
 	// The vectors end on a machine's changes: its route is cleared.
-	if c := r.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+testSpawn+`"}`)); c.Type != TypeCleared {
+	if c := r.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); c.Type != TypeCleared {
 		t.Fatalf("clear: %+v", c)
 	}
 	for _, ref := range v.Refused {
@@ -242,21 +242,21 @@ func TestTheGuardAnswersTheVectors(t *testing.T) {
 	}
 	// A second admit of a held spawn, and a clear of a spawn this
 	// connection holds no route of, are the vectors' refusals.
-	admit := []byte(`{"v":5,"type":"admit","spawn_id":"` + testSpawn + `","reach":"island"}`)
+	admit := []byte(`{"v":6,"type":"admit","spawn_id":"` + testSpawn + `","reach":"island"}`)
 	if got := r.send(t, admit, three(t)...); got.Type != TypeAdmitted {
 		t.Fatalf("admit: %+v", got)
 	}
-	role := []byte(`{"v":5,"type":"admit","spawn_id":"11112233445566778899aabbccddeeff","reach":"role","port":4200,"private":true}`)
+	role := []byte(`{"v":6,"type":"admit","spawn_id":"11112233445566778899aabbccddeeff","reach":"role","port":4200,"private":true}`)
 	if got := r.send(t, role, three(t)...); got.Type != TypeAdmitted {
 		t.Fatalf("a role admit: %+v", got)
 	}
 	for _, c := range []struct {
 		packet []byte
 		files  []*os.File
-	}{{admit, three(t)}, {[]byte(`{"v":5,"type":"clear","spawn_id":"ffeeddccbbaa99887766554433221100"}`), nil},
+	}{{admit, three(t)}, {[]byte(`{"v":6,"type":"clear","spawn_id":"ffeeddccbbaa99887766554433221100"}`), nil},
 		// A role admit of a port another route holds, refused as the
 		// vectors' answer says.
-		{[]byte(`{"v":5,"type":"admit","spawn_id":"ffeeddccbbaa99887766554433221100","reach":"role","port":4200,"private":false}`), three(t)}} {
+		{[]byte(`{"v":6,"type":"admit","spawn_id":"ffeeddccbbaa99887766554433221100","reach":"role","port":4200,"private":false}`), three(t)}} {
 		got := r.send(t, c.packet, c.files...)
 		if got.SpawnID == "ffeeddccbbaa99887766554433221100" {
 			got.SpawnID = testSpawn
@@ -281,10 +281,10 @@ func TestARouteIsAdmittedWholeAndClearedWhole(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	r := dialRaw(t, ts.path)
 	admit := func(id string) Message {
-		return r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+id+`","reach":"island"}`), three(t)...)
+		return r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+id+`","reach":"island"}`), three(t)...)
 	}
 	clear := func(id string) Message {
-		return r.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+id+`"}`))
+		return r.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+id+`"}`))
 	}
 	a, b := testSpawn, "ffeeddccbbaa99887766554433221100"
 	if got := admit(a); got.Type != TypeAdmitted {
@@ -314,7 +314,7 @@ func TestARefusedRouteLeavesNothing(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	r := dialRaw(t, ts.path)
 	ts.maker.setFail("rules")
-	got := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), three(t)...)
+	got := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), three(t)...)
 	if got.Type != TypeRefused || got.SpawnID != testSpawn {
 		t.Fatalf("answered %+v", got)
 	}
@@ -322,13 +322,13 @@ func TestARefusedRouteLeavesNothing(t *testing.T) {
 		t.Fatalf("steps %v", steps)
 	}
 	ts.maker.setFail("unpair")
-	if got := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), three(t)...); got.Type != TypeAdmitted {
+	if got := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), three(t)...); got.Type != TypeAdmitted {
 		t.Fatalf("admit: %+v", got)
 	}
 	// A route whose pair cannot be removed is refused cleared, keeps its
 	// slot and is the guard's to try again; a clear asked again answers
 	// cleared once it is gone.
-	if got := r.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeRefused {
+	if got := r.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeRefused {
 		t.Fatalf("a clear whose removal failed answered %+v", got)
 	}
 	ts.s.mu.Lock()
@@ -345,7 +345,7 @@ func TestARefusedRouteLeavesNothing(t *testing.T) {
 		t.Fatal("a route whose pair still cannot be removed lost its slot")
 	}
 	ts.maker.setFail()
-	if got := r.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeCleared {
+	if got := r.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeCleared {
 		t.Fatalf("a clear asked again once the route can go answered %+v", got)
 	}
 	ts.s.mu.Lock()
@@ -370,7 +370,7 @@ func TestARouteThatCannotBeWithdrawnEndsTheGuardPastItsBound(t *testing.T) {
 		}
 	}
 	r := dialRaw(t, ts.path)
-	if got := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), three(t)...); got.Type != TypeAdmitted {
+	if got := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), three(t)...); got.Type != TypeAdmitted {
 		t.Fatalf("admit: %+v", got)
 	}
 	ts.maker.setFail("unpair")
@@ -403,9 +403,9 @@ func TestAClearOfARouteTheRetryWithdrewTouchesNothing(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	r := dialRaw(t, ts.path)
 	admit := func(id string) Message {
-		return r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+id+`","reach":"island"}`), three(t)...)
+		return r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+id+`","reach":"island"}`), three(t)...)
 	}
-	clear := func(id string) Message { return r.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+id+`"}`)) }
+	clear := func(id string) Message { return r.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+id+`"}`)) }
 	first, later := testSpawn, "ffeeddccbbaa99887766554433221100"
 	if got := admit(first); got.Type != TypeAdmitted {
 		t.Fatalf("admit: %+v", got)
@@ -479,11 +479,11 @@ func TestALostConnectionWithdrawsItsRoutesAlone(t *testing.T) {
 		r  *raw
 		id string
 	}{{mine, testSpawn}, {mine, "11112233445566778899aabbccddeeff"}, {theirs, "ffeeddccbbaa99887766554433221100"}} {
-		if got := c.r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+c.id+`","reach":"island"}`), three(t)...); got.Type != TypeAdmitted {
+		if got := c.r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+c.id+`","reach":"island"}`), three(t)...); got.Type != TypeAdmitted {
 			t.Fatalf("admit %s: %+v", c.id, got)
 		}
 	}
-	if got := mine.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"11112233445566778899aabbccddeeff"}`)); got.Type != TypeCleared {
+	if got := mine.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"11112233445566778899aabbccddeeff"}`)); got.Type != TypeCleared {
 		t.Fatalf("clear: %+v", got)
 	}
 	before := len(ts.maker.taken())
@@ -567,7 +567,7 @@ func TestARolesPortIsOneRoutesAtATime(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	mine, theirs := dialRaw(t, ts.path), dialRaw(t, ts.path)
 	role := func(id string, port int, private bool) []byte {
-		return []byte(fmt.Sprintf(`{"v":5,"type":"admit","spawn_id":%q,"reach":"role","port":%d,"private":%t}`, id, port, private))
+		return []byte(fmt.Sprintf(`{"v":6,"type":"admit","spawn_id":%q,"reach":"role","port":%d,"private":%t}`, id, port, private))
 	}
 	other := "ffeeddccbbaa99887766554433221100"
 	if got := mine.send(t, role(testSpawn, 4200, true), three(t)...); got.Type != TypeAdmitted {
@@ -588,14 +588,14 @@ func TestARolesPortIsOneRoutesAtATime(t *testing.T) {
 	}
 	// A route whose removal fails keeps its port as it keeps its slot.
 	ts.maker.setFail("unpair")
-	if got := mine.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeRefused {
+	if got := mine.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeRefused {
 		t.Fatalf("a clear whose removal failed answered %+v", got)
 	}
 	if got := theirs.send(t, role("22222233445566778899aabbccddeeff", 4200, false), three(t)...); got.Type != TypeRefused {
 		t.Fatalf("the port of a route not wholly withdrawn was given again: %+v", got)
 	}
 	ts.maker.setFail()
-	if got := mine.send(t, []byte(`{"v":5,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeCleared {
+	if got := mine.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); got.Type != TypeCleared {
 		t.Fatalf("the clear asked again: %+v", got)
 	}
 	if got := theirs.send(t, role("22222233445566778899aabbccddeeff", 4200, false), three(t)...); got.Type != TypeAdmitted {
@@ -639,12 +639,12 @@ func TestADumpFindsTheConnectionsOfAnAddressEitherWay(t *testing.T) {
 func TestAMachinesReachChangesWhileItsRouteStands(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	r := dialRaw(t, ts.path)
-	got := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), four(t)...)
+	got := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), four(t)...)
 	if got.Type != TypeAdmitted || got.Inner != "10.213.0.2" || got.Gateway != "10.213.0.1" {
 		t.Fatalf("the machine's admit answered %+v", got)
 	}
 	change := func(spawn, reach string) Message {
-		return r.send(t, []byte(`{"v":5,"type":"change","spawn_id":"`+spawn+`",`+reach+`}`))
+		return r.send(t, []byte(`{"v":6,"type":"change","spawn_id":"`+spawn+`",`+reach+`}`))
 	}
 	held := func() (string, []Host) {
 		ts.s.mu.Lock()
@@ -682,7 +682,7 @@ func TestAMachinesReachChangesWhileItsRouteStands(t *testing.T) {
 		t.Fatalf("a change of a withdrawn route answered %+v", c)
 	}
 	space := "11112233445566778899aabbccddeeff"
-	if a := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+space+`","reach":"island"}`), three(t)...); a.Type != TypeAdmitted || a.Inner != "" {
+	if a := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+space+`","reach":"island"}`), three(t)...); a.Type != TypeAdmitted || a.Inner != "" {
 		t.Fatalf("a space's admit answered %+v", a)
 	}
 	if c := change(space, `"reach":"none"`); c.Type != TypeRefused || !strings.Contains(c.Reason, "only a machine's route") {
@@ -696,11 +696,11 @@ func TestAMachinesReachChangesWhileItsRouteStands(t *testing.T) {
 func TestAChangeWhoseWithdrawalIsLeftToTheRetrySaysWithdrawn(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	r := dialRaw(t, ts.path)
-	if got := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), four(t)...); got.Type != TypeAdmitted {
+	if got := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), four(t)...); got.Type != TypeAdmitted {
 		t.Fatalf("the machine's admit answered %+v", got)
 	}
 	ts.maker.setFail("broken", "unpair")
-	c := r.send(t, []byte(`{"v":5,"type":"change","spawn_id":"`+testSpawn+`","reach":"island"}`))
+	c := r.send(t, []byte(`{"v":6,"type":"change","spawn_id":"`+testSpawn+`","reach":"island"}`))
 	if c.Type != TypeRefused || !c.Withdrawn || !strings.Contains(c.Reason, "is withdrawing it") || strings.Contains(c.Reason, "withdrew it") {
 		t.Fatalf("a change whose withdrawal failed answered %+v", c)
 	}
@@ -717,7 +717,7 @@ func TestAGuardRoutingNoMachineSaysSoAndRefusesEachMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := startServer(t, "net:[1]", func(s *server) { s.machines = hello.Machines })
-	c := NewClient(ts.path, "net:[1]", nil)
+	c := NewClient(ts.path, "net:[1]", nil, nil)
 	netns, udp, tcp := descriptors(t)
 	if _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err != nil {
 		t.Fatalf("an ordinary admit: %v", err)
@@ -736,7 +736,7 @@ func TestAGuardRoutingNoMachineSaysSoAndRefusesEachMachine(t *testing.T) {
 	}
 	// A guard that routes machines says nothing of them.
 	ok := startServer(t, "net:[1]")
-	c2 := NewClient(ok.path, "net:[1]", nil)
+	c2 := NewClient(ok.path, "net:[1]", nil, nil)
 	netns, udp, tcp = descriptors(t)
 	if _, err := c2.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err != nil || c2.Machines() != "" {
 		t.Fatalf("a guard that routes machines: %v, machines %q", err, c2.Machines())

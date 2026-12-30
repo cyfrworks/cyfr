@@ -39,13 +39,15 @@ import (
 // compares the chains installed with what the guard recorded, never with a
 // snapshot a later change took.
 type place struct {
-	// dir is the guard's own folder, proc the kernel's /proc.
-	dir  string
-	proc string
+	// dir is the guard's own folder, proc the kernel's /proc and resolv the
+	// resolv.conf Docker wrote for its container and the service's.
+	dir    string
+	proc   string
+	resolv string
 }
 
 // at is the guard's place in its container.
-var at = place{dir: "/run/cyfr-guard", proc: "/proc"}
+var at = place{dir: "/run/cyfr-guard", proc: "/proc", resolv: "/etc/resolv.conf"}
 
 func (p place) ready() string              { return filepath.Join(p.dir, "ready") }
 func (p place) lock() string               { return filepath.Join(p.dir, "lock") }

@@ -441,7 +441,7 @@ func TestARouteChangeWaitsForTheLockOnlyWithinItsBound(t *testing.T) {
 		}
 	})
 	admit := func(id string) []byte {
-		return []byte(fmt.Sprintf(`{"v":5,"type":"admit","spawn_id":%q,"reach":"island"}`, id))
+		return []byte(fmt.Sprintf(`{"v":6,"type":"admit","spawn_id":%q,"reach":"island"}`, id))
 	}
 	for _, id := range []string{"00000000000000000000000000000001", "00000000000000000000000000000002"} {
 		began := time.Now()

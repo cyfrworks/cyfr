@@ -20,6 +20,7 @@ use super::sessions::{MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
+use crate::locus::backends::answer::HostReason;
 use crate::locus::random;
 use crate::ops::program::{self, Made, SessionState};
 use crate::ops::{
@@ -172,6 +173,9 @@ impl Programs<'_> {
             opus.programs().gives(tx, &op, signed, &program)?;
             opus.programs()
                 .ends_all(tx, &rows, &was.server, &Over::CHANGED)?;
+            // It may be let reach others now. This is after its sessions ended.
+            let (held, server) = (opus.held.clone(), was.server.clone());
+            tx.after_commit(move || held.forgets(&server));
             if program.folder != was.folder {
                 let home = tx.home::<OpusTables>();
                 if let Some(folder) = &program.folder {
@@ -209,6 +213,8 @@ impl Programs<'_> {
             opus.programs().leaves(tx, program.folder.as_deref())?;
             ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
+            let (held, server) = (opus.held.clone(), program.server);
+            tx.after_commit(move || held.forgets(&server));
             Ok(program.name)
         });
         gone.await
@@ -249,6 +255,26 @@ impl Programs<'_> {
             })
         });
         listed.collect()
+    }
+
+    /// The hosts the program `name` of `rows` asked for by name, as it is now,
+    /// and did not reach: those this opening of the home heard of.
+    pub(crate) fn refusals(
+        &self,
+        rows: &impl ScopedRead,
+        name: &str,
+    ) -> Result<Vec<program::Refusal>, Refusal> {
+        let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
+        let refused = self.opus.held.refused(&program.server);
+        let told = refused.into_iter().map(|it| program::Refusal {
+            host: it.of.host,
+            reason: match it.of.reason {
+                HostReason::NotNamed => program::RefusalReason::NotNamed,
+                HostReason::NoIpv4 => program::RefusalReason::NoIpv4,
+            },
+            at: it.at,
+        });
+        Ok(told.collect())
     }
 
     /// Has the program that is as `program` says from here on be given the
