@@ -191,6 +191,7 @@ func checkContents(s *snapshotFiles) error {
 		if err == nil {
 			err = usableRoots(data)
 		}
+		s.rootsHeld = data
 		if err != nil {
 			return fmt.Errorf("its %s is no file of certificates: %v", rootsPart, err)
 		}

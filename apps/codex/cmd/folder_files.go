@@ -61,7 +61,7 @@ func readOwned(name string) ([]byte, os.FileMode, error) {
 		return nil, 0, fmt.Errorf("%s is not a file", name)
 	}
 	data, err := os.ReadFile(name)
-	return data, info.Mode().Perm(), err
+	return data, access.ModeOf(name, info), err
 }
 
 // ownerFilesReady refuses, before anything stops, a CYFR whose files a snapshot
@@ -87,7 +87,7 @@ func readOwnerFiles(dir string) (parts []string, modes map[string]string, err er
 	if err != nil {
 		return nil, nil, err
 	}
-	modes = map[string]string{composePart: modeOf(composePart, info.Mode())}
+	modes = map[string]string{composePart: modeOf(composePart, access.ModeOf(composeName, info))}
 	for _, name := range ownerFiles {
 		data, mode, err := readOwned(name)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -104,15 +104,12 @@ func readOwnerFiles(dir string) (parts []string, modes map[string]string, err er
 	return parts, modes, nil
 }
 
-// modeOf is how snapshot.json records the permissions mode of part. Windows has
-// none, so there a file is recorded with those it is laid down with on a system
-// that has.
+// modeOf is how snapshot.json records the permissions mode of part. On Windows,
+// where a file is open to whoever its folder is unless somebody shut it, the ones
+// that hold settings are recorded as this account's alone all the same.
 func modeOf(part string, mode os.FileMode) string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && part != composePart && part != caddyfile {
 		mode = 0o600
-		if part == composePart || part == caddyfile {
-			mode = 0o644
-		}
 	}
 	return fmt.Sprintf("%04o", mode.Perm())
 }
@@ -153,12 +150,14 @@ func (s *snapshotFiles) override() string {
 }
 
 // folderFile is a file of CYFR's folder as a restore leaves it: no file where
-// gone, and else data with the permissions mode. One of the person's own may be
-// a link (readOwned), and the release's may not.
+// gone, and else data with the permissions mode and, where it was read from a
+// Windows disk, the access list. One of the person's own may be a link
+// (readOwned), and the release's may not.
 type folderFile struct {
 	name   string
 	data   []byte
 	mode   os.FileMode
+	list   string
 	gone   bool
 	linked bool
 }
@@ -203,15 +202,27 @@ func (f folderFile) read() (folderFile, error) {
 	now := folderFile{name: f.name, linked: f.linked}
 	var err error
 	if now.data, now.mode, err = read(f.name); errors.Is(err, fs.ErrNotExist) {
-		now.gone, err = true, nil
+		now.gone = true
+		return now, nil
+	}
+	if err == nil {
+		now.list, err = access.ListOf(resolvedOr(f.name))
 	}
 	return now, err
+}
+
+// is reports whether now, the file as it was read, is what f is.
+func (f folderFile) is(now folderFile) bool {
+	if f.gone || now.gone {
+		return f.gone == now.gone
+	}
+	return f.mode == now.mode && bytes.Equal(f.data, now.data) && (f.list == "" || f.list == now.list)
 }
 
 // put makes the file what f is, durably, and leaves one that is so already
 // alone, so whatever else is true of it stays.
 func (f folderFile) put() error {
-	if now, err := f.read(); err == nil && now.gone == f.gone && (f.gone || now.mode == f.mode && bytes.Equal(now.data, f.data)) {
+	if now, err := f.read(); err == nil && f.is(now) {
 		return nil
 	}
 	var err error
@@ -219,9 +230,11 @@ func (f folderFile) put() error {
 	case f.gone:
 		err = removeProjectFile(f.name)
 	case f.linked:
-		return writeDurable(resolvedOr(f.name), f.data, f.mode)
+		return writeDurableFor(resolvedOr(f.name), f.data, f.mode, f.list)
 	default:
-		err = putProjectFile(f.name, f.data, f.mode)
+		if err = putProjectFile(f.name, f.data, f.mode); err == nil && f.list != "" {
+			err = access.GiveList(f.name, f.list)
+		}
 	}
 	if err != nil || !fileExists(filepath.Dir(f.name)) {
 		return err

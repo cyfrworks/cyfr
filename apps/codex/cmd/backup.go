@@ -404,7 +404,7 @@ func (m snapshotManifest) taken() string {
 // (readLinkRegion), the scaffold files managed names (scaffold.IsManaged)
 // as they stand, .env, the compose file as the command read it and the
 // person's files beside it (readOwnerFiles), then snapshot.json, which
-// `cyfr restore` reads. Its folder is this account's alone (mkdirPrivate),
+// `cyfr restore` reads. Its folder is this account's alone (access.MkdirPrivate),
 // directories in it 0700 and files 0600. backups/ holds a .gitignore ignoring all of it,
 // since a snapshot holds the keyring. cyfr update and cyfr backup both
 // take it.
@@ -415,14 +415,14 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err := u.keptReady(context.WithoutCancel(u.ctx)); err != nil {
 		return err
 	}
-	if err := mkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := access.MkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	if err := writeNewFile(filepath.Join(snapshotsFolder, ".gitignore"), []byte(backupsIgnore)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	dir := filepath.Join(snapshotsFolder, now.Format("20060102T150405Z"))
-	if err := mkdirPrivate(dir); err != nil {
+	if err := access.MkdirPrivate(dir); err != nil {
 		return err
 	}
 	if abs, err := filepath.Abs(dir); err == nil {

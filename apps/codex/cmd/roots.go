@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -281,11 +282,19 @@ func missingRoots(snap *snapshotFiles) error {
 	return nil
 }
 
-// putMissingRoots puts the snapshot's file of certificates in its place where
-// CYFR's own .env names the very file and it is gone: nothing of the stack is
-// asked, so not even stopped, while .env names a file that is not there. The
-// caller holds the stack's lock.
-func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
+// earlyRoots is the snapshot's file of certificates put in its place before the
+// stop, where CYFR's own .env names the very file and it is gone: nothing of the
+// stack is asked, so not even stopped, while .env names a file that is not there.
+// It holds until the restore puts the parts back (stay), and a restore that ends
+// before that takes it away again, with the folders made for it.
+type earlyRoots struct {
+	out, errOut io.Writer
+	snap        *snapshotFiles
+	made        []string
+}
+
+// put puts the file there. The caller holds the stack's lock.
+func (e *earlyRoots) put(snap *snapshotFiles) error {
 	here := snap.rootsHere()
 	values, err := access.ReadEnvValues(".env")
 	if here == "" || err != nil || folderPath(rootsFile(values)) != here {
@@ -294,15 +303,47 @@ func putMissingRoots(snap *snapshotFiles, out io.Writer) error {
 	if _, _, err := readProjectFile(here); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	e.snap, e.made = snap, absentDirs(filepath.Dir(here))
 	if err := putRoots(snap); err != nil {
 		return access.NewRedactor(snap.at).Err(fmt.Errorf("%v; nothing else was changed", err))
 	}
 	if snap.rootsPlain {
-		fmt.Fprintf(out, "Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)
+		fmt.Fprintf(e.out, "Put %s back, the certificates %s names, which were not there.\n", here, access.RootsVar)
 	} else {
-		fmt.Fprintf(out, "Put the certificates %s names back, which were not there.\n", access.RootsVar)
+		fmt.Fprintf(e.out, "Put the certificates %s names back, which were not there.\n", access.RootsVar)
 	}
 	return nil
+}
+
+func (e *earlyRoots) stay() { e.snap = nil }
+
+// takeBack takes the file away again where it stays no longer, once, and leaves
+// one that is another by now.
+func (e *earlyRoots) takeBack() {
+	snap := e.snap
+	if snap == nil {
+		return
+	}
+	e.snap = nil
+	here := snap.rootsHere()
+	err := plainPlace(here)
+	if err == nil {
+		var now folderFile
+		if now, err = (folderFile{name: here}).read(); err == nil && !now.gone {
+			if !bytes.Equal(now.data, snap.rootsHeld) {
+				return
+			}
+			if err = (folderFile{name: here, gone: true}).put(); err == nil {
+				fmt.Fprintf(e.out, "Took the certificates %s names away again: they were not there before.\n", access.RootsVar)
+			}
+		}
+	}
+	for _, dir := range slices.Backward(e.made) {
+		os.Remove(dir)
+	}
+	if err != nil {
+		fmt.Fprintf(e.errOut, "Warning: the certificates %s names, which were not there before the restore, could not be taken away again (%v).\n", access.RootsVar, snap.rootsQuiet(err))
+	}
 }
 
 // putRoots puts the snapshot's file of certificates where its .env names it in

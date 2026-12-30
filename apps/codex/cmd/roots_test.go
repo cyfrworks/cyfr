@@ -114,6 +114,46 @@ func TestMissingCertificatesAreBackBeforeTheStop(t *testing.T) {
 	}
 }
 
+// Certificates that were gone are gone again where the restore is refused, before
+// the stop or after it, with the folders made for them: CYFR's folder is as it was.
+func TestARefusedRestoreTakesTheMissingCertificatesAwayAgain(t *testing.T) {
+	for name, refuse := range map[string]func(r *restoreScenario){
+		"a live server elsewhere, after the stop": (*restoreScenario).liveElsewhere,
+		"no bar for CYFR, after the stop":         func(r *restoreScenario) { r.answer("config.nobar", "") },
+		"a change recovery left unfinished": func(r *restoreScenario) {
+			r.engine.resume = []access.Receipt{{RequestID: strings.Repeat("e", 32), Op: "switch", State: "accepted", Phase: "uncertain", Code: "access_uncertain", Payload: map[string]string{"observed": "caddy"}}}
+		},
+		"a recovery that fails": func(r *restoreScenario) { r.engine.resumeErr = errors.New("the journal does not read") },
+		"a head that does not read": func(r *restoreScenario) {
+			r.engine.headErr = access.Refuse("access_setting_invalid", map[string]string{"key": "CYFR_TAILNET_NODE_ID"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				if err := os.MkdirAll(filepath.Join(s.project, "own", "certs"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				s.writeRoots("own/certs/roots.pem", theirRoots())
+			})
+			if err := os.RemoveAll("own"); err != nil {
+				t.Fatal(err)
+			}
+			refuse(r)
+			before := treeOf(t, r.project)
+			out, err := r.restore(true)
+			if err == nil || !strings.Contains(out, "Put own/certs/roots.pem back") {
+				t.Fatalf("cyfr restore answered %v, or did not put the certificates back first\n%s", err, out)
+			}
+			if !strings.Contains(out, "Took the certificates CYFR_CERTIFICATE_ROOTS names away again: they were not there before.\n") {
+				t.Errorf("it does not say that they are gone again:\n%s", out)
+			}
+			if after := treeOf(t, r.project); !maps.Equal(before, after) {
+				t.Errorf("the refused restore changed CYFR's folder:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+	}
+}
+
 // Certificates outside of CYFR's folder are copied into the snapshot and
 // written nowhere: where they are gone the restore is refused before anything
 // stops, with the command that puts the copy there, and where they are there
