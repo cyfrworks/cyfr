@@ -677,3 +677,56 @@ func TestTheAppsConfirmedUpdateHoldsToTheDevicesItShowed(t *testing.T) {
 		}
 	}
 }
+
+func TestUpWarnsWhenRunningWithoutKVM(t *testing.T) {
+	const wantWarning = "Warning: this machine is running programs and reagents in a namespace sandbox without KVM; a namespace sandbox cannot defend against Linux kernel exploits."
+
+	t.Run("first run without KVM warns", func(t *testing.T) {
+		devicesHere(t, false)
+		newInitProject(t)
+		useFakeEngine(t)
+		initDocker(t, "", 0)
+		out := runInitHere(t)
+		if !strings.Contains(out, wantWarning+"\n") {
+			t.Errorf("first run without KVM did not print namespace sandbox warning:\n%s", out)
+		}
+	})
+
+	t.Run("first run with KVM does not warn", func(t *testing.T) {
+		devicesHere(t, true)
+		newInitProject(t)
+		useFakeEngine(t)
+		initDocker(t, "", 0)
+		out := runInitHere(t)
+		if strings.Contains(out, wantWarning) {
+			t.Errorf("first run with KVM unexpectedly printed namespace sandbox warning:\n%s", out)
+		}
+	})
+
+	t.Run("later cyfr up without KVM warns", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.startReceipt = okReceipt("start")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), wantWarning+"\n") {
+			t.Errorf("cyfr up without KVM did not print namespace sandbox warning:\n%s", out.String())
+		}
+	})
+
+	t.Run("later cyfr up with KVM passed does not warn", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		if strings.Contains(out.String(), wantWarning) {
+			t.Errorf("cyfr up with KVM passed unexpectedly printed namespace sandbox warning:\n%s", out.String())
+		}
+	})
+}

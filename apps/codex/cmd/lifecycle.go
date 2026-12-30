@@ -633,9 +633,12 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	}
 	// Only cyfr update first gives the Locus services the devices, saying
 	// what that removes; the run says so where this machine could run them
-	// and .env does not pass them.
-	if values, err := access.ReadEnvValues(".env"); err == nil && passes(machineDevices()) && !passes(values) {
-		fmt.Fprintln(out, devicesUpdateGives)
+	// and .env does not pass them, and warns whenever Locus runs without KVM.
+	if values, err := access.ReadEnvValues(".env"); err == nil {
+		if passes(machineDevices()) && !passes(values) {
+			fmt.Fprintln(out, devicesUpdateGives)
+		}
+		warnNoVM(out, values)
 	}
 
 	if !releaseBuild {
@@ -1070,6 +1073,9 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	}
 	if err := layGitignore(); err != nil {
 		return err
+	}
+	if values, err := access.ReadEnvValues(".env"); err == nil {
+		warnNoVM(out, values)
 	}
 	return runUp(ctx, out, !o.noPull)
 }

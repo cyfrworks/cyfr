@@ -135,7 +135,15 @@ func projectVolumes(ctx context.Context, project string) (bool, error) {
 const (
 	devicesSignInAgain = "This machine can run virtual machines. After this update, CYFR checks each time it starts whether it can run each person's programs in a small computer of their own, and does so where it can. The first start that does removes the folder each program keeps today, with its sign-in and whatever it saved there: each person signs their programs in again."
 	devicesUpdateGives = "This machine can run each person's programs in a small computer of their own. `cyfr update` turns that on here, and says first what it removes."
+	devicesNoVM        = "Warning: this machine is running programs and reagents in a namespace sandbox without KVM; a namespace sandbox cannot defend against Linux kernel exploits."
 )
+
+// warnNoVM prints devicesNoVM when .env does not pass both VM devices to Locus.
+func warnNoVM(out io.Writer, values map[string]string) {
+	if !passes(values) {
+		fmt.Fprintln(out, devicesNoVM)
+	}
+}
 
 // devicesGone is what an update or a restore, command, says as it takes
 // the devices away from a .env that passed both, the machine no longer
