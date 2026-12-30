@@ -84,7 +84,7 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 		return err
 	}
 	if n.folder == "" || !e.isOwn(n.folder) {
-		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: e.realDir()}); err != nil {
+		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: placeOf(e.dir)}); err != nil {
 			return err
 		}
 	}
@@ -187,7 +187,7 @@ func (e *Engine) mark(ctx context.Context, name string, marked bool) error {
 			return unsaid(res, err)
 		}
 	}
-	if res, err := e.docker.Run(ctx, Call{Args: markArgs(name, e.realDir()), Deadline: probeDeadline}); err != nil {
+	if res, err := e.docker.Run(ctx, Call{Args: markArgs(name, placeOf(e.dir)), Deadline: probeDeadline}); err != nil {
 		return unsaid(res, err)
 	}
 	// Whoever made it first has it.
@@ -252,18 +252,21 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if err != nil {
 		return owned{}, err
 	}
+	known := func(dir string) bool {
+		return slices.ContainsFunc(from, func(f string) bool { return sameFolder(f, dir) })
+	}
 	here := false
 	for _, c := range started {
 		switch {
 		case c[0] == "":
 		case e.isOwn(c[0]):
 			here = true
-		case !slices.Contains(from, c[0]):
+		case !known(c[0]):
 			from = append(from, c[0])
 		}
 	}
 	gone := slices.Clone(from)
-	if n.folder != "" && !e.isOwn(n.folder) && !slices.Contains(from, n.folder) {
+	if n.folder != "" && !e.isOwn(n.folder) && !known(n.folder) {
 		from = append(from, n.folder)
 	}
 	for _, dir := range from {
@@ -285,7 +288,7 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if err != nil || len(left) == 0 {
 		return owner, err
 	}
-	how := "run `docker " + strings.Join(quoted(runtime.GOOS, markArgs(n.name, e.realDir())), " ") + "`"
+	how := "run `docker " + strings.Join(quoted(runtime.GOOS, markArgs(n.name, placeOf(e.dir))), " ") + "`"
 	if !n.stated {
 		how = "put the line " + ProjectVar + "=" + n.name + " into its .env and " + how
 	}
@@ -406,27 +409,39 @@ func (e errCopy) Error() string {
 		e.name, e.other, same, e.other, e.dir, ProjectVar, newName(), moved)
 }
 
-// isOwn is whether path, as Docker holds it, is this folder, by whatever link
-// either is reached.
-func (e *Engine) isOwn(path string) bool {
-	if path == e.dir {
+// placeOf is the one path a folder is known by, whatever link or short name it is
+// reached by: with every link in it resolved. Of a folder that is not there, not yet
+// or no more, the nearest one above it that is there says it. A folder is written
+// down by it alone, and compared by sameFolder.
+func placeOf(path string) string {
+	below := ""
+	for at := filepath.Clean(path); ; at = filepath.Dir(at) {
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(real, below)
+		}
+		if at == filepath.Dir(at) {
+			return path
+		}
+		below = filepath.Join(filepath.Base(at), below)
+	}
+}
+
+// sameFolder is whether a and b are one folder. Of two that are there the disk says
+// it, which may take two spellings for one.
+func sameFolder(a, b string) bool {
+	if placeOf(a) == placeOf(b) {
 		return true
 	}
-	a, err := os.Stat(path)
+	x, err := os.Stat(a)
 	if err != nil {
 		return false
 	}
-	b, err := os.Stat(e.dir)
-	return err == nil && os.SameFile(a, b)
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
 }
 
-// realDir is the folder's path with its links resolved, by which it is marked.
-func (e *Engine) realDir() string {
-	if real, err := filepath.EvalSymlinks(e.dir); err == nil {
-		return real
-	}
-	return e.dir
-}
+// isOwn is whether path, as Docker or a record holds it, is this folder.
+func (e *Engine) isOwn(path string) bool { return sameFolder(path, e.dir) }
 
 // labelFields are the labels names as the fields of a docker listing.
 func labelFields(names ...string) []string {

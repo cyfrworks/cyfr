@@ -17,6 +17,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/repotest"
+	"gopkg.in/yaml.v3"
 )
 
 // copied is h's folder copied whole beside it, under the same name in another
@@ -218,6 +221,94 @@ func TestALinkToTheFolderIsTheFolder(t *testing.T) {
 		unlock()
 	}
 	untouched(t, h.fake, h.dir)
+}
+
+// A folder in one that is reached by a link has one name, by which it is written
+// down and compared, whichever way it was named to a command: before it is there,
+// while it is, once it was moved and once it is gone. Its copy is another all the
+// same.
+func TestAFolderBehindALinkHasOneName(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	h.unlock()
+	above, link := filepath.Dir(h.dir), filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(above, link); err != nil {
+		t.Skip("this account makes no links: ", err)
+	}
+	for _, below := range []string{"home", "gone", filepath.Join("gone", "home"), ""} {
+		if got, want := placeOf(filepath.Join(link, below)), filepath.Join(above, below); got != want {
+			t.Errorf("%q behind the link is known as %s, want %s", below, got, want)
+		}
+	}
+	// takes has the folder dir take the stack, whose mark and record then name it
+	// as want.
+	takes := func(dir, want string) {
+		t.Helper()
+		e, err := locks(t, dir, h.fake.beside(dir, "home"))
+		if err != nil {
+			t.Fatalf("%s answered %v", dir, err)
+		}
+		e.unlock()
+		var c claim
+		if _, err := readJSON(filepath.Join(want, stateDir, claimFile), &c); err != nil || c.Folder != want || len(h.fake.st.Marks) != 1 || h.fake.st.Marks["home"] != want {
+			t.Errorf("by %s its record names %s (%v), and the marks are %v, want %s", dir, c.Folder, err, h.fake.st.Marks, want)
+		}
+	}
+	// Taken by the link, it is asked for by its own path, and the other way.
+	clear(h.fake.st.Marks)
+	os.RemoveAll(filepath.Join(h.dir, stateDir))
+	takes(filepath.Join(link, "home"), h.dir)
+	takes(h.dir, h.dir)
+
+	dir, docker := copied(t, h)
+	if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+h.dir) {
+		t.Errorf("the copy answered %v", err)
+	}
+
+	moved := filepath.Join(above, "moved")
+	if err := os.Rename(h.dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	takes(filepath.Join(link, "moved"), moved)
+	takes(moved, moved)
+
+	// A stack whose folder is gone is of the path a command is given, by the link
+	// too, and of no folder that somebody could be sent to.
+	if err := os.RemoveAll(moved); err != nil {
+		t.Fatal(err)
+	}
+	var held string
+	for _, n := range fixedNetworks {
+		held += fmt.Sprintf(`{"Labels":{%q:"home",%q:%q},"IPAM":{"Config":[{"Subnet":%q}]}}`, labelProject, labelNetwork, n[0], n[1]) + "\n"
+	}
+	var c struct {
+		Networks networks `yaml:"networks"`
+	}
+	if err := yaml.Unmarshal(repotest.Stack(t), &c); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(link, "moved"), moved} {
+		docker := h.fake.beside(dir, "")
+		docker.hook = func(_ context.Context, c *fakeCall) *fakeAnswer {
+			switch strings.Join(c.Args[:min(2, len(c.Args))], " ") {
+			case "network ls":
+				return &fakeAnswer{Stdout: "n0\nn1\n"}
+			case "network inspect":
+				return &fakeAnswer{Stdout: held}
+			}
+			return nil
+		}
+		e, err := Open(dir, docker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.CheckOwner(bg); err != nil {
+			t.Fatal(err)
+		}
+		if said, err := e.heldBy(bg, c.Networks); err != nil || !strings.HasPrefix(said, "Docker still holds a CYFR that was in this folder, as home") {
+			t.Errorf("at %s, with its folder gone, it says %q (%v)", dir, said, err)
+		}
+	}
 }
 
 // The name a stack has had, its folder's, is written into a .env that states
@@ -469,7 +560,7 @@ func TestNobodyTakesWhatNothingSaysTheOwnerOf(t *testing.T) {
 							}
 							return
 						}
-						args := markArgs("home", h.e.realDir())
+						args := markArgs("home", placeOf(h.dir))
 						if err == nil || !strings.Contains(err.Error(), "Docker holds the "+kind+" home_") || !strings.Contains(err.Error(), "run `docker "+strings.Join(quoted(runtime.GOOS, args), " ")+"`") || len(h.fake.st.Marks) != 0 {
 							t.Fatalf("the original answered %v, and the marks are %v", err, h.fake.st.Marks)
 						}

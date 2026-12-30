@@ -67,7 +67,7 @@ type testHome struct {
 
 func newHome(t *testing.T) *testHome {
 	t.Helper()
-	// By the path the engine marks it by (realDir): the temporary folder has a
+	// By the path the engine marks it by (placeOf): the temporary folder has a
 	// short name on Windows, and is behind a link on a Mac.
 	temp, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

@@ -117,6 +117,11 @@ func TestMain(m *testing.M) {
 	// opens one stands in for both.
 	hasDisplay = func() bool { return false }
 	launchBrowser = func(string) error { return errors.New("a test launched the browser without standing in for it") }
+	// Nor does one ask GitHub which release is the newest: a test whose command
+	// does says which it is.
+	latestRelease = func(context.Context) (string, error) {
+		return "", errors.New("a test asked for the newest release without standing in for it")
+	}
 	// Nor does a test observe or change the machine it runs on: every test,
 	// and every run of this binary as cyfr, stands on testMachine unless
 	// it stands in for a machine of its own (standInMachine).
