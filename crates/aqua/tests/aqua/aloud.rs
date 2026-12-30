@@ -708,3 +708,23 @@ async fn where_a_card_beside_stands_is_read_as_the_threads() {
     let read = [ScopeId::Athanor(own), ScopeId::Shared(seated.thread)];
     assert_eq!(drawn, ScopeSet::from_iter(read));
 }
+
+/// She left and is back, and what she asks since goes on, though that she had left
+/// is tried again after that.
+#[tokio::test]
+async fn a_turn_of_somebody_who_is_back_goes_on_once_their_leaving_is_tried_again() {
+    let script = Scripted::default().then(ended(&says_aloud()));
+    let seated = seated(script).await;
+    let sanctum = &seated.home.sanctum;
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    testing::unseated(sanctum, seated.person()).await;
+    let left = aqua::testkit::gives_up(&seated.home.aqua, "aqua.seat").await;
+    let both = [seated.person(), seated.bob.person().unwrap()];
+    testing::sits(sanctum, seated.thread, &both).await;
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    let own = seated.asks("Tell them hello").await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+    sanctum.store().retry(left).await.unwrap();
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+}

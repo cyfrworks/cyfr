@@ -1320,6 +1320,11 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
     sanctum.core.store.deliver(&consumer).await
 }
 
+/// Has that consumer give up on the next record it is owed.
+pub async fn gives_up_erasing(sanctum: &Sanctum) -> prima::Seq {
+    arca::testkit::gives_up::<crate::purge::Purge>(&sanctum.core.store).await
+}
+
 /// Begins erasing `person`'s athanor, whoever they are.
 pub async fn purging(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();

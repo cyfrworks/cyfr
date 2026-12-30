@@ -334,7 +334,7 @@ A request's ingress class is determined exclusively by the listening socket that
 | Proxy | Fixed-address edge reverse proxy | Sole non-hosting listener whose forwarded headers are trusted |
 | Tunnel socket | `cyfr-link` only | Unix socket shared with one container; tunneled peers still authenticate |
 | Home socket | `cyfr-hostd` only | Hosting mode; peer OS user ID verified; forwarded client IP used solely for rate limiting |
-| Admin socket | `cyfrd admin` as the home's OS user | Unix socket, mode `0600`, peer user ID checked; three fixed queries (`roster`, `dump`, `link-text`), no arguments, no Gate, no HTTP |
+| Admin socket | `cyfrd admin` as the home's OS user | Unix socket, mode `0600`, peer user ID checked; three fixed queries (`roster`, `dump`, `link-text`) and two commands that take a record's number and nothing else (`retry`, `dismiss`, [arca.md](modules/arca.md) §4.4), each written to the home's outbox log; no Gate, no HTTP |
 
 Ingress rules:
 

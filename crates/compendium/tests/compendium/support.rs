@@ -315,6 +315,7 @@ impl Consumer for Hears {
         subscribes: &KINDS,
         cursors: "heard_cursors",
         parked: "heard_parked",
+        undone: "It is not heard.",
     };
 
     fn react<'x>(&self, _tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

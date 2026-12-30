@@ -8,6 +8,7 @@ mod bench;
 mod sources;
 mod storage;
 
+use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::PoisonError;
@@ -15,14 +16,15 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use prima::{
-    AthanorId, Generation, HomeId, Mark, PersonId, RestoreId, Revision, ScopeId, Seq,
+    AthanorId, Generation, HomeId, Mark, PersonId, Refusal, RestoreId, Revision, ScopeId, Seq,
     SharedThreadId,
 };
 
 use crate::aside::{self, Holder};
 use crate::domain::{DomainSpec, Statements, TableScope};
 use crate::engine::Machine;
-use crate::event::{Consumer, Delivered, OutboxRecord};
+use crate::error::StoreError;
+use crate::event::{Consumer, ConsumerSpec, Delivered, Delivery, OutboxRecord, Reaction};
 use crate::open::{self, Terms};
 use crate::points::ending;
 use crate::replica::{Pace, Replica};
@@ -422,6 +424,31 @@ pub fn delivered<'x>(
         .last_record()
         .unwrap_or_else(|why| panic!("{why:?}"));
     Delivered::of(tx, Seq(last.0 + 1), scope, record)
+}
+
+/// `C`, which fails at whatever it is handed.
+struct Failing<C>(PhantomData<fn() -> C>);
+
+impl<C: Consumer> Consumer for Failing<C> {
+    type Domain = C::Domain;
+    const SPEC: ConsumerSpec = C::SPEC;
+    const REDUCES_AUTHORITY: bool = C::REDUCES_AUTHORITY;
+
+    fn react<'x>(&self, _: &WriteTx<'x>, _: &Delivered<'x>) -> Result<Reaction, Refusal> {
+        Err(StoreError::Internal.into())
+    }
+}
+
+/// Has `C` give up on the next record it is owed, and answers which that is.
+pub async fn gives_up<C: Consumer>(store: &Store) -> Seq {
+    let failing = Arc::new(Failing::<C>(PhantomData));
+    loop {
+        match store.deliver(&failing).await {
+            Ok(Delivery::Failed(..)) => {}
+            Ok(Delivery::Parked(seq)) => return seq,
+            other => panic!("it is owed none that it could give up on: {other:?}"),
+        }
+    }
 }
 
 /// Fails unless `C`'s two tables are its domain's own, and the home's.

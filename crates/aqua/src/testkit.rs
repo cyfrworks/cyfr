@@ -59,6 +59,12 @@ pub const BEFORE_RIGHTS: &str = "
     DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 9;
 ";
 
+/// Has `aqua.standing` or `aqua.seat`, by its name, give up on the next record it
+/// is owed.
+pub async fn gives_up(aqua: &Aqua, name: &str) -> Seq {
+    crate::consumers::gives_up(&aqua.engine, name).await
+}
+
 /// Takes over every turn of `aqua`'s home that goes on and that nobody
 /// carries, as a home that opens does.
 pub async fn recovers(aqua: &Aqua) {

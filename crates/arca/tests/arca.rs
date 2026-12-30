@@ -19,6 +19,8 @@ mod crash;
 mod opening;
 #[path = "arca/outbox.rs"]
 mod outbox;
+#[path = "arca/parked.rs"]
+mod parked;
 #[path = "arca/parts.rs"]
 mod parts;
 #[path = "arca/properties.rs"]
@@ -528,6 +530,7 @@ impl Consumer for Copier {
         subscribes: &[CHANGED],
         cursors: "note_cursors",
         parked: "note_parked",
+        undone: "The note is not kept.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

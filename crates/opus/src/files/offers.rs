@@ -696,6 +696,7 @@ impl Consumer for LostSeats {
         subscribes: &[SEAT_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "Files offered by or to somebody who left a thread were not taken back by this.",
     };
     /// It takes back what someone who is gone was offered, or had offered.
     const REDUCES_AUTHORITY: bool = true;

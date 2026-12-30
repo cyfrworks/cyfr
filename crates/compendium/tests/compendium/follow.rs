@@ -1061,3 +1061,54 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
         format!("SELECT sum(stored_bytes) FROM compendium_changes WHERE changes = '{changes}'");
     assert_eq!(place.count(&kept), changes.len() as u64);
 }
+
+/// That an athanor was made was given up on, the next opening gave it all that is
+/// shipped, and its person switched two of it off and removed one. They stay so,
+/// though its making is tried again.
+#[tokio::test]
+async fn what_its_person_took_away_stays_away_once_the_making_is_tried_again() {
+    let all = ships(&[
+        "r:local.off:1.0.0",
+        "s:local.off:1.0.0",
+        "r:local.gone:1.0.0",
+    ]);
+    let place = Place::made(&all).await;
+    let (open, alice) = place.followed(&all).await;
+    let hers = open.athanor(&alice).await;
+    open.switches_off(&alice, "r:local.off").await;
+    open.switches_off(&alice, "s:local.off").await;
+    open.removes(&alice, "r:local.gone").await;
+    open.closes().await;
+    let made = place.count("SELECT seq FROM outbox WHERE kind = 'sanctum.athanor.made'");
+    let parked = format!("INSERT INTO compendium_parked VALUES ('compendium.fill', {made}, 1)");
+    by_hand(&place.0, &parked);
+
+    let (open, _) = place.followed(&all).await;
+    let is = async |open: &Open| {
+        let gone = open.compendium.clone();
+        let read = open.sanctum.store().read(move |tx| {
+            let rows = arca::Tx::read_athanor(tx, &arca::testkit::athanor(tx, hers));
+            Ok::<_, Refusal>(
+                gone.entries()
+                    .inspect(&rows, &entry("r:local.gone"))
+                    .is_ok(),
+            )
+        });
+        let gone = read.await.unwrap();
+        (
+            open.runs(hers, "r:local.off").await,
+            open.scrolls(hers).await,
+            gone,
+        )
+    };
+    let away = (None, Vec::<String>::new(), false);
+    assert_eq!(is(&open).await, away);
+    let again = open.sanctum.store().retry(prima::Seq(made)).await;
+    assert_eq!(again.unwrap().len(), 1);
+    open.closes().await;
+    let (open, _) = place.followed(&all).await;
+    assert_eq!(open.sanctum.store().parked().await, Ok(vec![]));
+    let done = open.sanctum.store().seen_to(1).await.unwrap();
+    assert_eq!(done[0].what, arca::Became::Passed);
+    assert_eq!(is(&open).await, away, "(runs, scrolls in use, is there)");
+}

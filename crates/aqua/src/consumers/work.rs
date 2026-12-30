@@ -29,6 +29,7 @@ impl Consumer for Work {
         subscribes: &[RUN_ENDS, BUILD_ENDED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "A turn was not told that a run or a build it waited for ended.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

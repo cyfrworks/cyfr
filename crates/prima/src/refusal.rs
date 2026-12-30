@@ -355,6 +355,15 @@ impl Reason {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The same where the code itself has it as a constant. None of one that was
+    /// read from anywhere, which could say anything.
+    pub const fn declared(&self) -> Option<&'static str> {
+        match self.0 {
+            Cow::Borrowed(name) => Some(name),
+            Cow::Owned(_) => None,
+        }
+    }
 }
 
 /// Where a call was refused: before the Gate, at one of the Gate's ten

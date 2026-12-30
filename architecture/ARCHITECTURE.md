@@ -320,7 +320,7 @@ The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Insid
 | `Health` | `GET /api/health`, `/api/health/ready` | Process liveness/readiness only | — |
 | `Telemetry` | `GET /api/health/metrics` (loopback listener only) | Listener binding; counts and timings only, no identifiers | — |
 
-**Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed zero-argument queries (`roster`, `dump`, `link-text`) for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
+**Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed queries (`roster`, `dump`, `link-text`) and does two things about an outbox record that a consumer gave up on, by its number (`retry`, `dismiss`), for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
 
 *Browser* and *machine* `Origin` rules are defined in [SECURITY.md](SECURITY.md) §8.1. The two operation doors enforce the rule matching whichever credential is presented. Emissary's route table ([emissary.md](modules/emissary.md) §3.2) and `prima::AdmissionEntry` bind directly to `contracts/admission.json`, and an automated check asserts parity across `contracts/admission.json`, code, and this table.
 

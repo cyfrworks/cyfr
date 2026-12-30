@@ -27,6 +27,7 @@ mod holding;
 mod lease;
 mod objects;
 mod open;
+mod parked;
 mod plan;
 mod points;
 mod queue;
@@ -50,9 +51,10 @@ pub use domain::{
 };
 pub use error::StoreError;
 pub use event::{
-    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
-    RECORDS_KEPT, Reaction, RecordKind, Told, unheard,
+    Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, RECORDS_KEPT,
+    Reaction, RecordKind, Told, unheard,
 };
+pub use parked::{Became, LOG_KEPT, Parked, SeenTo, Unseen};
 pub use replica::{CopyStatus, Replica, Upkeep};
 pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{

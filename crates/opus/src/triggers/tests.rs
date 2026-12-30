@@ -2143,3 +2143,149 @@ async fn a_schedule_a_webhook_and_a_feed_say_what_they_are_called() {
         assert_eq!(named.as_deref(), expected, "{kind:?}");
     }
 }
+
+impl Home {
+    /// Its person pauses `id`, or gives it back.
+    async fn moves(&self, id: StandingId, back: bool) {
+        let (sanctum, athanor) = (self.sanctum.clone(), self.athanor());
+        let done = self.store().write(Lane::Control, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            let standings = sanctum.standings();
+            if back {
+                standings.reenable(tx, &grant, id, None)
+            } else {
+                standings.suspend(tx, &grant, id)
+            }
+        });
+        done.await.unwrap();
+    }
+
+    async fn is_acting(&self, id: StandingId) -> bool {
+        let opus = self.opus.clone();
+        let acts = self.store().write(Lane::Control, move |tx| {
+            Ok::<_, Refusal>(acting(&opus, tx, id)?.is_some())
+        });
+        acts.await.unwrap()
+    }
+}
+
+/// A schedule and a webhook were paused and given back, and go on, though that they
+/// were paused is tried again after that: one is due, the other is found, and what
+/// it started runs.
+#[tokio::test]
+async fn what_was_given_back_goes_on_once_its_pause_is_tried_again() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, _lease) = Home::in_folder(&folder.0, &clock).await;
+    let changes = || crate::standing::Changes(home.opus.clone());
+    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let hook = home.webhook().await;
+    home.delivers(changes()).await;
+    let mut given_up = Vec::new();
+    for id in [schedule, hook] {
+        home.moves(id, false).await;
+        given_up.push(arca::testkit::gives_up::<crate::standing::Changes>(home.store()).await);
+    }
+    for id in [schedule, hook] {
+        home.moves(id, true).await;
+    }
+    assert_eq!(home.delivers(changes()).await, 2);
+    assert_eq!(home.sends("d-1").await, Ok(Received::New));
+    let run = home.runs().await[0].id;
+    let before = home.state(run).await;
+    let is = async || {
+        (
+            (
+                home.is_acting(schedule).await,
+                home.next(schedule).await.is_some(),
+            ),
+            (home.is_acting(hook).await, home.is_reached().await),
+            home.state(run).await == before,
+        )
+    };
+    let all_well = ((true, true), (true, true), true);
+    assert_eq!(is().await, all_well);
+    for seq in given_up {
+        home.store().retry(seq).await.unwrap();
+    }
+    assert_eq!(home.delivers(changes()).await, 2);
+    assert_eq!(home.store().parked().await, Ok(vec![]));
+    assert_eq!(
+        is().await,
+        all_well,
+        "(schedule acts, is due), (webhook acts, is found), its run goes on"
+    );
+}
+
+/// The same of all that is somebody's who had left and is back.
+#[tokio::test]
+async fn all_of_somebody_who_is_back_goes_on_once_their_leaving_is_tried_again() {
+    let home = Home::open().await;
+    let changes = || crate::standing::Changes(home.opus.clone());
+    let owes = async |change, rev| {
+        let person = home.me;
+        home.among(move |rows| {
+            let changed = json!(StandingChanged {
+                person,
+                standing: None,
+                change,
+            });
+            Ok(rows.emit(OutboxRecord {
+                kind: STANDING_CHANGED,
+                source_id: person.to_string(),
+                source_revision: Revision(rev),
+                payload: changed,
+            })?)
+        })
+        .await
+    };
+    home.delivers(changes()).await;
+    owes(StandingChange::Suspended, 1001).await;
+    let given_up = arca::testkit::gives_up::<crate::standing::Changes>(home.store()).await;
+    owes(StandingChange::Reenabled, 1002).await;
+    home.delivers(changes()).await;
+    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let hook = home.webhook().await;
+    home.delivers(changes()).await;
+    let is = async || {
+        (
+            (
+                home.is_acting(schedule).await,
+                home.next(schedule).await.is_some(),
+            ),
+            (home.is_acting(hook).await, home.is_reached().await),
+        )
+    };
+    assert_eq!(is().await, ((true, true), (true, true)));
+    home.store().retry(given_up).await.unwrap();
+    home.delivers(changes()).await;
+    assert_eq!(is().await, ((true, true), (true, true)));
+}
+
+/// That an athanor was made is tried again once Opus is through with erasing it, and
+/// nothing is written down of it or its person by that.
+#[tokio::test]
+async fn an_erased_athanor_is_on_no_list_once_its_making_is_tried_again() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let person = home.me;
+    home.among(move |rows| {
+        Ok(rows.emit(OutboxRecord {
+            kind: sanctum::ATHANOR_MADE,
+            source_id: "made".to_owned(),
+            source_revision: Revision(1),
+            payload: json!(sanctum::AthanorMade { person }),
+        })?)
+    })
+    .await;
+    let made = arca::testkit::gives_up::<crate::usage::Counted>(home.store()).await;
+    sanctum::testing::purging(&home.sanctum, home.me).await;
+    let purge = Arc::new(crate::purge::Purge(home.opus.clone()));
+    while home.store().deliver(&purge).await.unwrap() != Delivery::Idle {}
+    home.store().retry(made).await.unwrap();
+    home.delivers(crate::usage::Counted(home.sanctum.clone()))
+        .await;
+    drop((home, purge));
+    lease.release().await.unwrap();
+    let left = read_by_hand(&folder.0, "SELECT * FROM opus_usage_athanors");
+    assert_eq!(left, Vec::<Vec<(String, String)>>::new());
+}

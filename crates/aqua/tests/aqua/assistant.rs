@@ -1724,3 +1724,40 @@ async fn whoever_answers_a_note_has_read_what_it_was_written_from() {
     assert!(read.contains(&studio), "{read:?}");
     home.carry().await;
 }
+
+/// A chat was paused and given back, and what is asked by it since goes on, though
+/// that it was paused is tried again after that.
+#[tokio::test]
+async fn a_turn_by_a_right_that_was_given_back_goes_on_once_its_pause_is_tried_again() {
+    let chat = StandingId::mint(1, [1; 10]);
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    testing::resident(&home.sanctum, me()).await;
+    let owes_change = async |change, source: &str| {
+        let changed = json!(StandingChanged {
+            person: me(),
+            standing: Some(chat),
+            change,
+        });
+        owes(&home, sanctum::STANDING_CHANGED, source.to_owned(), changed).await;
+    };
+    hears(&home, "aqua.standing").await;
+    owes_change(StandingChange::Suspended, "one").await;
+    let paused = aqua::testkit::gives_up(&home.aqua, "aqua.standing").await;
+    owes_change(StandingChange::Reenabled, "two").await;
+    hears(&home, "aqua.standing").await;
+
+    let by_chat = testing::channel(chat, me());
+    let sent = home.send(&by_chat, "k1", json!({ "body": "Hi" })).await;
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(thread),
+        ..
+    } = sent.unwrap()
+    else {
+        panic!("their own")
+    };
+    let id = turn(&home, thread).await;
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    home.sanctum.store().retry(paused).await.unwrap();
+    hears(&home, "aqua.standing").await;
+    assert_eq!(home.fence(me(), id).await, Some(1));
+}

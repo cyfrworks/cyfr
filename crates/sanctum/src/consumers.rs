@@ -150,6 +150,7 @@ impl Consumer for EntryChanges {
         subscribes: &[ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
+        undone: "Cards and standing answers for a version that is no longer used were not withdrawn.",
     };
     const REDUCES_AUTHORITY: bool = true;
 
@@ -201,6 +202,7 @@ impl Consumer for EndedWork {
         subscribes: &[RUN_ENDED, PROGRAM_SESSION_ENDED, TURN_ENDED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
+        undone: "Cards of a run, a turn or a session that ended were not withdrawn.",
     };
     const REDUCES_AUTHORITY: bool = true;
 
