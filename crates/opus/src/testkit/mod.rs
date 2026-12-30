@@ -34,6 +34,13 @@ pub use locus::{FakeLocus, Guest};
 /// and in order: Opus's own, and the one below it that its tables name.
 pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
+/// Speaks for the programs of `opus`'s people to the service that runs them, as
+/// a home that is started does: a process whose session is over is ended by
+/// nobody else.
+pub fn speaks(opus: &Opus) -> prima::task::Work {
+    opus.speaks_for_programs()
+}
+
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Started {
@@ -45,7 +52,8 @@ pub struct Started {
 
 #[derive(Default)]
 struct Script {
-    next: VecDeque<Result<RunState, Refusal>>,
+    /// How each goes, and what it reads besides what it is started with.
+    next: VecDeque<(Result<RunState, Refusal>, ScopeSet)>,
     started: Vec<Started>,
     /// Each run, and the scope its row would be in.
     runs: BTreeMap<RunId, (ScopeId, RunView)>,
@@ -74,7 +82,12 @@ impl Scripted {
 
     /// The next run started is at once in `state`, or refused.
     pub fn then(self, state: Result<RunState, Refusal>) -> Self {
-        self.script().next.push_back(state);
+        self.then_having_read(state, ScopeSet::new())
+    }
+
+    /// The same of one that has read `read` by then.
+    pub fn then_having_read(self, state: Result<RunState, Refusal>, read: ScopeSet) -> Self {
+        self.script().next.push_back((state, read));
         self
     }
 
@@ -113,14 +126,23 @@ impl Scripted {
         let script = self.clone();
         let started = store.write(Lane::Normal, move |tx| {
             let grant = op.enter(tx)?;
-            script.starts(tx.athanor(&grant).scope(), &op)
+            script.starts(tx.athanor(&grant).scope(), op.read_scopes(tx)?, &op)
         });
         started.await
     }
 
-    fn starts(&self, scope: ScopeId, op: &Admitted<RunStart>) -> Result<RunId, Refusal> {
+    /// It is started having read `drew_on`, as Opus's own is.
+    fn starts(
+        &self,
+        scope: ScopeId,
+        drew_on: ScopeSet,
+        op: &Admitted<RunStart>,
+    ) -> Result<RunId, Refusal> {
         let mut script = self.script();
-        let state = script.next.pop_front().unwrap_or(Err(UNSCRIPTED))?;
+        let (state, mut read_scopes) = script.next.pop_front().ok_or(UNSCRIPTED)?;
+        let state = state?;
+        read_scopes.absorb(&drew_on);
+        read_scopes.insert(scope);
         let args = op.args();
         let run = RunId::mint(1, numbered(script.started.len() as u64));
         script.started.push(Started {
@@ -140,7 +162,7 @@ impl Scripted {
             standing: op.standing(),
             thread: None,
             parent: None,
-            read_scopes: ScopeSet::from_iter([scope]),
+            read_scopes,
             started_at: arca::testkit::EPOCH.0,
             ended_at: None,
             uncertain_posts: Vec::new(),

@@ -245,7 +245,7 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. Child runs inherit their parent's `read_scopes`.
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's.
 
 ### 4.8 Schedules, webhooks, and feeds
 
@@ -282,6 +282,7 @@ A program that names hosts may ask for others, and sees only a name there is not
 Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `way` is `browser` is listed with no way: it is neither opened nor changed (`program_no_use`), and its person removes it.
 
 - **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. One that waits goes on across its VM's sleep only by its Locus's word that the VM is the same (§4.17).
+- **A brain goes on with the session it was started on.** A driver that is started on a session of its program's answers with that one, by its name, or that it is gone. One that answers with another, or with a new one in its place, has broken the wire: the program is ended, and the turn is told that it failed.
 - **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
 - **Provider keys.** A brain's definition may name, for each provider (`anthropic`, `openai`, `xai`), a vault entry and the provider's base address (`keys`). Its person signs for the pair, as for a tool server's credential, and the entry need not be disclosable. `programs/keys.rs` passes on what the program asks:
   - **The program asks its driver.** The driver is told the providers' names alone. It listens on `127.0.0.1` under a token drawn for that driver process, and starts the program with that address and token by the program's own documented setting (`internal/drivers/keyrelay`; the variables each driver sets are in `drivers.json`). A caller without the token is turned away. The status says `account: key`, so a sign-in in the kept folder is optional.

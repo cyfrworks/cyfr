@@ -295,7 +295,7 @@ Information-flow tracking prevents accidental leakage from private scopes into s
 - Every run and turn maintains `read_scopes`: the scope it started in and every scope it has read since. Read transactions append the accessed scope **before** releasing bytes.
 - Persisted artifacts (notes, messages, thread cards, Memory items) retain their `source_scopes`; once a shared-thread write (`SayAloud`, shared `PlaceCard`, or a turn's `canvas.apply` on a shared canvas) is cleared for the thread's live audience by `sanctum::Flow`, it records `{Shared(thread)}` as its `source_scopes`. Loading any artifact merges both its owning scope and its `source_scopes` into the active turn's `read_scopes`.
 - A turn acts for its person among their runs as well: it may list, read, and stop every run of theirs, one that a schedule or another turn started among them, and stopping one asks nobody, since it only takes away. What it is told of a run, by a stop too, brings the run's `read_scopes` into its own, and it is told nothing of what a run was called with. A run that a turn starts keeps none of that either: it can be what others said in a shared thread, and would outlast its person's seat there ([aqua.md](modules/aqua.md) §4.6). None of this widens a limit of §1.3.
-- A run, and a turn in a person's own thread, start with that person's athanor in `read_scopes`. A turn started in the context of a shared thread starts with that thread alone—its person's athanor is not among its scopes until it reads there—allowing free replies in the thread until it reads an outside scope.
+- A run, and a turn in a person's own thread, start with that person's athanor in `read_scopes`. A run that a turn or another run asks for starts with everything that one has read as well, since what it is called with may say any of it. A turn that goes on with a program's session has read everything the turns before it in that session had, since the program remembers it, and one whose program says that another of its sessions wrote to it has read what those had. A turn started in the context of a shared thread starts with that thread alone—its person's athanor is not among its scopes until it reads there—allowing free replies in the thread until it reads an outside scope.
 - Writing into a shared thread succeeds immediately only if every currently seated member could read all scopes in `read_scopes`. Otherwise, an `aloud` line displays the exact proposed text and source names to the acting user.
 - **Enforced at commit time.** `sanctum::Flow` evaluates current seat membership inside the committing transaction and mints a `Cleared` witness. Approval covers the exact seat set at approval time; any newly joined member triggers a fresh prompt ([sanctum.md](modules/sanctum.md) §4.11).
 - **A turn's canvas batch asks once, and shows all of it.** The transaction that commits a turn's `canvas.apply` into a shared thread calls `sanctum::Flow::clear` with the turn's `read_scopes`, the scopes of every file the batch brings, and the batch's digest. When the audience is wider, nothing is written and one `aloud` line is raised for the whole batch, whose card writes out everything the batch would put in front of others. A batch whose disclosure does not fit the card's 32 facts of 512 characters raises no card and is refused as `disclosure_too_long`: nothing is counted in place of being shown. A yes answers one digest, caller, set of sources, and audience, and any of them changing asks again ([canvas.md](modules/canvas.md) §4.6).
@@ -304,7 +304,16 @@ Information-flow tracking prevents accidental leakage from private scopes into s
 - Nothing writes directly into another user's athanor; cross-user file transfers require an accepted file offer.
 - Memory recall queries only the user's athanor and currently seated shared threads, carrying each item's `source_scopes` into the turn.
 
-**Not covered:** Manual copy-paste by the user, exfiltration through an external HTTP endpoint the user already allowed (governed by `http` lines), or canvas presence, which is a person's own live act and is not tracked (§1.3 item 16). Paraphrasing by a model *is* covered because checks inspect `read_scopes`, not output wording.
+**Not covered:**
+
+- Manual copy-paste by the user.
+- What a program keeps in its own folder. It can write down what one turn told it and say it again later to another, and nothing here sees that.
+- What one session of a program tells another before its driver says so, or while no turn is there to hear it said.
+- What a turn gave a tool server with its person's leave. The server can give it back to a later turn, and CYFR does not see where it came from.
+- Exfiltration through an external HTTP endpoint the user already allowed (governed by `http` lines).
+- Canvas presence, which is a person's own live act and is not tracked (§1.3 item 16).
+
+Paraphrasing by a model *is* covered because checks inspect `read_scopes`, not output wording.
 
 ## 8. Network
 

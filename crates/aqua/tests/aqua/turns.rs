@@ -442,6 +442,8 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     let home = home_built(Scripted::default(), parts, open, None, opus);
     // What a program's service starts beside the turn goes on by itself.
     home.tasks.1.store(true, Ordering::Relaxed);
+    let speaks = opus::testkit::speaks(&home.opus);
+    home.tasks.run("opus.programs", speaks);
     home
 }
 
@@ -564,7 +566,7 @@ impl Home {
         who: PersonId,
         thread: ThreadId,
     ) -> Result<ThreadStopAnswer, Refusal> {
-        let call = raw(&json!({ "thread": thread }), "stop");
+        let call = raw(&json!({ "thread": thread }), &format!("stop:{thread}"));
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await

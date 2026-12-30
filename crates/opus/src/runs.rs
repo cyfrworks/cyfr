@@ -549,6 +549,8 @@ pub(crate) struct NewRun<'a> {
     pub(crate) function: &'a str,
     /// The function's arguments by name.
     pub(crate) input: &'a Value,
+    /// Everything that was written from: the run may be told any of it there.
+    pub(crate) drew_on: &'a ScopeSet,
     /// The key it was asked for under.
     pub(crate) key: Option<String>,
 }
@@ -759,7 +761,7 @@ impl Opus {
         let opus = self.clone();
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let args = op.args();
+            let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
             opus.begin(
                 &rows,
                 NewRun {
@@ -773,6 +775,7 @@ impl Opus {
                     entry: &args.entry,
                     function: &args.function,
                     input: args.input.value(),
+                    drew_on: &drew_on,
                     key: op.key().map(|key| keyed(key.person(), key.key())),
                 },
             )
@@ -812,9 +815,11 @@ impl Opus {
             return Err(INPUT_TOO_LARGE);
         }
         let id = RunId::mint(now_ms(), random()?);
-        // Whatever its person has of their own is theirs to give it, and what
-        // it starts with says what that was written from.
+        // Whatever its person has of their own is theirs to give it. What it
+        // starts with says what that was written from, and what it is given
+        // may say anything that whoever asks for it had read.
         let mut read_scopes = runnable.sources.clone();
+        read_scopes.absorb(new.drew_on);
         read_scopes.insert(rows.scope());
         rows::admit(
             rows,
@@ -1707,6 +1712,7 @@ mod tests {
             let opus = home.opus.clone();
             let begun = home.among(move |rows| {
                 let (entry, input) = (EntryRef::parse("r:local.http").unwrap(), object([]));
+                let drew_on = ScopeSet::new();
                 let new = || NewRun {
                     person: people().seated[0],
                     standing: None,
@@ -1715,6 +1721,7 @@ mod tests {
                     entry: &entry,
                     function: "api#fetch",
                     input: &input,
+                    drew_on: &drew_on,
                     key: None,
                 };
                 (0..many).map(|_| Ok(opus.begin(rows, new())?.id)).collect()

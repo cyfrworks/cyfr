@@ -54,7 +54,7 @@ use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
 use crate::tables::{EVENTS, TurnRow};
-use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Work};
+use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
@@ -158,11 +158,12 @@ impl Engine {
     pub(crate) fn start(&self, turn: Begun) {
         let Begun { carrying, held } = turn;
         // It is somebody's until one who carries it on is through with it,
-        // however often that takes another start.
-        let begun = Arc::new(Mutex::new(Some(held)));
-        let (engine, turn) = (self.clone(), Arc::new(carrying));
+        // however often that takes another start. That is let go of first, and
+        // then what this carrying has not written of it.
+        let of = (Arc::new(Mutex::new(Some(held))), carrying);
+        let engine = self.clone();
         let work = move |token: Token| {
-            let (engine, turn, begun) = (engine.clone(), turn.clone(), begun.clone());
+            let (engine, (begun, turn)) = (engine.clone(), of.clone());
             // And that one's for as long as they are there, and no longer.
             let carries = engine.hand.take(Doing::Carrying(turn.turn));
             let carried = async move {
@@ -235,6 +236,7 @@ impl Engine {
     /// for as long: it rests once the turn is answered, and ends with
     /// whatever else ends the carrying.
     async fn carry(&self, turn: &Arc<Carrying>, token: &Token) -> Result<(), Exit> {
+        let _leaves = Leaves(turn, &self.hand);
         let mut mind = None;
         let left = self.carries(turn, token, &mut mind).await;
         if let Some(mind) = mind {
@@ -336,6 +338,9 @@ impl Engine {
         mind: &mut Option<Mind>,
     ) -> Result<Left, Refusal> {
         loop {
+            if self.catches_up(turn).await?.is_none() {
+                return Ok(Left::Over);
+            }
             let id = turn.turn;
             let open = self.read(turn, move |_, rows| turns::open(rows, id));
             let open = match open.await? {
@@ -364,6 +369,23 @@ impl Engine {
                 None => return Ok(Left::Over),
             }
         }
+    }
+
+    /// Writes down what the turn has read by another session of its program's,
+    /// where that is still to be: before anything else is done for it, by
+    /// whoever takes it up, the first time or again. None when it has ended or
+    /// was taken over.
+    async fn catches_up(&self, turn: &Arc<Carrying>) -> Result<Option<()>, Refusal> {
+        if !turn.is_behind() {
+            return Ok(Some(()));
+        }
+        let id = turn.turn;
+        let written = self.write(turn, move |_, _, turns| turns.note_written_to(id));
+        let written = written.await?;
+        if written.is_some() {
+            turn.caught_up();
+        }
+        Ok(written)
     }
 
     /// Waits for the step under the turn's deadline. If a card renewed the
@@ -564,7 +586,6 @@ impl Engine {
             let ended = self.ended(turn, run, token).await?.map(Came::Ran);
             return Ok(ended.map(|came| said(&open.work, came)));
         }
-        let mut events = Vec::new();
         let (name, raw) = match &open.work {
             Work::Brain(request) => {
                 let Some((who, tools)) = self.who(turn, open, request).await? else {
@@ -585,10 +606,9 @@ impl Engine {
                             None => Err(Sight::Older),
                             Some((_, _, picture)) => {
                                 let sees = self.sees(turn, open, picture, model, token);
-                                let Some((seen, read)) = sees.await? else {
+                                let Some(seen) = sees.await? else {
                                     return Ok(None);
                                 };
-                                events.push(TurnEvent::BrainDrew(read));
                                 seen
                             }
                         };
@@ -608,10 +628,7 @@ impl Engine {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
             (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
         };
-        Ok(came.map(|came| {
-            events.extend(said(&open.work, came));
-            events
-        }))
+        Ok(came.map(|came| said(&open.work, came)))
     }
 
     /// Waits for the fence of `turn` to close. A retryable read leaves the
@@ -631,8 +648,8 @@ impl Engine {
     }
 
     /// `picture` as `model` sees it: its bytes, or how it is seen in their
-    /// place, and what was drawn on to say so. None when the turn is at this
-    /// step no more, or `token` was cancelled.
+    /// place. None when the turn is at this step no more, or `token` was
+    /// cancelled.
     async fn sees(
         &self,
         turn: &Arc<Carrying>,
@@ -640,49 +657,55 @@ impl Engine {
         picture: &Picture,
         model: &Model,
         token: &Token,
-    ) -> Result<Option<(Result<Vec<u8>, Sight>, ScopeSet)>, Refusal> {
-        let Some((takes, read)) = self.takes(turn, open, model, token).await? else {
+    ) -> Result<Option<Result<Vec<u8>, Sight>>, Refusal> {
+        let Some(takes) = self.takes(turn, open, model, token).await? else {
             return Ok(None);
         };
         if !takes.contains(&picture.media_type) {
-            return Ok(Some((Err(Sight::NotTaken), read)));
+            return Ok(Some(Err(Sight::NotTaken)));
         }
-        let shown = self.shown(turn, picture).await?;
-        Ok(shown.map(|seen| (seen, read)))
+        self.shown(turn, picture).await
     }
 
-    /// The kinds of file `model` takes, as its reagent says when it is asked,
-    /// and what that drew on: nothing else in the home knows. It is asked
-    /// once for as long as the turn is carried, and again where it gave no
-    /// answer: until it does it takes none.
+    /// The kinds of file `model` takes, as its reagent says when it is asked:
+    /// nothing else in the home knows. It is asked once for as long as the
+    /// turn is carried, and again where it gave no answer: until it does it
+    /// takes none.
+    ///
+    /// Whether it is shown a picture follows from this, whatever it said. So
+    /// the turn has read what that drew on before the model is asked anything
+    /// else, and what asks it then is told from that too.
     async fn takes(
         &self,
         turn: &Arc<Carrying>,
         open: &Arc<Open>,
         model: &Model,
         token: &Token,
-    ) -> Result<Option<(Vec<String>, ScopeSet)>, Refusal> {
+    ) -> Result<Option<Vec<String>>, Refusal> {
         if let Some(takes) = turn.takes.get() {
             return Ok(Some(takes.clone()));
         }
-        let nothing = (Vec::new(), ScopeSet::new());
         let Ok(raw) = brain::describes(model).and_then(|run| RawCall::of(&run)) else {
-            return Ok(Some(nothing));
+            return Ok(Some(Vec::new()));
         };
         let key = brain::describing(&open.idem);
         let Some(asked) = self.asks(turn, RunStart::NAME, raw, key, token).await? else {
             return Ok(None);
         };
         let Ok(run) = asked.and_then(|answer| started(&answer)) else {
-            return Ok(Some(nothing));
+            return Ok(Some(Vec::new()));
         };
         let Some(Ran { end, read, .. }) = self.ended(turn, run, token).await? else {
             return Ok(None);
         };
-        let said = brain::takes(end).map(|takes| (takes, read));
-        Ok(Some(match said {
+        let of = open.clone();
+        let noted = self.write(turn, move |_, _, turns| turns.note_read(&of, &read));
+        if noted.await?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(match brain::takes(end) {
             Some(takes) => turn.takes.get_or_init(|| takes).clone(),
-            None => nothing,
+            None => Vec::new(),
         }))
     }
 
@@ -770,11 +793,10 @@ impl Engine {
                 Err(why) => return failed(why).await,
             };
             let began = brain.began().clone();
-            // One that is new, or another than the turn had, heard nothing.
-            let fresh = began.fresh || open.session.as_deref() != Some(&began.session);
             *mind = Some(Mind {
                 brain,
-                fresh,
+                // One that is new heard nothing.
+                fresh: began.fresh,
                 began: Some(began),
                 noted: false,
                 posts: Vec::new(),
@@ -801,7 +823,11 @@ impl Engine {
             let noted = self.write(turn, move |_, _, turns| {
                 turns.note_session(&of, &session, named, fresh)
             });
-            if noted.await?.is_none() {
+            let noted = match noted.await {
+                Err(why) if why == SESSION_LOST => return failed(why).await,
+                noted => noted?,
+            };
+            if noted.is_none() {
                 return Ok(None);
             }
             (mind.noted, mind.posts) = (true, posts);
@@ -902,10 +928,12 @@ impl Engine {
                 }
             }
             mind.began = None;
+            turn.listens.store(true, Ordering::Relaxed);
             mind.at = Some(Thinking {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
+                kept: None,
                 notice: None,
                 came: None,
             });
@@ -929,9 +957,24 @@ impl Engine {
                 at.notice = None;
             }
             if let Some(came) = &at.came {
+                turn.listens.store(false, Ordering::Relaxed);
                 return Ok(Some(came.clone()));
             }
-            let events = match mind.brain.next().await {
+            let said = match at.kept.take() {
+                Some(kept) => Some(kept),
+                None => mind.brain.next().await,
+            };
+            if let Some(told @ BrainSaid::Rests { from: Some(_), .. }) = &said {
+                // Whatever ends the turn from here on writes it down too, and
+                // whoever takes it up again does.
+                turn.falls_behind(&self.hand);
+                at.kept = Some(told.clone());
+                if self.catches_up(turn).await?.is_none() {
+                    return Ok(None);
+                }
+                at.kept = None;
+            }
+            let events = match said {
                 None => Some(brain::over()),
                 Some(BrainSaid::Asks(question)) => {
                     let replied = match brain::rejection(&question) {
@@ -1301,6 +1344,21 @@ impl Engine {
     }
 }
 
+/// Whoever leaves a turn while its program is listened to does not know what
+/// that said that they did not come to hear. So what the turn has read by it is
+/// still to be written, however they leave: whoever takes the turn up again
+/// goes on with the same session.
+struct Leaves<'c>(&'c Carrying, &'c Hand);
+
+impl Drop for Leaves<'_> {
+    fn drop(&mut self) {
+        let Self(turn, hand) = self;
+        if turn.listens.swap(false, Ordering::Relaxed) {
+            turn.falls_behind(hand);
+        }
+    }
+}
+
 /// How whoever carried a turn leaves it.
 enum Left {
     /// It has no step open, and may go on: it waits for its person.
@@ -1364,6 +1422,9 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
+    /// What the program said last, until what follows from it for the turn is
+    /// written down: nothing it says after is heard before that.
+    kept: Option<BrainSaid>,
     /// A turned-down prompt that still needs to be written to the thread.
     notice: Option<&'static str>,
     /// What it came to, until that has landed.
