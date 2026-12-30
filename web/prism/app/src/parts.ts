@@ -40,7 +40,7 @@ type Value = unknown;
 export interface Field {
   /** The argument it fills in, whose word is the catalog's unless `label` says another. */
   name: string;
-  kind?: "text" | "long" | "number" | "check" | "json" | "choice" | "pick";
+  kind?: "text" | "long" | "source" | "number" | "check" | "json" | "choice" | "pick";
   label?: string;
   value?: string | number | boolean;
   /** For a `choice`: the few there ever are, the first of them chosen. */
@@ -107,6 +107,27 @@ export interface Over {
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
 }
+/** What a form may need beside what it asks for. */
+export interface More<Name extends Operation> {
+  /** What it does it to, where a page may have such a form for each of several. */
+  of?: string;
+  /** What sending is called, where that is not the form's title. */
+  send?: string;
+  over?: Over;
+  /** How it ended, for whoever closed the form before it was answered: what an answer means is the caller's to say. */
+  ended?(done: Done<Name>): string;
+}
+
+/** Something that was sent: under way, or answered when its form was closed. */
+interface Send {
+  /** How it ended, once it did. */
+  ended?: string;
+  /** Tell each form for the same that it ended. Each says whether it is on the screen. */
+  tells: Set<() => boolean>;
+}
+/** What was sent from each home's pages, by what it does and to what. It is of the thing it is for: a form that is closed, or made anew, finds it here. */
+const sends = new WeakMap<Kernel, Map<string, Send>>();
+
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
@@ -193,13 +214,21 @@ export class Page implements View {
    * It is one attempt at a time. While it waits it is neither filled in nor
    * sent again. However it is closed, the attempt is over: nothing may be
    * written over any more, and an answer that comes later touches neither
-   * what is filled in nor the page. Until it comes nothing more is sent, and
-   * the form says how it ended. Where the home answers that the thing was
+   * what is filled in nor the page. Until it comes no form for the same
+   * sends anything more, and the one that is there then says how it ended. Where the home answers that the thing was
    * changed elsewhere, that is said at once, and what was filled in stays.
    * `over` then finds what is there: only once its person was shown that is
    * it written over, and `args` is given the very revision they were shown.
    */
-  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled, over?: number) => Args<Name>, then: (done: Done<Name>) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence, over?: Over): HTMLElement {
+  form<Name extends Operation>(
+    op: Name,
+    fields: Field[],
+    args: (filled: Filled, over?: number) => Args<Name>,
+    then: (done: Done<Name>) => unknown = () => {},
+    title = words(op).title,
+    sentence = words(op).sentence,
+    { of = "", send: label = title, over, ended = () => "It is done." }: More<Name> = {},
+  ): HTMLElement {
     const { labels } = words(op);
     const made = fields.map((field) => {
       const label = field.label ?? labels[field.name] ?? field.name;
@@ -209,25 +238,52 @@ export class Page implements View {
     const current = el("div", { hidden: "" });
     /** How what was sent before the form was closed stands. */
     const late = el("p", { class: "feedback", role: "status" });
+    const { kernel } = this.ground;
+    const key = `${op} ${of}`;
+    const sent = sends.get(kernel) ?? new Map<string, Send>();
+    sends.set(kernel, sent);
     let attempt = 0;
-    /** A call of this form is not answered yet. */
-    let isSent = false;
+    /** An attempt of this form's own is going on, and it was not closed since. */
+    let isLive = false;
+    /** Shows what is under way for the same, or how it ended, and says whether that is seen here. */
+    const tell = () => {
+      const before = sent.get(key);
+      const isUnderWay = before !== undefined && before.ended === undefined;
+      if (isUnderWay) before.tells.add(tell);
+      send.disabled = isLive || isUnderWay;
+      late.textContent = isLive || !before ? "" : isUnderWay ? "What you sent before you closed this is not answered yet. It can be sent again once it is." : `What you sent before you closed this: ${before.ended}`;
+      if (!isUnderWay && folded.open && folded.isConnected) sent.delete(key);
+      return folded.isConnected;
+    };
     let shown: number | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
     const stands = (says = "", there?: There) => {
       shown = there?.now?.send === undefined ? undefined : there.revision;
       trouble.textContent = says;
-      send.textContent = there?.now?.send ?? title;
+      send.textContent = there?.now?.send ?? label;
       current.replaceChildren(...(there?.now?.shown ?? []));
       current.hidden = current.children.length === 0;
     };
     const run = async () => {
+      // Another form for the same may have sent it.
+      if (sent.has(key) && sent.get(key)?.ended === undefined) return void tell();
+      sent.delete(key);
       const mine = ++attempt;
       const isOver = () => attempt !== mine || !folded.open || !folded.isConnected;
-      send.disabled = filling.inert = true;
-      late.textContent = "";
-      let wasSent = false;
-      let ended: string | undefined;
+      isLive = filling.inert = true;
+      tell();
+      let sending: Send | undefined;
+      /** It is answered: with `how` it ended where nobody was there to be shown it. */
+      const answered = (how?: string) => {
+        if (!sending) return;
+        const { tells } = sending;
+        if (how === undefined) sent.delete(key);
+        else sending.ended = how;
+        sending = undefined;
+        const isSeen = [...tells].map((tell) => tell()).some(Boolean);
+        // Another form took the place of this one, and none is there for the same: the page says it.
+        if (how !== undefined && !isSeen) this.feedback(`${title}: ${how}`);
+      };
       const filled: Filled = {};
       const done = await this.does(async () => {
         for (const { field, label, read } of made) {
@@ -243,40 +299,37 @@ export class Page implements View {
           seen = there.revision;
         }
         const asked = args(filled, seen);
-        isSent = wasSent = true;
-        const answer = await this.ground.kernel.call(op, asked).finally(() => (isSent = false));
-        if (isOver()) {
-          ended = changed(answer) ? "It was changed elsewhere first, and nothing was done." : "It is done.";
-          return undefined;
-        }
-        if (!changed(answer)) return answer as Done<Name>;
+        sent.set(key, (sending = { tells: new Set([tell]) }));
+        const answer = await kernel.call(op, asked);
+        const isChanged = changed(answer) !== undefined;
+        if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
+        answered();
+        if (!isChanged) return answer as Done<Name>;
         stands(CHANGED);
         const there = await over?.there(filled).catch(() => undefined);
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
         else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
         return undefined;
-      }, undefined, (sentence) => void (isOver() ? (ended = wasSent ? sentence : undefined) : (trouble.textContent = sentence)));
-      send.disabled = false;
-      if (isOver()) {
-        // Where another form took the place of this one, the page says it.
-        if (ended && folded.isConnected) late.textContent = `What you sent before you closed this: ${ended}`;
-        else if (ended) this.feedback(`${title}: ${ended}`);
-        return;
-      }
-      filling.inert = false;
-      if (done === undefined) return;
+      }, undefined, (sentence) => {
+        if (isOver()) return answered(sentence);
+        answered();
+        trouble.textContent = sentence;
+      });
+      if (attempt === mine) isLive = filling.inert = false;
+      tell();
+      if (isOver() || done === undefined) return;
       close();
       for (const { clear } of made) clear();
       then(done);
     };
-    const send = button(title, run, { class: "send" });
+    const send = button(label, run, { class: "send" });
     const summary = el("summary", {}, title);
     const ends = () => {
       attempt++;
-      filling.inert = false;
+      isLive = filling.inert = false;
       stands();
-      if (isSent) late.textContent = "What you sent before you closed this is not answered yet. It can be sent again once it is.";
+      tell();
     };
     const close = () => {
       ends();
@@ -302,12 +355,17 @@ export class Page implements View {
     for (const { field, element } of made) if (field.names) element.addEventListener("input", () => shown !== undefined && stands());
     // A browser says that it closed only later, and says nothing where it was opened again by then: the press that closes it ends the attempt.
     summary.addEventListener("click", () => folded.open && ends());
-    folded.addEventListener("toggle", () => folded.open || ends());
+    folded.addEventListener("toggle", () => {
+      if (!folded.open) return ends();
+      // How the last one ended was read here, and is said by no form after this one.
+      if (sent.get(key)?.ended !== undefined) sent.delete(key);
+    });
     folded.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || !folded.open) return;
       event.stopPropagation();
       close();
     });
+    tell();
     return folded;
   }
 
@@ -483,10 +541,10 @@ function control({ kind = "text", value, options = [], choices, optional, like }
     return { element, read: () => element.checked, clear: () => void (element.checked = value === true) };
   }
   const element =
-    kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
+    kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
   const read = (): Value => {
-    const typed = kind === "long" ? element.value : element.value.trim();
+    const typed = kind === "long" || kind === "source" ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;
