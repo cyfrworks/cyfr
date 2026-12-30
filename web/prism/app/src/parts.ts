@@ -225,11 +225,11 @@ export class Missing extends Refused {
 }
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
-export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
+export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing, again?: string) =>
   button(
     label,
     async () => {
-      const filled = await page.does(() => kernel.form(act));
+      const filled = await page.does(() => kernel.form(act, again));
       if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
       if (filled?.state === "done") await then.again();
     },

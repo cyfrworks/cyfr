@@ -24,9 +24,22 @@ export const CHATS: Record<string, [name: string, beside?: [arg: string, label: 
   whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
 };
 
+/** What a credential may be. */
+const KINDS: [kind: Credential["kind"], label: string][] = [["api_key", "API key"], ["chat", "Chat bot token"], ["signing", "Signing secret"]];
+
+/** What entering a credential again leaves to do, since the old one keeps its name and is what is named wherever it was chosen. */
+function goesOn(name: string, kind: string): string {
+  const where: Record<string, string> = {
+    chat: "pair the chat again with the new one, under Paired chats",
+    registry: "choose the new one wherever you name that registry",
+  };
+  return `“${name}” stays until you end it, and keeps its name: give the new one another. Once it is stored, ${where[kind] ?? "choose the new one in each tool server and program that uses the old one, under Tool servers and Automation"}. Then end “${name}”.`;
+}
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
+type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
 const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
 const choice = (options: [value: string, label: string][]) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
 
@@ -47,13 +60,27 @@ export class Forms {
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", () => this.end());
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
   }
 
-  /** Asks for a new secret, seals it and stores it. */
-  secret(called?: AbortSignal): Promise<Filled> {
+  /** What the home knows of the credential `entry`, as the form says it, or nothing where the home does not say. */
+  async #known(entry: string) {
+    const answer = await this.#confirmations.call("vault.list", { entry });
+    const found = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.entry) ? answer.ok.entry.entry : undefined;
+    if (!isObject(found)) return undefined;
+    const to = isObject(found.destination) ? found.destination : {};
+    const [hosts, paths, methods] = [to.hosts, to.paths, to.methods].map((of) => (Array.isArray(of) ? of.join(", ") : "")) as [string, string, string];
+    return { name: String(found.name), kind: String(found.kind), hosts, paths, methods };
+  }
+
+  /** Asks for a new secret, seals it and stores it. One that is entered again (`old`) is a credential of its own, beside the one it is for: the form is opened with what is known of that. */
+  async secret(called?: AbortSignal, old?: string): Promise<Filled> {
+    const before = this.#open;
+    const was = old === undefined ? undefined : await this.#known(old);
+    // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+    if (old !== undefined && (called?.aborted || this.asked() || this.#open !== before)) return { state: "closed" };
     const name = el("input", { required: "", maxlength: "80", autocomplete: "off" });
-    const kind = choice([["api_key", "API key"], ["chat", "Chat bot token"], ["signing", "Signing secret"]]);
+    const kind = choice(KINDS);
     const secret = el("input", { type: "password", required: "", autocomplete: "off" });
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
     const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
@@ -81,26 +108,30 @@ export class Forms {
       isTheirs = true;
       offer();
     });
+    if (was) {
+      if (KINDS.some(([of]) => of === was.kind)) kind.value = was.kind;
+      [hosts.value, paths.value, methods.value] = [was.hosts, was.paths, was.methods];
+    }
     asks();
     return this.ask(
-      "Add a credential",
+      was ? `Enter “${was.name}” again` : "Add a credential",
       "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
-      [field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods), also],
+      [...(was ? [el("p", {}, goesOn(was.name, was.kind))] : []), field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods), also],
       async (live) => {
         // Said before anything is sealed: the secret is in no field after that.
         const wrong = why();
         if (wrong) return { refusal: refused("invalid_argument", "placement_unread", wrong) };
+        // What is sealed is what is shown: the form says where it goes as it is bound, and stands still from here on.
         placement.value = placementOf(placement.value);
-        const answer = await this.#confirmations.call("vault.intake", {});
-        if (!live() || "refusal" in answer) return answer;
-        const intake = readIntake(answer.ok);
-        if (!intake) return { refusal: unreadable() };
-        // What is sealed is what is shown: the form says where it goes as it is bound.
         const destination = destinationOf(hosts.value, paths.value, methods.value);
         hosts.value = destination.hosts.join(", ");
         paths.value = destination.paths.join(", ");
         methods.value = destination.methods.join(", ");
         const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination, ...(isPlaced(kind.value) ? { placement: placement.value } : {}) };
+        const answer = await this.#confirmations.call("vault.intake", {});
+        if (!live() || "refusal" in answer) return answer;
+        const intake = readIntake(answer.ok);
+        if (!intake) return { refusal: unreadable() };
         const args = await sealedPut(intake, typed, secret.value);
         secret.value = "";
         // Cancelled while it was sealed: nothing of it is sent.
@@ -208,11 +239,15 @@ export class Forms {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!submit || send.disabled) return;
-      send.disabled = true;
+      // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
+      const at = document.activeElement as Partial<HTMLElement> | null;
+      const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
+      for (const it of held) it.disabled = true;
       void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
         if (!live()) return;
-        send.disabled = false;
+        for (const it of held) it.disabled = false;
+        at?.focus?.();
         if (!("refusal" in outcome)) return this.end("done");
         if (outcome.refusal.class === "confirmation_required") return this.end("signing");
         this.status.textContent = outcome.refusal.message;

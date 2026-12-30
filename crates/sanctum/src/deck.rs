@@ -2000,7 +2000,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
             LineKind::Credential { placement, .. } if asked.is_none() => Refusal {
                 message: format!(
                     "{} It needs one that is sent as {placement}. Add one under Credentials in \
-                     Settings, or yours again.",
+                     Settings, or enter yours again there.",
                     NO_CREDENTIAL.message
                 )
                 .into(),
@@ -2305,7 +2305,7 @@ fn goes_in(entry: &EntryRow, placement: &Placement) -> bool {
 }
 
 /// The same, or why it is not given to what reads it in `placement`. Where it
-/// goes is as it was sealed: its person has to add it again. Nothing is said
+/// goes is as it was sealed: its person has to enter it again. Nothing is said
 /// of the credential itself, since code may be what is told.
 fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     if goes_in(entry, placement) {
@@ -2313,7 +2313,7 @@ fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     }
     let message = format!(
         "This needs a credential that is sent as {placement}, and the one it has is not. \
-         Add it again under Credentials in Settings, sent so, and use the new one here."
+         Enter it again under Credentials in Settings, sent so, and use the new one here."
     );
     Err(Refusal {
         message: message.into(),

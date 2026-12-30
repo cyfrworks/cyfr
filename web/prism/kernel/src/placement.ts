@@ -32,7 +32,7 @@ const ITS_OWN: ReadonlySet<string> = new Set([
 
 const HEADER = /^(?:socket (?:\/[\w-]+)+ \+ )?([a-z\d!#$%&'*+.^_`|~-]{1,256}): (?! ).*(?<! )$/;
 const MEMBER = /^\?[\w.~-]+=[^&;#]*$/;
-const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[^\s/?#%\\]+)+$/;
+const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.~!$&'()*+,=:@{}-]+)+$/;
 
 /** Whether a secret of `kind` goes in requests. */
 export const isPlaced = (kind: Kind): boolean => PLACED.includes(kind);

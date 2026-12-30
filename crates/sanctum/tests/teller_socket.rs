@@ -1556,12 +1556,26 @@ async fn opened(path: &Path) -> Relayed {
     relayed
 }
 
+/// The same, once its message is asked for: from there on it takes the home's
+/// own.
+async fn signed_in(path: &Path) -> Relayed {
+    let mut relayed = opened(path).await;
+    relayed.inject().await.unwrap();
+    relayed
+}
+
 impl Connection {
     /// Takes the job of a socket and says that it is open.
     async fn opens(&mut self) -> Job {
         let job = self.job().await;
         self.write_frame(upgraded(101).into()).await;
         job
+    }
+
+    /// The same, and hears that its message is asked for.
+    async fn signs_in(&mut self) {
+        self.opens().await;
+        assert!(is(&self.read_frame().await, Flow::Inject));
     }
 }
 
@@ -1570,7 +1584,7 @@ fn is(frame: &Option<Frame>, flow: Flow) -> bool {
 }
 
 #[tokio::test]
-async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked_for() {
+async fn a_socket_passes_bytes_both_ways_once_its_message_went() {
     let (teller, path) = Teller::bind();
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
@@ -1594,7 +1608,12 @@ async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked
     let mut socket = opened(&path).await;
     assert_eq!(socket.headers[0].1, "yes");
     assert_eq!(socket.next().await, Some(Ok(b"hello".to_vec())));
-    socket.send(b"before".to_vec()).await.unwrap();
+    // Nothing goes before its message, which is none the worse for being
+    // tried.
+    let first = (Class::Conflict, "message_first");
+    let early = socket.send(b"before".to_vec()).await.unwrap_err();
+    assert_eq!(named(&early), first);
+    assert_eq!(named(&socket.end().await.unwrap_err()), first);
     socket.inject().await.unwrap();
     // It goes once, and the socket is none the worse for being asked again.
     let spent = socket.inject().await.unwrap_err();
@@ -1612,12 +1631,7 @@ async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked
 
     let (job, said) = served.await.unwrap();
     let data = |bytes: &[u8]| Frame::Data(bytes.to_vec());
-    let expected = [
-        data(b"before"),
-        Flow::Inject.into(),
-        data(b"after"),
-        Flow::End.into(),
-    ];
+    let expected = [Flow::Inject.into(), data(b"after"), Flow::End.into()];
     assert_eq!(said, expected);
     let Held { binding, envelope } = FakeKept::default().signing;
     let Upgrade {
@@ -1648,7 +1662,7 @@ async fn a_socket_holds_both_ends_to_their_credit() {
     let (sent, answered) = (up.clone(), down.clone());
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
-        connection.opens().await;
+        connection.signs_in().await;
         // All it may say before the home has read any, while the home waits
         // for room to say more itself.
         let (now, later) = answered.split_at(MAX_IN_FLIGHT_BYTES);
@@ -1660,7 +1674,7 @@ async fn a_socket_holds_both_ends_to_their_credit() {
         request
     });
 
-    let mut socket = opened(&path).await;
+    let mut socket = signed_in(&path).await;
     // It is waited for while there is no room, and what comes is kept.
     socket.send(up).await.unwrap();
     socket.end().await.unwrap();
@@ -1680,7 +1694,7 @@ async fn what_was_to_be_said_goes_out_though_nobody_waits_for_it() {
     let (go, gone) = tokio::sync::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
-        connection.opens().await;
+        connection.signs_in().await;
         gone.await.unwrap();
         let mut taken = Vec::new();
         while taken.len() < body.len() {
@@ -1696,7 +1710,7 @@ async fn what_was_to_be_said_goes_out_though_nobody_waits_for_it() {
         connection.write_frame(Flow::End.into()).await;
         taken
     });
-    let mut socket = opened(&path).await;
+    let mut socket = signed_in(&path).await;
     let saying = socket.send(expected.clone());
     let left = tokio::time::timeout(Duration::from_millis(20), saying).await;
     assert!(left.is_err(), "nobody has taken it");
@@ -1767,10 +1781,12 @@ async fn a_socket_ends_from_either_side_and_is_told_of_once() {
     // Whoever is saying something is told, and so is whoever reads.
     for (before, failure) in [(Some(b"some".to_vec()), UNCERTAIN), (None, BROKEN)] {
         let mut socket = opened(&path).await;
+        let mut said = socket.inject().await;
         let why = loop {
-            if let Err(why) = socket.send(patterned(MAX_DATA_BYTES)).await {
+            if let Err(why) = said {
                 break why;
             }
+            said = socket.send(patterned(MAX_DATA_BYTES)).await;
         };
         assert_eq!(named(&why), failure);
         let late = socket.send(b"late".to_vec()).await.unwrap_err();

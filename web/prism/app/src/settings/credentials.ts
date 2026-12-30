@@ -10,12 +10,12 @@ import { type Ground, type Listing, type Page, asks, part, row, several } from "
 
 type Listed = { kind: string; hosts: readonly string[]; placement?: string | undefined; disclosable: boolean };
 
-/** Whether a credential says no place in a request, though its kind goes in them and code does not see it: it is of no use until its person adds it again. */
+/** Whether a credential says no place in a request, though its kind goes in them and code does not see it: it is of no use until its person enters it again. */
 const lacksAPlace = ({ kind, placement, disclosable }: Listed) => !placement && !disclosable && !["bundle", "signing", "oauth_client"].includes(kind);
 
 /** Where a credential goes, in a few words. */
 function goes(of: Listed): string {
-  if (lacksAPlace(of)) return "not sent until it is added again";
+  if (lacksAPlace(of)) return "not sent until it is entered again";
   return of.placement || of.kind === "oauth_client" ? `sent to ${of.hosts.join(", ") || "nowhere"}` : "sent in no request";
 }
 
@@ -25,7 +25,7 @@ function sentAs(kind: string, placement?: string): string {
   if (kind === "oauth_client") return "Its secret goes to the address its accounts’ tokens are fetched from, and in no other request.";
   if (kind === "signing") return "It checks what is posted to your CYFR, and is sent to nobody.";
   if (kind === "bundle") return "Sent in no request. Code you let see it reads it.";
-  return "It does not say where in a request it goes, so it goes in none until it is added again.";
+  return "It does not say where in a request it goes, so it goes in none until it is entered again.";
 }
 
 export function credentials(ground: Ground, page: Page): void {
@@ -42,7 +42,7 @@ export function credentials(ground: Ground, page: Page): void {
       row(
         name,
         [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement, disclosable }), first && "used first", disclosable && "code may see it"].filter(Boolean).join(" · "),
-        state !== "revoked" && lacksAPlace({ kind, hosts, placement, disclosable }) && asks(ground, page, "Add it again", "secret_form", list),
+        state !== "revoked" && lacksAPlace({ kind, hosts, placement, disclosable }) && asks(ground, page, "Enter it again", "secret_form", list, entry),
         button("Change", () => change(entry, read)),
         state !== "revoked" && page.act("vault.revoke", { entry }, read),
       ),

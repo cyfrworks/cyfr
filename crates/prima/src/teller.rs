@@ -23,7 +23,7 @@
 //!               data… end or cut   ◄── data… end
 //! verify    ──► data… end          ◄── verified
 //! socket    ──►                    ◄── head
-//!               data… inject data… ◄── data… end
+//!               inject data… end   ◄── data… end
 //! ```
 //!
 //! A `send` always has a body and it always ends, an empty one at once. It
@@ -35,7 +35,8 @@
 //! What a `mask` or a `socket` carries begins once the teller has answered:
 //! a `socket`'s with a head of status 101 and no other, since a platform
 //! that did not upgrade has nothing more to say. A `socket` takes `inject`
-//! once.
+//! once, and nothing of the home's before it: the message with the token is
+//! the first that the platform is sent.
 //!
 //! Each end holds at most `MAX_IN_FLIGHT_BYTES` of data the other has not
 //! acknowledged. An `ack` counts the data an end has taken since its last
@@ -1063,8 +1064,7 @@ impl Exchange {
             }
             (Asked::Socket, Answer::Head { status, .. }) => {
                 self.teller.open = true;
-                self.home.open = *status == UPGRADED;
-                if self.home.open {
+                if *status == UPGRADED {
                     Asked::Open
                 } else {
                     Asked::Answering
@@ -1079,11 +1079,13 @@ impl Exchange {
         Ok(())
     }
 
-    /// The home's one word for a socket's message.
+    /// The home's one word for a socket's message, behind which it may send
+    /// what it likes.
     fn inject(&mut self, from: End) -> Result<(), WireRefusal> {
-        if (from, self.asked) != (End::Home, Asked::Open) || !self.home.open {
+        if (from, self.asked) != (End::Home, Asked::Open) {
             return Err(WireRefusal::OutOfOrder);
         }
+        self.home.open = true;
         self.asked = Asked::Answering;
         Ok(())
     }

@@ -87,7 +87,9 @@ fn act_json(act: &HostAct) -> (&'static str, Option<Json>) {
     match act {
         HostAct::Form(form) => {
             let name = match form {
-                Form::Secret => "secret_form",
+                Form::Secret { again } => {
+                    return ("secret_form", again.map(|entry| entry.to_string().into()));
+                }
                 Form::Pair => "pair_form",
                 Form::Share => "share_form",
                 Form::Security => "security",

@@ -797,7 +797,7 @@ async fn a_definition_is_given_no_credential_that_goes_elsewhere_in_a_request() 
 /// one does that was stored before it said one, is told what mends that. To
 /// confirm the definition again would not. Nothing is said of the credential.
 #[tokio::test]
-async fn a_definition_says_how_its_credential_is_to_be_added_again() {
+async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
     const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     let post = (Method::Post, PROVIDER);
     for kind in [CredentialKind::ApiKey, CredentialKind::Oauth] {
@@ -833,7 +833,7 @@ async fn a_definition_says_how_its_credential_is_to_be_added_again() {
             let refused = refused.unwrap_err();
             assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
             let said = &refused.message;
-            let is_told = ["sent as authorization: Bearer {}", "Add it again"];
+            let is_told = ["sent as authorization: Bearer {}", "Enter it again"];
             let is_told = is_told.iter().all(|it| said.contains(it));
             assert!(is_told && !said.contains("Work"), "{said}");
         }

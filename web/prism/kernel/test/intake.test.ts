@@ -254,7 +254,7 @@ test("the form fills in the place that fits, and says what is none as it is type
 
   [name.value, secret.value] = ["Bot", SECRET];
   const before = home.sent.length;
-  for (const [wrong, why] of [["Bearer {}", /^Say one place in a request/], ["authorization: Bot", /^Say one place/], ["Host: {}", /^Your CYFR sets the header host itself/], ["", /^Say one place/]] as const) {
+  for (const [wrong, why] of [["Bearer {}", /^Say one place in a request/], ["authorization: Bot", /^Say one place/], ["Host: {}", /^Your CYFR sets the header host itself/], ["/bot{};v=1", /^Say one place/], ["", /^Say one place/]] as const) {
     types(placement, wrong);
     assert.match(says(), why);
     submit();
@@ -272,6 +272,66 @@ test("the form fills in the place that fits, and says what is none as it is type
   await until(() => home.sent.at(-1)?.op === "vault.put");
   const { args } = home.sent.at(-1) as Json;
   assert.deepEqual([args.kind, args.placement, secret.value], ["chat", "socket /d/token + authorization: Bot {}", ""]);
+  assert.deepEqual(await opened(key, args), { value: SECRET });
+});
+
+test("a credential that is entered again opens with what the home knows of it, and is a new one with a name of its own", async () => {
+  const { key, intake } = await teller();
+  const { forms, dialog, home, submit } = forms_();
+  const old = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+  void forms.secret(undefined, old);
+  const asked = home.sent.at(-1) as Json;
+  assert.deepEqual([asked.op, asked.args], ["vault.list", { entry: old }]);
+  const destination = { hosts: ["discord.com", "*.discord.gg"], scheme: "https", port: 443, methods: ["GET", "POST"], paths: ["/api"] };
+  home.say({ t: "ret", id: asked.id, ok: { entry: { entry: { entry: old, revision: 1, name: "My bot", kind: "chat", destination, disclosable: false, default: false, state: "live" } } } });
+  await until(() => dialog.querySelectorAll("form").length > 0);
+  const [name, secret, hosts, paths, methods, placement] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [kind] = dialog.querySelectorAll("select") as [FakeElement];
+  assert.deepEqual([kind.value, hosts.value, paths.value, methods.value], ["chat", "discord.com, *.discord.gg", "/api", "GET, POST"]);
+  // It lacks what the old one lacked and what nobody can read back.
+  assert.deepEqual([placement.value, name.value, secret.value], ["socket /d/token + authorization: Bot {}", "", ""]);
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Enter “My bot” again");
+  assert.match(dialog.textContent ?? "", /“My bot” stays until you end it, and keeps its name: give the new one another\. Once it is stored, pair the chat again with the new one/);
+  [name.value, secret.value] = ["My bot, anew", SECRET];
+  submit();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake } });
+  await until(() => home.sent.at(-1)?.op === "vault.put");
+  const { args } = home.sent.at(-1) as Json;
+  assert.notEqual(args.entry, old);
+  assert.deepEqual([args.revision, args.name, args.kind, args.destination], [1, "My bot, anew", "chat", destination]);
+  assert.deepEqual(await opened(key, args), { value: SECRET });
+
+  // One the home says nothing of is a form like any other. A key is chosen anew where the old one was.
+  for (const [ok, title, said] of [
+    [{ refusal: { class: "not_found", reason: "credential_not_found", message: "No.", stage: "handler" } }, "Add a credential", /^((?!stays until you end it).)*$/s],
+    [{ ok: { entry: { entry: { name: "OpenAI", kind: "api_key", destination } } } }, "Enter “OpenAI” again", /choose the new one in each tool server and program that uses the old one/],
+  ] as const) {
+    void forms.secret(undefined, old);
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, ...ok });
+    await until(() => dialog.querySelectorAll("h2")[0]?.textContent === title);
+    assert.match(dialog.textContent ?? "", said);
+  }
+});
+
+test("what is sealed is what was checked and is shown: the form stands still until it is answered", async () => {
+  const { key, intake } = await teller();
+  const { forms, dialog, home, submit } = forms_();
+  void forms.secret();
+  const inputs = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [name, secret, hosts, paths, , placement] = inputs;
+  [name.value, secret.value, hosts.value, paths.value, placement.value] = ["Key", SECRET, "API.example.com", "/v1/", "X-API-Key: {}"];
+  submit();
+  await settle();
+  // The key has not come. What is there is as it is bound, and nothing can be changed.
+  const shown = ["api.example.com", "/v1", "x-api-key: {}"];
+  assert.deepEqual([hosts.value, paths.value, placement.value], shown);
+  assert.deepEqual([...inputs, ...dialog.querySelectorAll("select")].map(({ disabled }) => disabled), Array(7).fill(true));
+  // And if it were changed all the same, it would not be what is sealed.
+  [hosts.value, placement.value] = ["evil.example", "X-Note: {}"];
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake } });
+  await until(() => home.sent.at(-1)?.op === "vault.put");
+  const { args } = home.sent.at(-1) as Json;
+  assert.deepEqual([args.destination.hosts[0], args.destination.paths[0], args.placement], shown);
   assert.deepEqual(await opened(key, args), { value: SECRET });
 });
 

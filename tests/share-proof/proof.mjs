@@ -40,7 +40,7 @@ async function forgets({ session }) {
 }
 /** What a run is told once the credential its card named is not its person's to use any more, and what one is told whose person has none that fits. */
 const NONE = "No credential here fits this request.";
-const NEEDS = `${NONE} It needs one that is sent as authorization: Bearer {}. Add one under Credentials in Settings, or yours again.`;
+const NEEDS = `${NONE} It needs one that is sent as authorization: Bearer {}. Add one under Credentials in Settings, or enter yours again there.`;
 /** What a run is told of a use past a cap, which is nobody's no. The reagent passes on what was said and not of what kind it is. */
 const USED_UP = "This was used as often as its owner allows in a day.";
 /** One use more of `runner`'s, and again, is refused for the cap, asks nobody, sends nothing and counts nothing. */

@@ -377,5 +377,9 @@ async fn a_token_goes_in_by_the_teller_alone_and_where_the_bridge_says() {
     let at = |wanted: &dyn Fn(&Frame) -> bool| said.iter().position(wanted);
     let injected = at(&|it| *it == Flow::Inject.into()).expect("the token goes in");
     let first = at(&|it| matches!(it, Frame::Data(_))).expect("something is said");
-    assert!(first < injected, "it goes in where the bridge says");
+    assert!(injected < first, "nothing goes before the token");
+    let Frame::Data(first) = &said[first] else {
+        unreachable!()
+    };
+    assert_eq!(first.len(), frame(0x81, b"before").len() + 4, "it waited");
 }

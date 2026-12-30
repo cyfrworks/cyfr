@@ -409,8 +409,9 @@ pub trait Socket: Send {
     /// What comes next. One that is given up on loses nothing.
     fn next(&mut self) -> BoxFuture<'_, Result<Came, BridgeError>>;
     fn say(&mut self, text: String) -> BoxFuture<'_, Result<(), BridgeError>>;
-    /// Has the message with the token in it go out here. It goes once, and
-    /// on a socket opened alone there is none.
+    /// Has the message with the token in it go out, the first that the
+    /// platform is sent: what was said before goes right behind it. It goes
+    /// once, and on a socket opened alone there is none.
     fn identifies(&mut self) -> BoxFuture<'_, Result<(), BridgeError>>;
     /// Has a `Came::Beat` come `every` so often, and the first after some
     /// part of that: not every home's at once.

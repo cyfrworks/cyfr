@@ -396,6 +396,10 @@ impl Connection {
         if !self.is_open || self.failed.is_some() || self.exchange.done() {
             return Err(SOCKET_OVER);
         }
+        // The first that a platform is sent is the message with the token.
+        if !self.is_injected && !matches!(said, Said::Inject) {
+            return Err(MESSAGE_FIRST);
+        }
         self.waiting.push_back(match said {
             Said::Data(bytes) => Piece::Data(Arc::new(bytes), 0),
             Said::Inject if self.is_injected => return Err(MESSAGE_SPENT),
@@ -1181,9 +1185,9 @@ impl Relayed {
         self.rest.say(Said::Data(bytes)).await
     }
 
-    /// Has the message with the token in it go out here, behind what was
-    /// sent before and before what is sent next. It goes once, and within
-    /// 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
+    /// Has the message with the token in it go out, the first that the
+    /// platform is sent: nothing is sent or ended before it. It goes once,
+    /// and within 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
     pub async fn inject(&mut self) -> Result<(), Refusal> {
         self.rest.say(Said::Inject).await
     }
@@ -1462,7 +1466,13 @@ pub(crate) const SOCKET_OVER: Refusal = Refusal::new(
     Reason::new("connection_over"),
     "The connection has ended.",
 );
-/// A socket takes its one message once.
+/// A socket takes nothing before its one message.
+pub(crate) const MESSAGE_FIRST: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("message_first"),
+    "The bot has not signed in on this connection yet.",
+);
+/// And that once.
 pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("message_spent"),
@@ -1664,6 +1674,7 @@ mod tests {
             NOTHING_KEPT,
             NOTHING_DISCLOSED,
             SOCKET_OVER,
+            MESSAGE_FIRST,
             MESSAGE_SPENT,
         ];
         let theirs = std::iter::successors(Some(TellerRefusal::Malformed), |why| after(*why));
