@@ -333,20 +333,18 @@ func lettersIn(bucket *replicatest.Bucket) []string {
 // holds has the bucket refuse some of what is asked of it until free is called.
 func holds(bucket *replicatest.Bucket, is func(method, key string, text []byte) bool) (free func()) {
 	bucket.Breaks(func(r *http.Request) int {
-		text := new(bytes.Buffer)
-		_, _ = text.ReadFrom(r.Body)
-		r.Body = nopCloser{bytes.NewReader(text.Bytes())}
-		if is(r.Method, strings.TrimPrefix(r.URL.Path, "/"+replicatest.Name+"/group/"), text.Bytes()) {
+		text, err := io.ReadAll(r.Body)
+		if err != nil {
+			return http.StatusBadRequest
+		}
+		r.Body = io.NopCloser(bytes.NewReader(text))
+		if is(r.Method, strings.TrimPrefix(r.URL.Path, "/"+replicatest.Name+"/group/"), text) {
 			return http.StatusServiceUnavailable
 		}
 		return 0
 	})
 	return func() { bucket.Breaks(nil) }
 }
-
-type nopCloser struct{ *bytes.Reader }
-
-func (nopCloser) Close() error { return nil }
 
 // puts is what holds refuses where it is a message of the kind.
 func puts(kind string) func(method, key string, _ []byte) bool {
