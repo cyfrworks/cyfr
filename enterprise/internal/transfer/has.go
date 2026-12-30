@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -23,7 +24,10 @@ import (
 //
 //   - What is here is deleted only once the node that the claim names now has said that it has the
 //     home, by a later opening than the one after which this node signed it away: to a question that
-//     this process asked.
+//     this process asked. A node that was put back deletes what it sent of the home by that alone
+//     too, whether anything of the home is here or not: the other may open it by nothing else.
+//   - What is here goes by its operator's word as well, once the home is another node's by a later
+//     opening than the one that this node signed away.
 //   - The home is opened here again by its operator's word alone, and only where the claim is this
 //     node's own, or has stood still for as long as a takeover waits.
 
@@ -118,20 +122,44 @@ func (e *Transfers) waits(t *under, format string, more ...any) {
 	t.next = fmt.Sprintf(format, more...)
 }
 
-// gone is of a home whose claim names the node, and of which that one says nothing, or nothing
-// is heard: what is waited for, and what ends that.
-func (e *Transfers) gone(row store.Transfer, node string) string {
-	return fmt.Sprintf("If that machine is gone for good, `cyfr-hostd transfer abandon %s` has the home open here again, by what the object storage has of it, once its claim has stood still for %s: the node %s must not come back with this home then, and where it does the home stays shut there", row.ID, e.Silent, node)
+// gone is of a home that went to the node, and of which that one says nothing, or nothing is
+// heard: what may be so, and what ends that.
+func (e *Transfers) gone(row store.Transfer, node string, here store.State) string {
+	if here == "" {
+		return e.nothing(row)
+	}
+	return fmt.Sprintf("That node may not trust this one: `cyfr-hostd node trust` there has it answer. If that machine is gone for good, `cyfr-hostd transfer abandon %s` has the home open here again, by what the object storage has of it, once its claim has stood still for %s: the node %s must not come back with this home then, and where it does the home stays shut there", row.ID, e.Silent, node)
 }
 
-// lacking is of a home that the node has by its claim, and says that it does not have.
-func (e *Transfers) lacking(row store.Transfer, node, why string) error {
+// nothing is of a home of which nothing is here: what ends its transfer.
+func (e *Transfers) nothing(row store.Transfer) string {
+	return fmt.Sprintf("Nothing of the home is here, and what this node sent of it stays for that one, which has to trust this one. `cyfr-hostd transfer abandon %s` ends this transfer", row.ID)
+}
+
+// left is whether another node has the home by its claim, by a later opening than the one after
+// which this node signed it away: it has been open there.
+func (e *Transfers) left(row store.Transfer, claim *replica.Claim, signed identity.Handover) bool {
+	return claim != nil && !claim.Retired && claim.Owner != e.self && claim.OfferedTo != e.self && gave(row, signed) && claim.Generation > signed.Opening
+}
+
+// gave is whether this node signed the home away since it was open here last. What it signed
+// before that is of an earlier stay, and gives nobody this one.
+func gave(row store.Transfer, signed identity.Handover) bool {
+	return signed.To != "" && signed.Opening >= row.Predecessor
+}
+
+// lacking is of a home that the node has by its claim, or is offered, and says that it does not
+// have.
+func (e *Transfers) lacking(row store.Transfer, node, why string, here store.State) error {
+	if here == "" {
+		return fmt.Errorf("the node %s, which the home went to, says that it does not have it. %s. That node says: %s", node, e.nothing(row), why)
+	}
 	return fmt.Errorf("the node %s says that it does not have the home, which is that one's by its claim: `cyfr-hostd transfer abandon %s` has the home open here again, by what the object storage has of it, once its claim has stood still for %s. That node says: %s", node, row.ID, e.Silent, why)
 }
 
-// lets is the last of a home that this node gave away: what is here of it is deleted, once the
-// node that the claim names says that it has it. A home of which nothing is here any more was
-// let go of before, and is over.
+// lets is the last of a home that this node gave away: what is here of it is deleted, and what
+// this node sent, once the node that the claim names says that it has it. Where nothing of it is
+// here any more it was let go of before, and is over, unless hostd.db was put back since.
 func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) error {
 	here, err := e.here(row.Home)
 	if err != nil {
@@ -141,9 +169,7 @@ func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) erro
 	if err != nil {
 		return err
 	}
-	// What it signed before the last opening here is of an earlier stay, and gives nobody this one.
-	gave := signed.To != "" && signed.Opening >= row.Predecessor
-	if here != "" {
+	if here != "" || row.Restored != 0 {
 		claim, _, err := e.looksAt(ctx, t)
 		if err != nil {
 			return err
@@ -156,7 +182,7 @@ func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) erro
 		if node == e.self {
 			return errors.New("the claim of the home names this node still, and nothing of the home is deleted here")
 		}
-		if claim != nil && claim.OfferedTo == e.self {
+		if claim != nil && claim.OfferedTo == e.self && here != "" {
 			// This node took it, and it did not open. Nobody else may open it by now.
 			return fmt.Errorf("the home is this node's to open by its claim, and is not open here: `cyfr-hostd transfer abandon %s` has it open", row.ID)
 		}
@@ -166,27 +192,37 @@ func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) erro
 		}
 		switch {
 		case is == hasNot:
-			return e.lacking(row, node, why)
+			return e.lacking(row, node, why, here)
 		case is == silent:
+			more := e.gone(row, node, here)
+			if here != "" && e.left(row, claim, signed) {
+				more = fmt.Sprintf("Where the home is there, `cyfr-hostd home remove %s` takes away what is here of it, and nothing else. %s", row.Home, more)
+			}
 			if _, err := e.Rows.Trusted(node); errors.Is(err, store.ErrUntrusted) {
-				e.waits(t, "the home is the node %s's by its claim, which is not trusted here: whether it has the home is not heard, and nothing of the home is deleted here. `cyfr-hostd node trust` has it be heard. %s", node, e.gone(row, node))
+				e.waits(t, "the home is the node %s's by its claim, which is not trusted here: whether it has the home is not heard, and nothing of the home is deleted here. `cyfr-hostd node trust` has it be heard. %s", node, more)
 				return nil
 			}
-			e.waits(t, "it waits for the node %s, which has the home by its claim, to say that the home is there: before that nothing of it is deleted here. %s", node, e.gone(row, node))
+			e.waits(t, "it waits for the node %s, which has the home by its claim, to say that the home is there: before that nothing of it is deleted here. %s", node, more)
 			return nil
-		case !gave:
+		case here != "" && !gave(row, signed):
 			// This node has given the home to nobody, and deletes nothing of it.
 			e.since(row, "the home is that node's by its claim, and by its own word")
 			return e.stays(ctx, t, row, homes.Barred)
 		}
 	}
+	return e.parts(ctx, t, row, signed)
+}
+
+// parts has nothing be left of a home here that another node has, nor of what was said of it, and
+// the transfer be over.
+func (e *Transfers) parts(ctx context.Context, t *under, row store.Transfer, signed identity.Handover) error {
 	// Where another node had it be placed here before it came, whose it is here is that of the
 	// one it went to, once nothing is left of it. Until then it is nobody's.
 	//
 	// Where this node was put back, what is kept here may be what the other has had the home keep
 	// since: that stays, and is that one's too.
 	stays, to := row.Restored != 0 || row.Claimed == 0, row.To
-	if gave {
+	if gave(row, signed) {
 		to = signed.To
 	}
 	if err := e.Rows.Follows(row.Home, e.self, to, row.Predecessor, stays); err != nil {
@@ -200,6 +236,46 @@ func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) erro
 	}
 	row.State = store.TransferDone
 	return e.is(t, row, e.Rows.MoveTransfer)
+}
+
+// Removes has what is here of a home be deleted that went to another node, by its operator's word
+// in the place of that node's, which may not hear this one any more. It is the node that has the
+// home by its claim: by a later opening than the one that this node signed away. Of any other home
+// it is nothing, and nothing is done.
+func (e *Transfers) Removes(ctx context.Context, home string) (at string, err error) {
+	var t *under
+	e.mu.Lock()
+	for _, one := range e.under {
+		if one.Home == home && one.From == e.self {
+			t = one
+		}
+	}
+	e.mu.Unlock()
+	if t == nil {
+		return "", nil
+	}
+	done, err := e.takes(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	row := e.row(t)
+	if !handed(row.State) || row.Restored == store.Before {
+		return "", nil
+	}
+	if here, err := e.here(home); err != nil || here != "" && here != store.Moving {
+		return "", err
+	}
+	claim, _, err := e.looksAt(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	signed, err := e.Book.Signed(ctx, home)
+	if err != nil || !e.left(row, claim, signed) {
+		return "", err
+	}
+	e.Log.Warn("what is here of a home is deleted by its operator's word, as another node has it by its claim", "transfer", row.ID, "home", home, "node", claim.Owner)
+	return claim.Owner, e.parts(ctx, t, row, signed)
 }
 
 // forgets takes away what the two nodes said of the transfer, and what this one asked.
@@ -233,7 +309,7 @@ func (e *Transfers) known(ctx context.Context, t *under, row store.Transfer) err
 	if err != nil {
 		return err
 	}
-	if here == "" || claim == nil || claim.Owner != e.self {
+	if claim == nil || claim.Owner != e.self {
 		if row.State != store.TransferClaimed {
 			if row.State = store.TransferClaimed; claim != nil {
 				row.Claimed = claim.Generation
@@ -244,25 +320,35 @@ func (e *Transfers) known(ctx context.Context, t *under, row store.Transfer) err
 	}
 	if claim.Retired || claim.OfferedTo == "" {
 		// The one that it was offered to gave it back, or it was removed.
+		if here == "" {
+			return e.gives(ctx, t, "the home is this node's by its claim, and nothing of it is here", false)
+		}
 		e.since(row, "the home is this node's by its claim")
 		return e.stays(ctx, t, row, homes.Closed)
 	}
+	stay := fmt.Sprintf("`cyfr-hostd transfer abandon %s` has it stay here", row.ID)
+	if here == "" {
+		stay = e.nothing(row)
+	}
 	if _, err := e.Rows.Trusted(claim.OfferedTo); errors.Is(err, store.ErrUntrusted) {
-		return fmt.Errorf("the home was offered to the node %s, which has not taken it and is trusted no more: `cyfr-hostd node trust` has it go there, and `cyfr-hostd transfer abandon %s` has it stay", claim.OfferedTo, row.ID)
+		return fmt.Errorf("the home was offered to the node %s, which has not taken it and is not trusted here: `cyfr-hostd node trust` has it go there. %s", claim.OfferedTo, stay)
 	} else if err != nil {
 		return err
 	}
 	if err := e.hands(ctx, t, row); err != nil {
-		return fmt.Errorf("%w. `cyfr-hostd transfer abandon %s` has the home stay here", err, row.ID)
+		return fmt.Errorf("%w. %s", err, stay)
 	}
 	is, why, err := e.wonders(ctx, t, claim.OfferedTo, row.Predecessor+1)
 	if err != nil {
 		return err
 	}
+	if is == hasNot && here == "" {
+		return e.lacking(row, claim.OfferedTo, why, here)
+	}
 	if is == hasNot {
 		return e.declined(ctx, t, row, why)
 	}
-	e.waits(t, "the home was offered to the node %s, which has yet to take it. `cyfr-hostd transfer abandon %s` has it stay here", claim.OfferedTo, row.ID)
+	e.waits(t, "the home was offered to the node %s, which has yet to take it. %s", claim.OfferedTo, stay)
 	return nil
 }
 
@@ -334,7 +420,10 @@ func (e *Transfers) regain(ctx context.Context, t *under, opens *bool, late bool
 	switch here {
 	case store.Moving:
 	case "":
-		return "", true, replica.ErrHanded // Nothing of it is here that could open.
+		if row.Restored == 0 {
+			return "", true, replica.ErrHanded // It is let go of already.
+		}
+		return Nowhere, true, e.gives(ctx, t, "by its operator's word, as nothing of the home is here", false)
 	default:
 		return Stays, true, e.opened(ctx, t, row)
 	}

@@ -207,7 +207,9 @@ and no other home waits for it any more. What it keeps here stays, where hostd.d
 put back and the home is another node's by now: that may be the other node's since.
 
 A home that is on its way to another node or from one is not removed: ` + "`transfer list`" + `
-says which. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
+says which. Once it has been open on the other, by its claim, it is: only what is here of
+it is deleted then, and the node that has it is named. That is for where that node does
+not say so itself, since it does not trust this one. Be sure that the home is there. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -960,7 +962,7 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 	if !terminal {
 		return &misuse{fmt.Sprintf("`%s` deletes the home and all it has: --yes says that it is meant, where no terminal asks", c.Do), about.usage()}
 	}
-	fmt.Fprintf(says, "cyfr-hostd: `%s %s` deletes the home and all it has, and nothing but a snapshot brings it back.\nType the home's hostname to delete it: ", c.Do, c.Homes[0])
+	fmt.Fprintf(says, "cyfr-hostd: `%s %s` deletes the home and all it has, and nothing but a snapshot brings it back. Of a home that is on another node by its claim only what is here goes.\nType the home's hostname to delete it: ", c.Do, c.Homes[0])
 	type line struct {
 		typed string
 		err   error

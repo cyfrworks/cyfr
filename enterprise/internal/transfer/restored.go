@@ -100,7 +100,7 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 	case restored.Elsewhere:
 		if row.To != e.self {
 			if here == "" {
-				return NotOurs, e.gives(ctx, t, "nothing of the home is here, and it is another node's by its claim", false)
+				return Nowhere, e.gives(ctx, t, "nothing of the home is here, and it is another node's by its claim", false)
 			}
 			if e.rests {
 				break // Nobody is heard yet.
