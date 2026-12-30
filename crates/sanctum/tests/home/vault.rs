@@ -4,7 +4,7 @@
 //! The vault in a home: what is known of each credential, and never what it holds.
 
 use prima::teller::{CredentialKind, TellerRefusal};
-use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate};
+use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate, system};
 use sanctum::testing::{sealed, shown_to};
 use sanctum::{MacScheme, PresentedMac, Raw, Reader, VaultEntry};
 
@@ -257,8 +257,8 @@ fn to_paths(paths: &[&str]) -> Value {
 }
 
 /// Of what a card says, each fact of what stands there now, by its label.
-pub(super) fn of_before(facts: Vec<Fact>) -> Vec<(String, String)> {
-    let is_of = |fact: &Fact| {
+pub(super) fn of_before(facts: Vec<system::Fact>) -> Vec<(String, String)> {
+    let is_of = |fact: &system::Fact| {
         let labels = ["Takes the place of", "Used first", "What you share of it"];
         labels.contains(&fact.label.as_str()) || fact.label.starts_with("Until now")
     };
