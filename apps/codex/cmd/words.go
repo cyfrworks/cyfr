@@ -37,7 +37,7 @@ A DAMAGED DATABASE is restored over too. It cannot say whether another server ha
 
 A declared restore keeps the snapshot's people and what is theirs, and signs everyone out: every session, device, share, standing approval and paired chat it held is taken away. Someone removed since the snapshot was taken is admitted again until an administrator removes them anew, since nothing outside the snapshot says so.
 
-A refusal leaves every file of CYFR's folder as it was. A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start; until it has, no other snapshot is put back.
+A refusal undoes what the restore had changed in CYFR's folder, and leaves a file that somebody saved meanwhile as it is. A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start; until it has, no other snapshot is put back.
 
 Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
 

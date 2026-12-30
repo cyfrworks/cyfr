@@ -97,10 +97,9 @@ type snapshotFiles struct {
 	parts    map[string]bool
 	// roots is the file of certificates its .env names, "" for none,
 	// rootsNamed the value that names it, and rootsPlain whether that is said
-	// as it is (access.SaysRoots); rootsHeld are the certificates.
+	// as it is (access.SaysRoots).
 	roots, rootsNamed string
 	rootsPlain        bool
-	rootsHeld         []byte
 	// region is the relay region the snapshot's link-region holds, 0 for
 	// a snapshot without the part.
 	region int
@@ -585,12 +584,12 @@ type restorer struct {
 	// force is --force: the answer of a person who is not there to be asked
 	// whether a database that does not read may be replaced.
 	force bool
-	// files are the snapshot's files of CYFR's folder (folderFiles), and held
-	// what was at each one's name before the restore; heldEnv is .env as it
-	// was, and heldRoots the file of certificates in the folder, nil where the
-	// snapshot has none there.
-	files, held        []folderFile
-	heldEnv, heldRoots *folderFile
+	// files are the snapshot's files of CYFR's folder (folderFiles), held what is
+	// at each name the restore changes there, .env's and the certificates' among
+	// them, as it last looked or left it, and changes what it has changed (note).
+	files   []folderFile
+	held    map[string]folderFile
+	changes []*fileChange
 	// sqliteLive reports whether the restored configuration's SQLite file
 	// exists, so a server may hold its lease.
 	sqliteLive bool
@@ -771,13 +770,14 @@ func (r *restorer) sayUnselected() {
 	}
 }
 
-// refuseStopped gives CYFR's folder back as it was and refuses with reason, the
-// stack left stopped. The restore's own copy goes first: a disk that is full
+// refuseStopped undoes what the restore changed in CYFR's folder (undoChanges) and
+// refuses with reason, the stack left stopped. The restore's own copy goes first: a disk that is full
 // has room for the files again.
 func (r *restorer) refuseStopped(reason error) error {
 	message := fmt.Sprintf("%v.\nThe stack is left stopped and nothing of the snapshot was put back", r.redactor().Text(strings.TrimSuffix(reason.Error(), ".")))
 	r.snap.own.drop(r.errOut)
-	if err := r.putBackHeld(); err != nil {
+	theirs, err := r.undoChanges()
+	if err != nil {
 		return fmt.Errorf("%s; the files of CYFR's folder could not all be put back as they were (%v), so some may be the snapshot's, and the stack stays barred from starting until 'cyfr restore %s' runs again", message, err, r.snap.dir)
 	}
 	for _, dir := range slices.Backward(r.made) {
@@ -785,7 +785,11 @@ func (r *restorer) refuseStopped(reason error) error {
 		// something was put in since stays.
 		os.Remove(dir)
 	}
-	return fmt.Errorf("%s; every file of CYFR's folder is as it was. %s", message, r.startsAgain())
+	but := ""
+	if len(theirs) > 0 {
+		but = fmt.Sprintf(", but for %s, which somebody changed since and which is left so", strings.Join(theirs, " and "))
+	}
+	return fmt.Errorf("%s; every file it had changed in CYFR's folder is as it was%s. %s", message, but, r.startsAgain())
 }
 
 // freeNetworks removes this project's containers of services the
@@ -848,25 +852,16 @@ func withBarrier(env []byte, snapshot string) ([]byte, error) {
 // stand in for a disk that fails it.
 var syncDir = access.SyncDir
 
-// writeDurable writes data over the file at name as writeFileAtomic does,
-// then syncs the directory (access.SyncDir, which Windows needs no handle
-// for), so the rename survives a crash.
-func writeDurable(name string, data []byte, mode os.FileMode) error {
-	if err := writeFileAtomic(name, data, mode); err != nil {
-		return err
-	}
-	return access.SyncDir(filepath.Dir(name))
-}
-
 // raiseBarrier sets restoreBarrier in the project's .env, durably, before
 // any part lands, then removes the stopped cyfr container: a stopped
 // container starts again with the environment it was created with, so
 // only a new one, created from .env as it now stands, is barred.
 func (r *restorer) raiseBarrier() error {
 	r.offlineEnv = []string{restoreBarrier + "="}
-	barred, err := withBarrier(r.heldEnv.data, r.snap.dir)
+	env := r.held[".env"]
+	barred, err := withBarrier(env.data, r.snap.dir)
 	if err == nil {
-		err = writeDurable(resolvedOr(".env"), barred, 0600)
+		err = r.change(folderFile{name: ".env", data: barred, mode: 0600, list: env.list, linked: true})
 	}
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not bar CYFR from starting (%v)", err)
@@ -887,7 +882,7 @@ func (r *restorer) lowerBarrier() error {
 	if err != nil {
 		return err
 	}
-	return r.snap.envFile(data).put()
+	return r.change(r.snap.envFile(data))
 }
 
 // restoreDevices settles the device settings the restored .env holds and
@@ -962,7 +957,7 @@ func (r *restorer) putConfigFiles() error {
 	if err != nil {
 		return err
 	}
-	if err := r.snap.envFile(barred).put(); err != nil {
+	if err := r.change(r.snap.envFile(barred)); err != nil {
 		return err
 	}
 	// From here every compose call runs under the snapshot's head alone:
@@ -975,7 +970,7 @@ func (r *restorer) putConfigFiles() error {
 	if here := r.snap.rootsHere(); here != "" {
 		r.made = append(r.made, absentDirs(filepath.Dir(here))...)
 	}
-	if err := putRoots(r.snap); err != nil {
+	if err := r.note(putRoots(r.snap, r.held[r.snap.rootsHere()])); err != nil {
 		return err
 	}
 	return r.putFolderFiles(false)

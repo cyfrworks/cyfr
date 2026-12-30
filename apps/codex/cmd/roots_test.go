@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -317,84 +318,56 @@ func TestCertificatesAreFollowedThroughNoLink(t *testing.T) {
 // A refusal once the snapshot's certificates are in place takes them away again
 // where there were none, and gives back ones that were there with whose they
 // were to read. A link that took their folder's place meanwhile leads the
-// rollback nowhere.
+// rollback nowhere, out of CYFR's folder or in it.
 func TestTheRollbackOfTheCertificatesStaysInTheFolder(t *testing.T) {
-	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
-		if err := os.Mkdir(filepath.Join(s.project, "certs"), 0o755); err != nil {
-			t.Fatal(err)
+	for _, were := range []bool{true, false} {
+		for _, link := range []string{"", "outside", "inside"} {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				if err := os.Mkdir(filepath.Join(s.project, "certs"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				s.writeRoots("certs/roots.pem", theirRoots())
+			})
+			if were {
+				r.edit("certs/roots.pem", sinceRoots())
+				r.chmod("certs/roots.pem", 0o640)
+			} else {
+				r.lose("certs/roots.pem")
+			}
+			snap, err := readSnapshot(r.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap}
+			if err := held.holdFolder(); err != nil {
+				t.Fatal(err)
+			}
+			if err := held.note(putRoots(snap, held.held["certs/roots.pem"])); err != nil || read(t, "certs/roots.pem") != theirRoots() {
+				t.Fatalf("the certificates were put in place with %v, and are %q", err, read(t, "certs/roots.pem"))
+			}
+			if link == "" {
+				if theirs, err := held.undoChanges(); err != nil || len(theirs) > 0 {
+					t.Fatalf("the rollback answered %v, %v", theirs, err)
+				}
+				switch _, err := os.Lstat("certs/roots.pem"); {
+				case !were && !errors.Is(err, fs.ErrNotExist):
+					t.Errorf("certificates that were not there stay (%v)", err)
+				case were && (read(t, "certs/roots.pem") != sinceRoots() || r.mode("certs/roots.pem") != 0o640):
+					t.Errorf("the certificates are %o, holding %q", r.mode("certs/roots.pem"), read(t, "certs/roots.pem"))
+				}
+				continue
+			}
+			to := map[string]string{"outside": t.TempDir(), "inside": filepath.Join(r.project, "theirs")}[link]
+			if err := errors.Join(os.MkdirAll(to, 0o755), os.WriteFile(filepath.Join(to, "roots.pem"), []byte(theirRoots()), 0o600), os.RemoveAll("certs"), os.Symlink(to, "certs")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := held.undoChanges(); err == nil {
+				t.Errorf("the rollback went through a link %s the folder", link)
+			}
+			if got := read(t, filepath.Join(to, "roots.pem")); got != theirRoots() {
+				t.Fatalf("the rollback left %q where the link leads", got)
+			}
 		}
-		s.writeRoots("certs/roots.pem", theirRoots())
-	})
-	snap, err := readSnapshot(r.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap}
-	outside := filepath.Join(t.TempDir(), "roots.pem")
-	if err := os.WriteFile(outside, []byte("theirs"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod("certs/roots.pem", 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if err := held.holdFolder(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile("certs/roots.pem", []byte("the restore's"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := held.putBackHeld(); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat("certs/roots.pem"); err != nil || info.Mode().Perm() != 0o640 || read(t, "certs/roots.pem") != theirRoots() {
-		t.Errorf("the certificates are %v (%v), holding %q", info.Mode(), err, read(t, "certs/roots.pem"))
-	}
-	if err := os.RemoveAll("certs"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Dir(outside), "certs"); err != nil {
-		t.Fatal(err)
-	}
-	for _, data := range [][]byte{[]byte("anything"), nil} {
-		held.heldRoots = &folderFile{name: "certs/roots.pem", data: data, mode: 0o600, gone: data == nil}
-		if err := held.putBackHeld(); err == nil {
-			t.Error("the rollback went through a link out of the folder")
-		}
-		if got := read(t, outside); got != "theirs" {
-			t.Fatalf("the rollback wrote %q outside of the folder", got)
-		}
-	}
-	// A link to another folder of CYFR's own folder leads it nowhere either.
-	if err := os.Remove("certs"); err != nil {
-		t.Fatal(err)
-	}
-	r.edit("theirs/roots.pem", "theirs")
-	if err := os.Symlink("theirs", "certs"); err != nil {
-		t.Fatal(err)
-	}
-	for _, data := range [][]byte{[]byte("anything"), nil} {
-		held.heldRoots = &folderFile{name: "certs/roots.pem", data: data, mode: 0o600, gone: data == nil}
-		if err := held.putBackHeld(); err == nil {
-			t.Error("the rollback went through a link in the folder")
-		}
-		if got := read(t, "theirs/roots.pem"); got != "theirs" {
-			t.Fatalf("the rollback left %q where the link leads", got)
-		}
-	}
-	if err := os.Remove("certs"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir("certs", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile("certs/roots.pem", []byte("the restore's"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := held.putBackHeld(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat("certs/roots.pem"); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("certificates that were not there stay (%v)", err)
 	}
 }
 
@@ -528,18 +501,31 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.edit(secret, "the restore's")
 		t.Cleanup(func() { syncDir = access.SyncDir })
 		syncDir = func(dir string) error { return &fs.PathError{Op: "sync", Path: dir, Err: syscall.EIO} }
-		for _, data := range [][]byte{[]byte("x"), nil} {
-			held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap,
-				heldRoots: &folderFile{name: snap.rootsHere(), data: data, mode: 0o600, gone: data == nil}}
-			if err := held.putBackHeld(); err == nil || err.Error() != syscall.EIO.Error() {
+		for _, before := range []string{"x", ""} {
+			if r.lose(secret); before != "" {
+				r.edit(secret, before)
+			}
+			f, err := snap.rootsFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			was, err := f.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap, held: map[string]folderFile{}}
+			// What was made before the fault is noted, and undone.
+			if err := held.note(putRoots(snap, was)); err == nil || !strings.Contains(err.Error(), syscall.EIO.Error()) || strings.Contains(err.Error(), first) || read(t, secret) != theirRoots() {
+				t.Errorf("the write answered %v, and left %q", err, read(t, secret))
+			}
+			if _, err := held.undoChanges(); err == nil || err.Error() != syscall.EIO.Error() {
 				t.Errorf("the rollback answered %v, want the fault alone", err)
 			}
-		}
-		if err := putRoots(snap); err == nil || !strings.Contains(err.Error(), syscall.EIO.Error()) || strings.Contains(err.Error(), first) {
-			t.Errorf("the write answered %v", err)
+			if got := read(t, secret); got != cmp.Or(before, "<absent>") {
+				t.Errorf("the rollback left %q", got)
+			}
 		}
 	})
 	t.Run("a restore that puts it back", func(t *testing.T) {
@@ -566,8 +552,10 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		inWay(r)
 		held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap}
 		unread := held.holdFolder()
-		held.heldRoots = &folderFile{name: snap.rootsHere(), data: []byte("x"), mode: 0o600}
-		for what, err := range map[string]error{"the hold": unread, "the rollback": held.putBackHeld(), "the write": putRoots(snap)} {
+		_, unwritten := putRoots(snap, folderFile{gone: true})
+		held.changes = []*fileChange{changedRoots(t, snap)}
+		_, rolled := held.undoChanges()
+		for what, err := range map[string]error{"the hold": unread, "the rollback": rolled, "the write": unwritten} {
 			if err == nil || strings.Contains(err.Error(), first) || strings.Contains(err.Error(), "s3cr3t") {
 				t.Errorf("%s answered %v", what, err)
 			}
@@ -590,13 +578,25 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			t.Fatal("no other setting is in the path")
 		}
 		r.edit("certs/"+strings.Repeat("07", 32), "a file where a folder is to be")
+		held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap, changes: []*fileChange{changedRoots(t, snap)}}
 		snap.at = filepath.Join(t.TempDir(), "gone")
-		held := &restorer{updater: updater{engine: &fakeEngine{s: r.engine, dir: r.project}}, snap: snap,
-			heldRoots: &folderFile{name: snap.rootsHere(), data: []byte("x"), mode: 0o600}}
-		if err := held.putBackHeld(); err == nil || strings.Contains(err.Error(), key) || strings.Contains(snap.rootsSaid(snap.rootsHere()), key) {
+		if _, err := held.undoChanges(); err == nil || strings.Contains(err.Error(), key) || strings.Contains(snap.rootsSaid(snap.rootsHere()), key) {
 			t.Error("the rollback did not fail, or says the setting")
 		}
 	})
+}
+
+// changedRoots is a change of the snapshot's certificates, which left them as the
+// snapshot has them where there were others.
+func changedRoots(t *testing.T, snap *snapshotFiles) *fileChange {
+	t.Helper()
+	left, err := snap.rootsFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := *left
+	before.data = []byte("x")
+	return &fileChange{before: before, left: left}
 }
 
 // anotherSettingIn has a backup and a restore refuse certificates that .env names

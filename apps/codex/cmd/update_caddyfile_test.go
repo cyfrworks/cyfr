@@ -299,7 +299,10 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 			}
 			r.edit("Caddyfile", edited)
 			i := slices.IndexFunc(files, func(f folderFile) bool { return f.name == "Caddyfile" })
-			if i < 0 || files[i].put() == nil || read(t, "Caddyfile") != edited {
+			if i < 0 {
+				t.Fatal("it is not to be taken away")
+			}
+			if made, err := files[i].put(); made || err == nil || read(t, "Caddyfile") != edited {
 				t.Errorf("one changed since goes: %q", read(t, "Caddyfile"))
 			}
 		})

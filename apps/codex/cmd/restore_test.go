@@ -227,7 +227,7 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 			out, err := r.restore(false)
 			got := read(t, own)
 			if c.refused {
-				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every file of CYFR's folder is as it was") {
+				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every file it had changed in CYFR's folder is as it was") {
 					t.Fatalf("restore answered %v\n%s", err, out)
 				}
 				if !c.projectHas && got != "<absent>" {
