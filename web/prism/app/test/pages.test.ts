@@ -15,7 +15,7 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import { type Ground, when } from "../src/parts.ts";
+import { type Choice, Choices, type Ground, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
@@ -59,7 +59,9 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     const control = field.tagged("input", "select", "textarea")[0] as Page;
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
+    control.dispatch("change");
   }
+  made.open = true;
   made.button(title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
 }
@@ -651,7 +653,7 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Put files here").click();
   for (let turn = 0; turn < 20; turn++) await settle();
   assert.deepEqual(kernel.picks, [{ accept: [], many: true }]);
-  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
+  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, 0, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
 
   const [held, revoked]: [Blob[], string[]] = [[], []];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (held.push(blob), `blob:null/${held.length}`));
@@ -670,6 +672,195 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
   long.button("Its folder").click();
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+/** A home that holds files as one does: over another revision than was seen it writes nothing. */
+function holding(held: Record<string, { revision: number; text: string; isBinary?: true }>) {
+  const read = ({ path, from = 0 }: Json) => {
+    const there = held[path];
+    const next = there && from + 40_000 < there.text.length ? { next: from + 40_000 } : {};
+    const piece = there?.text.slice(from, from + 40_000) ?? "";
+    return there ? { piece: { content: there.isBinary ? { base64: Buffer.from(piece, "latin1").toString("base64") } : { text: piece }, revision: there.revision, size: there.text.length, ...next } } : refusal("file_not_found", "There is no such file.", "not_found");
+  };
+  const write = ({ path, seen, behind, content }: Json) => {
+    const there = held[path];
+    const at = { revision: there?.revision ?? 0, size: there?.text.length ?? 0 };
+    const text = content.text ?? Buffer.from(content.base64, "base64").toString();
+    // What it has already it is not written again, whatever was seen: that is said of it.
+    const isThere = behind ? at.size === behind + text.length && there?.text.endsWith(text) : there?.text === text;
+    if (isThere) return { written: { ...at, already: true } };
+    if ((seen !== undefined && seen !== at.revision) || (behind && behind !== at.size)) return { changed: at };
+    held[path] = { revision: at.revision + 1, text: behind ? there?.text + text : text };
+    return { written: { revision: at.revision + 1, size: held[path].text.length } };
+  };
+  return { "file.read": read, "file.write": write };
+}
+const picked = (name: string, text: string) => ({ name, media: "", size: text.length, bytes: new Uint8Array(Buffer.from(text)).buffer });
+
+test("a new text file never takes the place of one that is there unless its person says so, and another name is a new file", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const { ground: on } = await ground(holding(held as never));
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  await fill(made, "New text file", { Called: "notes.md", Content: "typed" });
+  assert.deepEqual([held["data/notes.md"].text, open.tagged("textarea")[0]?.value], ["old", "typed"]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a notes\.md here already, 3 bytes\./);
+  assert.equal(open.tagged("pre")[0]?.textContent, "old");
+
+  // The yes was asked for that file: another name takes the question back, and is asked of anew.
+  const name = open.tagged("input")[0] as Page;
+  name.value = "mine.md";
+  name.dispatch("input");
+  assert.equal(open.classed("trouble")[0]?.textContent, "");
+  held["data/mine.md"] = { revision: 2, text: "also old" };
+  open.button("New text file").click();
+  await shown({ element: made as never });
+  assert.equal(held["data/mine.md"].text, "also old");
+  open.button("Replace it").click();
+  await shown({ element: made as never });
+  assert.deepEqual([held["data/mine.md"], held["data/notes.md"].text], [{ revision: 3, text: "typed" }, "old"]);
+});
+
+test("what would be replaced is shown whole, or says that it is not and is there to be downloaded", async () => {
+  const [long, huge] = ["0123456789".repeat(10_000), "h".repeat(2_000_001)];
+  const held = { "data/long.txt": { revision: 4, text: long }, "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true as const }, "data/huge.txt": { revision: 6, text: huge } };
+  const listed = Object.entries(held).map(([path, { revision, text }], at) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: at * 86_400_000 } }));
+  const { ground: on, kernel } = await ground({ ...holding(held), "file.list": ({ after }: Json) => ({ files: after ? { files: listed.slice(1) } : { files: listed.slice(0, 1), next: "long.txt" } }) });
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  const tries = async (name: string) => {
+    await fill(made, "New text file", { Called: name, Content: "mine" });
+    for (let turn = 0; turn < 60; turn++) await settle();
+  };
+  await tries("long.txt");
+  assert.deepEqual([open.tagged("pre")[0]?.textContent === long, open.classed("send")[0]?.textContent], [true, "Replace it"]);
+  open.button("Cancel").click();
+
+  for (const [name, why, at] of [["a.bin", "It is not text. It is 2 bytes", 1], ["huge.txt", "It is too long to show here. It is 2.0 MB", 2]] as const) {
+    await tries(name);
+    const written = new Date(at * 86_400_000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    assert.ok(open.textContent.includes(`${why}, written ${written}. Download it to look at it before it is replaced.`), name);
+    assert.deepEqual(open.tagged("pre"), []);
+    open.button("Download the one that is here").click();
+    await settle();
+    assert.deepEqual(kernel.hosted.at(-1), ["download", `data/${name}`]);
+    const reads = kernel.asked("file.write").length;
+    open.button("Replace it unseen").click();
+    await shown({ element: made as never });
+    assert.deepEqual([kernel.asked("file.write").length - reads, kernel.asked("file.write").at(-1)?.seen], [1, at + 4]);
+  }
+});
+
+test("a file put here never takes the place of one that is there unless its person says so, and none is lost in silence", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const writes = holding(held as never);
+  let away = false;
+  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (away && (args.path === "data/late.txt" || args.behind) ? refusal("unavailable", "Your CYFR is out of reach.") : writes["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => [row.tagged("strong")[0]?.textContent, row.classed("quiet")[0]?.textContent]);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 20; turn++) await settle();
+  };
+  const big = "b".repeat(200_000);
+  away = true;
+  kernel.picked = [picked("notes.md", "new"), picked("late.txt", "late"), picked("big.bin", big), picked("free.txt", "free")];
+  await press("Put files here");
+  assert.deepEqual(waits(), [
+    ["notes.md", "There is one here already, 3 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."],
+    ["late.txt", "It was not put here. Your CYFR is out of reach."],
+    ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
+  ]);
+  assert.deepEqual([held["data/notes.md"].text, held["data/free.txt"].text], ["old", "free"]);
+  assert.ok(made.tagged("pre").some((shown) => shown.textContent === "old"), "what would be replaced is shown");
+  assert.equal(made.classed("feedback")[0]?.textContent, "Not every file was put here: see below.");
+
+  // What was there changed again since it was asked: that is asked too.
+  held["data/notes.md"] = { revision: 5, text: "newer" };
+  await press("Replace it");
+  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."]]);
+  await press("Replace it");
+  away = false;
+  await press("Try again");
+  await press("Try again");
+  assert.deepEqual([held["data/notes.md"].text, held["data/late.txt"].text, held["data/big.bin"].text === big, waits()], ["new", "late", true, []]);
+
+  // A page that is left asks for no files any more: what would be chosen then would go nowhere.
+  assert.equal(kernel.picking?.aborted, false);
+  view.end?.();
+  assert.equal(kernel.picking?.aborted, true);
+});
+
+test("a piece of an upload goes behind that very upload alone, however alike another file there is", async () => {
+  const [first, rest] = ["a".repeat(180_000), "b".repeat(1_000)];
+  const held: Json = { "data/big.txt": { revision: 4, text: first }, "data/same.txt": { revision: 2, text: "same" } };
+  const home = holding(held as never);
+  let meanwhile = () => {};
+  const { ground: on, kernel } = await ground({ ...home, "file.write": (args: Json) => (args.behind && meanwhile(), home["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => row.tagged("strong")[0]?.textContent);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 40; turn++) await settle();
+  };
+  // Its first piece is all of the file that is there: that is another's, and nothing is hung on it. A file that is the same whole is there.
+  kernel.picked = [picked("big.txt", first + rest), picked("same.txt", "same")];
+  await press("Put files here");
+  assert.deepEqual([held["data/big.txt"].revision, held["data/big.txt"].text.length, waits()], [4, 180_000, ["big.txt"]]);
+
+  // Somebody puts another there between two pieces, as long as all of this one and with the same end.
+  const theirs = "c".repeat(180_000) + rest;
+  meanwhile = () => {
+    held["data/big.txt"] = { revision: 9, text: theirs };
+    meanwhile = () => {};
+  };
+  await press("Replace it");
+  assert.equal(held["data/big.txt"].text === theirs, true);
+  assert.deepEqual([waits(), made.tagged("pre").some((shown) => shown.textContent === theirs)], [["big.txt"], true]);
+  await press("Replace it");
+  assert.deepEqual([held["data/big.txt"].text === first + rest, waits()], [true, []]);
+});
+
+test("what is downloaded before a file is replaced is the one that was described, or the one there is now is described", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true } };
+  const file = held["data/a.bin"];
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": () => ({ files: { files: [{ file: { name: "a.bin", revision: file.revision, size: file.text.length, written_at: 1 } }] } }) });
+  const changes = () => void ((file.revision += 1), (file.text += "\u00ff"));
+  const view = files(on);
+  const made = await shown(view);
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await shown(view);
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await shown(view);
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const download = kernel.download.bind(kernel);
+  let size = 2;
+  for (const prompt of [() => open, upload]) {
+    for (const isDuring of [false, true]) {
+      assert.ok(prompt().textContent.includes(`It is ${size} bytes`), `${size}`);
+      const saved = kernel.hosted.length;
+      if (!isDuring) changes();
+      kernel.download = (of) => (isDuring && changes(), download(of));
+      prompt().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+      size++;
+      // One that is another already is not saved at all.
+      assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
+    }
+    // The other prompt is still of the one it was made of: it is not replaced by that.
+    if (prompt !== upload) {
+      upload().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    }
+  }
+  upload().button("Replace it unseen").click();
+  await shown(view);
+  assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -727,6 +918,89 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
   const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
   assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
   assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
+});
+
+test("a prompt goes with the file it is about, and an answer that comes late brings none back", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true }, "data/b.bin": { revision: 6, text: "\u00ff\u00ff", isBinary: true } };
+  const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+  const view = files(on);
+  const made = await shown(view);
+  const rest = async () => {
+    for (let turn = 0; turn < 3; turn++) await shown(view);
+  };
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await rest();
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await rest();
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const offered = "Download the one that is here";
+
+  // It is gone by the time it is to be downloaded: nothing is saved, and there is nothing to replace.
+  delete held["data/a.bin"];
+  for (const prompt of [open, upload()]) {
+    prompt.button(offered).click();
+    await rest();
+  }
+  assert.deepEqual(kernel.hosted, []);
+  assert.throws(() => open.button(offered));
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, open.tagged("textarea")[0]?.value], ["New text file", "What was here is gone. Nothing was saved, and what you filled in is still here.", "typed"]);
+  assert.match(upload().textContent, /The one that was here is gone, and this one was not put here\./);
+
+  // Another name was typed while the one before was still being downloaded, and that changed: what is asked is of the new name alone.
+  const path = open.tagged("input")[0] as Page;
+  path.value = "b.bin";
+  path.dispatch("input");
+  await fill(made, "New text file", {});
+  await rest();
+  let come: () => void = () => {};
+  const download = kernel.download.bind(kernel);
+  kernel.download = async (of) => (await new Promise<void>((resolve) => (come = resolve)), download(of));
+  open.button(offered).click();
+  await rest();
+  path.value = "c.txt";
+  path.dispatch("input");
+  held["data/b.bin"].revision = 7;
+  come();
+  await rest();
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["New text file", "", ""]);
+  assert.throws(() => open.button(offered));
+});
+
+test("a file that goes or changes as it is downloaded takes its prompt with it, and one that could not be saved keeps it", async () => {
+  for (const [refused, isLeft] of [[refusal("file_not_found", "There is no such file.", "not_found"), false], [refusal("file_changed", "That file changed while it was read. Try again."), false], [refusal("piece_invalid", "Nothing is read from there. Read on from what the piece before named.", "invalid_argument"), false], [refusal("too_large", "That file is over 64 MB, more than this page saves.", "invalid_argument"), true]] as const) {
+    const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } };
+    const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+    const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+    const view = files(on);
+    const made = await shown(view);
+    const rest = async () => {
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    };
+    kernel.picked = [picked("a.bin", "mine")];
+    made.button("Put files here").click();
+    await rest();
+    await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+    await rest();
+    const open = form(made, "New text file");
+    const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+    // It was still there as the download began, and the kernel found another as it read on.
+    kernel.download = async () => {
+      if (refused.refusal.reason === "file_not_found") delete held["data/a.bin"];
+      if (["file_changed", "piece_invalid"].includes(refused.refusal.reason)) held["data/a.bin"] = { revision: 6, text: "text by now" };
+      throw refused;
+    };
+    for (const prompt of [() => open, upload]) {
+      if (!isLeft) Object.assign(held, { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } });
+      prompt().button("Download the one that is here").click();
+      await rest();
+      const labels = prompt().tagged("button").map(({ textContent }) => textContent);
+      assert.equal(labels.includes("Replace it unseen"), isLeft, refused.message);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", isLeft ? /over 64 MB/ : /changed or removed meanwhile/);
+    }
+  }
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
@@ -861,7 +1135,250 @@ test("a crew member's tools are sent only where they were changed, and one who i
   const named = { [words("crew.set").labels.name as string]: "Bo", [Text]: "Help." };
   await fill(made, "Add one to your crew", { ...named, [Tools]: " " });
   await fill(made, "Add one to your crew", { ...named, [Tools]: "file.read note.add" });
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", text: "Help." }, { name: "Bo", text: "Help.", tools: ["file.read", "note.add"] }]);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
+});
+
+test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
+  const labels = words("crew.set").labels as { text: string; tools: string };
+  const member = (revision: number, text: string) => ({ name: "Ada", brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+  let held = member(3, "Be brief.");
+  const { ground: on, kernel } = await ground({
+    "crew.list": ({ after }: Json) => (after ? { crew: { members: [held] } } : { crew: { members: [{ ...member(1, "Yours."), name: "aqua" }], next: "aqua" } }),
+    "crew.set": ({ seen, text }: Json) => (seen === held.revision ? { set: { member: (held = member(seen + 1, text)) } } : { changed: { revision: held.revision } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Crew")?.button("More").click();
+  await settle();
+  made.classed("row").find((row) => row.textContent.includes("Ada"))?.button("Change").click();
+  held = member(4, "Be thorough.");
+
+  await fill(made, "Change Ada", { [labels.text]: "Be kind." });
+  const open = form(made, "Change Ada");
+  const typed = open.tagged("textarea")[0] as Page;
+  assert.deepEqual([open.getAttribute("open"), typed.value, held.text], ["", "Be kind.", "Be thorough."]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^Ada was changed elsewhere since you opened this\. Nothing was saved/);
+  assert.deepEqual([open.tagged("dt").map((of) => of.textContent), open.tagged("dd").map((of) => of.textContent)], [[labels.text], ["Be thorough."]]);
+  assert.throws(() => open.button("Change Ada"));
+
+  // Whoever leaves the form there has agreed to nothing: it is asked anew.
+  open.button("Cancel").click();
+  open.open = true;
+  await fill(made, "Change Ada", {});
+  assert.equal(held.text, "Be thorough.");
+  open.button("Save mine over it").click();
+  await settle();
+  assert.deepEqual([held, kernel.asked("crew.set").map(({ seen }) => seen)], [member(5, "Be kind."), [3, 3, 4]]);
+  assert.equal(form(made, "Change Ada"), undefined);
+});
+
+test("a file of a source that was changed elsewhere is not removed, and the page says so", async () => {
+  const { ground: on, kernel } = await ground({ "source.write": { changed: { revision: 9 } } });
+  const made = await shown(entry(on, "t:local.weather-lookup"));
+  const read = kernel.asked("entry.inspect").length;
+  made.button("Remove").click();
+  await settle();
+  assert.match(made.classed("trouble")[0]?.textContent ?? "", /changed elsewhere since this page read it, and nothing was done/);
+  assert.equal(kernel.asked("entry.inspect").length, read);
+});
+
+test("a picker shows what it is handed by its words, finds in a long list, and keeps no choice that is there no more", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  let chosen = 0;
+  const free = picker("Thread", choices, { chose: () => void chosen++ });
+  const kept = picker("Thread", choices, { value: "gone", optional: true });
+  const [one, other] = [free, kept].map(({ element }) => element as unknown as Page) as [Page, Page];
+  const shows = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const pick = (value: string) => {
+    const select = one.tagged("select")[0] as Page;
+    select.value = value;
+    select.dispatch("change");
+  };
+  assert.deepEqual([shows(one), shows(other), kept.read()], [["Loading…"], ["Loading…", "Loading…"], "gone"]);
+
+  await choices.offer(Promise.resolve([["a", "Garden"], ["b", "Plans"]]));
+  assert.deepEqual([shows(one), shows(other)], [["Choose one", "Garden", "Plans"], ["None", "Not in this list any more", "Garden", "Plans"]]);
+  assert.deepEqual([free.read(), kept.read(), one.tagged("input")], [undefined, "gone", []]);
+  pick("b");
+  assert.deepEqual([free.read(), chosen], ["b", 1]);
+
+  const many = Array.from({ length: 20 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]);
+  await choices.offer(Promise.resolve([...many, ["b", "Plans"]]));
+  // A choice is of the list it was made from: of another, none is made yet.
+  assert.deepEqual([free.read(), shows(one).length], [undefined, 22]);
+  pick("b");
+  const find = one.tagged("input")[0] as Page;
+  find.value = "THREAD 1";
+  find.dispatch("input");
+  // What is chosen stays in sight, whatever is looked for.
+  assert.deepEqual(shows(one), ["Choose one", "Thread 1", ...Array.from({ length: 10 }, (_, at) => `Thread ${at + 10}`), "Plans"]);
+  assert.equal(free.read(), "b");
+
+  // An older reading that comes late is not shown over a newer one, and one that failed does not say that there are none.
+  let late: (choices: Choice[]) => void = () => {};
+  const older = choices.offer(new Promise((come) => (late = come)));
+  await choices.offer(Promise.resolve([["a", "Garden"]]));
+  late([["b", "Plans"]]);
+  await older;
+  assert.deepEqual([shows(one), free.read()], [["Choose one", "Garden"], undefined]);
+  await choices.offer(Promise.reject(new Error("away")));
+  assert.deepEqual([shows(one), shows(other), kept.read()], [["This list could not be read."], ["This list could not be read.", "This list could not be read."], "gone"]);
+  await choices.offer(Promise.resolve([]));
+  assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
+});
+
+test("files are offered to whoever was chosen of the thread that is chosen, and to nobody while who sits there is not known", async () => {
+  const [garden, plans] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const seats = { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
+  let sits: unknown = seats;
+  let come: (offers: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [garden, plans].map((thread, at) => ({ thread, title: ["Garden", "Plans"][at], archived: false })) } },
+    "shared_thread.people": () => sits,
+    "file.offers": ({ thread }: Json) => (thread === garden ? { offers: { offers: [] } } : new Promise((resolve) => (come = resolve))),
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(garden);
+  const open = form(made, "Offer files to someone");
+  open.open = true;
+  const to = open.tagged("select")[0] as Page;
+  to.value = OTHER_PERSON;
+  to.dispatch("change");
+
+  // Who sits in the next thread is still being read, and then was not.
+  let late: (people: unknown) => void = () => {};
+  for (const next of [new Promise((resolve) => (late = resolve)), refusal("unavailable", "Your CYFR is out of reach.")]) {
+    sits = next;
+    await chooses(plans);
+    open.button("Offer files to someone").click();
+    await shown(view);
+    assert.deepEqual([to.value, kernel.asked("file.offer")], ["", []]);
+    assert.match(open.classed("trouble")[0]?.textContent ?? "", /^To is missing/);
+    late(seats);
+    await shown(view);
+    // The same person sits there too, and was chosen for the other thread.
+    assert.equal(to.value, "");
+  }
+
+  // The offers of a thread that is chosen no more are not shown when they come.
+  await chooses("");
+  come({ offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } });
+  await shown(view);
+  assert.ok(!made.textContent.includes("a.txt"));
+  assert.equal(open.hidden, true);
+});
+
+test("shared threads that read alike are told apart by who sits there, and then by when they were begun, and never by an id", async () => {
+  const id = (hour: number, end: string) => `sth_${(Date.UTC(2027, 0, 31, hour)).toString(16).padStart(12, "0").replace(/^(.{8})/, "$1-")}-770b-b745-a62792bb87${end}`;
+  const [garden, one, other, third] = [id(8, "01"), id(9, "02"), id(10, "03"), id(11, "04")];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [[garden, "Garden"], [one, "Plans"], [other, "Plans"], [third, "Plans"]].map(([thread, title]) => ({ thread, title, archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [{ person: ME, account: "me" }, ...(thread === third ? [] : [{ person: OTHER_PERSON, account: "bob" }])] } }),
+  });
+  const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
+  const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with bob, begun ${at(9)}`, `Plans, with bob, begun ${at(10)}`, "Plans"]);
+});
+
+test("no two choices read alike, whatever people and threads are called and whenever they were begun", async () => {
+  // Three threads of one title, begun in the same second: two with somebody called alike, and one with the same person as the first.
+  const id = (end: string) => `sth_01a09fee-045b-770b-b745-a62792bb87${end}`;
+  const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
+  const accounts: Record<string, string> = { [EVE]: "https://directory.example/acct_1111aaaa1111", [OTHER_EVE]: "https://directory.example/acct_2222bbbb2222" };
+  const sits: Record<string, string[]> = { [id("01")]: [EVE], [id("02")]: [OTHER_EVE], [id("03")]: [EVE], [id("04")]: [EVE, OTHER_EVE] };
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: (sits[thread] ?? []).map((person) => ({ person, account: accounts[person] })) } }),
+    "file.offers": { offers: { offers: [] } },
+  });
+  on.people.name = (person: string) => (person === ME ? "You" : "@eve");
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const begun = new Date(0x01a09fee045b).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words(thread), [
+    "Choose one",
+    "Plans, with @eve (…aa1111), @eve (…bb2222)",
+    `Plans, with @eve, begun ${begun} (…aa1111) (2 of 2)`,
+    `Plans, with @eve, begun ${begun} (…bb2222)`,
+    `Plans, with @eve, begun ${begun} (…aa1111) (1 of 2)`,
+  ]);
+  thread.value = id("04");
+  thread.dispatch("change");
+  await shown(view);
+  assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…aa1111)", "@eve (…bb2222)"]);
+  assert.equal(kernel.asked("file.offers").length, 1);
+});
+
+test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
+  const shows = () => made.tagged("option").map((option) => option.textContent);
+  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"], ["g", "Caf\u00e9"], ["h", "Cafe\u0301"]];
+  await choices.offer(Promise.resolve(listed));
+  const words = shows();
+  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim().normalize("NFC"))).size], [9, 9]);
+  // Each is called the same whatever order they come in.
+  const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
+  await choices.offer(Promise.resolve([...listed].reverse()));
+  assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
+  assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
+});
+
+test("a choice is found by its name however its accents are spelled", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices).element as unknown as Page;
+  await choices.offer(Promise.resolve([...Array.from({ length: 12 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]), ["c", "Cafe\u0301"]]));
+  const find = made.tagged("input")[0] as Page;
+  for (const asked of ["Cafe\u0301", "caf\u00e9", "  CAFE\u0301 "]) {
+    find.value = asked;
+    find.dispatch("input");
+    assert.deepEqual(made.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9"], asked);
+  }
+});
+
+test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {
+  const [one, other] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false }, { thread: other, title: "Cafe\u0301", archived: false }] } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [{ person: ME, account: "me" }, ...(thread === one ? [{ person: OTHER_PERSON, account: "bob" }] : [])] } }),
+  });
+  assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9, with bob", "Caf\u00e9"]);
+});
+
+test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {
+  let come: (answer: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false }] } },
+    "file.offers": { offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } },
+    "file.accept": () => new Promise((resolve) => (come = resolve)),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(SHARED);
+  made.button(words("file.accept").title).click();
+  await chooses("");
+  come({ accepted: { offer: "ofr_2", files: [] } });
+  await shown(view);
+  assert.equal(kernel.asked("file.offers").length, 1);
+  assert.ok(made.classed("trouble").every((trouble) => trouble.textContent === ""));
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
@@ -895,6 +1412,31 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
   await settle();
   assert.deepEqual(kernel.asked("entry.search"), [{}, {}]);
   assert.deepEqual([message.textContent, retry.hidden, installed.classed("row").length], ["", true, 2]);
+});
+
+test("what a page calls a thing by is a person's word for it, or says what the word means", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+  });
+  const credentials = await shown(settings(on, "credentials"));
+  credentials.button("Change").click();
+  await settle();
+  const paths = form(credentials, "Change OpenAI").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
+  // It says what the rule does: whole parts of a path, and a wildcard that covers what is taken out beside it.
+  assert.match(paths?.tagged("small")[0]?.textContent ?? "", /\/v1\/chat, and not \/v10/);
+  assert.match(form(credentials, "Change OpenAI").textContent, /api\.example\.com stays allowed for as long as that is here/);
+  // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
+  for (const none of ["", " , "]) {
+    await fill(credentials, "Change OpenAI", { "Paths, of those it may now": none });
+    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change OpenAI").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
+  }
+
+  for (const made of [await shown(entries(on)), await shown(entry(on, "r:local.http"))]) {
+    assert.ok(made.textContent.includes("came with CYFR"));
+    assert.doesNotMatch(made.textContent, /\bseed\b/);
+  }
 });
 
 test("each entry is called what it is, and scrolls are found by their kind", async () => {
@@ -1169,7 +1711,7 @@ test("a source file that changes while it is read is not opened to be edited", a
   assert.equal(area()?.value, "begin end");
   made.button("Save").click();
   await settle();
-  assert.deepEqual(kernel.asked("source.write"), [{ entry: "s:local.mine", path: "a.md", at: 4, content: { text: "begin end" } }]);
+  assert.deepEqual(kernel.asked("source.write"), [{ entry: "s:local.mine", path: "a.md", at: revision, content: { text: "begin end" } }]);
 });
 
 test("a source that is saved as it was opened keeps every character, a mark of the encoding too", async () => {
@@ -1290,7 +1832,7 @@ test("the registry on the screen is the one that is asked, for a search and each
   part.button("Get").click();
   await settle();
   assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: MINE }]);
-  assert.equal(made.classed("feedback")[0]?.textContent, `You have ${one.entry} now. Choose it under Details to use it.`);
+  assert.deepEqual(made.classed("feedback").map(({ textContent }) => textContent).filter(Boolean), [`You have ${one.entry} now. Choose it under Details to use it.`]);
   part.button("Search").click();
   await settle();
   assert.deepEqual(asked(), { registry: MINE, text: "rain" });
@@ -1467,7 +2009,7 @@ test("what was changed elsewhere meanwhile is said, and what was filled in is st
   const made = await shown(settings(on, "registries"));
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: AT });
   const filled = form(made, "Choose where a namespace comes from");
-  assert.ok(filled.textContent.includes("This was changed elsewhere since this page read it, and nothing was done."));
+  assert.ok(filled.textContent.includes("This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here. Open the page again to see it as it is now."));
   assert.equal((filled.tagged("input")[0] as Page).value, "bob");
   made.button("Remove").click();
   await settle();
@@ -1495,9 +2037,21 @@ test("every reason a registry is refused for is told with what to do, and in the
 });
 
 test("offering files is acknowledged in the quiet status area", async () => {
-  const { ground: on, kernel } = await ground({ "file.offer": {} });
+  const { ground: on, kernel } = await ground({
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+    "file.offers": { offers: { offers: [] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED.replace("8798", "8799"), title: "Garden", archived: false }, { thread: SHARED, title: "Plans", archived: false, with: { person: OTHER_PERSON, account: "bob" } }, { thread: "sth_2", title: "Attic", archived: true }] } },
+  });
   const offered = await shown(files(on));
-  await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
+  const thread = offered.tagged("select")[0] as Page;
+  assert.equal(form(offered, "Offer files to someone").hidden, true);
+  thread.value = SHARED;
+  thread.dispatch("change");
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const to = form(offered, "Offer files to someone").tagged("select")[0] as Page;
+  // Everyone who sits there but the person themself, by what they are called and never by an id.
+  assert.deepEqual([thread, to].map((of) => of.tagged("option").map((option) => option.textContent)), [["Choose one", "Garden", "Plans, with bob"], ["Choose one", "bob"]]);
+  await fill(offered, "Offer files to someone", { To: OTHER_PERSON, Files: "data/notes.md" });
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
   const feedback = offered.classed("feedback")[0];
   assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", "Offered."]);
