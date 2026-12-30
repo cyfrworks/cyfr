@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A person's paired devices, those that ask to be, and their sessions.
+
+import { el } from "../dom.ts";
+import { type Ground, type Page, empty, part, pill, row, when } from "../parts.ts";
+
+export function devices(ground: Ground, page: Page): void {
+  const { kernel } = ground;
+  const sessions = el("div", { class: "rows" });
+  const list = page.list(
+    async () => {
+      const { listed } = await kernel.call("session.list", {});
+      const rows = listed.sessions.map(({ address, here, opened_at, expires_at }) =>
+        row(address, el("span", { class: "setting-meta" }, here && pill("This session"), `Opened ${when(opened_at)} · Expires ${when(expires_at)}`)),
+      );
+      sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
+      return { items: listed.devices };
+    },
+    ({ device, name, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(state === "admitted" ? "Paired" : "Removed"), when(at)), state === "admitted" && page.act("pairing.remove", { device }, again)),
+    "No device of yours is paired.",
+  );
+  const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.");
+  page.add(
+    part("Paired devices", list.element),
+    part("Pairing requests", el("p", { class: "quiet" }, "Open Security in the CYFR bar to answer a pairing request."), waiting.element),
+    part("Active sessions", sessions),
+  );
+}
