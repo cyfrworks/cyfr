@@ -219,6 +219,10 @@ export class Page {
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
+  /** What a button says that it does: what it asks, for as long as it does. */
+  get says(): string {
+    return this.getAttribute("aria-label") ?? this.textContent;
+  }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
     const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
@@ -251,6 +255,10 @@ export class Page {
     Object.assign(document, { activeElement: this });
   }
   scrollIntoView(): void {}
+  showPopover(): void {}
+  scrollBy(_: number, by: number): void {
+    this.scrollTop += by;
+  }
   setPointerCapture(): void {}
   get offsetWidth(): number {
     return this.rect.width;
@@ -259,7 +267,8 @@ export class Page {
     return this.rect.height;
   }
   getBoundingClientRect(): object {
-    return this.rect;
+    const { x, y, width, height } = this.rect;
+    return { ...this.rect, left: x, top: y, right: x + width, bottom: y + height };
   }
 }
 
@@ -267,6 +276,8 @@ export class Page {
 export function page(): Page {
   const [body, defaultView] = [new Page("body"), new Page("window")];
   Object.assign(globalThis, {
+    innerWidth: 1280,
+    innerHeight: 800,
     addEventListener: defaultView.addEventListener.bind(defaultView),
     removeEventListener: defaultView.removeEventListener.bind(defaultView),
     document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) },

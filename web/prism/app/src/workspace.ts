@@ -158,9 +158,15 @@ export function workspace(transport: Transport): void {
         known(thread) {
           if (openedOn !== undefined) drafts.binds(dayOf(openedOn), thread);
           [openedOn, threadHere] = [undefined, thread];
+          threads.begun(thread);
           void threads.read();
         },
         stale: () => void threads.look(),
+        asked(thread) {
+          if (threads.today === thread) return;
+          threads.begun(thread);
+          void threads.read();
+        },
         async update(change) {
           if (!named) return;
           await threads.change(named, change);

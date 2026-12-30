@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { test } from "node:test";
-import { fixtureId } from "../../test/fixture-names.ts";
+import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
 import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
@@ -67,7 +67,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     if (t !== "op") return;
     const why = checkedCall(op, args);
     if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
-    const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
+    const given = answers[op];
+    const held = op in answers ? await (typeof given === "function" ? given(args) : given) : defaults[op] ?? reads(op, args);
     const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });
   }
@@ -391,22 +392,27 @@ async function withAda(was: Json, answers: Json = {}) {
       return asked("message.send").length;
     },
     waits: () => (composer().classed("waits")[0] as Page).textContent,
+    /** Whom the box asks for words to. */
+    asks: () => words().getAttribute("placeholder"),
     told: () => (body.classed("turn")[0] as Page).textContent,
   };
 }
+/** Whom the box names once it is known who answers. */
+const answers = (row: { retired?: boolean }) => `Say something to ${row.retired ? "your Aqua" : "Ada"}`;
 const INSTEAD = "Ada is retired: your Aqua answers what you say here.";
 const FINDING = "Finding out who answers here…";
 
 test("nothing is sent in the thread of one of the crew until it is known who answers, and what was written stays", async () => {
   for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
-    const { answers, row, rows, link, type, sends, waits, told, words, composer, asked, turns, press, CREW } = await withAda(was);
+    const { answers: given, row, rows, link, type, sends, waits, told, asks, words, composer, asked, turns, press, CREW } = await withAda(was);
     await press("Settings");
     const held = later<unknown>();
-    answers["thread.list"] = held.promise;
+    given["thread.list"] = held.promise;
     link().click();
     await turns();
     type("What do you think?");
     assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", FINDING, ""]);
+    assert.equal(asks(), "Say something");
     // It can be written meanwhile, and files put with it.
     assert.deepEqual([composer().button("Send").disabled, words().disabled ?? false, composer().button("Attach files").disabled ?? false], [true, false, false]);
     type("What do you think of it?");
@@ -414,6 +420,7 @@ test("nothing is sent in the thread of one of the crew until it is known who ans
     await turns();
     // The earlier presses send nothing now that it is known.
     assert.deepEqual([asked("message.send"), words().value, waits(), told()], [[], "What do you think of it?", "", says]);
+    assert.equal(asks(), answers(now));
     await press("Send", composer());
     assert.deepEqual([asked("message.send"), words().value], [[{ thread: CREW, body: "What do you think of it?" }], ""]);
   }
@@ -421,24 +428,26 @@ test("nothing is sent in the thread of one of the crew until it is known who ans
 
 test("where it could not be found out who answers that is said, and asked again when its person has it asked", async () => {
   for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
-    const { answers, row, rows, link, type, sends, waits, told, words, composer, press, turns } = await withAda(was);
+    const { answers: given, row, rows, link, type, sends, waits, told, asks, words, composer, press, turns } = await withAda(was);
     await press("Settings");
-    answers["thread.list"] = undefined;
+    given["thread.list"] = undefined;
     link().click();
     await turns();
     type("What do you think?");
     const REFUSED = "It could not be found out who answers here, so nothing can be sent. No thread.list.Try again";
     assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", REFUSED, ""]);
+    assert.equal(asks(), "Say something");
     // Refused once more it is offered once more.
     await press("Try again", composer());
     assert.deepEqual([await sends(), waits()], [0, REFUSED]);
     // It is among those of nobody here.
-    answers["thread.list"] = rows();
+    given["thread.list"] = rows();
     await press("Try again", composer());
     assert.deepEqual([await sends(), waits()], [0, REFUSED.replace("No thread.list.", "This thread is not among yours.")]);
-    answers["thread.list"] = rows(row(now));
+    given["thread.list"] = rows(row(now));
     await press("Try again", composer());
     assert.deepEqual([words().value, waits(), told()], ["What do you think?", "", says]);
+    assert.equal(asks(), answers(now));
     assert.equal(document.activeElement, words());
     assert.equal(await sends(), 1);
   }
@@ -672,7 +681,7 @@ test("what is typed in a thread and not sent is there when its person comes back
   await press("Files");
   // Whom the words were for comes back with them: nothing that was meant for one's own Aqua is said to everyone.
   await press("Garden");
-  assert.deepEqual([words().value, alone().checked, words().getAttribute("placeholder")], ["what do you make of Bob?", true, "Ask your Aqua privately"]);
+  assert.deepEqual([words().value, alone().checked, composer().classed("readers")[0]?.textContent], ["what do you make of Bob?", true, "Only you and your Aqua read this"]);
   await press("Move the blog");
   assert.equal(words().value, "the old posts");
   assert.equal(draft(), held([THREAD, "for today"], [SHARED, "what do you make of Bob?", true], [blog, "the old posts"]));
@@ -716,13 +725,13 @@ test("a message to one's own Aqua alone that did not go never lends its words to
   const [first, second] = [later<unknown>(), later<unknown>()];
   const answers = { ...inGarden(), "message.send": first.promise };
   const at = await opened(1200, answers);
-  const { words, type, aside, stands, unsent, open } = composer(at);
+  const { type, aside, stands, unsent, open } = composer(at);
   await open("Garden");
   aside(true);
   type("what do you make of Bob?");
   await at.press("Send");
   // The box is clear, and for everyone, as it says.
-  assert.deepEqual([stands(), words().getAttribute("placeholder"), at.body.button("Send").disabled], [["", false], "Say something to everyone here", true]);
+  assert.deepEqual([stands(), at.body.classed("readers")[0]?.textContent, at.body.button("Send").disabled], [["", false], "Everyone here reads this", true]);
   type("The hedge is cut.");
   first.resolve(undefined);
   await at.turns();
@@ -787,11 +796,130 @@ test("a thread that is opened again before a message was answered shows that it 
     await open("Move the blog");
     await open("Garden");
     assert.deepEqual([stands(), unsent(), at.body.button("Send").disabled], [["", false], ["On its way: cannot send"], true]);
-    answered.resolve(goes ? { sent: { message: "m1", seq: 1, thread: THREAD } } : undefined);
+    answered.resolve(goes ? { sent: { message: idAt("msg", Date.now()), seq: 1, thread: THREAD } } : undefined);
     await at.turns();
     assert.deepEqual([stands(), unsent()], [goes ? ["", false] : ["cannot send", true], []]);
     assert.equal(at.body.classed("talk")[0]?.textContent.includes("No message.send."), !goes);
-    assert.equal(at.body.classed("turn")[0]?.textContent.startsWith("Said to your Aqua alone"), goes);
+    assert.equal(at.body.classed("turn")[0]?.textContent.startsWith("Asked your Aqua alone."), goes);
+  }
+});
+
+test("a shared thread says how it goes with what was asked there of one's Aqua alone, and is the way to where that is answered, until its person goes there or sends another thing", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: day * 86_400_000 + 40_000_000 });
+  const asked = Date.now();
+  const today = idAt("thr", asked - 1000);
+  let goes = true;
+  const at = await opened(1200, { ...inGarden(), "thread.list": { threads: { threads: [{ id: today, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD, kind: "workspace", title: "Move the blog", archived: false, at: 1 }] } }, "message.send": ({ aside }: Json) => (goes ? { sent: { message: idAt("msg", asked), seq: 7, thread: aside ? today : SHARED } } : undefined) });
+  const { type, aside, open } = composer(at);
+  const line = () => (at.body.classed("turn")[0] as Page | undefined)?.textContent;
+  const own = () => at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === today)?.id;
+  const turns = (seq: number, state: string, begun = asked) => at.says({ t: "ev", id: own(), seq: String(seq), data: { turn: { id: idAt("turn", begun), state } } });
+  const asks = async () => {
+    aside(true);
+    type("what do you make of this?");
+    await at.press("Send");
+  };
+  const under = "Asked your Aqua alone. It answers in Today, where only you see it.Open it";
+  await open("Garden");
+  await asks();
+  assert.deepEqual([at.heading(), line()], ["Garden", under]);
+  // What its Aqua did there before is no answer to this.
+  turns(6, "answered", asked - 1);
+  assert.equal(line(), under);
+  const way = at.body.button("Open it");
+  for (const [seq, state, words] of [
+    [8, "working", "Asked your Aqua alone. It answers in Today, where only you see it."],
+    [9, "waiting", "Your Aqua is waiting for you in Today."],
+    [10, "failed", "Your Aqua could not answer you. You see why in Today."],
+    [11, "stopped", "Your Aqua was stopped before it answered you in Today."],
+    [12, "answered", "Your Aqua has answered you in Today."],
+  ] as const) {
+    turns(seq, state);
+    assert.equal(line(), `${words}Open it`);
+  }
+  // It is the same button all along, and keeps the keyboard. Nothing of it is among what everyone reads, or can be stopped here.
+  assert.deepEqual([at.body.button("Open it") === way, at.body.button("Stop").hidden, (at.body.classed("said")[0] as Page).children.length], [true, true, 0]);
+  // It stands there still as its person comes back, and says the day once that is over.
+  await open("Move the blog");
+  assert.equal(line(), "");
+  await open("Garden");
+  t.mock.timers.setTime(asked + 86_400_000);
+  turns(12, "answered");
+  assert.equal(line(), `Your Aqua has answered you in your thread of ${new Date(asked).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" })}.Open it`);
+  t.mock.timers.setTime(asked);
+  // One that did not go leaves it there, and one that went takes it away.
+  goes = false;
+  type("Good morning");
+  await at.press("Send");
+  assert.equal(line(), "Your Aqua has answered you in Today.Open it");
+  goes = true;
+  await at.press("Send");
+  assert.equal(line(), "");
+  await asks();
+  assert.equal(line(), under);
+  await at.press("Open it");
+  assert.equal(at.heading(), "Today");
+  await open("Garden");
+  assert.equal(line(), "");
+});
+
+test("whoever asks their Aqua alone before there is a thread of the day has that be today's at once, also where the list cannot be read again", async () => {
+  const begun = idAt("thr", Date.now());
+  for (const reads of [true, false]) {
+    const answers: Record<string, unknown> = { ...inGarden(), "message.send": { sent: { message: idAt("msg", Date.now()), seq: 1, thread: begun } } };
+    answers["thread.list"] = { threads: { threads: [] } };
+    const at = await opened(1200, answers);
+    const { type, aside, open } = composer(at);
+    const before = at.asked("thread.list").length;
+    await open("Garden");
+    aside(true);
+    type("what do you make of this?");
+    answers["thread.list"] = reads ? { threads: { threads: [{ id: begun, kind: "daily", day, title: "", archived: false, at: 1 }] } } : undefined;
+    await at.press("Send");
+    assert.equal(at.asked("thread.list").length > before, true);
+    await open("Today");
+    assert.deepEqual([at.heading(), at.reading().some(({ stream, args }) => stream === "thread.events" && args.thread === begun)], ["Today", true]);
+    type("and this");
+    await at.press("Send");
+    assert.equal((at.asked("message.send").at(-1) as Json).thread, begun);
+  }
+});
+
+test("what is asked of one's Aqua alone and is answered after midnight is in the thread of the day before, and what is written in Today by then stays there", async (t) => {
+  const midnight = (day + 1) * 86_400_000;
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  const [begun, next] = [idAt("thr", midnight - 80), idAt("thr", midnight + 5000)];
+  const row = (id: string, of: number) => ({ id, kind: "daily", day: of, title: "", archived: false, at: 1 });
+  for (const reads of ["at once", "late", "never"]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: midnight - 100 });
+    const [answered, list] = [later<unknown>(), later<unknown>()];
+    const answers: Record<string, unknown> = { ...inGarden(), "thread.list": { threads: { threads: [] } }, "message.send": answered.promise };
+    const at = await opened(1200, answers);
+    const { type, aside, stands, open } = composer(at);
+    await open("Garden");
+    aside(true);
+    type("what do you make of this?");
+    await at.press("Send");
+    const rows = { threads: { threads: [row(begun, day)] } };
+    answers["thread.list"] = reads === "at once" ? rows : reads === "late" ? list.promise : undefined;
+    t.mock.timers.tick(210);
+    await open("Today");
+    type("good morning");
+    answered.resolve({ sent: { message: idAt("msg", midnight - 80), seq: 1, thread: begun } });
+    await at.turns();
+    list.resolve(rows);
+    await at.turns();
+    assert.deepEqual([at.heading(), stands()[0]], ["Today", "good morning"], reads);
+    await open("Garden");
+    assert.equal(at.body.classed("turn")[0]?.textContent, `Asked your Aqua alone. It answers in your thread of ${that}, where only you see it.Open it`);
+    await open("Today");
+    answers["message.send"] = { sent: { message: idAt("msg", midnight + 5000), seq: 1, thread: next } };
+    await at.press("Send");
+    assert.deepEqual([at.asked("message.send").at(-1), at.heading()], [{ body: "good morning" }, "Today"], reads);
+    await open("Garden");
+    await at.press("Open it");
+    assert.equal(at.heading(), that, reads);
   }
 });
 
@@ -852,6 +980,76 @@ test("a page that is left open overnight says the day of the thread it writes to
       // A day with no thread yet is one from its first words on.
       assert.deepEqual(at.asked("message.send")[1], { body: "good morning", ...(hasNext || !there ? { thread: next } : {}) }, name);
     }
+  }
+});
+
+test("which day's thread is open is known whatever the list shows: one that was begun while those put away are listed is of its day the next morning", async (t) => {
+  const begun = idAt("thr", day * 86_400_000 + 80_000_000);
+  const row = { id: begun, kind: "daily", day, title: "", archived: false, at: 1 };
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  for (const how of ["back again", "nothing lost", "back again, and it cannot be read by itself"]) {
+    const isRefused = how.endsWith("itself");
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 80_000_000 });
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": { sent: { message: "m1", seq: 1, thread: begun } } };
+    const at = await opened(1200, answers);
+    const { type, stands } = composer(at);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Show those put away", list);
+    // As the home has it: among those in use, and in no list of those put away.
+    let isBegun = false;
+    answers["thread.list"] = ({ archived, before }: Json) => (isRefused && before !== undefined ? undefined : { threads: { threads: isBegun && !archived ? [row] : [] } });
+    type("good evening");
+    isBegun = true;
+    await at.press("Send");
+    type("a late thought");
+    const night = (day + 1) * 86_400_000 + 1500 - Date.now();
+    if (how !== "nothing lost") at.home("lost");
+    if (how !== "nothing lost") t.mock.timers.setTime(Date.now() + night);
+    else t.mock.timers.tick(night);
+    if (how !== "nothing lost") at.home("live", { epoch: 2 });
+    await at.turns();
+    const current = () => list.classed("thread-link").filter((link) => link.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
+    assert.deepEqual([at.heading(), stands()[0], current()], [that, "a late thought", []], how);
+    await at.press("Send");
+    assert.deepEqual(at.asked("message.send").at(-1), { thread: begun, body: "a late thought" });
+  }
+});
+
+test("a first message that is answered after midnight is in the thread of the day its home had it, and Today is another", async (t) => {
+  const midnight = (day + 1) * 86_400_000;
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  const [begun, next] = [idAt("thr", midnight - 80), idAt("thr", midnight + 5000)];
+  for (const reads of [true, false]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: midnight - 100 });
+    const answered = later<unknown>();
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": answered.promise };
+    const at = await opened(1200, answers);
+    const { type, stands, open } = composer(at);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Show those put away", list);
+    // The list that is shown is read, and it by itself is not.
+    answers["thread.list"] = ({ archived, before }: Json) => (before !== undefined && !reads ? undefined : { threads: { threads: archived ? [] : [{ id: begun, kind: "daily", day, title: "", archived: false, at: 1 }] } });
+    type("good evening");
+    await at.press("Send");
+    t.mock.timers.tick(210);
+    answered.resolve({ sent: { message: idAt("msg", midnight - 80), seq: 1, thread: begun } });
+    await at.turns();
+    assert.equal(at.heading(), that);
+    // Also once the page itself has seen the day end.
+    t.mock.timers.tick(2000);
+    await at.turns();
+    assert.equal(at.heading(), that);
+    type("still of yesterday");
+    // Today is one that is not begun yet, with nothing in its box, and what is said there goes to no other.
+    await open("Today");
+    assert.deepEqual([at.heading(), stands()[0]], ["Today", ""]);
+    answers["message.send"] = { sent: { message: idAt("msg", midnight + 5000), seq: 1, thread: next } };
+    type("good morning");
+    await at.press("Send");
+    assert.deepEqual([at.asked("message.send"), at.heading()], [[{ body: "good evening" }, { body: "good morning" }], "Today"]);
+    assert.equal(at.draft(), held([begun, "still of yesterday"]));
   }
 });
 

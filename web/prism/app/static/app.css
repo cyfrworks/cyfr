@@ -532,6 +532,29 @@ button:is(.primary, .send):hover:enabled, .form.primary > summary:hover {
 }
 button:is(.primary, .send):disabled { background: var(--surface-inset); color: var(--ink-secondary); }
 button.sure { border-color: var(--status-bad); color: var(--status-bad); }
+/* What a button says that is pressed once lies at it, over all of the page: nothing cuts it off or moves by it. */
+.asks {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  height: auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-raised);
+  font-size: 13px;
+  font-weight: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+button.sure ~ .asks { border-color: var(--status-bad); }
+.asks > strong { display: block; color: var(--status-bad); }
 button.link {
   display: inline;
   min-height: 0;
@@ -673,7 +696,6 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .thread-card > .acts { justify-content: end; font-size: 13px; }
 .talk > .tc-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
 .tc-goes { font-size: 13px; overflow-wrap: anywhere; }
-.tc-goes:empty { display: none; }
 .said > li[data-by]::before, .by {
   display: block;
   margin-bottom: var(--space-1);
@@ -681,6 +703,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   font: var(--weight-semibold) 12px/1.5 var(--font-sans);
 }
 .said > li[data-by]::before { content: attr(data-by); }
+.said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
+.said > li[data-by=""][data-at]::before { content: attr(data-at); }
+.by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
@@ -738,7 +763,7 @@ figure { margin: var(--space-2) 0 0; }
 .unsent > * { display: grid; gap: var(--space-1); }
 .unsent p { margin: 0; overflow-wrap: anywhere; }
 .unsent .quiet { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.compose-actions, .compose-send, .chosen, .aside, .pointing, .waits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.compose-actions, .compose-send, .chosen, .aside, .pointing, .readers, .waits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .compose-send { margin-inline-start: auto; }
 .composer .icon { border-color: transparent; color: var(--ink-secondary); }
 .composer .send { min-width: 68px; }
@@ -746,7 +771,10 @@ figure { margin: var(--space-2) 0 0; }
 .aside:has(:checked) { background: var(--accent-soft); color: var(--accent-strong); }
 .aside input { margin-inline-start: var(--space-2); }
 .pointing { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; }
-.waits { padding: 0 var(--space-2); font-size: 12px; }
+.waits, .readers { padding: 0 var(--space-2); font-size: 12px; }
+.readers { margin: 0; }
+.readers svg { width: 18px; height: 18px; }
+.readers[data-alone="true"] { color: var(--accent-strong); }
 .waits button { min-height: 28px; font-size: 12px; }
 .pointing button { min-height: 28px; margin-inline-start: auto; border-color: transparent; background: transparent; font-size: 12px; }
 .tools { display: flex; gap: var(--space-1); padding: 2px var(--space-3); }
@@ -788,6 +816,8 @@ figure { margin: var(--space-2) 0 0; }
 .what strong { font-weight: var(--weight-semibold); }
 .row-meta { font-size: 13px; }
 .row .acts { margin-inline-start: auto; font-size: 13px; }
+/* Under all of its row, and no wider than is read well: a greatest width would let it up beside the buttons. */
+.row-says { flex: 0 0 100%; box-sizing: border-box; margin: 0; padding-inline-end: max(0px, calc(100% - 44rem)); font-size: 13px; }
 .row button { min-height: 32px; }
 /* What goes with a row and has more to say than fits beside it. */
 .row-below, .row-below > [role="group"] { display: grid; gap: var(--space-2); }

@@ -124,7 +124,7 @@ async fn one_of_the_operators_own_network_is_reached_in_the_clear() {
     assert!(sent.iter().all(|it| it.address == (private, 8080).into()));
     let home = Home::open();
     let args = json!({ "server": "github", "at": at("http://tools.example/mcp") });
-    let refused = home.connects(args).await;
+    let refused = home.create(&person(home.me), raw(None, &args)).await;
     assert_eq!(reason(refused), "server_address_invalid");
 }
 
