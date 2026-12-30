@@ -763,6 +763,18 @@ pub(crate) fn note(rows: &impl ScopedRead, id: StandingId) -> Result<Option<Note
     })
 }
 
+/// What the schedule, the webhook or the feed `id` is called. None once it is
+/// gone.
+pub(crate) fn called(rows: &impl ScopedRead, id: StandingId) -> Read<Option<String>> {
+    if let Some(schedule) = schedules::find(rows, id)? {
+        return Ok(Some(schedule.title));
+    }
+    if let Some(webhook) = webhooks::find(rows, id)? {
+        return Ok(Some(webhook.title));
+    }
+    Ok(feeds::find(rows, id)?.map(|feed| feed.binding.name))
+}
+
 impl Opus {
     /// Gives `begun` out without having whoever claimed it wait for the
     /// worker service.

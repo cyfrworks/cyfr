@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
-use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
+use arca::{AthanorRead, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
@@ -188,6 +188,11 @@ const UNDECLARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("path_undeclared"),
     "This path is not one its manifest names.",
+);
+const ASKER_OVER: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("asker_over"),
+    "The run that asked has ended, so there is nothing to allow once.",
 );
 const NO_ANSWER: Refusal = Refusal::new(
     Class::NotFound,
@@ -388,8 +393,8 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
         return Ok(true);
     }
     let shown = shown_of(row)?;
-    let asked = (&*shown.title, sentence_of_line(&core.catalog, row));
-    Ok(surface.holds(asked, &shown.facts))
+    let sentence = sentence_of_line(&core.catalog, row);
+    Ok(surface.holds((&*shown.title, sentence.as_deref()), &shown.facts))
 }
 
 /// What stands in the line of an operation in the place of its digest's kind,
@@ -445,9 +450,17 @@ fn circumstances(
         surface.allows_once && surface.is_told(row) && is_told_whole(core, row, surface)?;
     Ok(authority::Circumstances {
         channel_allows_once: allows_once,
+        asker_is_over: asker_is_over(row),
         depleted: core.store.reserve() == ReserveState::Depleted,
         reduces_authority: reduces(&core.catalog, row),
     })
+}
+
+/// Whether whatever asked `row` goes on no more, however it is answered. A run
+/// ends as its card is left for its person (`leave`). A turn waits, and goes
+/// on by the answer.
+fn asker_is_over(row: &CardRow) -> bool {
+    row.state == CardState::Left && row.asker.starts_with(RUN)
 }
 
 /// Every verdict `surface` may give the waiting card `row` now, as
@@ -565,13 +578,16 @@ pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> 
     Ok(())
 }
 
+/// What a card of a line that a run asked names its asker by.
+const RUN: &str = "run:";
+
 /// How the card of a line names who asked it: one attempt of a run, which is
 /// its fence, or a turn. A turn's fence rises with each of its steps, and it
 /// takes a step to be told the answer: what it was allowed is the turn's.
 /// None for whoever asks no line.
 pub(crate) fn asker(by: Actor, fence: Generation) -> Option<String> {
     match by {
-        Actor::Run { id, .. } => Some(format!("run:{id}:{}", fence.get())),
+        Actor::Run { id, .. } => Some(format!("{RUN}{id}:{}", fence.get())),
         Actor::Turn { id, .. } => Some(format!("turn:{id}")),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => None,
     }
@@ -825,7 +841,7 @@ pub(crate) fn item(
             let mut shown = shown_of(row)?;
             let sentence = sentence_of_line(catalog, row);
             if waiting && surface.is_told(row) {
-                let asked = (&*shown.title, sentence);
+                let asked = (&*shown.title, sentence.as_deref());
                 if !surface.holds(asked, &shown.facts) {
                     shown.facts = surface.told(asked, shown.facts, link.as_deref());
                     shown.payload = None;
@@ -842,7 +858,6 @@ pub(crate) fn item(
                 facts.extend(always.about.into_iter().map(|it| fact("Always allows", it)));
             }
             payload = shown.payload.filter(|_| waiting);
-            let sentence = sentence.map(str::to_owned);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
                 CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
@@ -876,6 +891,7 @@ pub(crate) fn item(
     }
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     Ok(system::Card {
+        asked_at: (row.state == CardState::Left).then(|| row.id.minted_at()),
         card: row.id,
         deadline: row.deadline,
         facts,
@@ -895,20 +911,33 @@ pub(crate) fn item(
 
 /// What is said on a card of a line or an ask beside its title, where it
 /// says more than its facts do.
-fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<&'static str> {
+fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let line = row.line.as_deref().unwrap_or_default();
-    if line_of(line) == Some(LineName::Operation) {
-        let named = line.split(':').nth(1).and_then(OpName::parse)?;
-        return catalog.operation(&named)?.sentence;
-    }
-    match answered_as(catalog, row) {
-        authority::Card::Ask => Some("The reagent asks to do this."),
-        authority::Card::LineSecret => Some("The code that asks reads the secret itself."),
-        authority::Card::Line
-        | authority::Card::LineOnce
-        | authority::Card::FreshConfirmation
-        | authority::Card::RestoreChecklist => None,
-    }
+    let card = answered_as(catalog, row);
+    let asks = if line_of(line) == Some(LineName::Operation) {
+        let named = line.split(':').nth(1).and_then(OpName::parse);
+        named.and_then(|name| catalog.operation(&name)?.sentence)
+    } else {
+        match card {
+            authority::Card::Ask => Some("The reagent asks to do this."),
+            authority::Card::LineSecret => Some("The code that asks reads the secret itself."),
+            authority::Card::Line
+            | authority::Card::LineOnce
+            | authority::Card::FreshConfirmation
+            | authority::Card::RestoreChecklist => None,
+        }
+    };
+    let over = asker_is_over(row).then_some(match card {
+        authority::Card::LineOnce => {
+            "The run that asked has ended, so this was not done. It is never allowed for good."
+        }
+        _ => {
+            "The run that asked has ended, so this was not done. What you always allow holds for \
+             the next one."
+        }
+    });
+    let said: Vec<_> = asks.into_iter().chain(over).collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// Where its person answers `row` with what the surface it is shown on `may`
@@ -1973,6 +2002,7 @@ pub(crate) fn answers(
             statement: "ANSWERS_AFTER",
         })?;
         Ok(system::Answer {
+            may_be_for_any: may_be_for_any(&row),
             about: row.about,
             answer: row.id,
             caller: row.named,
@@ -2094,8 +2124,7 @@ pub(crate) fn forget(
 /// Who a standing answer for any caller is for, as its person reads it.
 const ANYONE: &str = "Any reagent";
 
-/// The standing answer `id`, if its person may have it cover any caller: it
-/// allows, one caller has it, and the tables give its line such an answer.
+/// The standing answer `id`, if its person may have it cover any caller.
 fn narrow(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
@@ -2108,10 +2137,16 @@ fn narrow(
         "This answer is for the one who asked, and for nobody else.",
     );
     let answer = own_answer(rows, athanor, id, now)?;
+    let may_be = may_be_for_any(&answer);
+    may_be.then_some(answer).ok_or(NOT_BROADENED)
+}
+
+/// Whether `answer` may be made one for any caller: it allows, one caller has
+/// it, and the tables give its line such an answer.
+fn may_be_for_any(answer: &AnswerRow) -> bool {
     let any = line_of::<LineName>(&answer.line)
         .is_some_and(|line| authority::tables().any_caller(line).is_some());
-    let one = answer.allow && answer.caller.is_some();
-    (any && one).then_some(answer).ok_or(NOT_BROADENED)
+    any && answer.allow && answer.caller.is_some()
 }
 
 /// What a confirmation shows of the standing answer that `system.broaden`
@@ -2324,7 +2359,7 @@ fn shown(
     catalog: &Catalog,
     line: &Line,
     ways: &[Way],
-    (begun_by, from): (Option<BegunBy>, Option<&'static str>),
+    (begun_by, from): (Option<BegunBy>, Option<AskedFrom>),
 ) -> Result<String, Refusal> {
     let caller = match (&line.entry, line.by) {
         (Some(entry), _) => entry.to_string(),
@@ -2338,7 +2373,11 @@ fn shown(
         untrusted,
     };
     let mut facts = vec![fact("Asked by", &caller, false)];
-    facts.extend(from.map(|from| fact(ASKED_FROM, from, false)));
+    if let Some(AskedFrom { what, called }) = from {
+        facts.push(fact(ASKED_FROM, what, false));
+        // Its person or a model wrote it.
+        facts.extend(called.map(|called| fact("Called", &inert(&called), true)));
+    }
     let mut payload = None;
     let title = match &line.kind {
         LineKind::Aloud { .. } => "Say this where others read",
@@ -2461,22 +2500,37 @@ fn shown(
     serde_json::to_string(&shown).map_err(|_| UNSHOWN)
 }
 
-/// What a card calls where its line was asked from: never what was said there,
-/// nor in which chat. None where nobody says, or what began it is gone.
+/// Where a line was asked from, as its card says it.
+struct AskedFrom {
+    what: &'static str,
+    /// What the schedule, the webhook or the feed is called.
+    called: Option<String>,
+}
+
+/// Where `begun_by` says a line was asked from: never what was said there, nor
+/// in which chat. None where nobody says, or what began it is gone.
 fn asked_from(
-    rows: &Rows<'_, '_>,
+    core: &Core,
+    rows: (&Rows<'_, '_>, &AthanorRead<'_, '_>),
     begun_by: Option<BegunBy>,
-) -> Result<Option<&'static str>, Refusal> {
-    Ok(match begun_by {
-        None => None,
-        Some(BegunBy::Person) => Some("CYFR"),
-        Some(BegunBy::Standing(id)) => rows.standing(id)?.map(|row| match row.kind {
-            StandingKind::Channel => "A chat",
-            StandingKind::Schedule => "A schedule",
-            StandingKind::Webhook => "A webhook",
-            StandingKind::Feed => "A feed",
-        }),
-    })
+) -> Result<Option<AskedFrom>, Refusal> {
+    let (home, own) = rows;
+    let from = |what, called| Some(AskedFrom { what, called });
+    let id = match begun_by {
+        None => return Ok(None),
+        Some(BegunBy::Person) => return Ok(from("CYFR", None)),
+        Some(BegunBy::Standing(id)) => id,
+    };
+    let Some(row) = home.standing(id)? else {
+        return Ok(None);
+    };
+    let what = match row.kind {
+        StandingKind::Channel => return Ok(from("A chat", None)),
+        StandingKind::Schedule => "A schedule",
+        StandingKind::Webhook => "A webhook",
+        StandingKind::Feed => "A feed",
+    };
+    Ok(from(what, core.definitions.called(own, id)?))
 }
 
 /// Decides one guarded call: by a standing answer, by what was answered to
@@ -2516,7 +2570,6 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
     let basis = core.continuing(tx, person, claim, None)?;
     let own = core.enter(tx, &basis)?;
     let begun_by = core.fences.begun_by(&tx.read_athanor(&own), claim)?;
-    drop(own);
     let found = basis.found;
     let asked = rows.card_asked(found.athanor, &asker, line.number)?;
     let another = |row: &CardRow| row.digest != line.digest || row.manifest != Some(line.manifest);
@@ -2579,7 +2632,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         keep(&rows, &mut row)?;
         return Ok(Checked::Allowed(allowed));
     }
-    let from = asked_from(&rows, begun_by)?;
+    let from = asked_from(core, (&rows, &tx.read_athanor(&own)), begun_by)?;
     let shown = shown(&core.catalog, line, &ways, (begun_by, from))?;
     let best = ways.into_iter().next().ok_or(NO_CREDENTIAL)?;
     let stood = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
@@ -2675,9 +2728,11 @@ pub(crate) fn waiting(
     let so = circumstances(core, &row, surface)?;
     let (tables, card) = (authority::tables(), answered_as(&core.catalog, &row));
     if !tables.settles(card, surface.of, settlement.verdict, so) {
-        // What the surface may give and a depleted home does not take is
-        // refused as anything is that would take more on.
+        // What the surface may give, and what asked is over for, says so. What
+        // a depleted home does not take is refused as anything is that would
+        // take more on.
         let room = authority::Circumstances {
+            asker_is_over: false,
             depleted: false,
             ..so
         };
@@ -2685,8 +2740,13 @@ pub(crate) fn waiting(
         let for_good = card == authority::Card::LineOnce
             && settlement.verdict == Verdict::AllowAlways
             && settles(Verdict::AllowOnce);
+        let over = settlement.verdict == Verdict::AllowOnce && so.asker_is_over;
         return Err(if settles(settlement.verdict) {
-            StoreError::Depleted.into()
+            if over {
+                ASKER_OVER
+            } else {
+                StoreError::Depleted.into()
+            }
         } else if for_good {
             EACH_TIME
         } else {
@@ -3410,7 +3470,7 @@ pub(crate) fn withdraw(
 ) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     let (name, person) = match asker {
-        Actor::Run { id, principal } => (format!("run:{id}"), principal),
+        Actor::Run { id, principal } => (format!("{RUN}{id}"), principal),
         Actor::Turn { id, person } => (format!("turn:{id}"), person),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Ok(()),
     };

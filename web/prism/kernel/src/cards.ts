@@ -38,6 +38,8 @@ export interface Card {
   sentence?: string;
   facts: Fact[];
   verdicts: Verdict[];
+  /** When it was asked, of one that was left for its person: they were not there. */
+  asked_at?: number;
   /** What it was answered with, once it was. */
   verdict?: Verdict;
   /** What the account's pages sign, with `sign` among the verdicts. */
@@ -79,7 +81,7 @@ const CHANGED = "Something changed since you signed, so nothing was done. This s
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, signing, line, payload } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, signing, line, payload, asked_at } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -88,6 +90,7 @@ export function readCard(value: unknown): Card | undefined {
     Number.isSafeInteger(revision) &&
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
+    (asked_at === undefined || Number.isSafeInteger(asked_at)) &&
     [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&
@@ -185,6 +188,7 @@ export class SystemLayer {
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
     const buttons = offered.map((verdict) => button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    if (first.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(first.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.dialog.replaceChildren(
       el("h2", { id: "card-title" }, first.title),

@@ -63,6 +63,7 @@ fn cell((of, reduces): (Asked, bool), (surface, once): (Surface, bool), verdict:
 
 fn so(reduces: bool, once: bool, depleted: bool) -> Circumstances {
     Circumstances {
+        asker_is_over: false,
         channel_allows_once: once,
         depleted,
         reduces_authority: reduces,
@@ -228,15 +229,19 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
         let shown = |card| shown.iter().find(|it| it.card == card).unwrap();
         for (of, _, given, card, signed) in cards.iter().filter(|it| it.1 == from) {
             let (of, card) = (*of, *card);
-            let now = so(of.1, once, depleted);
-            let offered = tables().verdicts(of.0, surface, now);
-            let on = format!("{of:?} from {from:?}, {now:?}");
-            assert_eq!(shown(card).verdicts, offered, "{on}");
-            let may_be_left = matches!(
+            let of_a_run = matches!(
                 of.0,
                 Asked::Line | Asked::LineOnce | Asked::LineSecret | Asked::Ask
             );
-            let state = if left && may_be_left {
+            let is_left = left && of_a_run;
+            let now = Circumstances {
+                asker_is_over: is_left,
+                ..so(of.1, once, depleted)
+            };
+            let offered = tables().verdicts(of.0, surface, now);
+            let on = format!("{of:?} from {from:?}, {now:?}");
+            assert_eq!(shown(card).verdicts, offered, "{on}");
+            let state = if is_left {
                 CardState::Left
             } else {
                 CardState::Open
@@ -279,7 +284,9 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
                 // all.
                 let once = tables().settles(of.0, surface, Verdict::AllowOnce, room);
                 let each_time = of.0 == Asked::LineOnce && verdict == Verdict::AllowAlways;
-                let refused = if with_room {
+                let refused = if with_room && is_left {
+                    (Class::Conflict, "asker_over")
+                } else if with_room {
                     (Class::Unavailable, "storage_depleted")
                 } else if each_time && once {
                     (Class::Forbidden, "asked_each_time")
@@ -328,9 +335,14 @@ async fn a_home_takes_each_answer_the_table_lists_and_no_other() {
     assert_eq!(taken.len(), 3 * 3 + 2 + 2 * 2 + 1 + 2 * 6 + 1);
 }
 
+/// Whatever a run asked and left for its person is allowed once by nobody,
+/// from anywhere: the run is over. Every other answer is as of an open one.
 #[tokio::test]
-async fn a_card_that_was_left_takes_each_answer_an_open_one_does_and_no_other() {
-    assert_eq!(answered(false, true).await, listed(false));
+async fn a_card_that_was_left_takes_each_answer_an_open_one_does_but_for_its_run_alone() {
+    let mut expected = listed(false);
+    expected.retain(|(_, _, verdict)| verdict != word(Verdict::AllowOnce).as_str());
+    assert!(expected.len() < listed(false).len());
+    assert_eq!(answered(false, true).await, expected);
 }
 
 #[tokio::test]
