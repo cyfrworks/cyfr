@@ -13,7 +13,8 @@
 //! somebody is to whoever reads it, and nothing is ever decided by one: a
 //! call names a person by their id. `shared_thread.everyone` tells everyone the
 //! names of whoever is let in, and `door.list` tells an administrator those of
-//! whoever is not, too. No other operation and no stream says a name.
+//! whoever is not, too, as does the card they sign for a change to one of
+//! those. No other operation and no stream says a name.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

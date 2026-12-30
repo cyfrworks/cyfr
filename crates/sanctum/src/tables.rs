@@ -291,6 +291,8 @@ arca::statements! { SanctumTables;
     NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
     // The same of one person, whether or not the home lets them in.
     NAME_READ = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.person_id = :person_id";
+    // How many people the home knows had a name as it last read theirs.
+    NAMES_ALIKE = query "SELECT count(*) AS count FROM sanctum_names WHERE name = :name";
     // Whoever may be seated whose name is due: the home follows them at `now`, as
     // `PEOPLE_HERE` has them, and the registry never answered of them, or
     // answered at `before` or earlier. Nobody else is told to the registry.
@@ -1789,6 +1791,14 @@ impl Rows<'_, '_> {
         let row: Option<NamedRow> =
             self.one(NAME_READ, Binds(vec![("person_id", text(person))]))?;
         Ok(row.and_then(|row| row.name))
+    }
+
+    /// How many people the home knows were called `name` as it last read
+    /// theirs, whether or not it lets them in.
+    pub(crate) fn called(&self, name: &Name) -> Kept<u64> {
+        let binds = Binds(vec![("name", text(name))]);
+        let called: Option<Counted<COUNT>> = self.one(NAMES_ALIKE, binds)?;
+        Ok(called.map_or(0, |called| called.0))
     }
 
     /// At most `most` of those whose name is due: the home follows them at

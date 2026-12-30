@@ -6,7 +6,7 @@
 
 use arca::{AthanorGrant, AthanorRead, ReadTx};
 use prima::digest::Digest;
-use prima::{EntryRef, Refusal};
+use prima::{EntryRef, Refusal, Seq};
 use sanctum::{EntryFacts, Execution, ExecutionFences};
 
 use crate::scroll::{self, ActiveScroll};
@@ -52,6 +52,19 @@ impl ExecutionFences for Fences {
         match execution {
             Execution::Run { run, attempt } => builds::is_open(rows, run, attempt),
             Execution::Turn { .. } => Ok(false),
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } if builds::is_open(rows, run, attempt)? => {
+                builds::asked_by(rows, run)
+            }
+            _ => Ok(None),
         }
     }
 }

@@ -36,8 +36,6 @@ export class People {
   me: Me | undefined;
   /** Everyone of the home, each by the name they hold, or by none. */
   #names = new Map<string, string | undefined>();
-  /** What those were called whom the home names to an administrator alone, since it lets them in no more. */
-  readonly #were = new Map<string, string>();
   /** Whether the home said so once: until then nobody is known to be there, and nobody to be missing. */
   #isRead = false;
   /** Whoever a page showed that the home had no name for. */
@@ -45,6 +43,8 @@ export class People {
   /** What says a name, each with what it is drawn on. */
   #says: { on: { isConnected?: boolean }; say: () => void }[] = [];
   #reading: Promise<void> | undefined;
+  /** Which reading is the last. */
+  #nth = 0;
   #soon = 0;
   #calledOff: (() => void) | undefined;
   readonly #kernel: Pick<Kernel, "call">;
@@ -63,12 +63,18 @@ export class People {
   /**
    * Reads what everyone is called, once however many ask meanwhile, and again
    * after a while. Names that cannot be read leave the ones there were.
-   * Whatever says a name says it anew, once, if any is another.
+   * Whatever says a name says it anew, once, if any is another. With `anew`,
+   * as after somebody came or went, a reading that is under way counts for
+   * nothing: it may be of before.
    */
-  refresh(): Promise<void> {
-    return (this.#reading ??= this.#everyone()
-      .then((names) => this.#keep(names), () => {})
+  refresh(anew = false): Promise<void> {
+    if (this.#reading && !anew) return this.#reading;
+    const mine = ++this.#nth;
+    const isLast = () => mine === this.#nth;
+    return (this.#reading = this.#everyone()
+      .then((names) => void (isLast() && this.#keep(names)), () => {})
       .finally(() => {
+        if (!isLast()) return;
         this.#reading = undefined;
         this.#again();
       }));
@@ -134,16 +140,9 @@ export class People {
   /** What `person` is called on a screen, now. What stays on a page says it through `says` or `shows`. */
   name(person: string): string {
     if (person === this.me?.person) return "You";
-    // Whoever is out may have had a name that somebody here holds by now: those here keep it.
-    if (!this.#names.has(person) && this.#were.has(person)) return called(person, new Map([...this.#names, ...this.#were]), this.me?.person);
     const name = this.#names.get(person);
     if (name === undefined) this.#shown(person);
     return called(person, new Map([...[...this.#nameless].map((unknown): [string, undefined] => [unknown, undefined]), ...this.#names]), this.me?.person);
-  }
-
-  /** Has `person` be called `name`, the last one the home read of them, where it names them to nobody else any more. */
-  knew(person: string, name: string | undefined): void {
-    if (name !== undefined) this.#were.set(person, name);
   }
 
   /** The name this page's person holds, as everyone else here reads it. None while the home has none for them. */
@@ -152,9 +151,14 @@ export class People {
     return name === undefined ? undefined : `@${name}`;
   }
 
-  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. It fails where the home never said who is here. */
+  /** Whether `person` is here, as far as the home said who is. */
+  has(person: string): boolean {
+    return this.#names.has(person);
+  }
+
+  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. Who is here is read anew, and it fails where the home never said so. */
   async others(but: () => readonly string[] = () => []): Promise<() => Choice[]> {
-    if (!this.#isRead) await this.refresh();
+    await this.refresh();
     if (!this.#isRead) throw new Error("Nobody was read.");
     return () => {
       const left = [this.me?.person, ...but()];

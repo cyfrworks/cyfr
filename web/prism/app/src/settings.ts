@@ -39,8 +39,8 @@ const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["CYFR", ["usage", "people", "home"]],
 ];
 
-/** What each section shows, and what ends with it. */
-const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)> = {
+/** What each section shows, and what ends with it. Who its person is by now is `known` once the home has said so again: what they may do can change while Prism is open. */
+const SHOWS: Record<Section, (ground: Ground, page: Page, known: Promise<void>) => void | (() => void)> = {
   appearance,
   credentials,
   shares,
@@ -57,6 +57,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)
 export function settings(ground: Ground, section: Section): View {
   const [title, subtitle] = AREAS[section];
   const page = new Page(ground, title, subtitle);
+  const known = ground.people.know();
   const sections = el(
     "nav",
     { class: "sections", id: "settings-sections", "aria-label": "Settings sections" },
@@ -65,9 +66,14 @@ export function settings(ground: Ground, section: Section): View {
         "div",
         { class: "section-group" },
         el("p", { class: "settings-group-name" }, label),
-        ...areas
-          .filter((name) => name !== "people" || ground.people.me?.administrator)
-          .map((name) => button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined })),
+        ...areas.map((name) => {
+          const goes = button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined });
+          if (name !== "people") return goes;
+          const shows = () => void (goes.hidden = !ground.people.me?.administrator);
+          shows();
+          known.then(shows, () => {});
+          return goes;
+        }),
       ),
     ),
   );
@@ -87,6 +93,6 @@ export function settings(ground: Ground, section: Section): View {
     expand(false);
     toggle.focus();
   });
-  const end = SHOWS[section](ground, page);
+  const end = SHOWS[section](ground, page, known);
   return { element: el("div", { class: "settings" }, navigation, page.element), ...(end ? { end } : {}) };
 }

@@ -28,6 +28,8 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
 
 /** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
 function limits({ kernel }: Ground, page: Page): HTMLElement {
+  // Said only where there is a limit to be over.
+  const over = el("p", { class: "quiet", hidden: "" }, "When you keep more than your limit, your oldest finished runs are deleted to make room.");
   const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
   const caps = el("div", {}, loading);
   const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
@@ -35,6 +37,7 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
     const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.", (sentence) => sentence !== "" && caps.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence)));
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
+    over.hidden = held.athanor_bytes === undefined;
     const said = Object.entries(names).map(([name, label]) => {
       const value = held[name as keyof typeof names];
       return row(label, value === undefined ? "No limit" : value.toLocaleString());
@@ -43,15 +46,22 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
     caps.replaceChildren(el("div", { class: "rows" }, ...said), change);
   };
   void read();
-  return part("Limits", caps);
+  return part("Limits", caps, over);
 }
 
-export function home(ground: Ground, page: Page): void {
-  const { kernel, people } = ground;
+/** How this page's person stands by now, and what they may see by that: whoever administered this CYFR may do so no more, or somebody may have come to. */
+async function standing(ground: Ground, page: Page, known: Promise<void>, on: HTMLElement): Promise<void> {
+  const { people } = ground;
+  await page.does(() => known, "How you stand here could not be read.");
   const { me } = people;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
-  if (me) page.add(part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
+  if (me) on.append(part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })), ...(me.administrator ? [limits(ground, page)] : []));
+}
+
+export function home(ground: Ground, page: Page, known: Promise<void>): void {
+  const { kernel } = ground;
+  const stands = el("div", { class: "setting-panels" });
   const decisions = page.list(
     async (before) => {
       const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
@@ -60,5 +70,6 @@ export function home(ground: Ground, page: Page): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(me?.administrator && limits(ground, page), part("Decisions", decisions.element));
+  page.add(stands, part("Decisions", decisions.element));
+  void standing(ground, page, known, stands);
 }
