@@ -35,7 +35,7 @@
 #
 # The native client's rows compile its host alone: its shell links a WebView
 # library that a machine these run on need not have, and the job prism-native
-# of fast-product.yml compiles both.
+# of suites.yml compiles both.
 save	format	-	120	crates	cargo fmt --all -- --check
 save	contracts	-	60	always	"$STAGE_TOOLS/contracts-gen" check
 save	clippy	cargo	900	crates	cargo clippy --locked $STAGE_CHANGED --all-targets -- -D warnings

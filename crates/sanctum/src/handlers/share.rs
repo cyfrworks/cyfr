@@ -16,6 +16,7 @@ use crate::ops::{
     ShareAudience, ShareAudienceAnswer, ShareCreate, ShareCreateAnswer, ShareHandlers, ShareList,
     ShareListAnswer, ShareRevoke, ShareRevokeAnswer,
 };
+use crate::people::Belief;
 use crate::rows::{Audience, ShareRow};
 use crate::shares::{self, NOT_SHARED};
 use crate::tables::Rows;
@@ -30,7 +31,7 @@ const MOST_USERS: usize = 1_000;
 const ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("share_ended"),
-    "You stopped sharing this. Share it again instead.",
+    "This is shared no more. Share it again instead.",
 );
 
 pub(crate) const fn audience_of(named: &Named) -> Audience {
@@ -108,12 +109,13 @@ fn shown(rows: &Rows<'_, '_>, row: ShareRow, day: u64) -> Result<Share, Refusal>
 /// after.
 fn page(
     rows: &Rows<'_, '_>,
+    belief: Belief,
     (person, athanor): (PersonId, AthanorId),
     after: Option<ShareId>,
     day: u64,
 ) -> Result<ShareListAnswer, Refusal> {
     let own = rows.shares_of(athanor)?.into_iter().map(|row| (row, None));
-    let offered = shares::offered_to(rows, person)?.into_iter();
+    let offered = shares::offered_to(rows, belief, person)?.into_iter();
     let offered = offered.map(|(row, owner)| (row, Some(owner.person)));
     let mut all: Vec<_> = own.chain(offered).collect();
     all.retain(|(row, _)| after.is_none_or(|after| row.id > after));
@@ -277,7 +279,10 @@ impl ShareHandlers for Sanctum {
             let today = shares::day(tx.now().0);
             match args.share {
                 Some(share) => uses(&rows, athanor, share, today),
-                None => page(&rows, (call.person(), athanor), args.after, today),
+                None => {
+                    let of = (call.person(), athanor);
+                    page(&rows, Belief::of(&core, tx), of, args.after, today)
+                }
             }
         }))
     }

@@ -44,11 +44,6 @@ const GUEST_FAILED: Refusal = Refusal::new(
     Reason::new("run_failed"),
     "It did not finish.",
 );
-const GUEST_REFUSED: Refusal = Refusal::new(
-    Class::InvalidArgument,
-    Reason::new("call_refused"),
-    "It could not be called that way.",
-);
 
 /// What a close is answered: what its runner posted, or why that was not
 /// taken.
@@ -59,7 +54,8 @@ fn closed_answer(end: &End, answer: CloseAnswer) -> Answer {
         CloseAnswer::Unmasked => failed(&UNMASKED.message),
         CloseAnswer::Posted | CloseAnswer::Masked => match end {
             End::Completed { output } => Answer::Ok(output.clone()),
-            End::Failed { error, .. } | End::Refused { error } => Answer::Ok(error.as_str().into()),
+            End::Failed { error, .. } => Answer::Ok(error.as_str().into()),
+            End::Refused { reason } => Answer::Ok(reason.message().into()),
         },
     }
 }
@@ -269,7 +265,7 @@ impl Opus {
                     abandoned: true, ..
                 } => (RunEnd::Uncertain, CloseAnswer::Posted),
                 End::Failed { .. } => (RunEnd::Failed(GUEST_FAILED), CloseAnswer::Posted),
-                End::Refused { .. } => (RunEnd::Failed(GUEST_REFUSED), CloseAnswer::Posted),
+                End::Refused { reason } => (RunEnd::Failed((*reason).into()), CloseAnswer::Posted),
             };
             let answer = match answer {
                 CloseAnswer::Posted if holder => CloseAnswer::Masked,

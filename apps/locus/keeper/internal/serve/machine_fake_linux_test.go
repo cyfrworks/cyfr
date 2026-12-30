@@ -354,7 +354,10 @@ func (f *fakeVM) madeAgain(token string) bool {
 
 // Inflate has the balloon hold what it is asked, from what the guest has
 // available.
-func (f *fakeVM) Inflate(_ context.Context, mib int) error {
+func (f *fakeVM) Inflate(ctx context.Context, mib int) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("vm: /balloon: %w", err)
+	}
 	if f.onInflate != nil {
 		f.onInflate(mib)
 	}
@@ -379,7 +382,10 @@ func (f *fakeVM) holdNow() {
 	f.balloon.HeldBytes = want
 }
 
-func (f *fakeVM) Balloon(context.Context) (vm.Balloon, error) {
+func (f *fakeVM) Balloon(ctx context.Context) (vm.Balloon, error) {
+	if err := ctx.Err(); err != nil {
+		return vm.Balloon{}, fmt.Errorf("vm: /balloon/statistics: %w", err)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.looks++
@@ -393,17 +399,25 @@ func (f *fakeVM) Balloon(context.Context) (vm.Balloon, error) {
 }
 
 // Plug plugs what it is asked at once.
-func (f *fakeVM) Plug(_ context.Context, mib int) error {
+func (f *fakeVM) Plug(ctx context.Context, mib int) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("vm: /hotplug/memory: %w", err)
+	}
+	if err := f.does(fmt.Sprintf("plug %d", mib)); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.did = append(f.did, fmt.Sprintf("plug %d", mib))
 	if !f.g.noPlug {
 		f.plugged = mib
 	}
 	return nil
 }
 
-func (f *fakeVM) Plugged(context.Context) (int, error) {
+func (f *fakeVM) Plugged(ctx context.Context) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("vm: /hotplug/memory: %w", err)
+	}
 	if f.onPlugged != nil {
 		f.onPlugged()
 	}

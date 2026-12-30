@@ -411,6 +411,29 @@ pub mod run {
         ::serde::Serialize
     )]
     #[serde(remote = "Self")]
+    pub enum CallRefusal {
+        #[serde(rename = "call_unknown_function")]
+        CallUnknownFunction,
+        #[serde(rename = "call_missing_argument")]
+        CallMissingArgument,
+        #[serde(rename = "call_invalid_arguments")]
+        CallInvalidArguments,
+        #[serde(rename = "call_unsupported_type")]
+        CallUnsupportedType,
+        #[serde(rename = "call_arguments_too_large")]
+        CallArgumentsTooLarge,
+    }
+    ::prima::name_only!(CallRefusal);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
     pub enum RunOrigin {
         #[serde(rename = "interactive")]
         Interactive,
@@ -433,6 +456,12 @@ pub mod run {
             skip_serializing_if = "Option::is_none"
         )]
         pub answered: Option<Answered>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub call_refusal: Option<CallRefusal>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
