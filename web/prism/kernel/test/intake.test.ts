@@ -1026,6 +1026,53 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   ] as const) assert.ok((choose(kind), says()).includes(said), `${kind}: ${says()}`);
 });
 
+test("a publishing key has the host of its registry filled in where this CYFR uses the one of its accounts, and the form says where the host stands where it does not", async () => {
+  const KEY = `cyfr_pt_${"a".repeat(52)}`;
+  const standing = (own: string[], everyones: string[]) => ({ ok: { registries: { revision: 1, registries: own.map((address) => ({ address })), namespaces: [], defaults: { revision: 1, registries: everyones, namespaces: [] } } } });
+  const UNKNOWN = "This CYFR does not know which registry the key is for. The page it was made on names the host.";
+  const KNOWN = "Keys made at accounts.example are for registry.accounts.example.";
+  const types = (field: FakeElement, value: string) => ((field.value = value), field.dispatch("input"));
+  /** The form for a registry login, at a home whose registries stand so. */
+  const at = async (stands: Json) => {
+    const made = forms_();
+    void made.forms.secret();
+    made.choose("registry");
+    assert.deepEqual(made.ops(), ["registry.inspect"]);
+    await made.answer(stands);
+    const [secret, host] = [made.field("Secret"), made.field("Hosts it may be sent to")];
+    const says = () => [UNKNOWN, KNOWN].filter((one) => made.dialog.querySelectorAll("p").some((said) => said.textContent === one));
+    return { ...made, secret, host, says };
+  };
+  // Typed or pasted, such a key says itself what it is. Nothing is filled in for what is none.
+  for (const stands of [standing([], ["https://registry.accounts.example"]), standing(["https://mine.example", "https://registry.accounts.example"], ["https://registry.accounts.example"])]) {
+    const known = await at(stands);
+    types(known.secret, "a-login");
+    assert.deepEqual([known.host.value, known.says()], ["", []]);
+    types(known.secret, KEY);
+    assert.deepEqual([known.host.value, known.says()], ["registry.accounts.example", [KNOWN]]);
+  }
+  // So does the tick, and what its person said themselves stays.
+  const ticked = await at(standing([], ["https://registry.accounts.example"]));
+  types(ticked.host, "other.example");
+  (ticked.field("It is a publishing key") as Json).checked = true;
+  ticked.field("It is a publishing key").dispatch("change");
+  assert.deepEqual([ticked.host.value, ticked.says()], ["other.example", [KNOWN]]);
+  // None that goes with the accounts, more than one, one that only ends alike, and no answer: it is said, and nothing is guessed.
+  for (const stands of [standing(["https://mine.example"], ["https://registry.cyfr.run"]), standing([], ["https://a.accounts.example", "https://b.accounts.example"]), standing([], ["https://notaccounts.example"]), { refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } }]) {
+    const unknown = await at(stands);
+    types(unknown.secret, KEY);
+    assert.deepEqual([unknown.host.value, unknown.says()], ["", [UNKNOWN]], JSON.stringify(stands));
+  }
+  // An answer that comes after another kind was chosen is nothing to that one.
+  const late = forms_();
+  void late.forms.secret();
+  late.choose("registry");
+  late.choose("api_key");
+  types(late.field("Secret"), KEY);
+  await late.answer(standing([], ["https://registry.accounts.example"]));
+  assert.equal(late.field("Hosts it may be sent to").value, "");
+});
+
 test("a card that this tab could not keep is the end of what was typed for it, and why is said", async () => {
   const { intake } = await teller();
   const { forms, dialog, store, submit, ops, field, choose, button, answer, said } = forms_();

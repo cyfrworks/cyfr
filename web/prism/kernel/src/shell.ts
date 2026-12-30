@@ -178,6 +178,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let again: unknown;
   let soon = 0;
   let signed = "";
+  /** What its person signed to publish, until the application that asked for it is on a page: it opens on that entry, which its person left to sign. */
+  let published: { entry: string; from: string } | undefined;
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
   /** The link this tab kept the word of, until the home says whether somebody is signed in: a tab's storage may come back from a browser's memory with a word that was used since. */
@@ -198,7 +200,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
-        handed = undefined;
+        handed = published = undefined;
         reading++;
         browser.clock.cancel(again);
         soon = 0;
@@ -375,6 +377,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown?.tell(home());
     watch();
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
+    if (handoff) published = confirmations.publishes(handoff.card);
     load();
     if (handoff) {
       const { card, revision } = handoff;
@@ -453,7 +456,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
   function keep(said: Page): void {
-    place = said;
+    [place, published] = [said, undefined];
     try {
       browser.store.setItem(PAGE, said);
     } catch {}
@@ -505,7 +508,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(place === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
     hand();
   }

@@ -172,7 +172,7 @@ export function directory(url, fetchFn) {
   }
 }
 
-/** The registry at `origin` (whose host is `host`), over `fetchFn`. */
+/** The registry at `origin`, whose host is `host`, over `fetchFn`. */
 export function registry(origin, fetchFn) {
   const host = new URL(origin).hostname
   // What `read` finds in the answer to a read at `path`; one asked too often throws.
@@ -184,6 +184,7 @@ export function registry(origin, fetchFn) {
 
   return {
     host,
+    origin,
 
     /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
     handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),

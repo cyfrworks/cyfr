@@ -97,6 +97,9 @@ export async function run(doc, env) {
     return
   }
   only(doc, "ask")
+  // Where a key is good, by the names a CYFR's own pages ask for them.
+  const {host, origin} = keys.place.registry
+  for (const [id, said] of [["for-host", host], ["to-host", host], ["to-address", origin]]) $(doc, id).textContent = said
 
   const label = $(doc, "label")
   const namespace = $(doc, "namespace")

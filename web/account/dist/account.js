@@ -905,6 +905,7 @@
     };
     return {
       host,
+      origin,
       /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
       handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),
       /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
@@ -2091,6 +2092,8 @@
       return;
     }
     only(doc, "ask");
+    const { host, origin } = keys2.place.registry;
+    for (const [id, said] of [["for-host", host], ["to-host", host], ["to-address", origin]]) $(doc, id).textContent = said;
     const label = $(doc, "label");
     const namespace = $(doc, "namespace");
     const look = $(doc, "look");

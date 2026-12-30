@@ -592,6 +592,34 @@ async function comesBack(kept: Json, session = SESSION) {
   return { ...kernel, said, calls: () => calledBy(kernel.home) };
 }
 
+test("whoever comes back from signing for a publication is on the page of that entry: the application that asked for it is told it once, and no other", async () => {
+  const ENTRY = "r:alice.weather:1.0.0";
+  const kept = { op: "entry.publish", args: { entry: ENTRY, registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` }, title: "Publish this", from: "app1" };
+  /** Comes back for the call `kept`, having left from `page`, into the application `app1`: the kernel, and what each first word to an application said of a page and an entry. */
+  const back = async (kept: Json, page: string) => {
+    const store = new FakeStore();
+    store.setItem("cyfr.page", page);
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { idem: "k1", session_id: SESSION, ...kept } }));
+    store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
+    const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+    kernel.home.greet("app1");
+    const app = application(kernel);
+    await until(() => app.messages.some(({ t }) => t === "home"));
+    const [first] = app.messages.filter(({ t }) => t === "home");
+    return { kernel, app, told: [first?.page, first?.entry] };
+  };
+  const mine = await back(kept, "entries");
+  assert.deepEqual(mine.told, ["entries", ENTRY]);
+  assert.equal([...mine.kernel.store.held].some(([key, value]) => key === "cyfr.page" && value !== "entries"), false, "the tab keeps the page alone");
+  mine.kernel.end();
+  // Asked for by another application, from another page, or a call that publishes nothing: the page is said, and no entry.
+  for (const [other, page] of [[{ ...kept, from: "app2" }, "entries"], [{ ...kept, from: undefined }, "entries"], [kept, "settings"], [{ ...kept, op: "entry.remove", args: { entry: "r:alice.weather" } }, "entries"]] as const) {
+    const said = await back(other, page);
+    assert.deepEqual(said.told, [page, undefined], JSON.stringify(other));
+    said.kernel.end();
+  }
+});
+
 test("a call of the application's that is refused once it was signed for is handed back to that application, once, and to nobody else", async () => {
   const no = { class: "invalid_argument", reason: "not_a_text", message: "Only NODE_ENV, LOG_LEVEL and TZ are given as a text.", stage: "handler" };
   const kept = { op: "pairing.remove", args: { device: "key-1" } };

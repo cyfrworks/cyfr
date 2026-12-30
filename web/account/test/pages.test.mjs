@@ -382,6 +382,9 @@ describe("/account/sign", () => {
     const read = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")
     for (const page of ["sign", "recover"]) assert.doesNotMatch(read(`${page}.html`), /<dl class="facts"[^>]*>[^<]/, `${page}: white space is content`)
     assert.match(read("account.css"), /\.facts:empty \{\s*display: none;/)
+    // However long a label is, its values have three fifths of a line beside it, and all of one on a narrow page.
+    assert.match(read("account.css"), /\.facts \{[^}]*grid-template-columns: fit-content\(40%\) minmax\(0, 1fr\);/)
+    assert.match(read("account.css"), /@media \(max-width: 34rem\) \{\s*\.facts \{\s*grid-template-columns: minmax\(0, 1fr\);/)
   })
 
   // A change of any size a CYFR asks (its bound, the vector's
@@ -1546,6 +1549,9 @@ describe("/account/publishing", () => {
     await make("  build machine ", "acme-corp.example.com")
     const [{token, by}] = net.tokens
     assert.deepEqual([shown(doc), at("key").textContent, prompts(), by], [["made"], token, 3, identifier])
+    // Beside it stands which registry it is for, as a CYFR's own pages ask for it: by its host, and by its address.
+    const {registry} = JSON.parse(await (await env.fetch(`${env.origin}/account/config.json`)).text())
+    assert.deepEqual(["for-host", "to-host", "to-address"].map((id) => at(id).textContent), [new URL(registry).hostname, new URL(registry).hostname, registry])
     assert.deepEqual(net.sent.at(-1).body, {label: "build machine", namespace: "acme-corp.example.com"})
     assert.equal(env.storage.length, 0, "the browser keeps nothing of it")
     assert.deepEqual(addresses, [], "nor does an address")

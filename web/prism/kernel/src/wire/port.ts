@@ -74,7 +74,7 @@ export type Refused = { op: string; args: Record<string, unknown>; why: string }
 export type FromHost =
   | { epoch: number; msg: ToApp }
   /** Whenever anything of the home changes. A draft it held comes with the first alone, and so does the page its person was on. */
-  | { t: "home"; home: Home; draft?: string; page?: Page; refused?: Refused }
+  | { t: "home"; home: Home; draft?: string; page?: Page; entry?: string; refused?: Refused }
   /** That the host is asking, and how many cards wait: never what one says. */
   | { t: "sys_state"; open: boolean; waiting: number };
 

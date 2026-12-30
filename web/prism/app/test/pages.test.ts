@@ -6376,6 +6376,20 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
+test("an entry that was got by its name says at the top of the page which version came, and leads to it", async () => {
+  const { ground: on, kernel, gone } = await ground({ ...chosen([], [], ["https://registry.cyfr.run"]), "registry.search": { published: { registry: "https://registry.cyfr.run", entries: [] } }, "entry.pull": { pulled: { entry: "r:alice.weather:1.2.0", registry: "https://registry.cyfr.run", digest: "", signed: false } } });
+  const made = await shown(entries(on));
+  // The page's own, under its head: each form has one too.
+  const feedback = (made.children as Page[]).find((one) => one.classList.contains("feedback")) as Page;
+  let seen = 0;
+  (feedback as unknown as { scrollIntoView(): void }).scrollIntoView = () => void seen++;
+  await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+  // Asked for by its name alone, it says the version that came.
+  assert.deepEqual([kernel.asked("entry.pull"), feedback.textContent, seen], [[{ entry: "r:alice.weather" }], "You have r:alice.weather 1.2.0 now. To use it, choose that version on its page. Open r:alice.weather", 1]);
+  feedback.button("Open r:alice.weather").click();
+  assert.deepEqual(gone, [{ page: "entries", entry: "r:alice.weather" }]);
+});
+
 test("the registry on the screen is the one that is asked, for a search and each further page of it", async () => {
   const [MINE, HOMES] = ["https://mine.example", "https://registry.cyfr.run"];
   const one = { entry: "r:alice.weather:1.0.0", description: "Weather", deprecated: "use 2.0.0" };
@@ -6401,7 +6415,7 @@ test("the registry on the screen is the one that is asked, for a search and each
   part.button("Get").click();
   await settle();
   assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: MINE }]);
-  assert.deepEqual(made.classed("feedback").map(({ textContent }) => textContent).filter(Boolean), [`You have ${one.entry} now. Choose it under Details to use it.`]);
+  assert.deepEqual(made.classed("feedback").map(({ textContent }) => textContent).filter(Boolean), ["You have r:alice.weather 1.0.0 now. To use it, choose that version on its page. Open r:alice.weather"]);
   part.button("Search").click();
   await settle();
   assert.deepEqual(asked(), { registry: MINE, text: "rain" });

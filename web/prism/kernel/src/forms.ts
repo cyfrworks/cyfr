@@ -57,6 +57,9 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
   }
 }
 
+/** What every key begins with that the page of an account service made to publish with. */
+const PUBLISHING = "cyfr_pt_";
+
 const NO_PROVIDER = "This CYFR has no client at any provider yet. An administrator adds one first.";
 
 /** The most secrets one bundle is made of. */
@@ -236,6 +239,10 @@ export class Forms {
     const seen = el("input", { type: "checkbox" });
     /** Whether a registry's is a publishing key: it is sent to put something there, and not to read alone. */
     const publishes = el("input", { type: "checkbox" });
+    /** Which registry a publishing key is for, or that this form cannot say it. */
+    const knows = el("p", { role: "status", hidden: "" });
+    /** The host of the registry that goes with this home's accounts, once the home has said its registries: nothing where it has none, and null before. */
+    let theirs: string | undefined | null = null;
     const reads = KINDS.registry[1] ?? "";
     const puts = `${reads}, POST, PUT`;
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
@@ -243,7 +250,7 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [told("Hosts it may be sent to", hosts, TELLS.hosts), told("Paths, one on each line", paths, TELLS.paths), told("Methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
+    const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
     const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -273,6 +280,17 @@ export class Forms {
       const fits = placeAt(chosen(), destinationOf(hosts.value, "", "").hosts);
       [placement.value, place.textContent] = [fits.placement, fits.says];
     };
+    /** Fills in the host of a publishing key where it is known and its person said none, and says which that is or where to find it. */
+    const goesHome = () => {
+      if (chosen() !== "registry" || held || theirs === null) return;
+      const isPublishing = publishes.checked || secret.value.trim().startsWith(PUBLISHING);
+      if (isPublishing && theirs !== undefined && hosts.value.trim() === "") {
+        hosts.value = theirs;
+        offer();
+      }
+      knows.hidden = !isPublishing;
+      knows.textContent = !isPublishing ? "" : theirs === undefined ? "This CYFR does not know which registry the key is for. The page it was made on names the host." : `Keys made at ${this.#confirmations.accounts} are for ${theirs}.`;
+    };
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
@@ -281,6 +299,7 @@ export class Forms {
       ticks();
       offer();
       provider.required = of === "oauth_client";
+      [knows.textContent, knows.hidden, theirs] = ["", true, null];
       this.status.textContent = "";
       says();
       const fields: Record<typeof of, () => HTMLElement[]> = {
@@ -288,13 +307,18 @@ export class Forms {
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
-        registry: () => [field("Secret", secret), ...goes(), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
+        registry: () => [field("Secret", secret), ...goes(knows), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
         oauth: () => [field("Provider", at), ...goes(), told("What to ask it for (scopes, with a space between)", scopes, TELLS.scopes)],
         oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told("Its sign-in page", page, TELLS.page), told("Where it trades a code for tokens", exchange, TELLS.exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
       if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
+      if (of === "registry" && !held)
+        void this.#registry().then((host) => {
+          theirs = host;
+          goesHome();
+        });
     };
     /** The tick says what the methods say, whoever wrote them: a publishing key is one that is sent with POST and PUT. */
     const ticks = () => {
@@ -314,8 +338,15 @@ export class Forms {
       says();
     };
     seen.addEventListener("change", says);
-    publishes.addEventListener("change", () => void (methods.value = publishes.checked ? puts : reads));
-    methods.addEventListener("input", ticks);
+    publishes.addEventListener("change", () => {
+      methods.value = publishes.checked ? puts : reads;
+      goesHome();
+    });
+    secret.addEventListener("input", goesHome);
+    methods.addEventListener("input", () => {
+      ticks();
+      goesHome();
+    });
     kind.addEventListener("change", asks);
     hosts.addEventListener("input", offer);
     placement.addEventListener("input", () => {
@@ -384,6 +415,17 @@ export class Forms {
     if (this.#open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
+  }
+
+  /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
+  async #registry(): Promise<string | undefined> {
+    const answer = await this.#confirmations.call("registry.inspect", {});
+    const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.registries) ? answer.ok.registries : {};
+    const own = Array.isArray(said.registries) ? said.registries.map((one) => (isObject(one) ? one.address : undefined)) : [];
+    const everyones = isObject(said.defaults) && Array.isArray(said.defaults.registries) ? said.defaults.registries : [];
+    const hosts = [...own, ...everyones].flatMap((address) => (typeof address === "string" && URL.canParse(address) ? [new URL(address).hostname] : []));
+    const [host, ...others] = new Set(hosts.filter((one) => one.endsWith(`.${this.#confirmations.accounts}`)));
+    return others.length === 0 ? host : undefined;
   }
 
   /** What can be shared, who is here and which threads its person sits in, each by what it is called now, or nothing where not all of it was read. */

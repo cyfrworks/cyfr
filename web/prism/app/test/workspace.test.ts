@@ -27,7 +27,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}) {
   const body = page();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
@@ -46,9 +46,9 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
   const says = (msg: Json) => tells({ epoch, msg });
-  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } = {}) => {
+  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, page: more.page, entry: more.entry, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -83,7 +83,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     tells({ epoch: under, msg });
   }
   workspace(portTransport(port));
-  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }) });
+  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }), ...first });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -99,6 +99,19 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
   return { body, moves, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
+
+test("whoever comes back from signing for a publication is on the page of the entry, whichever version of it was published", async () => {
+  /** The heading of the page the workspace opens on, where the host's first word says so. */
+  const opens = async (first: Json) => {
+    const on = await opened(1200, {}, undefined, undefined, first);
+    return on.heading();
+  };
+  assert.equal(await opens({ page: "entries", entry: "r:alice.weather:1.0.0" }), "r:alice.weather");
+  assert.equal(await opens({ page: "entries" }), "Entries");
+  // An entry is of the page of entries alone, and what is no text is none.
+  assert.equal(await opens({ page: "files", entry: "r:alice.weather:1.0.0" }), "Files");
+  assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
+});
 
 test("a call that is handed back takes its person to the page of its form, which says so at its top and fills nothing in by itself, until it is let go, and what is no call is handed to nobody", async () => {
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "You have a server called that already." };

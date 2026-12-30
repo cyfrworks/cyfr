@@ -12,7 +12,7 @@ import { preview } from "./files.ts";
 import type { Origin } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
-import { published } from "./published.ts";
+import { got, published, unversioned } from "./published.ts";
 import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
 import { starting } from "./starts.ts";
@@ -56,7 +56,7 @@ const REMADE = "This version was removed and made again meanwhile. This is what 
 /** What a copy of an entry is, by the kind of entry. */
 const COPIED = "It has a name of your own and stays as it is until you change it.";
 const COPIED_REAGENT = "It has a name of your own and does what this one does. A copy brings no source: to change what it does, you write its source.";
-const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
+const at = (entry: string, version: string) => `${unversioned(entry)}:${version}`;
 
 /** What of `defaults` may be changed, and how that is written. */
 function changeable(defaults: Record<string, unknown>): string {
@@ -111,7 +111,7 @@ export function entries(ground: Ground): View {
     ({ name, digest }) => row(name, el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
     "This CYFR has no build toolchains.",
   );
-  const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), () => found.again(), "Get an entry from a registry");
+  const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), (done) => (got(page, done), found.again()), "Get an entry from a registry");
   pull.classList.add("primary");
   const own = ({ kind, name }: Record<string, string>) => {
     if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name ?? "")) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");

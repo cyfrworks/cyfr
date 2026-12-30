@@ -307,6 +307,13 @@ export class Page implements View {
     this.#feedback.textContent = sentence;
   }
 
+  /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight wherever on the page they pressed. */
+  arrived(sentence: string, on: HTMLElement): void {
+    this.feedback("");
+    this.#feedback.replaceChildren(`${sentence} `, on);
+    this.#feedback.scrollIntoView?.({ block: "nearest" });
+  }
+
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
   async does<Made>(run: () => Promise<Made>, otherwise = "That could not be done.", say = (sentence: string) => this.say(sentence)): Promise<Made | undefined> {
     this.#feedback.textContent = "";

@@ -119,6 +119,11 @@ export class Confirmations {
     [this.#sync, this.#store, this.#pages, this.#leave, this.#anew, this.#now] = [sync, store, pages, leave, anew, now];
   }
 
+  /** The host of the account service whose pages sign for this home. */
+  get accounts(): string {
+    return URL.canParse(this.#pages) ? new URL(this.#pages).hostname : "";
+  }
+
   /** The home named the session this is. What the tab kept of another is dropped: it is not made under this one, whoever signs for it. */
   session(id: string): void {
     this.#session = id;
@@ -260,6 +265,12 @@ export class Confirmations {
     this.#store.removeItem(HANDOFF);
     if (handoff?.kind === "confirm") this.#returning = handoff.card;
     return handoff;
+  }
+
+  /** The entry that the call kept for `card` publishes, and the application that asked for it, where it is one that does. */
+  publishes(card: string): { entry: string; from: string } | undefined {
+    const { op, args, from } = this.#asked(card) ?? {};
+    return op === "entry.publish" && typeof args?.entry === "string" && from !== undefined ? { entry: args.entry, from } : undefined;
   }
 
   /** Whether the call `card` was raised for is this tab's to make again. */
