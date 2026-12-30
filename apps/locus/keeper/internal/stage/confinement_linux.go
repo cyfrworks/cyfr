@@ -103,7 +103,7 @@ func confinement(read func(string) ([]byte, error)) (enforced bool, err error) {
 	}
 	if label == "" {
 		if raw, err := read(modulesFile); err == nil && strings.Contains(string(raw), dockerSELinuxType) {
-			return false, fmt.Errorf("Docker runs with selinux-enabled, and SELinux lets no program in this container have files of its own (label %q). Turn selinux-enabled off in the Docker daemon's configuration, restart Docker, and start the stack again",
+			return false, fmt.Errorf("this Docker daemon runs with selinux-enabled, which Locus does not support (the container's SELinux label is %q). Run it on a host whose Docker daemon does not have that setting, or give it a Docker daemon of its own. Turning the setting off in this daemon would take SELinux's separation from every other container it runs",
 				strings.TrimRight(string(raw), "\x00\n"))
 		}
 		return false, nil

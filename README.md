@@ -40,7 +40,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 ## Quick start
 
-CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported.
+CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported: use a host without that setting, or give CYFR a Docker daemon of its own. Turning the setting off would take SELinux's separation from every other container of that daemon.
 
 ### 1. Install `cyfr`
 

@@ -42,7 +42,7 @@ func TestTheKeeperStartsWithoutAppArmorOrUnderItsProfileAlone(t *testing.T) {
 	}{
 		{"SELinux, and a kernel without AppArmor", answers{modulesFile: selinux}, false, ""},
 		{"SELinux, and AppArmor off", answers{modulesFile: selinux, labelFile: unix.EINVAL, enabledFile: "N\n"}, false, ""},
-		{"SELinux, and Docker with selinux-enabled", answers{modulesFile: "system_u:system_r:container_t:s0:c12,c345\x00"}, false, `Docker runs with selinux-enabled, and SELinux lets no program in this container have files of its own (label "system_u:system_r:container_t:s0:c12,c345")`},
+		{"SELinux, and Docker with selinux-enabled", answers{modulesFile: "system_u:system_r:container_t:s0:c12,c345\x00"}, false, `selinux-enabled, which Locus does not support (the container's SELinux label is "system_u:system_r:container_t:s0:c12,c345"). Run it on a host whose Docker daemon does not have that setting, or give it a Docker daemon of its own. Turning the setting off in this daemon would take SELinux's separation from every other container`},
 		{"no such module", answers{modulesFile: unix.EINVAL}, false, ""},
 		{"AppArmor off", answers{labelFile: unix.EINVAL, enabledFile: "N\n"}, false, ""},
 		{"AppArmor on, its label's file not there", answers{modulesFile: "docker-default (enforce)\n", enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
