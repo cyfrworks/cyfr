@@ -23,11 +23,13 @@ operations:
       additionalProperties: false
       required: [title, when, starts]
       properties:
-        # The one to change, whole, and the revision it is changed from. It
-        # stays paused where it is, and goes on where it does. Without both, a
-        # new one is made, which goes on.
+        # The one to change, whole, the revision it is changed from, and
+        # whether it was seen to be paused. It stays paused where it is, and
+        # goes on where it does: one that does the other by now is not changed.
+        # Without all three, a new one is made, which goes on.
         schedule: { $ref: "#/$defs/StandingId" }
         seen: { $ref: "#/$defs/Revision" }
+        seen_paused: { type: boolean }
         title: { $ref: "#/$defs/Title" }
         when: { $ref: "#/$defs/When" }
         starts: { $ref: "#/$defs/Starts" }
@@ -53,7 +55,7 @@ operations:
     words:
       title: Schedule this
       sentence: It goes on under your name until you end it, whether you are here or not.
-      labels: { schedule: Schedule, seen: The revision it is changed from, title: Called, when: When, starts: Starts }
+      labels: { schedule: Schedule, seen: The revision it is changed from, seen_paused: Seen paused, title: Called, when: When, starts: Starts }
 
   # What a change replaces, whole and in its own words: `revision` goes back as
   # `seen`.

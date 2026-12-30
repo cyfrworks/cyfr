@@ -338,7 +338,7 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   ];
   for (const { state, ...set } of cases) {
     const { change, made, presses } = await automated({ schedule: { schedule: "std", revision: 7, state, ...set } });
-    const same = { schedule: "std", seen: 7, ...set };
+    const same = { schedule: "std", seen: 7, seen_paused: state === "paused", ...set };
     assert.deepEqual(await change(`Change ${set.title}`, {}, "schedule.set"), same);
     assert.deepEqual(await change(`Change ${set.title}`, { Called: "Evenings" }, "schedule.set"), { ...same, title: "Evenings" });
     // It is paused and goes on as the one that is shown, and nothing is read or said of what it does.
@@ -409,7 +409,7 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   await fill(made, "Change Weather", { "How often": "20" });
   assert.match(values(), /\{"n":1\}/, "nothing was changed");
   kernel.answers["feed.set"] = { set: { feed: "std", name: "weather", revision: 9 } };
-  assert.deepEqual(await change("Change Weather", { "How often": "30" }, "feed.set"), { name: "weather", seen: 7, ...whole, every_minutes: 30 });
+  assert.deepEqual(await change("Change Weather", { "How often": "30" }, "feed.set"), { name: "weather", seen: 7, seen_paused: true, ...whole, every_minutes: 30 });
   assert.equal(values(), "");
   says(2);
   assert.match(values(), /\{"n":2\}/);

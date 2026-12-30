@@ -84,7 +84,7 @@ export function automation(ground: Ground): View {
         const { shows, says } = changing.chooses();
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
-        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(), { ...is.starts.thread }))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, title, when, starts: started(rest) }), () => (shows(), again()), `Change ${is.title}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
+        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(), { ...is.starts.thread }))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${is.title}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -123,7 +123,7 @@ export function automation(ground: Ground): View {
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
         const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
-        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision }), () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
+        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }), () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
         form.setAttribute("open", "");
         shows(form);
       };

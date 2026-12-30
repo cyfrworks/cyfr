@@ -38,6 +38,7 @@ async fn a_person_has_so_much_start_by_itself_and_no_more() {
     let mut otherwise = counts("many");
     otherwise["every_minutes"] = json!(30);
     otherwise["seen"] = inspected(&home, json!({ "name": "many" })).await.unwrap()["seen"].clone();
+    otherwise["seen_paused"] = json!(false);
     feeds(&home, otherwise).await.unwrap();
     // One that was made is answered as it was, and nobody else is full.
     assert_eq!(sets(&home, Some("k1"), daily()).await.unwrap().0, first);

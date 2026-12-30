@@ -740,6 +740,7 @@
             "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "seen": 9007199254740991,
+            "seen_paused": true,
             "shape": {}
           },
           "expect": "accepted",
@@ -768,6 +769,7 @@
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             9007199254740991,
+            true,
             {}
           ],
           "expect": "refused",
@@ -1324,6 +1326,47 @@
           },
           "expect": "refused",
           "why": "seen a text"
+        },
+        {
+          "args": {
+            "entry": "r:local.http:2.0.4",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "shape": {}
+          },
+          "expect": "accepted",
+          "why": "seen_paused left out"
+        },
+        {
+          "args": {
+            "entry": "r:local.http:2.0.4",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen_paused": null,
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen_paused null"
+        },
+        {
+          "args": {
+            "entry": "r:local.http:2.0.4",
+            "every_minutes": 1,
+            "function": "a",
+            "input": {},
+            "label": "a",
+            "name": "a",
+            "seen_paused": "true",
+            "shape": {}
+          },
+          "expect": "refused",
+          "why": "seen_paused a text"
         },
         {
           "args": {

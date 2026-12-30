@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value};
+use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
 use prima::{Class, EntryRef, Reason, Refusal, RunId, Seq, StandingId};
@@ -49,7 +49,12 @@ const NOT_FOUND: Refusal = Refusal::new(
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("feed_changed"),
-    "The feed was changed meanwhile. Look at it again.",
+    "The feed was changed, paused or resumed meanwhile. Look at it again.",
+);
+const UNSEEN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("feed_unseen"),
+    "A change says at which revision the feed was, and whether it was paused.",
 );
 const TAKEN: Refusal = Refusal::new(
     Class::Conflict,
@@ -121,17 +126,51 @@ impl Feed {
         triggers::ending(of, &self.binding.label, starts, self.so())
     }
 
-    /// The same before it is paused, or goes on.
-    fn turning(&self, goes_on: bool) -> Result<About, arca::StoreError> {
-        let of = (self.id, self.binding.name.clone());
-        let starts = self.binding.starts(&self.version);
-        triggers::turning(of, &self.binding.label, starts, goes_on)
+    /// This feed and no other: one that is made anew has the name, and is
+    /// another.
+    fn itself(&self) -> (StandingId, String) {
+        (self.id, format!("{}, {}", self.binding.name, self.id))
+    }
+
+    /// The same before it is paused in `tx`.
+    fn pausing(&self, tx: &WriteTx<'_>) -> Result<About, arca::StoreError> {
+        let facts = vec![
+            Fact::written("Called", &self.binding.label),
+            Fact::written("Starts", self.binding.starts(&self.version)),
+        ];
+        triggers::turning(tx, self.itself(), self.revision, facts)
+    }
+
+    /// The same before it goes on: all that it then does.
+    fn resuming(&self, tx: &WriteTx<'_>, is_by_a_turn: bool) -> Result<About, Refusal> {
+        let facts = does((&self.binding, &self.version), "At once", is_by_a_turn)?;
+        Ok(triggers::turning(tx, self.itself(), self.revision, facts)?)
     }
 
     /// All that its person set of it.
     fn so(&self) -> (String, String) {
         (json::write(&self.binding.write()), self.version.to_string())
     }
+}
+
+/// All that a feed does which is `binding` at `version` of its reagent, and
+/// when it first `runs`, as a card shows it.
+fn does(
+    (binding, version): (&Binding, &EntryRef),
+    runs: &str,
+    is_by_a_turn: bool,
+) -> Result<Vec<Fact>, Refusal> {
+    let args = json::write(&binding.args);
+    let shape = json::write(&binding.shape.write());
+    let mut facts = vec![
+        Fact::written("Shown as", &binding.label),
+        Fact::written("Starts", binding.starts(version)),
+        Fact::said("Every", format!("{} minutes", binding.minutes)),
+    ];
+    facts.extend(triggers::shown_whole("With", &args, is_by_a_turn)?);
+    facts.extend(triggers::shown_whole("Holds to", &shape, is_by_a_turn)?);
+    facts.push(Fact::said("Runs", runs));
+    Ok(facts)
 }
 
 /// What a turn's person is asked before `binding` is what is kept fresh by
@@ -151,20 +190,11 @@ fn setting(
         facts.push(Fact::written("Starts now", starts));
         facts.push(Fact::said("Its last result", "Cleared"));
     }
-    facts.push(Fact::written("Shown as", &binding.label));
-    facts.push(Fact::written("Starts", binding.starts(version)));
-    facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
-    let (args, shape) = (
-        json::write(&binding.args),
-        json::write(&binding.shape.write()),
-    );
-    facts.extend(triggers::shown_whole("With", &args, is_by_a_turn)?);
-    facts.extend(triggers::shown_whole("Holds to", &shape, is_by_a_turn)?);
     let runs = match is_paused {
         true => "When it is resumed: it is paused, and stays so",
         false => "At once",
     };
-    facts.push(Fact::said("Runs", runs));
+    facts.extend(does((binding, version), runs, is_by_a_turn)?);
     let on = format!("{}, from {}", binding.name, binding.reference);
     let so = (json::write(&binding.write()), version.to_string());
     let of = Some(binding.reference.clone());
@@ -338,8 +368,9 @@ impl Feeds<'_> {
     /// and one that is set otherwise is another feed under the same
     /// standing: what it was at stops, what it last returned is kept no more,
     /// and it runs at once, or stays paused where it is. One there is, is
-    /// changed from the revision its person saw. The person of a turn is asked
-    /// first, wherever something would change.
+    /// changed from what its person saw, its revision and whether it was
+    /// paused. The person of a turn is asked first, wherever something would
+    /// change.
     pub(crate) async fn set(&self, op: Admitted<FeedSet>) -> Result<FeedSetAnswer, Refusal> {
         let binding = bound(op.args())?;
         let opus = self.opus.clone();
@@ -364,8 +395,12 @@ impl Feeds<'_> {
                     revision: before.revision,
                 });
             }
-            match (&before, args.seen) {
-                (Some((before, _)), Some(seen)) if before.revision == seen => {}
+            if args.seen.is_some() != args.seen_paused.is_some() {
+                return Err(UNSEEN);
+            }
+            match (&before, args.seen.zip(args.seen_paused)) {
+                (Some((it, stands)), Some(seen))
+                    if (it.revision, *stands == Stands::Paused) == seen => {}
                 (Some(_), Some(_)) => return Err(CHANGED_SINCE),
                 (Some(_), None) => return Err(TAKEN),
                 (None, Some(_)) => return Err(NOT_FOUND),
@@ -441,7 +476,7 @@ impl Feeds<'_> {
             if triggers::stands(&opus, tx, &rows, it.id)? == Stands::Paused {
                 return Ok(FeedPauseAnswer::Paused { name });
             }
-            let about = it.turning(false)?;
+            let about = it.pausing(tx)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedPauseAnswer::Asked { card });
             }
@@ -469,7 +504,7 @@ impl Feeds<'_> {
                 return Ok(FeedResumeAnswer::Resumed { name });
             }
             triggers::function(&opus, &rows, &it.version, &it.binding.function)?;
-            let about = it.turning(true)?;
+            let about = it.resuming(tx, op.is_by_a_turn())?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedResumeAnswer::Asked { card });
             }

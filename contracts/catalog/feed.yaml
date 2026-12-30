@@ -26,10 +26,12 @@ operations:
       properties:
         # What a page reads it by.
         name: { $ref: "#/$defs/Name" }
-        # The revision the one of this name is changed from, whole. It stays
-        # paused where it is, and else runs at once. What it last returned is
-        # cleared. Without it, a new one is made.
+        # The revision the one of this name is changed from, whole, and whether
+        # it was seen to be paused. It stays paused where it is, and else runs
+        # at once: one that does the other by now is not changed. What it last
+        # returned is cleared. Without both, a new one is made.
         seen: { $ref: "#/$defs/Revision" }
+        seen_paused: { type: boolean }
         label: { $ref: "#/$defs/Label" }
         # At the version that is active now, or the one named.
         entry: { $ref: "#/$defs/Entry" }
@@ -64,6 +66,7 @@ operations:
       labels:
         name: Called
         seen: The revision it is changed from
+        seen_paused: Seen paused
         label: Shown as
         entry: Reagent
         function: Function

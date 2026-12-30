@@ -193,6 +193,7 @@ impl Home {
             let id = StandingId::parse(id.as_str().unwrap()).unwrap();
             let there = self.among(move |rows| Ok(schedules::find(rows, id)?)).await;
             args["seen"] = json!(there.unwrap().revision);
+            args["seen_paused"] = json!(!self.acts(id).await);
         }
         let call = self.admits::<ScheduleSet>(args).await;
         match self.opus.schedules().set(call).await? {
@@ -206,7 +207,14 @@ impl Home {
     async fn feeds(&self, mut args: serde_json::Value) -> Result<StandingId, Refusal> {
         let name = args["name"].as_str().unwrap().to_owned();
         if let Some(seen) = self.feed(&name).await {
+            let id = self
+                .among({
+                    let name = name.clone();
+                    move |rows| Ok(feeds::named(rows, &name)?.unwrap().id)
+                })
+                .await;
             args["seen"] = json!(seen);
+            args["seen_paused"] = json!(!self.acts(id).await);
         }
         let call = self.admits::<FeedSet>(args).await;
         match self.opus.feeds().set(call).await? {
@@ -2021,7 +2029,7 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
                 kind: crate::SCHEDULE_FIRED,
                 source_id,
                 source_revision: Revision(1),
-                payload: json!({ "schedule": schedule, "due_at": now }),
+                payload: json!({}),
             };
             let record = delivered(tx, Some(ScopeId::Athanor(athanor)), record);
             let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
