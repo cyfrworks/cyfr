@@ -216,6 +216,12 @@ struct One {
     of: Use,
 }
 
+/// A nonce as a runner draws one.
+#[cfg(any(test, feature = "testkit"))]
+fn drawn() -> String {
+    prima::b64::encode_url(&random::<9>().expect("the machine gives random bytes"))
+}
+
 impl Nonces {
     /// Writes down that `who` presents `nonce` for the first time, in a header of
     /// the time `ts`. What is let go of, and whether the header verifies still,
@@ -271,8 +277,8 @@ impl Nonces {
     /// The guest of `who` asks as often as is held of one attempt.
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn fills(&self, who: Presenter) {
-        for n in 0..MAX_NONCES {
-            let _ = self.presents(who, &format!("filled_{n}"), now_ms(), Use::Guest, now_ms);
+        for _ in 0..MAX_NONCES {
+            let _ = self.presents(who, &drawn(), now_ms(), Use::Guest, now_ms);
         }
     }
 
@@ -612,6 +618,8 @@ async fn frames(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use prima::locus::stream::{self, Control};
 
     use super::*;
@@ -626,18 +634,30 @@ mod tests {
         )
     }
 
+    /// The most of one use that a test presents.
+    const DRAWN: usize = MAX_NONCES + 10;
+
+    /// The `n`th nonce for `of`, which is another for each and the same whenever
+    /// it is asked for.
+    fn nonce(of: Use, n: usize) -> &'static str {
+        static ALL: LazyLock<Vec<String>> =
+            LazyLock::new(|| (0..Use::ALL * DRAWN).map(|_| drawn()).collect());
+        assert!(n < DRAWN);
+        &ALL[of as usize * DRAWN + n]
+    }
+
     impl Nonces {
         /// `who` presents its nonce `n`, in a header made at the time `at` that it
         /// is heard.
         fn hears(&self, who: Presenter, of: Use, n: usize, at: u64) -> Result<(), Unheard> {
-            self.presents(who, &format!("{of:?}{n}"), at, of, || at)
+            self.presents(who, nonce(of, n), at, of, || at)
         }
     }
 
     #[test]
     fn a_nonce_is_fresh_once_for_its_attempt_for_as_long_as_its_header_verifies() {
         let nonces = Nonces::default();
-        let drawn = prima::b64::encode_url(&random::<9>().unwrap());
+        let drawn = drawn();
         // Its runner's clock goes before the home's as far as it may.
         let ts = 1_000 + WINDOW_MS;
         let presents = |who, at: u64| nonces.presents(who, &drawn, ts, Use::Guest, || at);
@@ -660,7 +680,8 @@ mod tests {
         let nonces = Nonces::default();
         let (busy, other) = (attempt(1, 1), attempt(2, 1));
         let ts = WINDOW_MS;
-        let copied = |clock: &dyn Fn() -> u64| nonces.presents(busy, "n", ts, Use::Guest, clock);
+        let copy = drawn();
+        let copied = |clock: &dyn Fn() -> u64| nonces.presents(busy, &copy, ts, Use::Guest, clock);
         assert_eq!(copied(&|| 0), Ok(()));
         for n in 1..MAX_NONCES {
             assert_eq!(nonces.hears(busy, Use::Guest, n, 0), Ok(()));
@@ -681,10 +702,11 @@ mod tests {
         assert_eq!(copied(&|| HELD_MS), Err(Unheard::Late));
         assert_eq!(held(&nonces), 1);
         // What is called from then on is heard, and is let go of no later.
+        let (back, on) = (drawn(), drawn());
         let is_heard = |n: &str, ts, at: u64| nonces.presents(other, n, ts, Use::Guest, || at);
-        assert_eq!(is_heard("back", HELD_MS, HELD_MS), Ok(()));
-        assert_eq!(is_heard("back", HELD_MS, HELD_MS), Err(Unheard::Again));
-        assert_eq!(is_heard("on", later + HELD_MS, later + HELD_MS + 1), Ok(()));
+        assert_eq!(is_heard(&back, HELD_MS, HELD_MS), Ok(()));
+        assert_eq!(is_heard(&back, HELD_MS, HELD_MS), Err(Unheard::Again));
+        assert_eq!(is_heard(&on, later + HELD_MS, later + HELD_MS + 1), Ok(()));
         assert_eq!(held(&nonces), 1);
     }
 
@@ -694,7 +716,8 @@ mod tests {
         let nonces = Nonces::default();
         let at = now_ms() - HELD_MS - 1;
         let ts = at + WINDOW_MS;
-        let presents = |at| nonces.presents(attempt(1, 1), "n", ts, Use::Guest, || at);
+        let old = drawn();
+        let presents = |at| nonces.presents(attempt(1, 1), &old, ts, Use::Guest, || at);
         assert_eq!(presents(at), Ok(()));
         assert!(nonces.sets_aside(attempt(2, 1)));
         assert_eq!(held(&nonces), 0);
