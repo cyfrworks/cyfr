@@ -13,12 +13,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 const whom = `{"loci":{"loc_c56becd6b425f543725007c8c3d3440c":{"tls_key":"c9ESyzLpV0TyUnPEBMv_HP4gHOGtD2edoJwFZSjguy4"}},"v":1}`
@@ -162,6 +165,114 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	}
 }
 
+// While a restore is under way every other node is held, and one that is trusted no more has no
+// home known to the Locus here from that moment, whether that was to be so before or not. What
+// is under way with it, as the backup has it, holds up neither the first time that it is asked
+// for nor the next, where something could not be taken. Nothing else goes: neither what is
+// another's nor what is being written for a home that opens.
+func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
+	machine(t)
+	root := daemons(t)
+	with := []string{"--locus", "10.0.0.2", "--kvm-listen", "127.0.0.1:0", "--kvm-host", "kvm-1.example"}
+	d := must(t, root, with...)
+	own, _ := creates(t, root, "own.example")
+	self, _ := identityOf(t, root)
+	const first, second, ended, others = "abcdefghijklmnop", "bcdefghijklmnopq", "defghijklmnopqrs", "qrstuvwxyz234567"
+	var nodes []*identity.Key
+	for range 2 {
+		node, err := identity.Load(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		does(t, root, "node", "trust", node.ID(), identity.WritePublic(node.Public()))
+		nodes = append(nodes, node)
+	}
+	d.ends(d.terminate)
+	at := func(name string) string { return filepath.Join(root, "locus", "homes", name) }
+	rows, err := store.New(filepath.Join(root, "hostd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for home, by := range map[string]*identity.Key{first: nodes[0], second: nodes[0], ended: nodes[0], others: nodes[1]} {
+		if err := rows.Heed(store.Credential{Home: home, Node: self, By: by.ID(), Epoch: 1, Live: true}, by.Public(), false, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stands := store.Stand{ID: strings.Repeat("0a", 16), Home: first, Host: "first.example", Primary: nodes[0].ID(), Node: self, State: store.StandbyStanding, Started: 1}
+	if err := errors.Join(rows.Ended(ended, self), rows.AddStand(stands), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(root, "hostd.db")
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	does(t, root, "node", "list") // It is opened since.
+	if err := os.WriteFile(database, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d = must(t, root, with...)
+	if list := does(t, root, "node", "list"); strings.Count(list, " held ") != 2 {
+		t.Errorf("no restore is under way:\n%s", list)
+	}
+	does(t, root, "node", "unbar", own)
+	if _, status := d.ask("own.example"); status != http.StatusOK {
+		t.Fatalf("its own home answered %d", status)
+	}
+	half := "cdefghijklmnopqr.json.new"
+	// What homes of other nodes were known by went as it started. This is there all the same.
+	for _, name := range []string{half, second + ".json", ended + ".json", others + ".json"} {
+		if err := os.WriteFile(at(name), []byte("{}"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stays := at(first + ".json")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	knows := func(when string, names ...string) {
+		t.Helper()
+		all, err := os.ReadDir(filepath.Join(root, "locus", "homes"))
+		var is []string
+		for _, one := range all {
+			is = append(is, one.Name())
+		}
+		if slices.Sort(names); err != nil || !slices.Equal(is, names) {
+			t.Errorf("%s its Locus knows %q, %v", when, is, err)
+		}
+	}
+	knows("before that", first+".json", second+".json", ended+".json", others+".json", own+".json", half)
+	for range 2 {
+		refuses(t, root, first+" (", "node", "untrust", nodes[0].ID())
+		knows("while one cannot be taken", first+".json", others+".json", own+".json", half)
+	}
+	if err := errors.Join(os.RemoveAll(stays), os.WriteFile(stays, []byte("{}"), 0o400)); err != nil {
+		t.Fatal(err)
+	}
+	// What a home of its keeps here is said once it can be looked at, and as often as it is
+	// asked for.
+	disks := programsKept(t, root, second)
+	all := filepath.Dir(disks)
+	if err := errors.Join(os.Rename(all, all+".old"), os.Symlink(all+".old", all)); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, root, "is trusted no more", "node", "untrust", nodes[0].ID())
+	knows("after that", others+".json", own+".json", half)
+	if err := errors.Join(os.Remove(all), os.Rename(all+".old", all)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out, said, exit := types(t, root, "node", "untrust", nodes[0].ID()); exit != operator.Done || out != "not trusted any more: "+nodes[0].ID()+"\n" || !strings.Contains(said, "what the home "+second+" keeps here stays") {
+			t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
+		}
+	}
+	if err := os.RemoveAll(disks); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, root, "does not trust it", "node", "untrust", nodes[0].ID())
+	d.ends(d.terminate)
+}
+
 // A node that is started without --place says nothing of it to its homes.
 func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	t.Parallel()
@@ -178,6 +289,12 @@ func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	own, _ := identityOf(t, root)
 	refuses(t, root, "serve --place", "node", "drained", own)
 	refuses(t, root, "serve --place", "node", "drain")
+	// Nor does it have a Locus to look at for a node that it never knew.
+	stranger := strings.Repeat("0", 32)
+	if out, said, exit := types(t, root, "node", "untrust", stranger); exit != operator.NotDone || out != "" ||
+		said != "cyfr-hostd: the node "+stranger+": this node does not trust it: `cyfr-hostd node trust` has it do so\n" {
+		t.Errorf("a node that it does not know is trusted no more with %d: %q, %s", exit, out, said)
+	}
 	d.ends(d.terminate)
 }
 

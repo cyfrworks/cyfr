@@ -589,6 +589,220 @@ func TestWhatWasAllowedBeforeAHomeCameDoesNothingToItAfter(t *testing.T) {
 	}
 }
 
+// stuck has what the node's Locus knows the home by not be taken away, nor written anew,
+// before mends is called, whoever tries: also root.
+func (n *node) stuck(home string) (mends func()) {
+	n.Helper()
+	at := filepath.Join(n.locus.Folder, "homes", home+".json")
+	aside := filepath.Join(n.root, "aside")
+	must(n.T, errors.Join(os.Rename(at, aside), os.MkdirAll(filepath.Join(at, "x"), 0o700)))
+	return func() {
+		n.Helper()
+		must(n.T, errors.Join(os.RemoveAll(at), os.Rename(aside, at)))
+	}
+}
+
+// ended are rows of which something is done, once, after it is asked that a node be trusted no
+// more, and before anything comes of it.
+type ended struct {
+	Rows
+	then func()
+}
+
+func (e *ended) Untrust(node string) error {
+	err := e.Rows.Untrust(node)
+	if then := e.then; then != nil {
+		e.then = nil
+		then()
+	}
+	return err
+}
+
+// A home was placed here by a node that is trusted no more by now, and has gone on to another
+// one. As it comes from there to this very node, in the middle of what is done for the first,
+// it keeps what it opened by: at the first try and at any after it, whether this node is one
+// of those that place homes or not.
+func TestAHomeThatComesWhileANodeIsTrustedNoMoreKeepsItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, pool := range []bool{true, false} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("in a pool: %v, at another try: %v", pool, again), func(t *testing.T) {
+				t.Parallel()
+				a, k := remote(t)
+				b := begins(t, "b", 0)
+				trust(t, b, k)
+				asks := a.opened(home)
+				asks.is("it is open", asks.place(question{node: k.self}), placed, k)
+				rows := &ended{Rows: k.Rows}
+				k.Rows = rows
+				goes(t, home, a, b)
+				untrusts := func() error {
+					if pool {
+						return k.Untrust(t.Context(), a.self)
+					}
+					return Untrust(t.Context(), k.Rows, k.Book, k.locus, k.self, a.self)
+				}
+				if again {
+					mends := k.stuck(home)
+					if err := untrusts(); !errors.As(err, new(*Left)) {
+						t.Fatalf("it is answered %v", err)
+					}
+					mends()
+				}
+				ours := ""
+				rows.then = func() {
+					goes(t, home, b, k)
+					ours = string(k.locus.Admit(store.Home{ID: home}).Secret)
+				}
+				must(t, untrusts())
+				if ours == "" || k.knows(home) != ours {
+					t.Errorf("it is known by %q, and opened by %q", k.knows(home), ours)
+				}
+			})
+		}
+	}
+}
+
+// A word that is behind changes nothing, also where the home was signed over to whoever says
+// it, who has yet to hear that another term has begun by that: what the home is known by stays, and so does the room that is held for it.
+func TestAWordThatIsBehindTakesNothingAway(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	asks := a.opened(home)
+	asks.is("it is open", asks.place(question{node: k.self}), placed, k)
+	goes(t, home, a, b)
+	shown, err := b.Book.Handovers(t.Context(), home)
+	must(t, err)
+	was, secret := k.credential(home, k), k.knows(home)
+	_, held, _ := k.runs.reserved(home)
+	for _, kind := range []string{asksRevoke, asksProvision, asksForget} {
+		text, err := b.says(k.self, kind, home, ask{Once: "x", Term: was.Term, Epoch: was.Epoch + 1, Opening: b.lastOf(home), Handovers: shown, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+		must(t, err)
+		is, err := b.sent(k, text)
+		must(t, err)
+		_, holds, _ := k.runs.reserved(home)
+		if is.Is != behind || k.credential(home, k) != was || k.knows(home) != secret || holds != held || held == 0 {
+			t.Errorf("%s: it is answered %s, and is %+v, known by %q, with %d bytes held", kind, is.Is, k.credential(home, k), k.knows(home), holds)
+		}
+	}
+}
+
+// unreadable are rows that cannot be read any more once a node is trusted no more.
+type unreadable struct {
+	Rows
+	fails bool
+}
+
+func (r *unreadable) Untrust(node string) error {
+	err := r.Rows.Untrust(node)
+	r.fails = err == nil
+	return err
+}
+
+func (r *unreadable) Credentials() ([]store.Credential, error) {
+	if r.fails {
+		return nil, errors.New("they cannot be read")
+	}
+	return r.Rows.Credentials()
+}
+
+// Once a node is trusted no more nothing is known of it, whatever cannot be read after that,
+// and at each time that it is asked for.
+func TestAllGoesOnceANodeIsTrustedNoMore(t *testing.T) {
+	t.Parallel()
+	a, k := begins(t, "a", 32*gib), begins(t, "k", 32*gib)
+	trust(t, a, k)
+	a.has(home)
+	k.has(other)
+	a.sees()
+	k.sees()
+	a.speaks(whose("a", "a"))
+	asks, own := a.opened(home), k.opened(other)
+	asks.is("one of the other's", asks.place(question{node: k.self}), placed, k)
+	if got := own.place(question{node: a.self}); got.Is != placed {
+		t.Fatalf("its own is told %+v", got)
+	}
+	k.Rows = &unreadable{Rows: k.Rows}
+	gone := func(what string) {
+		t.Helper()
+		k.mu.Lock()
+		_, fresh := k.fresh[a.self]
+		k.mu.Unlock()
+		if _, held, _ := k.runs.reserved(home); fresh || held != 0 || k.at(seat{other, a.self}) != nil || strings.Contains(k.lociOf(other), "loc_a") || k.knows(home) != "" {
+			t.Errorf("%s: it is known that it has something: %v, %d bytes, %q", what, fresh, held, k.lociOf(other))
+		}
+	}
+	must(t, k.Untrust(t.Context(), a.self))
+	gone("with nothing to be read")
+	// As if it were ended in the middle of that.
+	k.Rows.(*unreadable).fails = false
+	k.mu.Lock()
+	k.fresh[a.self] = k.Now()
+	k.mu.Unlock()
+	if err := k.Untrust(t.Context(), a.self); !errors.Is(err, store.ErrUntrusted) {
+		t.Errorf("it is answered %v", err)
+	}
+	gone("asked again")
+}
+
+// What a home is known by here is by the word of the node that gave it for as long as it is
+// there. The next node's word is not heeded before it is gone, whatever the first one signed,
+// and it goes with the first where that is trusted no more.
+func TestWhatANodeGaveIsThatOnesUntilItIsGone(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{asksRevoke, asksProvision, asksForget} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			b := begins(t, "b", 0)
+			trust(t, b, k)
+			asks := a.opened(home)
+			asks.is("it is open", asks.place(question{node: k.self}), placed, k)
+			goes(t, home, a, b)
+			shown, err := b.Book.Handovers(t.Context(), home)
+			must(t, err)
+			term, epoch := k.credential(home, k).Term+1, int64(0)
+			says := func() string {
+				t.Helper()
+				epoch++
+				text, err := b.says(k.self, kind, home, ask{Once: "x", Term: term, Epoch: epoch, Opening: b.lastOf(home), Handovers: shown, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+				must(t, err)
+				is, err := b.sent(k, text)
+				must(t, err)
+				return is.Is
+			}
+			mends := k.stuck(home)
+			if is := says(); is != failed || k.credential(home, k).By != a.self {
+				t.Errorf("it is answered %s, and is known by the word of %s", is, k.credential(home, k).By)
+			}
+			mends()
+			if k.knows(home) == "" {
+				t.Fatal("it went by itself")
+			}
+			must(t, k.Untrust(t.Context(), a.self))
+			if k.knows(home) != "" {
+				t.Error("what the first node gave is there, and that is trusted no more")
+			}
+		})
+	}
+	// Once it can be taken away the next node's word is all there is.
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	asks := a.opened(home)
+	asks.is("it is open", asks.place(question{node: k.self}), placed, k)
+	goes(t, home, a, b)
+	mends := k.stuck(home)
+	b.settle(t.Context())
+	mends()
+	b.settle(t.Context())
+	if is := k.credential(home, k); is.By != b.self || is.Live || k.knows(home) != "" || !k.isKept(home) {
+		t.Errorf("it is %+v, known by %q", is, k.knows(home))
+	}
+}
+
 // Nothing that was said of a home before it was removed has it be known again.
 func TestAHomeThatIsRemovedIsNotKnownAgainByWhatWasSaidBefore(t *testing.T) {
 	t.Parallel()

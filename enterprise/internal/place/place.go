@@ -32,10 +32,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,21 +70,18 @@ const (
 
 // Rows are where it is written down: hostd.db.
 type Rows interface {
-	Homes() ([]store.Home, error)
 	Nodes() ([]store.Node, error)
 	Trusted(node string) (ed25519.PublicKey, error)
 	Known(home, node string) (c store.Credential, is bool, err error)
-	Emptying
+	Trusting
 	Report(store.Node) (written bool, err error)
-	Credentials() ([]store.Credential, error)
 	Draw(home, node, by string, heard *store.Behind) (term, epoch int64, err error)
 	Withdraw(home, node string, heard *store.Behind) (term, epoch int64, err error)
 	Ended(home, node string) error
 	Heed(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
-	While(c store.Credential, do func() error) error
+	Heedable(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
 	Forgot(home, node, by string) error
 	Whose(home, node, by string, kept bool, shown [][]byte) error
-	Binding
 	Drain() (store.Drain, error)
 	SetDrain(store.Drain) error
 	NextEpoch(least int64) (int64, error)
@@ -930,16 +929,44 @@ func (p *Pool) seals(ctx context.Context) error {
 	return p.runs.seals(ctx)
 }
 
-// Emptying is where it is written down which nodes are trusted.
-type Emptying interface {
+// Trusting is what is written down of which nodes are trusted, and of what is known here by
+// whose word.
+type Trusting interface {
+	Credentials() ([]store.Credential, error)
+	Homes() ([]store.Home, error)
 	Emptied(node string) (homes []string, err error)
 	Untrust(node string) error
+	Binding
 }
 
-// Untrust has the node be trusted no more. Where that one said last that nothing is there it
-// stands beside no home's claim any more that the home keeps something at it: whoever has
-// the home next would ask a machine for that which may be gone. book may be nil.
-func Untrust(ctx context.Context, rows Emptying, book Book, node string) error {
+// Left is of a node that is trusted no more, homes of which are known to the Locus here
+// still.
+type Left struct {
+	Node string
+	// Homes are those, and Why is why each is, in the same order.
+	Homes []string
+	Why   []error
+}
+
+func (l *Left) Error() string {
+	each := make([]string, len(l.Homes))
+	for i, home := range l.Homes {
+		each[i] = fmt.Sprintf("%s (%v)", home, l.Why[i])
+	}
+	return "the node " + l.Node + " is trusted no more, and homes of its are known to this node's Locus still. The same command, typed again, goes on with them: " + strings.Join(each, ", ")
+}
+
+// Untrust has the node be trusted no more, and takes from the Locus of this one, self, what
+// each home is known by there by its word. It is done home by home, and for each only while
+// that word is the last there was: a home that opens meanwhile keeps its own.
+//
+// Where the node said last that nothing is there it stands beside no home's claim any more
+// that the home keeps something at it: whoever has the home next would ask a machine for that
+// which may be gone. book may be nil.
+//
+// It is *Left where a home cannot be taken. Asked again it goes on with those, though the
+// node is trusted no more by then, and is store.ErrUntrusted once there is none.
+func Untrust(ctx context.Context, rows Trusting, book Book, locus *locusdir.Locus, self, node string) error {
 	homes, err := rows.Emptied(node)
 	if err != nil {
 		return err
@@ -953,14 +980,45 @@ func Untrust(ctx context.Context, rows Emptying, book Book, node string) error {
 			return fmt.Errorf("the node is trusted still, since it is not written down that the home %s keeps nothing there: %w", home, err)
 		}
 	}
-	return rows.Untrust(node)
+	// Also what is live no more: that is written down before it is taken.
+	its, err := theirs(rows, self, func(c store.Credential) bool { return c.By == node })
+	if err != nil {
+		return err
+	}
+	if gone := rows.Untrust(node); errors.Is(gone, store.ErrUntrusted) {
+		if len(its) == 0 {
+			return gone // No home was ever known here by its word.
+		}
+		known, err := locus.Knows()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("the node %s is trusted no more, and what homes of its are known to this node's Locus is not to be looked at: %w", node, err)
+		}
+		its = slices.DeleteFunc(its, func(c store.Credential) bool { return !slices.Contains(known, c.Home) })
+		if len(its) == 0 {
+			return gone
+		}
+	} else if gone != nil {
+		return gone
+	}
+	left := &Left{Node: node}
+	for _, c := range its {
+		if err := withdraws(rows, locus, c); err != nil && !isPast(err) {
+			left.Homes, left.Why = append(left.Homes, c.Home), append(left.Why, err)
+		}
+	}
+	if len(left.Homes) > 0 {
+		return left
+	}
+	return nil
 }
 
 // Untrust has nothing be heeded any more that the node says, none of its homes be known
 // to the Locus here, and nothing be known of it: trusted again it is as a new one.
 func (p *Pool) Untrust(ctx context.Context, node string) error {
-	if err := p.untrusts(ctx, node); err != nil {
-		return err
+	left := p.untrusts(ctx, node)
+	// Once it is trusted no more all of this goes, at each time that it is asked for.
+	if left != nil && !errors.As(left, new(*Left)) && !errors.Is(left, store.ErrUntrusted) {
+		return left
 	}
 	p.mu.Lock()
 	delete(p.fresh, node)
@@ -972,32 +1030,29 @@ func (p *Pool) Untrust(ctx context.Context, node string) error {
 	for _, o := range p.opened() {
 		p.knows(o, o.loci.Leave(node))
 	}
-	return nil
+	return left
 }
 
 func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if p.runs == nil {
-		return Untrust(ctx, p.Rows, p.Book, node)
+		return Untrust(ctx, p.Rows, p.Book, p.Locus, p.self, node)
 	}
 	gives, err := p.runs.takes(ctx)
 	if err != nil {
 		return err
 	}
 	defer gives()
-	known, err := p.runs.theirs(func(c store.Credential) bool { return c.By == node })
+	its, err := theirs(p.Rows, p.self, func(c store.Credential) bool { return c.By == node })
 	if err != nil {
 		return err
 	}
-	// With the node's row each of these is live no more.
-	if err := Untrust(ctx, p.Rows, p.Book, node); err != nil {
-		return err
-	}
-	for _, c := range known {
-		if failed := p.runs.forgets(c); !isPast(failed) {
-			err = errors.Join(err, failed)
+	left := Untrust(ctx, p.Rows, p.Book, p.Locus, p.self, node)
+	if left == nil || errors.As(left, new(*Left)) {
+		for _, c := range its {
+			p.runs.frees(c.Home)
 		}
 	}
-	return err
+	return left
 }
 
 // Listed is a node that is trusted, for an operator.
