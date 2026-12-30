@@ -234,6 +234,59 @@ func TestATransferIsAbandonedByItsOperator(t *testing.T) {
 	a.ends(a.terminate)
 }
 
+// The backup was made while the home was on its way to another node. It is held as any other
+// once that is put back, and no node goes on with the transfer before it is declared. Given
+// up then, the home stays, and opens by its restore, which is run, and by nothing else.
+func TestAHomeThatWasOnItsWayIsHeldWhereItWasPutBack(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	was, _ := a.ask("home.example")
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	id := transfers(t, first, home, to)
+	comes(t, first, id, "draining")
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+	database := filepath.Join(first, "hostd.db")
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is, _ := state(t, first, id); is != "draining" {
+		t.Errorf("it is %s", is)
+	}
+	if err := os.WriteFile(database, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a = must(t, first, args...)
+	refuses(t, first, "a restore was under way", "home", "transfer", home, "--to", to)
+	if _, status := a.ask("home.example"); status != http.StatusServiceUnavailable {
+		t.Errorf("it answers %d", status)
+	}
+	out, said, exit := types(t, first, "node", "unbar")
+	if exit != operator.Done || !strings.Contains(out, home) || !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") || !strings.Contains(said, "before it is started again") || !strings.Contains(said, "trusted again, as when the backup was made: "+to) {
+		t.Errorf("it ended with %d, printed %q, and said %s", exit, out, said)
+	}
+	a.ends(a.terminate)
+	a = must(t, first, args...)
+	does(t, first, "transfer", "abandon", id)
+	if is, status := a.ask("home.example"); status != http.StatusOK || is.Authority <= was.Authority {
+		t.Errorf("it answers %d as %+v, and was %+v", status, is, was)
+	}
+	a.ends(a.terminate)
+}
+
 // apart is a cgroup that only the daemon at root is in with its homes, as each of
 // two nodes has one that are two machines: a home has one id on both. It is none
 // where the groups are not this test's.

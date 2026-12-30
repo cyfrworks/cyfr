@@ -195,8 +195,10 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 	if err := NewName(is.Host); err != nil {
 		return &Declined{err}
 	}
-	if n.Barred {
-		return &Declined{errRestoring}
+	if err := n.restoring(); errors.Is(err, errRestoring) {
+		return &Declined{err}
+	} else if err != nil {
+		return err
 	}
 	if _, err := n.home(is.ID); err == nil {
 		return &Declined{errSameHome}
@@ -298,10 +300,30 @@ func (n *Node) Import(ctx context.Context, id, transfer string, bundle []byte) (
 }
 
 // Reclaim has a home that was to go to another node be closed here again, once
-// written has that on the disk, and anybody may open it.
-func (n *Node) Reclaim(ctx context.Context, id string, written func() error) error {
+// written has that on the disk, and anybody may open it. One that is held for a restore
+// is barred instead: nobody opens it before that is declared.
+func (n *Node) Reclaim(ctx context.Context, id string, written func(store.State) error) error {
 	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
-		return home.move(Reclaimed, func(store.State) error { return written() })
+		event := Reclaimed
+		if home.isHeld() {
+			event = RestoreBegun
+		}
+		return home.move(event, written)
+	})
+}
+
+// Waives has no restore wait for a home any more that is on its way, and that is another
+// node's by now, once written has both on the disk: it opens here no more, so nothing is to be
+// declared of it.
+func (n *Node) Waives(ctx context.Context, id string, written func() error) error {
+	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
+		if err := written(); err != nil {
+			return err
+		}
+		home.mu.Lock()
+		defer home.mu.Unlock()
+		home.held = false
+		return nil
 	})
 }
 
@@ -384,11 +406,12 @@ func (n *Node) Withdraw(ctx context.Context, id string) error {
 	return n.goes(ctx, id, false, store.Moving, store.Standby)
 }
 
-// Depart takes a home away that is another node's by now, with all there is of it here
-// and what its programs kept on this machine. What the object storage has of it is that
+// Depart takes a home away that is another node's by now, with all there is of it here, and
+// with disks what its programs kept on this machine: that stays where the home may have been
+// placed here since by the node that has it. What the object storage has of the home is that
 // one's, and stays. It is as Withdraw where there is no such home any more.
-func (n *Node) Depart(ctx context.Context, id string) error {
-	return n.goes(ctx, id, true, store.Moving)
+func (n *Node) Depart(ctx context.Context, id string, disks bool) error {
+	return n.goes(ctx, id, disks, store.Moving)
 }
 
 // goes takes away what is here of a home that is in one of the states, or that was as

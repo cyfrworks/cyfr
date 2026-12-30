@@ -252,7 +252,7 @@ func TestTheRowOfAHomeThatWasRemovedGoes(t *testing.T) {
 }
 
 // Whoever copies the file once it is closed has all that was written, and
-// needs nothing of what was beside it.
+// needs nothing of what was beside it. Elsewhere it is one that was put back.
 func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	folder := t.TempDir()
 	path := filepath.Join(folder, "hostd.db")
@@ -268,7 +268,7 @@ func TestTheFileIsWholeOnceItIsClosed(t *testing.T) {
 	must(t, err)
 	copied := filepath.Join(t.TempDir(), "hostd.db")
 	must(t, os.WriteFile(copied, text, 0o600))
-	one.State, one.NextWake, one.Leased = Barred, due, 9
+	one.State, one.NextWake, one.Leased, one.Held = Barred, due, 9, true
 	if got := rows(t, open(t, copied)); !reflect.DeepEqual(got, []Home{one}) {
 		t.Errorf("a copy holds %+v", got)
 	}
@@ -435,16 +435,16 @@ func TestADeclaredRestoreIsWrittenDownUntilTheHomeOpens(t *testing.T) {
 func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
 	s := open(t, path)
-	for _, earlier := range []string{"1", "2", "3", "4", "5", "6", "7"} {
+	for _, earlier := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
 		_, err := s.db.Exec("PRAGMA user_version = " + earlier)
 		must(t, errors.Join(err, s.Close()))
-		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 8") {
+		if s, err = New(path); err == nil || !strings.Contains(err.Error(), "layout is "+earlier+", and this release reads 9") {
 			t.Fatalf("it opened: %v", err)
 		}
 		// Refused, and as it was: the release that made it reads it still.
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("PRAGMA user_version = 8")
+		_, err = db.Exec("PRAGMA user_version = 9")
 		must(t, errors.Join(err, db.Close()))
 		s = open(t, path)
 	}

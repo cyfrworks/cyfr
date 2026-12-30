@@ -1,0 +1,615 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
+)
+
+// paths are those that a command prints, as README has them read.
+func paths(t *testing.T, root string, args ...string) []string {
+	t.Helper()
+	out := does(t, root, append(args, "--null")...)
+	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+}
+
+// spaced is a hosting root with a space in its path.
+func spaced(t *testing.T) string {
+	t.Helper()
+	in := daemons(t)
+	root := filepath.Join(in, "hosting folder")
+	if err := errors.Join(os.Mkdir(root, 0o700), os.Symlink(filepath.Join(in, "fakehome"), filepath.Join(root, "fakehome"))); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// README's own lines, by a shell, hand every path on whole to what copies it and to what
+// deletes it, whatever is in the path of the root and of the Locus's folder.
+func TestReadmeHandsOnEachPathWhole(t *testing.T) {
+	t.Parallel()
+	root := spaced(t)
+	locus := filepath.Join(filepath.Dir(root), "the Locus")
+	d := must(t, root, "--locus", "10.0.0.2", "--locus-dir", locus)
+	id, _ := creates(t, root, "home.example")
+	d.ends(d.terminate)
+	kept := filepath.Join(locus, "private", "kept", id)
+	if err := errors.Join(os.MkdirAll(filepath.Join(kept, "disk"), 0o700), os.WriteFile(filepath.Join(root, "homes", id, "home", "home.db"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "homes", id)
+	want := []string{filepath.Join(root, "hostd.db"), filepath.Join(home, "home"), filepath.Join(home, "teller"), kept}
+	readme, err := os.ReadFile("../../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := 0
+	for line := range strings.Lines(string(readme)) {
+		if !strings.HasPrefix(line, "cyfr-hostd node parts") {
+			continue
+		}
+		lines++
+		reads, does, is := strings.Cut(line, "| xargs -0 ")
+		if !is || !strings.HasPrefix(does, "cp -a --parents -t /backup") && !strings.HasPrefix(does, "rm -rf -- ") {
+			t.Errorf("README has %q", line)
+			continue
+		}
+		shell := exec.Command("bash", "-euo", "pipefail", "-c", `cyfr-hostd() { "$OWN" hostd "$@" --root "$ROOT"; }; `+reads+`| xargs -0 printf '%s\n'`)
+		shell.Env = append(os.Environ(), "OWN="+own, "ROOT="+root)
+		out, err := shell.Output()
+		if got := strings.Split(strings.TrimSpace(string(out)), "\n"); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q hands on %q, %v, and not %q", line, got, err, want)
+		}
+	}
+	if lines != 2 {
+		t.Errorf("README has %d such lines", lines)
+	}
+}
+
+// down ends every process of the homes under the root where it stands, as a machine that goes
+// down does. Where no home has groups, `node stop` finds none of them.
+func down(t *testing.T, root string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		left := 0
+		all, err := filepath.Glob("/proc/[0-9]*/cmdline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range all {
+			text, err := os.ReadFile(path)
+			if err != nil || !strings.HasPrefix(string(text), filepath.Join(root, "fakehome")+"\x00") {
+				continue
+			}
+			left++
+			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(path))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		if left == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d processes of its homes do not go", left)
+		}
+	}
+}
+
+// The machine went down, whatever became of its hostd.db, and is restored as README has it. No
+// step fails for want of what is restored. What was there goes, but no other node's disks. What
+// the last hostd.db had in its log is not taken for what was put back: each home is held, and
+// opens once its restore is declared.
+func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
+	for what, damages := range map[string]func(string) error{
+		"its database is well":    func(string) error { return nil },
+		"its database is damaged": func(at string) error { return os.WriteFile(at, []byte("no database any more"), 0o600) },
+		"its database is gone":    os.Remove,
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			root := spaced(t)
+			d := must(t, root)
+			kept, _ := creates(t, root, "home.example")
+			if _, status := d.ask("home.example"); status != http.StatusOK {
+				t.Fatalf("it answers %d", status)
+			}
+			// By this it is seen on the disk that the home was open here: cyfrd leaves it, and
+			// the stand-in does not.
+			if err := os.WriteFile(filepath.Join(root, "homes", kept, "home", "home.db"), []byte("a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			own := programsKept(t, root, kept)
+			others := programsKept(t, root, "ponmlkjihgfedcba")
+			d.ends(d.terminate)
+			snapshot := t.TempDir()
+			parts := paths(t, root, "node", "parts")
+			if !slices.Contains(parts, own) || slices.Contains(parts, others) {
+				t.Errorf("a snapshot is of %q", parts)
+			}
+			copies := func(from, to string, paths ...string) {
+				t.Helper()
+				if said, err := exec.Command("sh", append([]string{"-c", `cd "$0" && to=$1 && shift && tar -c "$@" | tar -x -p -C "$to"`, from, to}, paths...)...).CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, said)
+				}
+			}
+			var under []string
+			for _, path := range parts {
+				under = append(under, strings.TrimPrefix(path, "/"))
+			}
+			copies("/", snapshot, under...)
+
+			d = must(t, root)
+			if _, status := d.ask("home.example"); status != http.StatusOK {
+				t.Fatalf("it answers %d", status)
+			}
+			since, _ := creates(t, root, "since.example")
+			d.kill()
+			down(t, root)
+			database := filepath.Join(root, "hostd.db")
+			if err := damages(database); err != nil {
+				t.Fatal(err)
+			}
+			if out := does(t, root, "node", "stop"); !strings.HasPrefix(out, "nothing to stop") {
+				t.Errorf("it printed %q", out)
+			}
+			here := paths(t, root, "node", "parts", "--on-disk")
+			for _, path := range []string{database, database + "-wal", own, filepath.Join(root, "homes", kept, "home"), filepath.Join(root, "homes", since, "teller")} {
+				if !slices.Contains(here, path) {
+					t.Errorf("%s is not among what is here: %q", path, here)
+				}
+			}
+			for _, path := range here {
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			copies(snapshot, "/", under...)
+			for _, path := range paths(t, root, "node", "parts", "--on-disk") {
+				if _, err := os.Lstat(path); err != nil || strings.Contains(path, since) {
+					t.Errorf("%s is said to be here: %v", path, err)
+				}
+			}
+			d = must(t, root)
+			if _, status := d.ask("home.example"); status != http.StatusServiceUnavailable {
+				t.Errorf("it answers %d, and its restore was not declared", status)
+			}
+			if _, status := d.ask("since.example"); status != http.StatusMisdirectedRequest {
+				t.Errorf("one that is not in the snapshot answers %d", status)
+			}
+			if out := does(t, root, "node", "unbar"); !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") {
+				t.Errorf("it printed %q", out)
+			}
+			_, status := d.ask("home.example")
+			if status != http.StatusOK {
+				t.Errorf("once it is declared it answers %d", status)
+			}
+			for _, path := range []string{own, others} {
+				if _, err := os.Lstat(path); err != nil {
+					t.Errorf("what programs keep: %v", err)
+				}
+			}
+			if log := d.ends(d.terminate); status != http.StatusOK {
+				t.Logf("it wrote down\n%s", log)
+			}
+		})
+	}
+}
+
+// hostd.db is put back while a cyfr-hostd serves, which nobody stopped, or which was started
+// again. It writes nothing into that, and does nothing for its operator any more: the next one
+// finds what was put back, and holds each home of it.
+func TestARestoreUnderADaemonThatServesIsFoundOut(t *testing.T) {
+	for what, puts := range map[string]func(path string, text []byte) error{
+		"renamed to it": func(path string, text []byte) error {
+			return errors.Join(os.WriteFile(path+".tmp", text, 0o600), os.Rename(path+".tmp", path))
+		},
+		"copied over it": func(path string, text []byte) error { return os.WriteFile(path, text, 0o600) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			root := daemons(t)
+			database := filepath.Join(root, "hostd.db")
+			d := must(t, root)
+			creates(t, root, "home.example")
+			d.ends(d.terminate)
+			backup, err := os.ReadFile(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d = must(t, root)
+			creates(t, root, "since.example")
+			if err := puts(database, backup); err != nil {
+				t.Fatal(err)
+			}
+			refuses(t, root, "was put in the place", "home", "create", "--address", "https://late.example")
+			if _, _, exit := types(t, root, "node", "unbar"); exit == operator.Done {
+				t.Error("it declares a restore of what it does not have")
+			}
+			if err := d.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			said := <-d.said
+			if err := d.cmd.Wait(); err == nil || !strings.Contains(said, "was put in the place") {
+				t.Errorf("it ends as any, %v, and says\n%s", err, said)
+			}
+			if is, err := os.ReadFile(database); err != nil || string(is) != string(backup) {
+				t.Errorf("it is another than was put there: %v", err)
+			}
+			d = must(t, root)
+			for host, want := range map[string]int{"home.example": http.StatusServiceUnavailable, "since.example": http.StatusMisdirectedRequest} {
+				if _, status := d.ask(host); status != want {
+					t.Errorf("%s answers %d", host, status)
+				}
+			}
+			d.ends(d.terminate)
+		})
+	}
+}
+
+// The files of one home are lost, and its restore is not to be declared. It is removed by its
+// operator, and holds up no other: homes are made here again.
+func TestAHomeWhoseFilesAreLostHoldsUpNoOther(t *testing.T) {
+	root := daemons(t)
+	database := filepath.Join(root, "hostd.db")
+	d := must(t, root)
+	lost, _ := creates(t, root, "lost.example")
+	well, _ := creates(t, root, "well.example")
+	d.ends(d.terminate)
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = must(t, root)
+	d.ends(d.terminate)
+	if err := errors.Join(os.WriteFile(database, backup, 0o600), os.RemoveAll(filepath.Join(root, "homes", lost))); err != nil {
+		t.Fatal(err)
+	}
+	d = must(t, root)
+	if _, _, exit := types(t, root, "node", "unbar", lost); exit == operator.Done {
+		t.Error("the restore of a home that is lost is declared")
+	}
+	does(t, root, "node", "unbar", well)
+	refuses(t, root, "a restore is under way", "home", "create", "--address", "https://new.example")
+	if out := does(t, root, "home", "remove", lost, "--yes"); !strings.Contains(out, lost) {
+		t.Errorf("it printed %q", out)
+	}
+	creates(t, root, "new.example")
+	for _, host := range []string{"well.example", "new.example"} {
+		if _, status := d.ask(host); status != http.StatusOK {
+			t.Errorf("%s answers %d", host, status)
+		}
+	}
+	d.ends(d.terminate)
+}
+
+// Whoever finds out that hostd.db was put back says so once, and what is held. Whom this node
+// trusted then it trusts again only as its operator says: also on a machine that has no home,
+// which runs virtual machines for others.
+func TestARestoreIsSaidAndHoldsWhomTheNodeTrusts(t *testing.T) {
+	t.Parallel()
+	// Each has served once, and says who it is.
+	served := func() string {
+		root := daemons(t)
+		d := must(t, root)
+		d.ends(d.terminate)
+		return root
+	}
+	other, third := served(), served()
+	for what, serves := range map[string]bool{"a cyfr-hostd that serves": true, "a command": false} {
+		root := daemons(t)
+		database := filepath.Join(root, "hostd.db")
+		d := must(t, root)
+		stays := knows(t, root, other)
+		goes := knows(t, root, third)
+		d.ends(d.terminate)
+		backup, err := os.ReadFile(database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		does(t, root, "node", "untrust", goes)
+		if err := os.WriteFile(database, backup, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		const says = "hostd.db was put back, or hostd.run beside it is lost: 0 homes and the trust in 2 other nodes are held"
+		if serves {
+			d = must(t, root)
+		} else if _, said, _ := types(t, root, "home", "list"); !strings.Contains(said, says) {
+			t.Errorf("%s says %s", what, said)
+		}
+		out, said, _ := types(t, root, "node", "list")
+		if strings.Count(out, " held ") != 2 || strings.Contains(said, says) {
+			t.Errorf("%s: it trusts\n%s and says %s", what, out, said)
+		}
+		refuses(t, root, "a restore is under way", "home", "create", "--address", "https://new.example")
+		does(t, root, "node", "untrust", goes)
+		if out, said, exit := types(t, root, "node", "unbar"); exit != operator.Done || out != "CYFR_RESTORE_DECLARED=0\n" || !strings.Contains(said, "trusted again, as when the backup was made: "+stays+".") {
+			t.Errorf("%s: it ended with %d, printed %q, and said %s", what, exit, out, said)
+		}
+		if out := does(t, root, "node", "list"); strings.Contains(out, goes) || !strings.Contains(out, stays) || strings.Contains(out, " held ") {
+			t.Errorf("%s: it trusts\n%s", what, out)
+		}
+		creates(t, root, "new.example")
+		if serves {
+			if log := d.ends(d.terminate); strings.Count(log, says) != 1 {
+				t.Errorf("it wrote down\n%s", log)
+			}
+		}
+	}
+}
+
+// The machine had a home that another node stands by for, and the home's files are lost. Its
+// restore is not to be declared, and it is not removed while that node stands by: that ends
+// while the restore is under way, whoever has the home by then, and the restore ends after it.
+func TestALostHomeThatANodeStandsByForHoldsUpNoRestore(t *testing.T) {
+	t.Parallel()
+	for what, taken := range map[string]bool{"it is this node's still": false, "the other node took it over": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			knows(t, second, first)
+			does(t, first, "standby", "set", home, "--to", to)
+			current(t, first, second)
+			a.ends(a.terminate)
+			ended := time.Now()
+			database := filepath.Join(first, "hostd.db")
+			backup, err := os.ReadFile(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows(t, first) // It is opened since.
+			if taken {
+				takesOver(t, second, home, ended)
+			}
+			if err := errors.Join(os.WriteFile(database, backup, 0o600), os.RemoveAll(filepath.Join(first, "homes", home))); err != nil {
+				t.Fatal(err)
+			}
+			a = must(t, first, args...)
+			if _, _, exit := types(t, first, "node", "unbar", home); exit == operator.Done {
+				t.Error("the restore of a home that is lost is declared")
+			}
+			refuses(t, first, "standby clear", "home", "remove", home, "--yes")
+			refuses(t, first, "a restore was under way", "standby", "set", home, "--to", to)
+			does(t, first, "standby", "clear", home)
+			if is := standsBy(t, first).State; is != map[bool]string{false: "cleared", true: "taken"}[taken] {
+				t.Errorf("it is %s", is)
+			}
+			does(t, first, "home", "remove", home, "--yes")
+			claim := claimOf(t, bucket, home)
+			if taken && (claim == nil || claim.Owner != to || claim.Retired) || !taken && claim != nil {
+				t.Errorf("its claim is %+v", claim)
+			}
+			refuses(t, first, "a restore is under way", "home", "create", "--address", "https://new.example")
+			does(t, first, "node", "unbar")
+			creates(t, first, "new.example")
+			if taken {
+				if _, status := b.ask("home.example"); status != http.StatusOK {
+					t.Errorf("it answers %d where it is by now", status)
+				}
+			} else {
+				eventually(t, "the other node hears of it", func() bool { return standsBy(t, second).State == "cleared" })
+			}
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
+}
+
+// The same of a home that was on its way as the backup was made, and whose files are lost. It
+// stays, and is held as before, or it is the other node's since and is waited for no more. The
+// operator had stopped trusting that node, or not: where they say so again it stays out, and
+// what is left of the transfer here ends all the same, by the home's claim.
+func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
+	t.Parallel()
+	for what, one := range map[string]struct{ handed, out bool }{
+		"it is this node's still":                                   {false, false},
+		"it went to the other node":                                 {true, false},
+		"it went to the other node, which is trusted no more":       {true, true},
+		"it is this node's still, and the other is trusted no more": {false, true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			knows(t, second, first)
+			bucket.Breaks(func(r *http.Request) int {
+				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+					return http.StatusServiceUnavailable
+				}
+				return 0
+			})
+			id := transfers(t, first, home, to)
+			comes(t, first, id, "draining")
+			a.ends(a.terminate)
+			database := filepath.Join(first, "hostd.db")
+			backup, err := os.ReadFile(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows(t, first)
+			kept := ""
+			if one.handed {
+				bucket.Breaks(nil)
+				a = must(t, first, args...)
+				comes(t, first, id, "done")
+				if one.out {
+					does(t, first, "node", "untrust", to)
+				}
+				a.ends(a.terminate)
+				// The node that has it has had it be placed here since.
+				kept = programsKept(t, first, home)
+			}
+			if err := errors.Join(os.WriteFile(database, backup, 0o600), os.RemoveAll(filepath.Join(first, "homes", home))); err != nil {
+				t.Fatal(err)
+			}
+			a = must(t, first, args...)
+			if _, _, exit := types(t, first, "node", "unbar", home); exit == operator.Done {
+				t.Error("the restore of a home that is lost is declared")
+			}
+			if one.out {
+				does(t, first, "node", "untrust", to)
+			}
+			if one.handed {
+				refuses(t, first, "No restore waits for it any more", "transfer", "abandon", id)
+				refuses(t, first, "handed to the other node", "transfer", "abandon", id)
+			} else {
+				does(t, first, "transfer", "abandon", id)
+				if row := stateOf(t, first, home); row != "barred" {
+					t.Errorf("it is %s", row)
+				}
+				does(t, first, "home", "remove", home, "--yes")
+			}
+			// One that is on its way still is said not to be declared. Nobody is trusted again
+			// whom the operator has taken out.
+			if !one.out || one.handed {
+				_, said, exit := types(t, first, "node", "unbar")
+				if one.out && (exit != operator.NotDone || !strings.Contains(said, "no home is held")) || !one.out && exit != operator.Done ||
+					strings.Contains(said, "not declared: "+home) != one.handed || strings.Contains(said, "trusted again") == one.out {
+					t.Errorf("it ended with %d, and said %s", exit, said)
+				}
+			}
+			if list := does(t, first, "node", "list"); strings.Contains(list, to) == one.out {
+				t.Errorf("it trusts\n%s", list)
+			}
+			creates(t, first, "new.example")
+			// Started again it goes on with what there is to do with other nodes.
+			a.ends(a.terminate)
+			a = must(t, first, args...)
+			if one.handed {
+				comes(t, first, id, "done")
+				if is := stateOf(t, first, home); is != "" {
+					t.Errorf("it is %s here still", is)
+				}
+				if _, err := os.Lstat(kept); err != nil {
+					t.Errorf("what the node that has it keeps here: %v", err)
+				}
+				if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.Retired {
+					t.Errorf("its claim is %+v", claim)
+				}
+				if _, status := b.ask("home.example"); status != http.StatusOK {
+					t.Errorf("it answers %d where it is by now", status)
+				}
+			}
+			if list := does(t, first, "node", "list"); strings.Contains(list, to) == one.out {
+				t.Errorf("once it is started again it trusts\n%s", list)
+			}
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
+}
+
+// As the backup was made a node stood by for a home, or was about to be handed one. The operator
+// trusts it no more since, and says so again while all is held. It gets neither: the home stays,
+// the claim names that node no more, and nothing is offered to it.
+func TestANodeThatIsTrustedNoMoreGetsNothingByARestore(t *testing.T) {
+	t.Parallel()
+	for what, goes := range map[string]bool{"it stood by": false, "it was about to be handed the home": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			knows(t, second, first)
+			id := ""
+			if goes {
+				bucket.Breaks(func(r *http.Request) int {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					if r.Method == http.MethodPut && bytes.Contains(body, []byte(`"offered_to"`)) {
+						return http.StatusServiceUnavailable
+					}
+					return 0
+				})
+				id = transfers(t, first, home, to)
+				comes(t, first, id, "shipped")
+			} else {
+				does(t, first, "standby", "set", home, "--to", to)
+				current(t, first, second)
+			}
+			a.ends(a.terminate)
+			database := filepath.Join(first, "hostd.db")
+			backup, err := os.ReadFile(database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows(t, first)
+			bucket.Breaks(nil)
+			if err := os.WriteFile(database, backup, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a = must(t, first, args...)
+			does(t, first, "node", "untrust", to)
+			does(t, first, "node", "unbar")
+			a.ends(a.terminate)
+			a = must(t, first, args...)
+			if goes {
+				eventually(t, "it says why", func() bool { _, why := state(t, first, id); return strings.Contains(why, "transfer abandon "+id) })
+				if claim := claimOf(t, bucket, home); claim == nil || claim.Owner == to || claim.OfferedTo != "" {
+					t.Errorf("its claim is %+v", claim)
+				}
+				does(t, first, "transfer", "abandon", id)
+			} else {
+				eventually(t, "it stands by no more", func() bool { return standsBy(t, first).State == "cleared" })
+				if claim := claimOf(t, bucket, home); claim == nil || claim.Standby != "" {
+					t.Errorf("its claim is %+v", claim)
+				}
+			}
+			if _, status := a.ask("home.example"); status != http.StatusOK {
+				t.Errorf("it answers %d", status)
+			}
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
+}
+
+// stateOf is the state of a home as a cyfr-hostd that serves has it.
+func stateOf(t *testing.T, root, home string) (state string) {
+	t.Helper()
+	var all []struct{ ID, State string }
+	if err := json.Unmarshal([]byte(does(t, root, "home", "list", "--json")), &all); err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range all {
+		if one.ID == home {
+			state = one.State
+		}
+	}
+	return state
+}

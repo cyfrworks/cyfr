@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -443,8 +444,22 @@ func TestAHomeStaysThatTheOtherNodeDoesNotTake(t *testing.T) {
 			}
 			b.starts()
 		}, "the home is on this node by now"},
-		"a restore is under way there": {func(c *homes.Config, _ *homes.Host) { c.Barred = true }, nil, "a restore is under way"},
-		"there are no users for it":    {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
+		"a restore is under way there": {nil, func(t *testing.T, _ *replicatest.Bucket, a, b *side, _ string) {
+			// It has a home of its own, and all that it knows was put back. Its operator has
+			// said of the other node alone that it is trusted again.
+			if _, err := b.Create(t.Context(), "own.example"); err != nil {
+				t.Fatal(err)
+			}
+			b.stops()
+			if err := os.Remove(filepath.Join(b.root, "hostd.run")); err != nil {
+				t.Fatal(err)
+			}
+			b.starts()
+			if err := b.rows.Trust(a.key.ID(), a.key.Public()); err != nil {
+				t.Fatal(err)
+			}
+		}, "a restore is under way"},
+		"there are no users for it": {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -675,4 +690,68 @@ func TestAHomeThatDoesNotOpenThereIsTriedAgain(t *testing.T) {
 	}
 	b.again()
 	arrives(t, bucket, a, b, home, id, was)
+}
+
+// A home was on its way as the backup was made that is put back, and is the other node's since.
+// That it is, and that no restore waits for it, is written down in one step: where that fails
+// neither is, and the same is typed again. From there it goes on, wherever this node is ended.
+func TestAHomeThatWentSinceTheBackupIsWaitedForNoMoreInOneStep(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	free := holds(bucket, puts(bundle))
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferDraining)
+	a.stops()
+	database := filepath.Join(a.root, "hostd.db")
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free()
+	a.starts()
+	arrives(t, bucket, a, b, home, id, was)
+	a.stops()
+	if err := os.WriteFile(database, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var writes atomic.Bool
+	a.wraps = func(rows Rows) Rows {
+		return between{Rows: rows, begins: func() {}, moves: func(row store.Transfer) error {
+			if row.State == store.TransferHandedOff && !writes.Load() {
+				return errors.New("the disk says no")
+			}
+			return nil
+		}}
+	}
+	a.starts()
+	is := func(when string, state store.TransferState, held bool) {
+		t.Helper()
+		all, err := a.rows.Homes()
+		if err != nil || len(all) != 1 || all[0].State != store.Moving || all[0].Held != held || a.transfer(id).State != state {
+			t.Errorf("%s: it holds %+v, and the transfer is %s, %v", when, all, a.transfer(id).State, err)
+		}
+		if is, err := a.rows.Held(); err != nil || (is.Homes == 1) != held {
+			t.Errorf("%s: a restore waits for %+v, %v", when, is, err)
+		}
+	}
+	is("put back", store.TransferDraining, true)
+	if err := Abandons(t.Context(), a.Transfers.Config, id); err == nil || !strings.Contains(err.Error(), "the disk says no") {
+		t.Errorf("it is not written down: %v", err)
+	}
+	is("not written down", store.TransferDraining, true)
+	a.again()
+	is("and started again", store.TransferDraining, true)
+	writes.Store(true)
+	if err := Abandons(t.Context(), a.Transfers.Config, id); !errors.Is(err, replica.ErrHanded) {
+		t.Errorf("typed again: %v", err)
+	}
+	is("typed again", store.TransferHandedOff, false)
+	if err := Abandons(t.Context(), a.Transfers.Config, id); !errors.Is(err, replica.ErrHanded) {
+		t.Errorf("and once more: %v", err)
+	}
+	a.again()
+	a.comes(id, store.TransferDone)
+	a.gone(home)
+	b.is(host)
 }

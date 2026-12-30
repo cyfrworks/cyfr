@@ -306,7 +306,7 @@ func Kept(rows interface {
 		return nil, err
 	}
 	for _, c := range all {
-		if c.Node != self || c.By != by || slices.ContainsFunc(own, func(row store.Home) bool { return row.ID == c.Home }) {
+		if c.Node != self || c.By != by || slices.ContainsFunc(own, func(row store.Home) bool { return row.ID == c.Home && !row.Theirs }) {
 			continue
 		}
 		kept, err := locus.KeepsOf(c.Home)

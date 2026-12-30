@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -958,8 +959,11 @@ func Untrust(ctx context.Context, rows Trusting, book Book, locus *locusdir.Locu
 		return err
 	}
 	if gone := rows.Untrust(node); errors.Is(gone, store.ErrUntrusted) {
+		if len(its) == 0 {
+			return gone // No home was ever known here by its word.
+		}
 		known, err := locus.Knows()
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("the node %s is trusted no more, and what homes of its are known to this node's Locus is not to be looked at: %w", node, err)
 		}
 		its = slices.DeleteFunc(its, func(c store.Credential) bool { return !slices.Contains(known, c.Home) })

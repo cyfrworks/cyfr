@@ -42,6 +42,8 @@ type Rows interface {
 	// Replicate is of a home that is kept in object storage as well, or not.
 	Replicate(id string, is bool) error
 	Release(id string) error
+	// Restoring is whether anything is held yet of rows that were put back.
+	Restoring() (bool, error)
 	// Delete is of a home that is removed, which none is that is in a transfer or
 	// that a node stands by for, and may be asked again. Remove takes the row of one
 	// away of which nothing else is left.
@@ -61,7 +63,7 @@ type Machine interface {
 	Clear(context.Context, store.Home) error
 	// Recall has what the programs of a home that is removed keep on other nodes be
 	// deleted there, if the home is this node's. It may be asked again.
-	Recall(context.Context, store.Home) error
+	Recall(context.Context, store.Home) (own bool, err error)
 	// Teller starts the home's teller, and Start its cyfrd: of a home that this node
 	// stands by for, to take it over in the place of that version of its claim.
 	Teller(store.Home) (Program, error)
@@ -157,9 +159,6 @@ type Config struct {
 	// Quiet is how long an open home rests, with nobody connected to it,
 	// before it is drained.
 	Quiet time.Duration
-	// Barred is a machine on which a restore is under way: every home is held
-	// for its own to be declared, whatever its row says.
-	Barred bool
 	// Alone is a node that serves nobody, of an operator's command while no
 	// other runs: no home opens by itself, or for a request.
 	Alone bool
@@ -261,15 +260,12 @@ func (h *Home) recover(ctx context.Context) error {
 		}
 		h.state, h.leased = state, leased
 	}
-	if h.node.Barred && h.state == store.Closed {
-		return h.to(RestoreBegun, h.written)
-	}
 	return nil
 }
 
 func (n *Node) add(row store.Home) *Home {
 	home := &Home{
-		node: n, row: row, state: row.State, reported: row.Reported, declared: row.Declared, replicated: row.Replicated, due: row.NextWake,
+		node: n, row: row, state: row.State, reported: row.Reported, declared: row.Declared, held: row.Held, replicated: row.Replicated, due: row.NextWake,
 		leased: leaseOf(row.Leased, time.Now()), standby: row.Standby, stirs: make(chan struct{}), asking: make(chan struct{}, 1),
 	}
 	n.all[row.ID] = home
@@ -308,8 +304,17 @@ func (n *Node) works(ctx context.Context) (_ context.Context, done func(), err e
 // to be taken away again.
 const cleanWithin = 10 * time.Second
 
-// errRestoring is of a machine that a restore is under way on.
-var errRestoring = errors.New("a restore is under way on this machine (" + RestoreBar + "), and no home is made before it is over")
+// errRestoring is of a machine whose homes were put back and are held yet.
+var errRestoring = errors.New("a restore is under way on this machine, and no home is made before `cyfr-hostd node unbar` ends it")
+
+// restoring is that, where it is so.
+func (n *Node) restoring() error {
+	is, err := n.Rows.Restoring()
+	if err == nil && is {
+		err = errRestoring
+	}
+	return err
+}
 
 // Create makes a new home at host, closed, and answers its id. Its row is
 // there before anything else of it, as that of a home that was removed:
@@ -319,9 +324,6 @@ var errRestoring = errors.New("a restore is under way on this machine (" + Resto
 func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if err := NewName(host); err != nil {
 		return "", err
-	}
-	if n.Barred {
-		return "", errRestoring
 	}
 	ctx, done, err := n.works(ctx)
 	if err != nil {
@@ -334,6 +336,9 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 		return "", context.Cause(ctx)
 	}
 	defer func() { <-n.making }()
+	if err := n.restoring(); err != nil {
+		return "", err
+	}
 	if left := n.leftAt(host); left != "" {
 		if err := n.Remove(ctx, left); err != nil {
 			return "", fmt.Errorf("what is left of the last home at %s: %w", host, err)

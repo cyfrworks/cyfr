@@ -234,7 +234,30 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		b.enter().Leave()
 		b.rows.breaks()
 	}, lives)
-	for state, says := range map[store.State]string{store.Barred: "the home is barred: `cyfr-hostd node unbar` ends that", store.Moving: errMoving.Error()} {
+	// One that is barred goes as any does, which may be all that is left to do with it. What it
+	// keeps here stays where it was put back, and is another node's by its claim.
+	for what, one := range map[string]struct {
+		home   store.Home
+		others bool
+		did    string
+	}{
+		"barred":                           {store.Home{State: store.Barred}, false, "unmake, disks too"},
+		"barred, and another's":            {store.Home{State: store.Barred}, true, "unmake, disks too"},
+		"put back":                         {store.Home{State: store.Barred, Held: true}, false, "unmake, disks too"},
+		"put back, and another's":          {store.Home{State: store.Barred, Held: true}, true, "unmake"},
+		"put back, declared and another's": {store.Home{State: store.Closed, Declared: true}, true, "unmake"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			one.home.ID, one.home.Host = "one", host
+			b := with(t, []store.Home{one.home}, lives)
+			b.machine.others = one.others
+			if err := b.node.Remove(t.Context(), "one"); err != nil {
+				t.Errorf("%s: %v", what, err)
+			}
+			b.did("row removed", one.did, "row gone")
+		})
+	}
+	for state, says := range map[store.State]string{store.Moving: errMoving.Error()} {
 		synctest.Test(t, func(t *testing.T) {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
 			if err := b.node.Remove(t.Context(), "one"); err == nil || err.Error() != says {
@@ -747,7 +770,7 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 		}, next(time.Hour), lives)
 		b.enter().Leave()
 		for range 2 { // Barring what is barred is nothing, and it is held all the same.
-			if held, err := b.node.Bar(t.Context()); err != nil || !slices.Equal(held, []string{"one", "two"}) {
+			if held, err := b.node.Bar(t.Context(), "two", "one"); err != nil || !slices.Equal(held, []string{"one", "two"}) {
 				t.Errorf("%v are held, %v", held, err)
 			}
 		}
@@ -800,6 +823,39 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 	})
 }
 
+// A home that is held and on its way stays after all, and is barred: nobody opens it before
+// its restore is declared, and it may be removed. One that is another node's by now is waited
+// for no more, and stays on its way.
+func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := store.Home{ID: "one", Host: host, State: store.Moving, Held: true}
+		b := with(t, []store.Home{held}, lives)
+		to := store.State("")
+		if err := b.node.Reclaim(t.Context(), "one", func(is store.State) error { to = is; return nil }); err != nil || to != store.Barred {
+			t.Errorf("it is written down as %q, %v", to, err)
+		}
+		b.is(store.Barred)
+		b.refused()
+		if declared, _, err := b.node.Unbar(t.Context()); err != nil || len(declared) != 1 {
+			t.Errorf("%v are declared, %v", declared, err)
+		}
+		b.is(store.Closed)
+
+		b = with(t, []store.Home{held}, lives)
+		broken := errors.New("the disk says no")
+		if err := b.node.Waives(t.Context(), "one", func() error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
+			t.Errorf("it is held no more, and that is not written down: %v", err)
+		}
+		if err := b.node.Waives(t.Context(), "one", func() error { return nil }); err != nil {
+			t.Error(err)
+		}
+		b.is(store.Moving)
+		if declared, _, err := b.node.Unbar(t.Context()); !errors.Is(err, ErrNoneHeld) || len(declared) != 0 {
+			t.Errorf("%v are declared, %v", declared, err)
+		}
+	})
+}
+
 // That nothing was declared is no restore of the homes there are, which
 // whoever restored them would take it for.
 func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
@@ -823,26 +879,49 @@ func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
 	})
 }
 
+// The rows were put back: each home that is held is by its row, and is until its own restore
+// is declared, by whichever node there is. One that was on its way to another node is
+// declared too, and is on its way still: it opens here by its restore, if it stays.
 func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := changed(t, []store.Home{
-			{ID: "one", Host: host, State: store.Open}, {ID: "two", Host: "two.example", State: store.Barred},
-			{ID: "six", Host: "six.example", State: store.Moving}, {ID: "ten", Host: "ten.example", State: store.Standby},
-		}, func(c *Config, _ bench) { c.Barred = true }, lives)
-		b.is(store.Barred)
+			{ID: "one", Host: host, State: store.Barred, Held: true}, {ID: "two", Host: "two.example", State: store.Barred, Held: true},
+			{ID: "six", Host: "six.example", State: store.Moving, Held: true, Replicated: true}, {ID: "ten", Host: "ten.example", State: store.Standby},
+		}, func(_ *Config, b bench) { b.rows.restoring = true }, lives)
 		time.Sleep(time.Hour)
 		b.refused()
-		if did := b.take(); len(did) != 2 || did[1] != "row barred" {
-			t.Errorf("it did %v", did)
-		}
-		if moving, standby := b.node.all["six"].now(), b.node.all["ten"].now(); moving != store.Moving || standby != store.Standby {
-			t.Errorf("one that was moving is %s, and one on standby %s", moving, standby)
-		}
 		// Nor is one made that would open with nothing declared of it.
 		if id, err := b.node.Create(t.Context(), "new.example"); !errors.Is(err, errRestoring) {
 			t.Errorf("%q was made: %v", id, err)
 		}
 		b.did()
+		b.machine.asks = func(_ context.Context, home store.Home) (string, error) { return "rst_" + home.ID, nil }
+		if _, _, err := b.node.Unbar(t.Context(), "ten"); !errors.Is(err, errStandby) {
+			t.Errorf("one that is another's is declared: %v", err)
+		}
+		if declared, _, err := b.node.Unbar(t.Context(), "one"); err != nil || len(declared) != 1 {
+			t.Errorf("%v, %v", declared, err)
+		}
+		declared, skipped, err := b.node.Unbar(t.Context())
+		if err != nil || !slices.Equal(declared, []Declared{{"six", "rst_six"}, {"two", "rst_two"}}) || !slices.Equal(skipped, []string{"one", "ten"}) {
+			t.Errorf("%v, and not %v, %v", declared, skipped, err)
+		}
+		b.did("declare", "row declared", "declare", "row declared", "declare", "row declared")
+		six := b.node.all["six"]
+		if state := six.now(); state != store.Moving {
+			t.Errorf("one that was on its way is %s", state)
+		}
+		if _, _, err := b.node.Unbar(t.Context(), "six"); !errors.Is(err, errMoving) {
+			t.Errorf("it is declared twice: %v", err)
+		}
+		if err := b.node.Reclaim(t.Context(), "six", func(store.State) error { return nil }); err != nil {
+			t.Error(err)
+		}
+		six.mu.Lock()
+		defer six.mu.Unlock()
+		if six.state != store.Closed || !six.declared {
+			t.Errorf("it stays, is %s, and opens by its restore: %v", six.state, six.declared)
+		}
 	})
 }
 
@@ -889,7 +968,6 @@ func TestTheListIsWhatAnOperatorMaySee(t *testing.T) {
 // barrier is contracts/vectors/restore_barrier.json, which every side that
 // spells any of a restore is held to.
 type barrier struct {
-	Name           string `json:"name"`
 	DeclaredPrefix string `json:"declared_prefix"`
 	CountPrefix    string `json:"count_prefix"`
 	IDPattern      string `json:"id_pattern"`
@@ -911,7 +989,7 @@ func TestADeclaredRestoreIsReadAndWrittenAsItIsPinned(t *testing.T) {
 	if err := json.Unmarshal(text, &pinned); err != nil {
 		t.Fatal(err)
 	}
-	if pinned.Name != RestoreBar || pinned.DeclaredPrefix != declaredPrefix || pinned.CountPrefix != countPrefix || regexp.MustCompile(pinned.IDPattern).String() != restoreID.String() {
+	if pinned.DeclaredPrefix != declaredPrefix || pinned.CountPrefix != countPrefix || regexp.MustCompile(pinned.IDPattern).String() != restoreID.String() {
 		t.Errorf("it is spelled another way: %+v", pinned)
 	}
 	if len(pinned.Outputs.Accepted) == 0 || len(pinned.Outputs.Refused) == 0 {

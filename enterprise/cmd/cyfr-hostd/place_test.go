@@ -170,10 +170,11 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	}
 }
 
-// While a restore is under way a node places nobody, and has the homes of others be
-// known to its Locus as they were. One that is trusted no more has none there from that
-// moment, not even one that was to be known no more before and could not be taken. Nothing
-// else goes: neither what is another's nor what is being written for a home that opens.
+// While a restore is under way every other node is held, and one that is trusted no more has no
+// home known to the Locus here from that moment, whether that was to be so before or not. What
+// is under way with it, as the backup has it, holds up neither the first time that it is asked
+// for nor the next, where something could not be taken. Nothing else goes: neither what is
+// another's nor what is being written for a home that opens.
 func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 	machine(t)
 	root := daemons(t)
@@ -198,24 +199,40 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for home, by := range map[string]*identity.Key{first: nodes[0], second: nodes[0], ended: nodes[0], others: nodes[1]} {
-		if err := errors.Join(rows.Heed(store.Credential{Home: home, Node: self, By: by.ID(), Epoch: 1, Live: true}, by.Public(), false, nil), os.WriteFile(at(home+".json"), []byte("{}"), 0o400)); err != nil {
+		if err := rows.Heed(store.Credential{Home: home, Node: self, By: by.ID(), Epoch: 1, Live: true}, by.Public(), false, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := errors.Join(rows.Ended(ended, self), rows.Close()); err != nil {
+	stands := store.Stand{ID: strings.Repeat("0a", 16), Home: first, Host: "first.example", Primary: nodes[0].ID(), Node: self, State: store.StandbyStanding, Started: 1}
+	if err := errors.Join(rows.Ended(ended, self), rows.AddStand(stands), rows.Close()); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
+	database := filepath.Join(root, "hostd.db")
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	does(t, root, "node", "list") // It is opened since.
+	if err := os.WriteFile(database, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	d = must(t, root, with...)
+	if list := does(t, root, "node", "list"); strings.Count(list, " held ") != 2 {
+		t.Errorf("no restore is under way:\n%s", list)
+	}
 	does(t, root, "node", "unbar", own)
 	if _, status := d.ask("own.example"); status != http.StatusOK {
 		t.Fatalf("its own home answered %d", status)
 	}
 	half := "cdefghijklmnopqr.json.new"
-	// It could not be taken when it ended: a node that starts takes it.
-	stays, kept := at(first+".json"), filepath.Join(root, "kept")
-	if err := errors.Join(os.WriteFile(at(half), []byte("{"), 0o400), os.WriteFile(at(ended+".json"), []byte("{}"), 0o400),
-		os.Rename(stays, kept), os.MkdirAll(filepath.Join(stays, "x"), 0o700)); err != nil {
+	// What homes of other nodes were known by went as it started. This is there all the same.
+	for _, name := range []string{half, second + ".json", ended + ".json", others + ".json"} {
+		if err := os.WriteFile(at(name), []byte("{}"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stays := at(first + ".json")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	knows := func(when string, names ...string) {
@@ -234,7 +251,7 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 		refuses(t, root, first+" (", "node", "untrust", nodes[0].ID())
 		knows("while one cannot be taken", first+".json", others+".json", own+".json", half)
 	}
-	if err := errors.Join(os.RemoveAll(stays), os.Rename(kept, stays)); err != nil {
+	if err := errors.Join(os.RemoveAll(stays), os.WriteFile(stays, []byte("{}"), 0o400)); err != nil {
 		t.Fatal(err)
 	}
 	// What a home of its keeps here is said once it can be looked at, and as often as it is
@@ -277,6 +294,12 @@ func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	own, _ := identityOf(t, root)
 	refuses(t, root, "serve --place", "node", "drained", own)
 	refuses(t, root, "serve --place", "node", "drain")
+	// Nor does it have a Locus to look at for a node that it never knew.
+	stranger := strings.Repeat("0", 32)
+	if out, said, exit := types(t, root, "node", "untrust", stranger); exit != operator.NotDone || out != "" ||
+		said != "cyfr-hostd: the node "+stranger+": this node does not trust it: `cyfr-hostd node trust` has it do so\n" {
+		t.Errorf("a node that it does not know is trusted no more with %d: %q, %s", exit, out, said)
+	}
 	d.ends(d.terminate)
 }
 
@@ -514,4 +537,58 @@ func TestANodeThatWasTakenAwayHoldsUpNoHome(t *testing.T) {
 	k.kill()
 	does(t, root, "home", "remove", id, "--yes")
 	a.ends(a.terminate)
+}
+
+// Two nodes of which the one runs the other's virtual machines and stands by for its home:
+// the home's people go on there, whichever node is started again, and find their disks.
+func TestAHomeGoesOnAtTheNodeThatStandsByForIt(t *testing.T) {
+	machine(t)
+	bucket, a, k := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, a, bucket)
+	with, _ := keeps(t, k, bucket)
+	with = append(with, "--locus", "10.0.0.2", "--kvm-host", "kvm-1.example", "--kvm-listen")
+	runs := must(t, k, append(with, "127.0.0.1:0")...)
+	if err := os.WriteFile(filepath.Join(k, "locus/public/locus.json"), []byte(whom), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, "--place")
+	has := must(t, a, args...)
+	idA, keyA := identityOf(t, a)
+	idK, keyK := identityOf(t, k)
+	does(t, k, "node", "trust", idA, keyA)
+	does(t, a, "node", "trust", idK, keyK, "--at", runs.kvm)
+	id, _ := creates(t, a, "home.example")
+	does(t, a, "home", "replicate", id)
+	place := `{"op":"place","handle":"h_1","memory_bytes":1073741824,"processors":1,"node_id":"` + idK + `"}`
+	goesOn := func(when string) {
+		t.Helper()
+		eventually(t, when+" it is placed", func() bool { return has.places("home.example", place)["is"] == "placed" })
+	}
+	goesOn("at first")
+	kept := programsKept(t, k, id)
+	does(t, a, "standby", "set", id, "--to", idK)
+	current(t, a, k)
+	goesOn("stood by for")
+	known := func() string {
+		text, err := os.ReadFile(filepath.Join(k, "locus/homes", id+".json"))
+		if err != nil {
+			t.Error(err)
+		}
+		return string(text)
+	}
+	before := known()
+	runs.ends(runs.terminate)
+	runs = must(t, k, append(with, runs.kvm)...)
+	if after := known(); after != before {
+		t.Errorf("a restart of the node that stands by has it be known by %q, and not by %q", after, before)
+	}
+	goesOn("started again")
+	does(t, a, "standby", "clear", id)
+	eventually(t, "it is cleared there", func() bool { return standsBy(t, k).State == "cleared" })
+	goesOn("cleared")
+	if _, err := os.Lstat(kept); err != nil {
+		t.Errorf("what its programs keep: %v", err)
+	}
+	has.ends(has.terminate)
+	runs.ends(runs.terminate)
 }

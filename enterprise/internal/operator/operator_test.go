@@ -45,6 +45,8 @@ type node struct {
 	waits bool
 	// is is how the node stands, where that is not as the fixture has it.
 	is *Status
+	// held are the other nodes that are held for a restore.
+	held []string
 }
 
 var errDamaged = errors.New("its files are damaged\nand it cannot be opened")
@@ -118,9 +120,6 @@ func (n *node) List() ([]homes.Listed, error) {
 
 // Bar holds every home it is asked for but the second, each by itself.
 func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
-	if len(ids) == 0 {
-		ids = []string{one}
-	}
 	held := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == two })
 	return held, n.do("bar", strings.Join(ids, " "))
 }
@@ -132,6 +131,9 @@ func (n *node) Unbar(_ context.Context, ids ...string) ([]homes.Declared, []stri
 	}
 	return declared, nil, n.do("unbar", strings.Join(ids, " "))
 }
+
+// Trusts has the one that is held be trusted again.
+func (n *node) Trusts() ([]string, error) { return n.held, nil }
 
 func (n *node) Parts(context.Context) ([]homes.Part, error) {
 	return []homes.Part{
@@ -644,7 +646,7 @@ func TestAHomeIsDeletedByWhoMeansItAlone(t *testing.T) {
 	if err := c.Confirmed(t.Context(), true, strings.NewReader("home.example\n"), &asked2); err != nil || !strings.Contains(asked2.String(), "deletes the home and all it has") || !strings.Contains(asked2.String(), "hostname") {
 		t.Errorf("it asked %q, %v", asked2.String(), err)
 	}
-	for _, args := range [][]string{{"home", "close", one}, {"node", "bar"}, {"node", "unbar", one}, {"home", "list"}} {
+	for _, args := range [][]string{{"home", "close", one}, {"node", "bar", one}, {"node", "unbar", one}, {"home", "list"}} {
 		if _, asked, err := asks(args, false, ""); err != nil || asked != "" {
 			t.Errorf("%q asks %q, %v", args, asked, err)
 		}
@@ -786,12 +788,63 @@ func TestANodeSaysHowItStands(t *testing.T) {
 		t.Errorf("it printed\n%s", out)
 	}
 	// Whoever has the node stop is told whether one was there to.
-	if out := itself(t, &node{is: &stopped}, Command{Do: "node stop"}).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
+	if out := Idle(Command{Do: "node stop"}, "/srv/hostd.db", nil, nil).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
 		t.Errorf("it printed %q", out)
 	}
 	if out := itself(t, &node{is: &down}, Command{Do: "node stop"}).Out; !strings.HasPrefix(out, "stopped: ") {
 		t.Errorf("it printed %q", out)
 	}
+}
+
+// What a restore waits for yet is said by the command that is typed last before that ends: first
+// whom this node is to trust again, and then that it is to be started again. The trust is given
+// by the command that is of no home by name alone.
+func TestARestoreEndsWithWhomTheNodeTrusts(t *testing.T) {
+	is := Status{Serving: true, Held: store.Found{Nodes: 1}}
+	n := &node{is: &is, held: []string{otherNode}}
+	for _, c := range []Command{{Do: "node unbar", Homes: []string{one}}, {Do: "home remove", Homes: []string{one}, Yes: true}} {
+		if answer, _ := Run(t.Context(), n, database, c); answer.Exit != Done || !strings.Contains(answer.Err, "no other node is trusted yet") || strings.Contains(answer.Err, "trusted again, as") {
+			t.Errorf("%s: %+v", c.Do, answer)
+		}
+	}
+	if answer, _ := Run(t.Context(), n, database, Command{Do: "node unbar"}); answer.Exit != Done || !strings.Contains(answer.Err, "trusted again, as when the backup was made: "+otherNode+".") || !strings.HasSuffix(answer.Out, "CYFR_RESTORE_DECLARED=1\n") {
+		t.Errorf("%+v", answer)
+	}
+	if answer, _ := Run(t.Context(), n, database, Command{Do: "node status"}); !strings.Contains(answer.Out, "HELD FOR A RESTORE     0 homes and the trust in 1 other node: ") {
+		t.Errorf("it printed\n%s", answer.Out)
+	}
+	is.Held.Homes = 1
+	if answer, _ := Run(t.Context(), n, database, Command{Do: "home remove", Homes: []string{one}, Yes: true}); answer.Err != "" {
+		t.Errorf("while homes are held: %+v", answer)
+	}
+	is.Held, is.Again = store.Found{}, true
+	if answer, _ := Run(t.Context(), n, database, Command{Do: "home remove", Homes: []string{one}, Yes: true}); !strings.Contains(answer.Err, "before it is started again") {
+		t.Errorf("once it is over: %+v", answer)
+	}
+}
+
+// Each path is there whole for whatever reads it, and nothing else is.
+func TestThePathsOfASnapshotAreThereWhole(t *testing.T) {
+	c, _, err := Read([]string{"node", "parts", "--null"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, _ := Run(t.Context(), &node{}, "/srv/hosting folder/hostd.db", c)
+	want := "/srv/hosting folder/hostd.db\x00/srv/homes/one/home\x00/srv/homes/one/teller\x00/srv/volumes/one\x00/srv/homes/two/home\x00/srv/homes/two/teller\x00"
+	if answer != (Answer{Out: want}) {
+		t.Errorf("it printed %+v", answer)
+	}
+	for _, args := range [][]string{{"node", "parts", "--null", "--json"}, {"home", "list", "--null"}} {
+		if c, _, err := Read(args); err == nil && ran(t, c).Exit != NotDone {
+			t.Errorf("%q is a command", args)
+		}
+	}
+}
+
+func ran(t *testing.T, c Command) Answer {
+	t.Helper()
+	answer, _ := Run(t.Context(), &node{}, database, c)
+	return answer
 }
 
 // What was typed wrong is answered with why and with how that one command is
