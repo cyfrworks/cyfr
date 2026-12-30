@@ -810,7 +810,9 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
 #[tokio::test]
 async fn what_nobody_holds_any_more_makes_room_for_what_a_release_brings() {
     let place = Place::made(&ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"])).await;
-    let stored = "SELECT sum(size) FROM blobs WHERE state = 'live'";
+    // Its artifacts, and what the rows of its versions keep.
+    let stored = "SELECT (SELECT sum(size) FROM blobs WHERE state = 'live')
+        + (SELECT sum(stored_bytes) FROM compendium_versions)";
     let room = place.count(stored);
     let next = ships(&["r:local.a:1.0.0", "r:local.c:1.0.0"]);
     let opens = async || {
@@ -911,8 +913,12 @@ const GONE: (&str, &str) = ("compendium_activations", "changes");
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
-const LATER: [(&str, &str); 2] = [
+const LATER: [(&str, &str); 3] = [
     ("compendium_versions", "scroll_files TEXT"),
+    (
+        "compendium_versions",
+        "stored_bytes INTEGER NOT NULL DEFAULT 0",
+    ),
     ("compendium_entries", "activation_revision INTEGER"),
 ];
 

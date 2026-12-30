@@ -905,7 +905,9 @@ fn carry(core: &Arc<Core>, build: RunId) {
             // open. Where that may pass it is gone on with in a while, and
             // else by the next opening.
             let left = carried(&core, build).await;
-            if left.is_err_and(|why| why.class == Class::Unavailable) {
+            // So may what its person may store, as it is stored.
+            let quota = Refusal::from(StoreError::StorageQuota).reason;
+            if left.is_err_and(|why| why.class == Class::Unavailable || why.reason == quota) {
                 core.left.notify_one();
             }
         }
@@ -1139,9 +1141,15 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
         Came::Nothing(why, log) => (None, log, Some(why)),
     };
     let staged = match &version {
-        Some((version, _)) => {
-            let staged = core.stage(scope, athanor, version.artifact.clone());
-            Some(staged.await)
+        Some((version, toolchain)) => {
+            let provenance = Provenance::Built {
+                build: order.build,
+                source_revision: row.source_revision,
+                toolchain: row.toolchain.clone(),
+                toolchain_digest: *toolchain,
+                libraries: row.libraries.clone(),
+            };
+            Some(core.stage_version(athanor, version, provenance).await)
         }
         None => None,
     };
@@ -1169,17 +1177,10 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
         };
         let rows = tx.athanor(&grant);
         let stored = match (version, staged) {
-            (Some((version, toolchain)), Some(Ok(staged))) => {
-                let provenance = Provenance::Built {
-                    build: order.build,
-                    source_revision: row.source_revision,
-                    toolchain: row.toolchain.clone(),
-                    toolchain_digest: toolchain,
-                    libraries: row.libraries.clone(),
-                };
+            (Some((version, _)), Some(Ok(staged))) => {
                 // Refused before anything of it is written.
                 rows::holds(&rows, &version)
-                    .and_then(|_| rows::store(&rows, &version, staged, &provenance))
+                    .and_then(|_| rows::store(&rows, &version, staged))
                     .map(|()| version.digest)
             }
             (_, Some(Err(why))) => Err(why),

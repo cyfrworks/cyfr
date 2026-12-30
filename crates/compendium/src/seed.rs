@@ -18,13 +18,14 @@ use arca::{
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeId};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal};
 use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Unfollowed};
 
 use crate::activation::Active;
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::{Entries, fits};
+use crate::keep::Keep;
 use crate::manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest};
 use crate::rows::{self, Activated, Digests};
 use crate::scroll::SCROLL_BOUNDS;
@@ -193,7 +194,7 @@ fn below(
 /// Shipped versions whose bytes are where one athanor's rows can take them.
 #[derive(Default)]
 pub struct Filling {
-    shipped: Vec<(Shipped, Put)>,
+    shipped: Vec<(Shipped, (Put, Keep))>,
 }
 
 /// What a shipped version comes to in an athanor that follows its release.
@@ -245,11 +246,10 @@ impl Seed {
     /// Puts the bytes of `shipped` where the rows of `athanor` can take
     /// them. Nothing is stored until `fill` or `follow` is.
     pub async fn stage(&self, athanor: AthanorId, shipped: &[Shipped]) -> Result<Filling, Refusal> {
-        let scope = ScopeId::Athanor(athanor);
         let mut staged = Vec::new();
         for one in shipped {
-            let bytes = one.0.artifact.clone();
-            let put = self.core.stage(scope, athanor, bytes).await?;
+            let from = Provenance::Seed {};
+            let put = self.core.stage_version(athanor, &one.0, from).await?;
             staged.push((one.clone(), put));
         }
         Ok(Filling { shipped: staged })
@@ -367,15 +367,15 @@ impl Seed {
     }
 }
 
-/// Stores `one`, whose bytes are `put`, as what a release gave the athanor of
+/// Stores `one`, which there is room for in `put`, as what a release gave the athanor of
 /// `rows`.
 fn gives(
     tx: &WriteTx<'_>,
     rows: &AthanorTx<'_, '_>,
     Shipped(version): &Shipped,
-    put: Put,
+    put: (Put, Keep),
 ) -> Result<Option<VersionId>, Refusal> {
-    rows::store(rows, version, put, &Provenance::Seed {})?;
+    rows::store(rows, version, put)?;
     rows::seeds(rows, &tx.home(), version)?;
     Ok(VersionId::of(&version.manifest.entry))
 }

@@ -720,6 +720,52 @@ impl Quota for At {
     }
 }
 
+/// What a version says of itself is stored for its person as its artifact is,
+/// and they are charged for it: a copy there is no room for is refused before
+/// anything is stored, and what is removed gives its room back.
+#[tokio::test]
+async fn what_a_version_says_of_itself_is_charged_with_what_it_is() {
+    let home = Home::new();
+    let root = release("entries", "kept", "1.0.0", "");
+    let wit = root.join("entries/local/r/kept/1.0.0/wit/world.wit");
+    let said = std::fs::read_to_string(&wit).unwrap();
+    // It says a hundred thousand bytes more than it needs to.
+    let more = format!("{said}// {}\n", "x".repeat(100_000));
+    std::fs::write(&wit, more).unwrap();
+    let shipped = Shipped::read(&root, &entry("r:local.kept:1.0.0")).unwrap();
+    assert_eq!(home.fill(athanor_of(me()), &[shipped]).await, Ok(1));
+    let size = home.read(athanor_of(me()), |compendium, rows| {
+        let kept = compendium.entries().runnable(rows, &entry("r:local.kept"));
+        Ok(kept?.artifact.size)
+    });
+    let size = size.await.unwrap();
+    assert!(size < 10_000, "{size}");
+
+    let forks = async |ceiling: u64, into: &str| {
+        let builds = Arc::new(FakeBuilds::default());
+        let quota = Arc::new(At(ceiling));
+        let held = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+        let args = EntryForkArgs {
+            entry: entry("r:local.kept"),
+            into: entry(into),
+        };
+        let call = home.admit::<EntryFork>(args).await;
+        let forked = EntryHandlers::fork(&held, call).await;
+        forked
+            .map(drop)
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    let full = Err("storage_quota_reached".to_owned());
+    // Both artifacts are far within it, and what both say is not.
+    assert_eq!(forks(150_000, "r:local.mine").await, full);
+    assert!(inspect(&home, "r:local.mine").await.is_err());
+    assert_eq!(forks(250_000, "r:local.mine").await, Ok(()));
+    assert_eq!(forks(250_000, "r:local.yours").await, full);
+    remove(&home, "r:local.mine").await.unwrap();
+    home.sanctum.store().collect().await.unwrap();
+    assert_eq!(forks(250_000, "r:local.yours").await, Ok(()));
+}
+
 /// What a person changed of an entry's defaults is stored for them too, once,
 /// whether a version of it runs or none does, and going back to what ships
 /// gives the room back.

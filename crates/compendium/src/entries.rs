@@ -377,7 +377,8 @@ impl Entries {
         };
         let athanor = blob.scope;
         let payer = sources::payer(athanor)?;
-        let artifact = core.fits(payer, fork.version.artifact.clone()).await?;
+        let fits = core.fits_version(payer, &fork.version, fork.provenance());
+        let (artifact, keep) = fits.await?;
         let tree = match tree {
             Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
             None => None,
@@ -409,7 +410,7 @@ impl Entries {
                 return Ok(Acted::Asked(card));
             }
             let entry = fork.version.manifest.entry.clone();
-            rows::store(&rows, &fork.version, artifact, &fork.provenance())?;
+            rows::store(&rows, &fork.version, (artifact, keep))?;
             let from = Some(&fork.from);
             let source = tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, from));
             Ok(Acted::Done(Forked {
