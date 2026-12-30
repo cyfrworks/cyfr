@@ -20,6 +20,12 @@
           },
           "most": {
             "run": {
+              "input": {
+                "$repeat": [
+                  "a",
+                  4096
+                ]
+              },
               "next": 9007199254740991,
               "output": {
                 "$repeat": [
@@ -28,10 +34,12 @@
                 ]
               },
               "run": {
+                "answered": "err",
                 "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "ended_at": 9007199254740991,
                 "entry": "r:local.http",
                 "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "origin": "feed",
                 "parent": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "reason": {
@@ -203,10 +211,12 @@
                 "$repeat": [
                   [
                     {
+                      "answered": "err",
                       "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "ended_at": 9007199254740991,
                       "entry": "r:local.http",
                       "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "origin": "feed",
                       "parent": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "reason": {
@@ -712,6 +722,7 @@
         },
         "most": {
           "state": {
+            "answered": "err",
             "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "state": "uncertain"
           }

@@ -47,6 +47,12 @@ pub mod run {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
+            input: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
             next: Option<u64>,
             #[serde(
                 default,
@@ -379,6 +385,23 @@ pub mod run {
         ::serde::Serialize
     )]
     #[serde(remote = "Self")]
+    pub enum Answered {
+        #[serde(rename = "ok")]
+        Ok,
+        #[serde(rename = "err")]
+        Err,
+    }
+    ::prima::name_only!(Answered);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
     pub enum RunOrigin {
         #[serde(rename = "interactive")]
         Interactive,
@@ -400,6 +423,12 @@ pub mod run {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub answered: Option<Answered>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub card: Option<::prima::CardId>,
         #[serde(
             default,
@@ -409,6 +438,12 @@ pub mod run {
         pub ended_at: Option<u64>,
         pub entry: ::prima::EntryRef,
         pub function: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub input: Option<String>,
         pub origin: RunOrigin,
         #[serde(
             default,
@@ -453,6 +488,9 @@ pub mod run {
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
+            if let Some(value) = &self.input {
+                ::prima::op::check_text("input", value, 0, 200)?;
+            }
             if let Some(value) = &self.parent {
                 ::prima::op::check_written("parent", value, 41, 41)?;
             }
@@ -502,6 +540,12 @@ pub mod run {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Stands {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub answered: Option<Answered>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",

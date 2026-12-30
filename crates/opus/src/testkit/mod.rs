@@ -135,6 +135,8 @@ impl Scripted {
             id: run,
             entry: args.entry.clone(),
             function: args.function.clone(),
+            answered: None,
+            input: None,
             state,
             origin: Origin::Interactive,
             standing: op.standing(),

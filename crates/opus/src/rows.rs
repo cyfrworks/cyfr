@@ -28,14 +28,14 @@ use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
-use crate::runs::{EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
+use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
     ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
-    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO,
-    LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS,
-    RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE,
-    SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE,
+    LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST,
+    POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE,
+    SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -554,6 +554,31 @@ pub(crate) fn forget(home: &impl HomeRows, now: u64) -> Result<(), StoreError> {
     home.run(OVER, [("kept_until", stored(now))]).map(drop)
 }
 
+/// The most bytes kept of what a run was called with.
+const INPUT_BYTES: usize = 4 * 1024;
+/// The most characters of it told with a run among others.
+const INPUT_CHARS: usize = 200;
+
+/// `text` as a run among others tells it.
+fn first(text: String) -> String {
+    if text.chars().nth(INPUT_CHARS).is_none() {
+        return text;
+    }
+    let first = text.chars().take(INPUT_CHARS - 1);
+    first.chain(['…']).collect()
+}
+
+/// `text`, or as much of its beginning as fits `most` bytes with a `…` that
+/// says it went on.
+fn beginning(mut text: String, most: usize) -> String {
+    const ON: char = '…';
+    if text.len() > most {
+        text.truncate(text.floor_char_boundary(most - ON.len_utf8()));
+        text.push(ON);
+    }
+    text
+}
+
 /// The key a post whose answer is waited for is written down under.
 fn post<'a>(run: &'a str, post: &'a UncertainPost) -> [(&'static str, Value<'a>); 3] {
     [
@@ -622,6 +647,10 @@ pub(crate) struct Run {
     /// The credential its requests were said to use, by its person's name
     /// for it.
     pub(crate) connection: Option<String>,
+    /// The first of what it was called with.
+    input: Option<String>,
+    /// Which case it returned, of one that returns one of two.
+    pub(crate) answered: Option<Answered>,
     /// Every scope whose rows it was shown.
     pub(crate) read_scopes: ScopeSet,
     pub(crate) started_at: u64,
@@ -664,6 +693,7 @@ impl Record for Run {
             _ => None,
         };
         let parent = optional(row, "parent_id")?;
+        let answered = optional(row, "answered")?;
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
@@ -674,6 +704,10 @@ impl Record for Run {
             root: run(row.text("root_id")?)?,
             depth: u32::try_from(natural(row, "depth")?).map_err(|_| CORRUPT)?,
             connection: optional(row, "connection")?,
+            input: optional(row, "input")?.map(first),
+            answered: answered
+                .map(|case| id(&case, Answered::from_name))
+                .transpose()?,
             read_scopes: read_scopes(row.text("read_scopes")?)?,
             started_at: natural(row, "started_at")?,
             ended_at: number(row, "ended_at")?,
@@ -687,6 +721,21 @@ impl Record for Run {
 pub(crate) fn run(rows: &impl ScopedRead, id: RunId) -> Result<Option<Run>, StoreError> {
     let id = id.to_string();
     rows.one(RUN, [("run_id", Value::Text(&id))])
+}
+
+struct Input(String);
+
+impl Record for Input {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("input")?.to_owned()))
+    }
+}
+
+/// The beginning of what the run `id` was called with, as far as it is kept.
+pub(crate) fn input(rows: &impl ScopedRead, id: RunId) -> Result<Option<String>, StoreError> {
+    let id = id.to_string();
+    let input: Option<Input> = rows.one(INPUT, [("run_id", Value::Text(&id))])?;
+    Ok(input.map(|input| input.0))
 }
 
 struct Card(CardId);
@@ -726,6 +775,8 @@ fn seen(rows: &impl ScopedRead, run: Run) -> Result<RunView, StoreError> {
         entry: run.entry,
         function: run.function,
         state,
+        answered: run.answered,
+        input: run.input,
         origin: run.origin,
         standing: run.standing,
         parent: run.parent,
@@ -773,6 +824,8 @@ pub(crate) struct Admits<'a> {
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
     pub(crate) function: &'a str,
+    /// The function's arguments by name.
+    pub(crate) input: &'a json::Value,
     pub(crate) origin: Origin,
     pub(crate) person: PersonId,
     pub(crate) standing: Option<StandingId>,
@@ -807,6 +860,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
     let digest = digest.map(|digest| digest.to_string());
     let connection = connection.flatten().map_or(Value::Null, Value::Text);
     let first = stored(Generation::FIRST.get());
+    let input = beginning(json::write(new.input), INPUT_BYTES);
     let row = [
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
@@ -826,6 +880,8 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("refusal", Value::Null),
         ("output", Value::Null),
         ("ended_at", Value::Null),
+        ("input", Value::Text(&input)),
+        ("answered", Value::Null),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
     let attempt = [
@@ -864,14 +920,17 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
 pub(crate) fn end(rows: &impl ScopedTx, run: RunId, end: &RunEnd) -> Result<bool, StoreError> {
     let run = run.to_string();
     let (ended, refusal) = spelled(end)?;
-    let output = match end {
-        RunEnd::Completed(output) => Some(json::write(output)),
+    let returned = match end {
+        RunEnd::Completed(output) => Some(output),
         _ => None,
     };
+    let output = returned.map(json::write);
+    let answered = returned.and_then(Answered::of).map(Answered::name);
     let ending = [
         ("ended", Value::Text(ended)),
         ("refusal", text(&refusal)),
         ("output", text(&output)),
+        ("answered", answered.map_or(Value::Null, Value::Text)),
         ("ended_at", stored(rows.now().0)),
         ("run_id", Value::Text(&run)),
     ];

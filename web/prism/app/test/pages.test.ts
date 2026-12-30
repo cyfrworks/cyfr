@@ -192,6 +192,53 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.equal(kernel.reading.size, 0);
 });
 
+test("a run that returned its error is told from one that did what it was asked, and each says what it was given", async () => {
+  const at = Date.now();
+  const of = (run: string, more: Json): Json => ({ run, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: at, ended_at: at, state: "completed", ...more });
+  const [bad, good, whole] = [of("exec_bad", { answered: "err", input: '{"url":"https://bad.example/"}' }), of("exec_good", { answered: "ok", input: '{"url":"https://good.example/"}' }), of("exec_whole", {})];
+  const { ground: on, kernel } = await ground({
+    "run.list": { runs: { runs: [bad, good, whole] } },
+    "run.get": ({ run: named }: Json) => ({ run: { run: named === "exec_bad" ? bad : whole, ...(named === "exec_bad" ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
+  });
+  const list = automation(on);
+  const rows = (await shown(list)).classed("row").filter((row) => row.textContent.includes("api#fetch"));
+  const pills = rows.slice(0, 3).map((row) => [row.classed("pill")[0]?.textContent, row.classed("pill")[0]?.getAttribute("data-tone") ?? null]);
+  assert.deepEqual(pills, [["Returned an error", "bad"], ["Completed", null], ["Completed", null]]);
+  assert.deepEqual(rows.slice(0, 3).map((row) => row.classed("metadata-detail").map((held) => held.textContent)), [[bad.input], [good.input], []]);
+  list.end?.();
+
+  const view = run(on, "exec_bad");
+  const made = await shown(view);
+  kernel.says("exec_bad", { state: { state: "running" } }, 1);
+  kernel.says("exec_bad", { state: { state: "completed", answered: "err" } }, 2);
+  await settle();
+  assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["running", "returned an error"]);
+  assert.ok(made.tagged("dd").some((fact) => fact.textContent === "returned an error"));
+  assert.ok(made.textContent.includes('{"url":"https://bad.example/","all":"of it"}'));
+  view.end?.();
+  // One that says nothing of what it was given has no part for it.
+  const silent = await shown(run(on, "exec_whole"));
+  const input = silent.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Input") as Page;
+  assert.equal(input.hidden, true);
+});
+
+test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
+  let last = "exec_first";
+  const { ground: on, kernel, gone } = await ground({
+    "schedule.list": () => ({ schedules: { schedules: [{ schedule: "std", title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 }, last: { at: 1, run: last } }] } }),
+  });
+  const view = automation(on);
+  const made = await shown(view);
+  last = "exec_second";
+  const before = ["run.list", "schedule.list", "feed.list", "webhook.list"].map((op) => kernel.asked(op).length);
+  made.button("Refresh").click();
+  await shown(view);
+  assert.deepEqual(["run.list", "schedule.list", "feed.list", "webhook.list"].map((op) => kernel.asked(op).length), before.map((count) => count + 1));
+  made.button("Last run").click();
+  assert.deepEqual(gone.at(-1), { page: "automation", run: "exec_second" });
+  view.end?.();
+});
+
 test("a program is given a provider's key by the provider's own address, or another's", async () => {
   const { ground: on, kernel } = await ground({ "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

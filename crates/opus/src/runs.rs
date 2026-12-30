@@ -214,6 +214,40 @@ impl RunEnd {
     }
 }
 
+/// Which case a function that returns one of two returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    Ok,
+    /// Its own word that it did not do what it was asked.
+    Err,
+}
+
+impl Answered {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Err => "err",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        [Self::Ok, Self::Err]
+            .into_iter()
+            .find(|it| it.name() == name)
+    }
+
+    /// The case `returned` is: a result crosses as its case alone, or as an
+    /// object of nothing but what the case holds under its name.
+    pub(crate) fn of(returned: &Value) -> Option<Self> {
+        if let Value::Text(case) = returned {
+            return Self::from_name(case);
+        }
+        let mut members = returned.as_object()?.iter();
+        let (case, _) = members.next()?;
+        Self::from_name(case).filter(|_| members.next().is_none())
+    }
+}
+
 /// A run as its person sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunView {
@@ -222,6 +256,10 @@ pub struct RunView {
     pub entry: EntryRef,
     pub function: String,
     pub state: RunState,
+    /// Which case it returned, of one that completed and returns one of two.
+    pub answered: Option<Answered>,
+    /// The first of what its function was called with, by name, as JSON.
+    pub input: Option<String>,
     pub origin: Origin,
     /// What of its person's started it while they were away.
     pub standing: Option<StandingId>,
@@ -704,6 +742,7 @@ impl Opus {
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
                 function: new.function,
+                input: new.input,
                 origin: new.origin,
                 person: new.person,
                 standing: new.standing,
@@ -1018,16 +1057,19 @@ mod tests {
 
     use super::*;
     use crate::LocusEndpoint;
-    use crate::ops::RunStartArgs;
+    use crate::ops::{
+        RunGet, RunGetAnswer, RunGetArgs, RunHandlers, RunList, RunListAnswer, RunListArgs,
+        RunStartArgs,
+    };
     use crate::testkit::Hosts;
     use crate::testkit::locus::runtime::Runtime;
     use crate::testkit::locus::worker::{SERVICE, root};
 
-    #[tokio::test]
-    async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
+    /// A home whose first person holds the shipped entries, and a step of a
+    /// turn of theirs that is under way, by the standing it goes on.
+    async fn with_a_turn() -> (Opus, Arc<Sanctum>, impl Fn(Option<StandingId>) -> Caller) {
         let (me, fences) = (people().seated[0], Fences::default());
-        let (chat, turn) = (StandingId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
-        let fence = Generation::FIRST;
+        let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         fences.open(me, Execution::Turn { turn, fence });
         let parts = Parts {
             catalog: crate::ops::declare(Catalog::default()),
@@ -1039,7 +1081,7 @@ mod tests {
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
-        let (compendium, store) = (Arc::new(compendium), sanctum.store().clone());
+        let compendium = Arc::new(compendium);
         let shipped = Shipped::all(&compendium::testkit::seed_folder()).unwrap();
         let filled = compendium::testkit::fill(&compendium, athanor_of(me), &shipped);
         filled.await.unwrap();
@@ -1053,8 +1095,15 @@ mod tests {
             backends: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
+        let step = move |standing| Caller::Turn(TurnClaim::new(turn, fence, me, standing));
+        (opus, sanctum, step)
+    }
 
-        let step = |standing| Caller::Turn(TurnClaim::new(turn, fence, me, standing));
+    #[tokio::test]
+    async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
+        let (opus, sanctum, step) = with_a_turn().await;
+        let (me, store) = (people().seated[0], sanctum.store().clone());
+        let chat = StandingId::mint(1, [1; 10]);
         for (caller, began) in [
             (person(me), None),
             (channel(chat, me), Some(chat)),
@@ -1074,6 +1123,57 @@ mod tests {
             });
             let kept = kept.await.unwrap().unwrap();
             assert_eq!((kept.person, kept.standing), (me, began));
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_run_was_called_with_is_told_to_its_person_and_to_no_turn() {
+        let (opus, sanctum, step) = with_a_turn().await;
+        let me = person(people().seated[0]);
+        let told = async |caller: &Caller, run: RunId| {
+            let all = RunListArgs {
+                before: None,
+                entry: None,
+                open: None,
+            };
+            let list = RawCall::of(&all).unwrap();
+            let list = sanctum.gate().admit::<RunList>(caller, list).await;
+            let RunListAnswer::Runs { runs, .. } =
+                RunHandlers::list(&opus, list.unwrap()).await.unwrap();
+            let get = RawCall::of(&RunGetArgs { run, from: None }).unwrap();
+            let get = sanctum.gate().admit::<RunGet>(caller, get).await;
+            let RunGetAnswer::Run {
+                run: got, input, ..
+            } = RunHandlers::get(&opus, get.unwrap()).await.unwrap();
+            let listed = runs.into_iter().find(|it| it.run == run).unwrap().input;
+            assert_eq!(listed, got.input);
+            (listed, input)
+        };
+        let short = r#"{"url":"https://a.example/"}"#.to_owned();
+        let long = json!({ "text": "é".repeat(5_000) }).to_string();
+        for given in [&short, &long] {
+            let args = RunStartArgs {
+                entry: EntryRef::parse("r:local.http").unwrap(),
+                function: "api#fetch".to_owned(),
+                input: json::Document::parse(given).unwrap(),
+            };
+            let call = RawCall::of(&args).unwrap();
+            let call = sanctum.gate().admit::<RunStart>(&me, call).await;
+            let run = opus.runs().start(call.unwrap()).await.unwrap();
+
+            let (listed, whole) = told(&me, run).await;
+            let (listed, whole) = (listed.unwrap(), whole.unwrap());
+            if given == &short {
+                assert_eq!((&listed, &whole), (given, given));
+            } else {
+                // What goes on says so, and none is cut within a character.
+                assert_eq!(listed.chars().count(), 200);
+                assert!((4_090..=4_096).contains(&whole.len()), "{}", whole.len());
+                for cut in [listed, whole] {
+                    assert!(given.starts_with(cut.strip_suffix('…').unwrap()), "{cut}");
+                }
+            }
+            assert_eq!(told(&step(None), run).await, (None, None));
         }
     }
 

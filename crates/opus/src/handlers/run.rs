@@ -6,7 +6,7 @@ use std::sync::Arc;
 use arca::ReadTx;
 use prima::json::{self, Document, Value};
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, Seq};
+use prima::{Class, Operation, Reason, Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
@@ -14,7 +14,7 @@ use crate::ops::{
     RunStop, RunStopAnswer, run,
 };
 use crate::rows::{self, Listed, Told};
-use crate::runs::{Origin, RUN_ENDED, RUN_EVENTS, RunEnd, RunState, RunView, Stopped};
+use crate::runs::{Answered, Origin, RUN_ENDED, RUN_EVENTS, RunEnd, RunState, RunView, Stopped};
 use crate::watch::{Look, watch};
 use crate::{Opus, runs};
 
@@ -79,6 +79,15 @@ impl From<&RunState> for run::State {
     }
 }
 
+impl From<Answered> for run::Answered {
+    fn from(answered: Answered) -> Self {
+        match answered {
+            Answered::Ok => Self::Ok,
+            Answered::Err => Self::Err,
+        }
+    }
+}
+
 /// A state by the name its row has.
 fn state_of(name: &str) -> run::State {
     match name {
@@ -108,6 +117,8 @@ impl From<RunView> for run::Run {
             entry: view.entry,
             function: view.function,
             state,
+            answered: view.answered.map(Into::into),
+            input: view.input,
             card,
             reason,
             origin: view.origin.into(),
@@ -117,6 +128,11 @@ impl From<RunView> for run::Run {
             ended_at: view.ended_at,
         }
     }
+}
+
+/// What a run was called with is for its person, and no turn is told it.
+fn is_told_inputs<O: Operation>(call: &Admitted<O>) -> bool {
+    call.execution().is_none()
 }
 
 /// Whoever is answered of a run has read what the run drew on.
@@ -134,8 +150,14 @@ impl RunHandlers for Opus {
         Box::pin(self.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let args = call.args();
-            let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
+            let mut view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
             drew_on!(call, view);
+            let input = if is_told_inputs(&call) {
+                rows::input(&rows, args.run)?
+            } else {
+                view.input = None;
+                None
+            };
             let uncertain = view.uncertain_posts.iter().take(POSTS);
             let uncertain = uncertain.map(|post| run::Uncertain {
                 op: post.op.clone(),
@@ -150,6 +172,7 @@ impl RunHandlers for Opus {
             let (output, next) = returned.unzip();
             Ok(RunGetAnswer::Run {
                 run: view.into(),
+                input,
                 output,
                 next: next.flatten(),
                 uncertain,
@@ -170,8 +193,11 @@ impl RunHandlers for Opus {
             let mut views = rows::views(&rows, &listed)?;
             let more = views.len() as u64 > AT_ONCE;
             views.truncate(AT_ONCE as usize);
-            for view in &views {
+            for view in &mut views {
                 drew_on!(call, view);
+                if !is_told_inputs(&call) {
+                    view.input = None;
+                }
             }
             let next = views.last().filter(|_| more).map(|view| view.id);
             let runs = views.into_iter().map(run::Run::from).collect();
@@ -221,16 +247,21 @@ impl RunHandlers for Opus {
                 let (grant, store) = (grant.clone(), of.clone());
                 let looks = move |tx: &ReadTx<'_>| {
                     let (rows, run) = (grant.read(tx)?, grant.subject().run);
-                    rows::run(&rows, run)?.ok_or(runs::NOT_FOUND)?;
+                    let answered = rows::run(&rows, run)?.ok_or(runs::NOT_FOUND)?.answered;
                     let told = rows::told_of(&rows, run, after, AT_ONCE)?;
                     let more = told.len() as u64 == AT_ONCE;
                     let events = told.into_iter().map(|rows::ToldOf(seq, told)| {
                         let data = match told {
                             Told::Said(event) => run::RunEvent::Said(document(&event)?),
-                            Told::State(state, card) => run::RunEvent::State(run::Stands {
-                                state: state_of(state),
-                                card,
-                            }),
+                            Told::State(state, card) => {
+                                let state = state_of(state);
+                                let answered = answered.filter(|_| state == run::State::Completed);
+                                run::RunEvent::State(run::Stands {
+                                    state,
+                                    answered: answered.map(Into::into),
+                                    card,
+                                })
+                            }
                         };
                         Ok(Event { seq, data })
                     });
@@ -243,5 +274,95 @@ impl RunHandlers for Opus {
             let heads = [RUN_EVENTS, RUN_ENDED];
             watch(&store, heads, after.unwrap_or_default(), read).await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::EntryRef;
+    use prima::op::Projected;
+    use sanctum::RawSubject;
+    use sanctum::testing::{people, person};
+    use serde_json::json;
+
+    use super::*;
+    use crate::ops::{RunsChanges, RunsHandlers};
+    use crate::runs::NewRun;
+    use crate::triggers::tests::Home;
+
+    /// The reagent's own word that it did not do what it was asked is told
+    /// apart from what one that did returned, by whatever tells of a run.
+    #[tokio::test]
+    async fn a_run_that_returned_its_error_is_told_apart_wherever_it_is_told() {
+        let home = Home::open().await;
+        let me = person(people().seated[0]);
+        let err = Some(run::Answered::Err);
+        for (returned, answered) in [
+            (json!({ "err": { "kind": "authentication" } }), err),
+            (json!("err"), err),
+            (json!({ "ok": { "status": 404 } }), Some(run::Answered::Ok)),
+            (json!({ "err": null, "rows": 3 }), None),
+            (json!([1, 2]), None),
+            (json!(null), None),
+        ] {
+            let opus = home.opus.clone();
+            let begun = home.among(move |rows| {
+                let new = NewRun {
+                    person: people().seated[0],
+                    standing: None,
+                    origin: Origin::Interactive,
+                    entry: &EntryRef::parse("r:local.http").unwrap(),
+                    function: "api#fetch",
+                    input: &json::read(b"{}").unwrap(),
+                    key: None,
+                };
+                Ok(opus.begin(rows, new)?.id)
+            });
+            let id = begun.await;
+            let output = json::read(returned.to_string().as_bytes()).unwrap();
+            home.ends(id, RunEnd::Completed(output)).await;
+
+            let said = (run::State::Completed, answered);
+            let get = home.admits::<RunGet>(json!({ "run": id })).await;
+            let RunGetAnswer::Run { run: got, .. } =
+                RunHandlers::get(&home.opus, get).await.unwrap();
+            assert_eq!((got.state, got.answered), said, "{returned}");
+
+            let list = home.admits::<RunList>(json!({})).await;
+            let RunListAnswer::Runs { runs, .. } =
+                RunHandlers::list(&home.opus, list).await.unwrap();
+            let listed = runs.iter().find(|it| it.run == id).unwrap();
+            assert_eq!((listed.state, listed.answered), said, "{returned}");
+
+            let subject = |of: serde_json::Value| {
+                RawSubject(serde_json::value::to_raw_value(&of).unwrap().into())
+            };
+            let gate = home.sanctum.gate();
+            let grant = gate.open::<RunEvents>(&me, subject(json!({ "run": id })));
+            let events = RunHandlers::events(&home.opus, grant.await.unwrap(), None);
+            let last = events.await.unwrap().next().await.unwrap();
+            let run::RunEvent::State(stands) = last.data else {
+                panic!("it says how it ended")
+            };
+            assert_eq!((stands.state, stands.answered), said, "{returned}");
+
+            let grant = gate.open::<RunsChanges>(&me, subject(json!({})));
+            let drawn = RunsHandlers::changes(&home.opus, grant.await.unwrap(), None);
+            let mut drawn = drawn.await.unwrap();
+            let mut case = None;
+            while let Some(event) = drawn.next().await {
+                let Projected::Item { data, .. } = event.data else {
+                    break;
+                };
+                let item: serde_json::Value =
+                    serde_json::from_str(&json::write(data.value())).unwrap();
+                if item["execution_id"] == json!(id) {
+                    case = item["answered"].as_str().map(str::to_owned);
+                    break;
+                }
+            }
+            let answered = answered.map(|answered| serde_json::to_value(answered).unwrap());
+            assert_eq!(case.map(serde_json::Value::from), answered, "{returned}");
+        }
     }
 }

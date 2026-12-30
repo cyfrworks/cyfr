@@ -8,7 +8,7 @@ export interface RunGetArgs {
   from?: number;
   run: RunId;
 }
-export type RunGetAnswer = { run: { next?: number; output?: string; run: Run; uncertain: Array<Uncertain> } };
+export type RunGetAnswer = { run: { input?: string; next?: number; output?: string; run: Run; uncertain: Array<Uncertain> } };
 
 /** Your runs, the last one started first. */
 export interface RunListArgs {
@@ -37,6 +37,8 @@ export interface RunEventsSubject {
   run: RunId;
 }
 
+export type Answered = "ok" | "err";
+
 export type CardId = string;
 
 export type Entry = string;
@@ -44,10 +46,12 @@ export type Entry = string;
 export type Function = string;
 
 export interface Run {
+  answered?: Answered;
   card?: CardId;
   ended_at?: Time;
   entry: Entry;
   function: Function;
+  input?: string;
   origin: "interactive" | "programmatic" | "schedule" | "webhook" | "feed";
   parent?: RunId;
   reason?: string;
@@ -64,6 +68,7 @@ export type RunId = string;
 export type StandingId = string;
 
 export interface Stands {
+  answered?: Answered;
   card?: CardId;
   state: State;
 }

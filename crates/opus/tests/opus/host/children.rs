@@ -92,6 +92,8 @@ async fn a_child_is_a_run_of_its_own_under_the_one_that_asked() {
     );
     let (assignment, mut child) = runner.child(&answer);
     let id = id_of(&assignment);
+    let shown = home.run(id).await.unwrap().input;
+    assert_eq!(shown.as_deref(), Some(r#"{"n":1}"#));
 
     // It is told where it stands: under the run that asked, in its tree, on
     // its runner's own service, and stopped no later than it.

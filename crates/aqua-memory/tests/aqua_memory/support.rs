@@ -265,6 +265,8 @@ pub(crate) fn run(end: RunEnd, read: ScopeSet) -> RunView {
         id: RunId::mint(1, [8; 10]),
         entry: EntryRef::parse("r:local.weather:1.0.0").unwrap(),
         function: "today".to_owned(),
+        answered: None,
+        input: None,
         state: RunState::Ended(end),
         origin: Origin::Schedule,
         standing: None,

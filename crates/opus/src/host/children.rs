@@ -202,6 +202,7 @@ impl Opus {
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
                 function,
+                input: &child.args,
                 origin: run.origin,
                 person: live.attempt.person,
                 standing: live.attempt.standing,

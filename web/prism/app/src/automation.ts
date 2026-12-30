@@ -119,9 +119,10 @@ export function automation(ground: Ground): View {
   );
 
   schedule.classList.add("primary");
-  page.actions(schedule);
+  // What a schedule last started is a run of the list above: they are read again together.
+  page.actions(button("Refresh", () => Promise.all([ran, schedules, feeds, webhooks].map((list) => list.again()))), schedule);
   page.add(
-    ran,
+    ran.element,
     el(
       "div",
       { class: "page-columns split-even" },

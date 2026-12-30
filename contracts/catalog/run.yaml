@@ -106,6 +106,10 @@ operations:
         required: [run, uncertain]
         properties:
           run: { $ref: "#/$defs/Run" }
+          # The beginning of what its function was called with, by name, as
+          # JSON: one that ends in … went on. Its person alone is told, and no
+          # turn.
+          input: { type: string, maxLength: 4096 }
           # What its function returned, as JSON, once it completed.
           output: { type: string, maxLength: 32768 }
           next: { type: integer, minimum: 1, maximum: 9007199254740991 }
@@ -204,6 +208,9 @@ $defs:
   State:
     type: string
     enum: [admitted, running, parked, completed, failed, stopped, lapsed, uncertain]
+  # Which case a completed run returned, of a function that returns one of
+  # two: `err` is the reagent's own word that it did not do what it was asked.
+  Answered: { type: string, enum: [ok, err] }
   Run:
     type: object
     additionalProperties: false
@@ -214,6 +221,9 @@ $defs:
       entry: { $ref: "#/$defs/Entry" }
       function: { $ref: "#/$defs/Function" }
       state: { $ref: "#/$defs/State" }
+      answered: { $ref: "#/$defs/Answered" }
+      # The first of its input, as run.get has more of it.
+      input: { type: string, maxLength: 200 }
       # The card it waits at.
       card: { $ref: "#/$defs/CardId" }
       # Why it failed, for whoever reads it.
@@ -250,4 +260,5 @@ $defs:
     required: [state]
     properties:
       state: { $ref: "#/$defs/State" }
+      answered: { $ref: "#/$defs/Answered" }
       card: { $ref: "#/$defs/CardId" }
