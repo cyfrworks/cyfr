@@ -4,8 +4,8 @@
 // What this screen draws within. The home has passed every asset and batch
 // against its own bounds; the same are checked here, from the document and
 // an asset's facts, before a byte of it is asked for. What fails is drawn as
-// a placeholder that says why. One ledger counts what is on the graphics
-// card, across every scene.
+// a placeholder that says why. One ledger counts what is held decoded and
+// drawn, across every scene, picture and surface of a canvas.
 
 import { type Checked, checked, plus, times, unfit } from "./checked.ts";
 import { type BlockBytes, blockFrom, blocksOf, ktx2Bytes } from "./ktx2.ts";
@@ -300,18 +300,38 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
   return fit;
 }
 
+/** What holds something in the ledger: a scene by its name, or the very thing that is held. */
+export type Holder = NodeId | object;
 /**
- * One running total of what a canvas holds decoded: the geometry and texture
- * bytes on the graphics card of every mounted scene, and each picture of the
- * board. Whatever holds something says how it is let go of. What would pass
- * the total first releases what was looked at longest ago; if it still does
- * not fit, it is not made.
+ * What may be let go of to make room: anything, for a scene its person
+ * opened; what is not on the screen, for something that is; and nothing, for
+ * what is only near it.
+ */
+export type Over = "all" | "unseen" | "none";
+
+interface Holding {
+  bytes: number;
+  /** Lets go of it. Without one it is still being made, and nothing takes its room before that has ended. */
+  release: (() => void) | undefined;
+  isSeen: boolean;
+}
+
+/**
+ * One running total of what a canvas holds: the geometry and texture bytes
+ * on the graphics card of every mounted scene, each picture of the board as
+ * it is decoded, and the surfaces charts and scenes' last pictures are drawn
+ * on. Each holder has its own bytes, and only it gives them back. What would
+ * pass the total first releases what is not on the screen, and of that what
+ * was looked at longest ago; where even that is not enough nothing is
+ * released, and it is not made.
  */
 export class Ledger {
   /** The most it holds: a desk's, or a hand's. */
   limit: number;
-  /** What each holder has and how it lets go of it, the one looked at longest ago first. */
-  readonly #held = new Map<string, { bytes: number; release: () => void }>();
+  /** Runs when there may be room for what there was none for: bytes were given back, or what holds them may now be let go of. */
+  eased: () => void = () => {};
+  /** What each holder has, the one looked at longest ago first. */
+  readonly #held = new Map<Holder, Holding>();
   #total = 0;
 
   constructor(limit: number) {
@@ -322,63 +342,106 @@ export class Ledger {
     return this.#total;
   }
 
-  of(holder: string): number {
+  of(holder: Holder): number {
     return this.#held.get(holder)?.bytes ?? 0;
   }
 
-  /** `holder` is being looked at: it is the last to be released. */
-  viewed(holder: string): void {
+  /** `holder` is on the screen: it is the last to be released. */
+  viewed(holder: Holder): void {
     const held = this.#held.get(holder);
     if (held === undefined) return;
+    held.isSeen = true;
     this.#held.delete(holder);
     this.#held.set(holder, held);
   }
 
+  /** `holder` is not on the screen: it gives way to what is. */
+  unseen(holder: Holder): void {
+    const held = this.#held.get(holder);
+    if (!held?.isSeen) return;
+    held.isSeen = false;
+    this.eased();
+  }
+
   /**
-   * Takes `bytes` for `holder`, releasing others where it must: a scene to
-   * its poster, a picture to a placeholder. `release` lets go of what
-   * `holder` has, when room is made for another. Answers whether the bytes
-   * were taken.
+   * Takes `bytes` for `holder`, beside what it has, releasing of the others
+   * what `over` says may be. `release` lets go of what `holder` has, when
+   * room is made for another: without one its bytes are its own until it
+   * `settles` or gives them back. Answers whether the bytes were taken.
    */
-  reserve(holder: string, bytes: number, release: () => void): boolean {
-    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.limit) return false;
-    this.#make(this.limit - bytes, holder);
-    if (this.#total + bytes > this.limit) return false;
+  reserve(holder: Holder, bytes: number, release?: () => void, over: Over = "all"): boolean {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) return false;
+    const yields = over === "none" ? [] : this.#yields(over).filter(([other]) => other !== holder);
+    if (this.#total + bytes - yields.reduce((sum, [, held]) => sum + held.bytes, 0) > this.limit) return false;
+    this.#make(this.limit - bytes, yields);
     const held = this.of(holder);
     this.#held.delete(holder);
-    this.#held.set(holder, { bytes: held + bytes, release });
+    this.#held.set(holder, { bytes: held + bytes, release, isSeen: over !== "none" });
     this.#total += bytes;
     return true;
   }
 
+  /** What `holder` took bytes for is made: from now on `release` lets go of it when room is made for another. */
+  settles(holder: Holder, release: () => void): void {
+    const held = this.#held.get(holder);
+    if (held === undefined) return;
+    held.release = release;
+    this.eased();
+  }
+
   /** Gives back `bytes` that `holder` took: what was let go of, or was never made after all. */
-  free(holder: string, bytes: number): void {
+  free(holder: Holder, bytes: number): void {
     const held = this.#held.get(holder);
     if (held === undefined) return;
     const back = Math.min(held.bytes, Math.max(0, bytes));
     held.bytes -= back;
     this.#total -= back;
+    if (back > 0) this.eased();
   }
 
   /** Counts nothing for `holder` any more: it has let go of everything. */
-  release(holder: string): void {
-    this.#total -= this.of(holder);
+  release(holder: Holder): void {
+    this.free(holder, this.of(holder));
     this.#held.delete(holder);
   }
 
-  /** The screen holds less than it did: holders are released, the one looked at longest ago first, until what is left fits. */
+  /** The screen holds less than it did: holders are released, those that are not on it first, until what is left fits or is still being made. */
   shrink(limit: number): void {
     this.limit = limit;
-    this.#make(limit);
+    this.#make(limit, this.#yields("all"));
   }
 
-  /** Releases holders other than `keep` until no more than `most` is held. */
-  #make(most: number, keep?: string): void {
-    for (const [other, { release }] of [...this.#held]) {
+  /** What may be let go of, in the order it is: what is not on the screen first, and the one looked at longest ago first. */
+  #yields(over: Exclude<Over, "none">): [Holder, Holding][] {
+    const made = [...this.#held].filter(([, { release }]) => release !== undefined);
+    return [...made.filter(([, { isSeen }]) => !isSeen), ...(over === "all" ? made.filter(([, { isSeen }]) => isSeen) : [])];
+  }
+
+  /** Releases of `yields` until no more than `most` is held. */
+  #make(most: number, yields: readonly [Holder, Holding][]): void {
+    for (const [other, { release }] of yields) {
       if (this.#total <= most) break;
-      if (other === keep) continue;
       this.release(other);
-      release();
+      release?.();
     }
   }
+}
+
+/** Gives a drawing surface its size, counted in the ledger at four bytes a pixel for as long as it has one. Where there is no room for it, it has none. Answers whether it has. */
+export function surfaced(ledger: Ledger, surface: HTMLCanvasElement, width: number, height: number): boolean {
+  const [bytes, held] = [times(width, height, 4), ledger.of(surface)];
+  if (bytes <= held) ledger.free(surface, held - bytes);
+  else if (!ledger.reserve(surface, bytes - held, () => void (surface.width = surface.height = 0), "unseen")) {
+    unsurfaced(ledger, surface);
+    return false;
+  }
+  ledger.viewed(surface);
+  if (surface.width !== width || surface.height !== height) [surface.width, surface.height] = [width, height];
+  return true;
+}
+
+/** Takes a drawing surface's size from it, with what it was counted for. */
+export function unsurfaced(ledger: Ledger, surface: HTMLCanvasElement): void {
+  surface.width = surface.height = 0;
+  ledger.release(surface);
 }

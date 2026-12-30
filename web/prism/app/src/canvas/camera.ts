@@ -68,6 +68,17 @@ export class Camera {
 
 export const meets = (one: Placed, other: Placed): boolean => one.x < other.x + other.w && other.x < one.x + one.w && one.y < other.y + other.h && other.y < one.y + one.h;
 export const holds = (rect: Placed, point: Point): boolean => point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
+/** What two rectangles have in common, where they do. */
+export function common(one: Placed, other: Placed): Placed | undefined {
+  const [x, y] = [Math.max(one.x, other.x), Math.max(one.y, other.y)];
+  const [w, h] = [Math.min(one.x + one.w, other.x + other.w) - x, Math.min(one.y + one.h, other.y + other.h) - y];
+  return w > 0 && h > 0 ? { x, y, w, h } : undefined;
+}
+/** Where an element is on the screen. */
+export function onScreen(element: Element): Placed {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  return { x, y, w: width, h: height };
+}
 /** The least rectangle around two points. */
 export const around = (one: Point, other: Point): Placed => ({ x: Math.min(one.x, other.x), y: Math.min(one.y, other.y), w: Math.abs(one.x - other.x), h: Math.abs(one.y - other.y) });
 

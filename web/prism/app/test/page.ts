@@ -163,6 +163,12 @@ export class Page {
   }
   scrollIntoView(): void {}
   setPointerCapture(): void {}
+  get offsetWidth(): number {
+    return this.rect.width;
+  }
+  get offsetHeight(): number {
+    return this.rect.height;
+  }
   getBoundingClientRect(): object {
     return this.rect;
   }

@@ -997,8 +997,13 @@ summary::-webkit-details-marker { display: none; }
 .cv-status { position: absolute; left: 0; top: 100%; width: max-content; max-width: max(100%, 22rem); margin: 4px 0 0; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-secondary); font-size: 12px; }
 .cv-status:empty { display: none; }
 .cv-moving { color: var(--accent); }
-.cv-chart canvas { width: 100%; height: auto; min-height: 0; flex: 1; object-fit: contain; }
+.cv-plot { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.cv-plot > canvas { position: absolute; }
 .cv-read, .unseen, .pane-tools .pane-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* A chart there is no room to draw shows its figures in its place. */
+.cv-full { overflow: auto; }
+.cv-full > canvas { display: none; }
+.cv-full > .cv-read { position: static; width: auto; height: auto; clip-path: none; }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); color: var(--ink-secondary); }
 /* Who drew a node and who sees it stand outside what the node says. */
 .cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; align-items: center; gap: 4px 10px; width: max-content; margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); white-space: nowrap; cursor: grab; touch-action: none; z-index: 2; }
@@ -1007,7 +1012,7 @@ summary::-webkit-details-marker { display: none; }
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
 .cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { background: var(--accent-soft); color: var(--accent-strong); }
-.cv-poster { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cv-poster { position: absolute; }
 .cv-words { position: absolute; inset: 0; pointer-events: none; }
 .cv-word { position: absolute; transform: translate(-50%, -50%); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--canvas-node-bg); border: 1px solid var(--border-default); font-size: 12px; white-space: nowrap; }
 .cv-scene-note { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 4px 8px; border-radius: var(--radius-md); background: var(--canvas-node-bg); font-size: 12px; }

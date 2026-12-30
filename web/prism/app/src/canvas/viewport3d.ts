@@ -7,10 +7,12 @@
 // budget from the document and its assets' facts before a byte is asked for,
 // and each file from its own header before anything is made of it; what
 // does not fit is a placeholder that says why. One ledger counts what each
-// scene has on the graphics card, by what was made for it. A lost context
-// leaves each scene's last picture, and is made again from the document.
+// scene has on the graphics card, by what was made for it, and its last
+// picture. A lost context leaves each scene that picture, and is made again
+// from the document.
 
 import { button, el } from "../dom.ts";
+import { common, onScreen } from "./camera.ts";
 import { type Clock, CLOCK } from "./presence.ts";
 import { checked, plus, times } from "./checked.ts";
 import type { Palette } from "./colours.ts";
@@ -21,7 +23,7 @@ import type { BlockBytes } from "./ktx2.ts";
 import type { Laid } from "./laid3d.ts";
 import { type Hit, pickOf } from "./pick.ts";
 import { assetInterrupted } from "./port.ts";
-import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, preflightScene } from "./preflight.ts";
+import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
@@ -264,6 +266,7 @@ export class Viewports {
     if (!shown) return;
     this.#shown.delete(scene);
     this.#release(scene, shown);
+    unsurfaced(this.ledger, shown.poster);
     for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
   }
 
@@ -771,27 +774,31 @@ export class Viewports {
     const stage = this.#stage;
     if (!stage || this.#lost || this.#hidden || this.#ended) return;
     const { host } = this.#to;
-    const over = host.getBoundingClientRect();
+    const over = onScreen(host);
     const elapsed = this.#last === 0 ? 0 : ms - this.#last;
     const hand = this.#to.posture() === "hand";
     if (hand && elapsed > 0) this.#slow = elapsed > SLOW_MS;
     const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1) * (hand && this.#slow ? 0.75 : 1);
-    const sized = `${over.width}x${over.height}@${ratio}`;
-    if (sized !== this.#sized) stage.resize(over.width, over.height, ratio);
+    const sized = `${over.w}x${over.h}@${ratio}`;
+    if (sized !== this.#sized) stage.resize(over.w, over.h, ratio);
     this.#sized = sized;
-    const regions: Region[] = [];
+    const regions: (Region & { seen: Placed })[] = [];
     let moves = false;
     for (const [scene, shown] of this.#shown) {
       if (!shown.seen || !shown.look) continue;
-      const at = shown.slot.getBoundingClientRect();
-      const rect = { x: at.x - over.x, y: at.y - over.y, w: at.width, h: at.height };
-      if (rect.x + rect.w <= 0 || rect.y + rect.h <= 0 || rect.x >= over.width || rect.y >= over.height) continue;
-      regions.push({ scene, rect, look: shown.look });
+      const at = onScreen(shown.slot);
+      const rect = { ...at, x: at.x - over.x, y: at.y - over.y };
+      const seen = common(rect, { x: 0, y: 0, w: over.w, h: over.h });
+      if (!seen) {
+        for (const holder of [scene, shown.poster]) this.ledger.unseen(holder);
+        continue;
+      }
+      regions.push({ scene, rect, seen, look: shown.look });
       this.ledger.viewed(scene);
       moves ||= shown.seen.moves;
     }
     const placed = stage.frame(regions, Math.min(elapsed, 100) / 1000);
-    for (const { scene, rect } of regions) {
+    for (const { scene, rect, seen } of regions) {
       const shown = this.#shown.get(scene) as Shown;
       (placed.get(scene) ?? []).forEach((at, nth) => {
         const word = shown.words.children[nth] as HTMLElement | undefined;
@@ -802,13 +809,15 @@ export class Viewports {
       // Its last picture, for when it cannot be drawn: of a scene at rest whenever it is drawn, and of one that plays every so often, whatever the others do.
       if (shown.seen?.moves && ms - shown.posterAt < POSTER_MS) continue;
       shown.posterAt = ms;
-      // No larger than the longest side a poster has, however far its scene reaches past the screen, and made anew only where its size is another.
-      const small = Math.min(1, POSTER_EDGE / rect.w, POSTER_EDGE / rect.h);
-      const [wide, high] = [Math.max(1, Math.round(rect.w * small)), Math.max(1, Math.round(rect.h * small))];
-      if (shown.poster.width !== wide || shown.poster.height !== high) [shown.poster.width, shown.poster.height] = [wide, high];
+      // Of what is on the screen of it, as it is drawn there and no larger than the longest side a poster has, at its own place in the scene.
+      const dense = Math.min(ratio, POSTER_EDGE / seen.w, POSTER_EDGE / seen.h);
+      const [wide, high] = [Math.max(1, Math.round(seen.w * dense)), Math.max(1, Math.round(seen.h * dense))];
+      if (!surfaced(this.ledger, shown.poster, wide, high)) continue;
+      const share = (part: number, whole: number) => `${(part / whole) * 100}%`;
+      Object.assign(shown.poster.style, { left: share(seen.x - rect.x, rect.w), top: share(seen.y - rect.y, rect.h), width: share(seen.w, rect.w), height: share(seen.h, rect.h) });
       const ink = (shown.poster as Partial<HTMLCanvasElement>).getContext?.("2d");
       ink?.clearRect(0, 0, wide, high);
-      ink?.drawImage(this.#canvas, rect.x * ratio, rect.y * ratio, rect.w * ratio, rect.h * ratio, 0, 0, wide, high);
+      ink?.drawImage(this.#canvas, seen.x * ratio, seen.y * ratio, seen.w * ratio, seen.h * ratio, 0, 0, wide, high);
     }
     this.#last = moves ? ms : 0;
     if (moves) this.#ask();
