@@ -56,6 +56,8 @@ export interface Field {
   like?: string;
   /** Its text is read to the letter: the spaces at its ends are its own. */
   exact?: boolean;
+  /** Told what stands there whenever that was changed, for another field that hangs on it. */
+  typed?(text: string): void;
   /** A control of its own, of several parts, in the place of one of `kind`. */
   make?(): Control;
 }
@@ -681,7 +683,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   };
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like, exact, make }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, optional, like, exact, typed: tells, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
@@ -692,6 +694,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
   }
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
+  if (tells) element.addEventListener("change", () => tells(element.value));
   const stands = holds(element, kind === "choice" ? first || (options[0]?.[0] ?? "") : first);
   const read = (): Value => {
     // What nobody touched is read as it was given, whatever the control made of it.
