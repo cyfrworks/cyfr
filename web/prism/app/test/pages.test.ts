@@ -980,6 +980,66 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   view.end?.();
 });
 
+test("what was saved and could not be built is said to be saved, with what to do about the build", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built", versions: [{ version: "0.1.0", digest: `sha256:${"a".repeat(64)}`, origin: "built", stored_at: 1 }] });
+  home.files.set("src/lib.rs", "a").set("b.txt", "b").set("cyfr-manifest.json", "0.1.0");
+  const { "build.compile": builds, ...answers } = home.answers;
+  const stored = refusal("version_exists", "This version is already stored.", "conflict");
+  const { ground: on, kernel } = await ground({ ...answers, "build.compile": () => (home.files.get("cyfr-manifest.json") === "0.1.0" ? stored : builds()) });
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  const types = async (path: string, text: string) => {
+    rowOf(made, path).button("Edit").click();
+    await turns();
+    areaOf(made).value = text;
+    await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+    await turns();
+    form(made, "Build this").button("Save and build").click();
+    await turns(16);
+  };
+  await types("src/lib.rs", "what I wrote");
+  assert.equal(home.files.get("src/lib.rs"), "what I wrote");
+  const build = form(made, "Build this");
+  assert.notEqual(build.getAttribute("open"), null);
+  assert.match(build.textContent, /src\/lib\.rs is saved\./);
+  assert.match(build.textContent, /This version is stored already\. Give cyfr-manifest\.json one that is not, such as 0\.2\.0, and build again\./);
+  assert.doesNotMatch(made.textContent, /is not saved|Save and build/);
+  assert.equal(areaOf(made), undefined);
+  // The source is listed as it is by now, so what is done with it next is done.
+  assert.match(rowOf(made, "src/lib.rs").textContent, /12 bytes/);
+  rowOf(made, "b.txt").button("Remove").click();
+  rowOf(made, "b.txt").button("Remove").click();
+  await turns();
+  assert.equal(home.files.has("b.txt"), false);
+
+  // Raised, it is saved and built, and nothing of the time before is said any more.
+  await types("cyfr-manifest.json", "0.2.0");
+  const libraries = ["r:local.http:2.0.4"];
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries }, { entry: "r:local.mine", libraries }]);
+  assert.equal(form(made, "Build this").getAttribute("open"), null);
+  assert.doesNotMatch(form(made, "Build this").textContent, /is saved|stored already/);
+  assert.match(made.textContent, /Waiting for the builder/);
+  view.end?.();
+});
+
+test("what could not be saved is not built, and the form that was pressed says why", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on, kernel } = await ground({ ...home.answers, "source.write": () => refusal("source_too_large", "It is too large.", "invalid_argument") });
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "what I wrote";
+  await fill(made, "Build this", {});
+  await turns();
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  assert.match(form(made, "Build this").textContent, /What you typed in src\/lib\.rs is not saved.*It is too large\./);
+  assert.deepEqual([kernel.asked("build.compile"), areaOf(made).value], [[], "what I wrote"]);
+  view.end?.();
+});
+
 test("a build shows its own log and never the one before it, and says in words what to do where it made nothing", async (at) => {
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const home = writes("r:local.mine", { revision: 3, origin: "built", build: { build: "exec_1", entry: "r:local.mine:0.1.0", state: "built" }, logs: { exec_1: "Compiling\nFinished", exec_41: "error: no such thing" } });
