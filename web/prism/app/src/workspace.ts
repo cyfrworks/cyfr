@@ -4,7 +4,7 @@
 // The workspace: one home, its pages and threads, and the system's notices.
 
 import { Appearance } from "./appearance.ts";
-import { automation, run } from "./automation.ts";
+import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
@@ -16,6 +16,7 @@ import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
 import { People } from "./people.ts";
 import type { Place } from "./places.ts";
+import { run } from "./runs.ts";
 import { settings } from "./settings.ts";
 import { Draft, why } from "./thread.ts";
 import { Threads } from "./threads.ts";
