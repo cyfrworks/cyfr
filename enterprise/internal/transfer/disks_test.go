@@ -380,7 +380,7 @@ func TestAHomeDoesNotComeByAnOlderWordOfWhereItKeepsSomething(t *testing.T) {
 	}
 	was := a.is(host)
 	free := holds(bucket, func(method, key string, _ []byte) bool {
-		return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff)
+		return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff) && bucket.Get("group/"+key) != nil
 	})
 	id := begins(t, a, b, home, false)
 	eventually(t, "it is handed over", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, a)
