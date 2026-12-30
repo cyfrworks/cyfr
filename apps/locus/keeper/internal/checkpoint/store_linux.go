@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -61,6 +62,9 @@ type Store struct {
 	keeper string
 	host   Host
 	key    [32]byte
+	// room guards the sum of the space promised to saves in progress.
+	room     sync.Mutex
+	reserved uint64
 }
 
 // Open opens the store on the volume mounted at root, for the start keeper of
@@ -299,23 +303,38 @@ func (s *Store) Check(folders ...string) error {
 	return nil
 }
 
-// Room answers nil where the volume has bytes free, and an eighth of itself
-// beside them.
-func (s *Store) Room(bytes uint64) error {
+// Reserve promises space for bytes of guest memory, the VMM state and the
+// manifest while leaving an eighth of the volume free. The caller releases
+// the promise once the save has completed or its partial files have been
+// discarded. Existing files are accounted for by the volume's free space.
+func (s *Store) Reserve(bytes uint64) (release func(), err error) {
 	f, err := s.open(s.root, unix.O_PATH)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
+	s.room.Lock()
+	defer s.room.Unlock()
 	var st unix.Statfs_t
 	if err := unix.Fstatfs(int(f.Fd()), &st); err != nil {
-		return err
+		return nil, err
 	}
 	block := uint64(st.Bsize)
-	if free, keep := st.Bavail*block, st.Blocks*block/8; free < bytes+keep {
-		return fmt.Errorf("%d MiB are free on it, and a checkpoint of %d MiB leaves less than an eighth of it", free>>20, bytes>>20)
+	free, keep := st.Bavail*block, st.Blocks*block/8
+	available := free - min(free, keep)
+	available -= min(available, s.reserved)
+	// The manifest's MAC and its directory also take filesystem blocks.
+	overhead := uint64(maxStateBytes+maxManifestBytes) + 2*block
+	if bytes > available || overhead > available-bytes {
+		return nil, fmt.Errorf("a checkpoint with %d MiB of memory does not fit in the %d MiB available above the volume reserve", bytes>>20, available>>20)
 	}
-	return nil
+	held := bytes + overhead
+	s.reserved += held
+	return sync.OnceFunc(func() {
+		s.room.Lock()
+		defer s.room.Unlock()
+		s.reserved -= held
+	}), nil
 }
 
 // Folder makes a folder for one VMM of uid's.
@@ -595,8 +614,14 @@ func (s *Store) write(in *os.File, name string, files map[string][]byte) error {
 // code is checked before anything of it is read, and every digest before
 // anything is given to a VMM.
 func (s *Store) Verify(ctx context.Context, now Manifest, folder, image string, uid int) (Manifest, error) {
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, err
+	}
 	dir := s.manifestDir(home.Person(now.Athanor), now.Sequence)
 	if err := s.Check(folder, dir); err != nil {
+		return Manifest{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return Manifest{}, err
 	}
 	in, err := s.open(dir, unix.O_PATH)

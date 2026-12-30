@@ -47,6 +47,15 @@ func (m *Machine) state(ctx context.Context, state string) error {
 	return err
 }
 
+// SnapshotMemoryMiB bounds the memory written by a full Firecracker snapshot.
+// Firecracker writes a whole slot as soon as any block in it is plugged. The
+// plug count does not locate the blocks, so allow a distinct slot per block,
+// up to the total hotpluggable region.
+func SnapshotMemoryMiB(boot, ceiling, plugged int) int {
+	blocks := (plugged + plugBlockMiB - 1) / plugBlockMiB
+	return boot + min(ceiling-boot, blocks*PlugMiB)
+}
+
 // Snapshot writes the paused machine whole into its folder, synced, within
 // ctx: its memory takes as long as the volume needs to take it. The guest's
 // vsock connections end as it next goes on, whatever comes of this.
@@ -61,8 +70,8 @@ func (m *Machine) Snapshot(ctx context.Context) error {
 
 // load gives the VMM the machine saved in folder in place of a boot, its vsock
 // device at this machine's own socket.
-func (m *Machine) load(folder string) error {
-	_, err := m.callWithin(context.Background(), loadWait, http.MethodPut, "/snapshot/load", map[string]any{
+func (m *Machine) load(ctx context.Context, folder string) error {
+	_, err := m.callWithin(ctx, loadWait, http.MethodPut, "/snapshot/load", map[string]any{
 		"snapshot_path":  checkpoint.State(folder),
 		"mem_backend":    map[string]any{"backend_type": "File", "backend_path": checkpoint.Memory(folder)},
 		"resume_vm":      false,

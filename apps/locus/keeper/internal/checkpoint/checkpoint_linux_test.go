@@ -462,7 +462,8 @@ func TestASequenceIsPublishedOnceAndItsFilesGo(t *testing.T) {
 	if err := s.Remove(s.root); err == nil {
 		t.Fatal("the store removed what is no folder of its own")
 	}
-	if err := s.Room(1 << 62); err == nil {
+	if release, err := s.Reserve(1 << 62); err == nil {
+		release()
 		t.Fatal("a volume has room for more than there is")
 	}
 }

@@ -88,15 +88,16 @@ type checkpointed struct {
 // told to.
 type sleeper struct {
 	guestVM
-	once  sync.Once
-	ended chan struct{}
-	how   vm.Ended
+	once   sync.Once
+	ctx    context.Context
+	cancel context.CancelFunc
+	how    vm.Ended
 }
 
 func (sl *sleeper) end(how vm.Ended) vm.Ended {
 	sl.once.Do(func() {
 		sl.how = how
-		close(sl.ended)
+		sl.cancel()
 	})
 	return sl.how
 }
@@ -105,7 +106,7 @@ var errAsleep = errors.New("the VM sleeps")
 
 func (sl *sleeper) Kill()                            { sl.end(vm.EndKilled) }
 func (sl *sleeper) End(time.Duration) vm.Ended       { return sl.end(vm.EndAcknowledged) }
-func (sl *sleeper) Done() <-chan struct{}            { return sl.ended }
+func (sl *sleeper) Done() <-chan struct{}            { return sl.ctx.Done() }
 func (sl *sleeper) HowEnded() vm.Ended               { return sl.how }
 func (sl *sleeper) KilledFor() (cgroup.Cause, error) { return cgroup.NotKilled, nil }
 func (sl *sleeper) Group() *cgroup.Group             { return nil }
@@ -247,8 +248,12 @@ func (r *rester) sleep() *memoryLine {
 	s, m := r.s, r.m
 	began := time.Now()
 	ctx, came := r.untilWork()
-	err := r.save(ctx)
-	asleep := err == nil && r.end()
+	release, err := r.reserve(ctx)
+	var asleep bool
+	if err == nil {
+		err = r.save(ctx)
+		asleep = err == nil && r.end()
+	}
 	work := ctx.Err() != nil
 	came()
 	if !asleep {
@@ -265,7 +270,20 @@ func (r *rester) sleep() *memoryLine {
 		s.mu.Lock()
 		r.handBack()
 		s.mu.Unlock()
-		if err := r.undo(); err != nil {
+		err := r.undo()
+		if release != nil {
+			if err != nil && r.written {
+				// A snapshot API timeout can leave the VMM writing. Its next
+				// successful API call or its exit tells us that it has stopped.
+				go func(g guestVM) {
+					<-g.Done()
+					release()
+				}(r.t.vm)
+			} else {
+				release()
+			}
+		}
+		if err != nil {
 			if errors.Is(err, errEndBegan) && !r.stood && s.isEnding(m) {
 				// Its programs are held for good. What they wrote may not all be
 				// on its disk, and its guest's keeper still runs: the end it was
@@ -279,6 +297,7 @@ func (r *rester) sleep() *memoryLine {
 		m.wake()
 		return r.line
 	}
+	release()
 	s.log.Info("a person's VM sleeps: it and its %d sessions are on the checkpoint volume, written in %s, and nothing of it runs", len(r.manifest.Sessions), time.Since(began).Round(time.Millisecond))
 	s.endUnused(m)
 	if !r.awaitWork() {
@@ -323,16 +342,36 @@ func (r *rester) untilWork() (context.Context, func()) {
 	return ctx, cancel
 }
 
+// reserve holds room for what the VMM may write while saving the guest.
+func (r *rester) reserve(ctx context.Context) (func(), error) {
+	s := r.s
+	if err := s.checkpoints.Check(r.folder); err != nil {
+		return nil, err
+	}
+	plugged, err := r.t.vm.Plugged(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A previous request to plug memory may still be taking effect. This
+	// goroutine makes the requests, so no new one can arrive during the save.
+	boot, ceiling := r.manifest.Machine.BootMiB, r.manifest.Machine.MemoryMiB
+	pluggedMax := max(plugged, r.t.plugged)
+	if plugged < 0 || pluggedMax > ceiling-boot {
+		return nil, fmt.Errorf("the VMM has %d MiB plugged with %d MiB requested, outside its memory configuration", plugged, r.t.plugged)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.checkpoints.Reserve(uint64(vm.SnapshotMemoryMiB(boot, ceiling, pluggedMax)) << 20)
+}
+
 // save writes the VM to the volume, whole and signed, its VMM paused from
 // there on.
 func (r *rester) save(ctx context.Context) error {
-	s, g := r.s, r.t.vm
-	if err := s.checkpoints.Check(r.folder); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.checkpoints.Room(r.bytes); err != nil {
-		return err
-	}
+	g := r.t.vm
 	deadline := time.Now().Add(quietWait)
 	for _, c := range r.streams {
 		if err := c.Hold(deadline); err != nil {
@@ -397,9 +436,8 @@ func (r *rester) save(ctx context.Context) error {
 	return r.publish(ctx)
 }
 
-// takeOver has the VM's end, from here until handBack, wait for what is written of
-// it: that is whole and the VM asleep, or gone, before the VM is released. Its
-// disk is synced and frozen by now, so its VMM may be ended at any moment.
+// takeOver has the VM's end wait until handBack while a checkpoint is being
+// written or loaded. Its disk is already synced and frozen in either case.
 func (r *rester) takeOver() error {
 	s, m := r.s, r.m
 	s.mu.Lock()
@@ -573,7 +611,8 @@ func (r *rester) end() bool {
 		return false
 	}
 	kept := r.checkpointed
-	m.vm, m.checkpoint = &sleeper{guestVM: g, ended: make(chan struct{})}, &kept
+	ctx, cancel := context.WithCancel(context.Background())
+	m.vm, m.checkpoint = &sleeper{guestVM: g, ctx: ctx, cancel: cancel}, &kept
 	m.turn++
 	s.admit(s.ledger.Slept(m.entry, r.bytes, now()))
 	r.handBack()
@@ -693,18 +732,10 @@ func (r *rester) resume() error {
 		return errEndBegan
 	}
 	old := m.vm.(*sleeper)
-	handed := make(chan struct{})
-	m.handing = handed
 	is := checkpoint.Manifest{Sequence: r.manifest.Sequence, Athanor: m.athanor, Sessions: m.roster(), VM: m.vmID, GuestBoot: m.bootID, Machine: s.identity(m)}
 	b := m.booted
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		m.handing = nil
-		s.mu.Unlock()
-		close(handed)
-	}()
-	ctx, done := context.WithTimeout(context.Background(), proveWait)
+	ctx, done := context.WithTimeout(old.ctx, proveWait)
 	defer done()
 	if err := s.stands(&is, r.manifest.Homes); err != nil {
 		return err
@@ -712,10 +743,37 @@ func (r *rester) resume() error {
 	if _, err := s.checkpoints.Verify(ctx, is, r.folder, b.Disk, b.UID); err != nil {
 		return err
 	}
-	if _, err := s.changeDisk(m.athanor, func(d *home.Disk) error { return spend(d, r.manifest.Sequence) }); err != nil {
+	// Verification only reads. The VM's end can remove the checkpoint during
+	// that read, and waits only once the VM is about to spend and load it.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	b.Resume = r.folder
+	if err := r.takeOver(); err != nil {
+		return err
+	}
+	defer func() {
+		s.mu.Lock()
+		r.handBack()
+		s.mu.Unlock()
+	}()
+	goesOn := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return s.goesOn(m)
+	}
+	if _, err := s.changeDisk(m.athanor, func(d *home.Disk) error {
+		if err := goesOn(); err != nil {
+			return err
+		}
+		return spend(d, r.manifest.Sequence)
+	}); err != nil {
+		return err
+	}
+	if err := goesOn(); err != nil {
+		return err
+	}
+	b.ctx, b.Resume = ctx, r.folder
 	g, _, err := s.startMachine(m, b, true)
 	if err != nil {
 		return err
@@ -748,7 +806,7 @@ func (r *rester) resume() error {
 	if err := s.goesOn(m); err != nil {
 		return err
 	}
-	if err := g.Go(ctx); err != nil {
+	if err := g.Go(context.Background()); err != nil {
 		return err
 	}
 	if err := r.rejoin(g); err != nil {
