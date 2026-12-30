@@ -235,13 +235,17 @@ fn a_home_opens_with_every_domain_and_hears_of_ends_by_their_owners_names() {
 }
 
 #[test]
-fn how_far_a_bot_was_read_and_a_chat_was_told_is_the_homes_own_to_keep() {
+fn how_far_a_bot_was_read_and_what_a_chat_was_told_is_the_homes_own_to_keep() {
     let tables = DOMAINS.iter().flat_map(|domain| domain.tables);
     let held: Vec<_> = tables
         .filter(|table| table.name.starts_with("emissary_"))
         .map(|table| (table.name, table.scope))
         .collect();
-    let expected = ["emissary_bot_cursors", "emissary_bridge_cursors"];
+    let expected = [
+        "emissary_bot_cursors",
+        "emissary_bridge_cursors",
+        "emissary_bridge_owed",
+    ];
     assert_eq!(held, expected.map(|name| (name, TableScope::Home)));
 }
 
