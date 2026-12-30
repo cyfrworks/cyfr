@@ -201,11 +201,21 @@ impl Scripted {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(NobodyWaits),
         );
         Opus {
             engine: Engine::Scripted(self.clone()),
             ..built
         }
+    }
+}
+
+/// A home where nothing waits for a run but those who hear of its end.
+pub struct NobodyWaits;
+
+impl crate::ports::RunReaders for NobodyWaits {
+    fn waits(&self, _rows: &arca::AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
+        Ok(false)
     }
 }
 
@@ -312,6 +322,7 @@ impl Hosts {
             self.egress.clone(),
             Arc::new(self.outside.clone()),
             Arc::new(NoQuota),
+            Arc::new(NobodyWaits),
         );
         Opus {
             names: Arc::new(self),

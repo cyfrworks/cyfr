@@ -115,7 +115,7 @@ const SOURCE_CHANGED: Refusal = Refusal::new(
     Reason::new("source_changed"),
     "The source changed meanwhile. Build it again.",
 );
-const VERSION_STORED: Refusal = Refusal::new(
+pub(crate) const VERSION_STORED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("version_exists"),
     "This version is already stored. Give the source's manifest a new one.",
@@ -1274,6 +1274,8 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use prima::Operation;
     use prima::testkit::vectors;
     use sanctum::testing::{self, Inline, LiveGate, NoQuota, Outside, Parts, people, person};
@@ -1439,6 +1441,64 @@ mod tests {
         }
         assert_eq!(statuses.len(), 9);
         assert_eq!(BuildRefusal::of("built"), None);
+    }
+
+    /// Whoever is shown why a build made nothing is told what to do about it:
+    /// each reason that these files can end one by is one everybody knows, or
+    /// is said here to end none.
+    #[test]
+    fn why_a_build_made_nothing_is_one_of_the_reasons_everybody_is_told() {
+        let known = |why: &str| {
+            let named = serde_json::Value::from(why);
+            let (one, other) = (named.clone(), named);
+            serde_json::from_value::<crate::ops::build::Why>(one).is_ok()
+                && serde_json::from_value::<crate::ops::entry::Why>(other).is_ok()
+        };
+        // They are refused before anything is ordered, or are of something else.
+        let ends_none = [
+            "archive_invalid",
+            "archive_unwritten",
+            "builds_open",
+            "default_unknown",
+            "entry_building",
+            "entry_kind_wrong",
+            "limit_past_ceiling",
+            "manifest_invalid",
+            "manifest_misnamed",
+            "manifest_missing",
+            "manifest_too_large",
+            "scroll_too_large_to_change",
+            "scrolls_too_large",
+            "source_changed",
+            "source_versioned",
+            "version_exists",
+        ];
+        let files = [
+            include_str!("builds.rs"),
+            include_str!("bundle.rs"),
+            include_str!("component.rs"),
+            include_str!("manifest.rs"),
+            include_str!("scroll.rs"),
+            include_str!("version.rs"),
+        ];
+        let named = |text: &'static str| {
+            let after = text.split("Reason::new(\"").skip(1);
+            after.map(|it| it.split('"').next().unwrap())
+        };
+        let found: BTreeSet<&str> = files.into_iter().flat_map(named).collect();
+        assert!(found.len() > 20, "{found:?}");
+        for why in &found {
+            assert_ne!(known(why), ends_none.contains(why), "{why}");
+        }
+        let builders = vectors("locus_builds");
+        let builders = builders.section("statuses").as_object().unwrap();
+        for why in builders.keys().map(String::as_str).chain([ABANDONED]) {
+            assert!(known(why), "{why}");
+        }
+        let kept = [StoreError::Depleted, StoreError::StorageQuota];
+        let kept = kept.map(|why| Refusal::from(why).reason);
+        assert!(kept.iter().all(|why| known(why.as_str())));
+        assert!(known(crate::rows::CHANGED.reason.as_str()) && !known("another"));
     }
 
     #[test]

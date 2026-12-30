@@ -11,6 +11,7 @@ import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
+import { Cards, cardView } from "./cards.ts";
 import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
@@ -42,6 +43,9 @@ export interface Kept {
   /** It was renamed, put away or left. */
   changed(change: { title?: string; gone?: true }): void;
 }
+
+/** One thing of a thread as it is drawn, and what ends with it. */
+type Shown = View & { item: Item };
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
@@ -77,7 +81,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const sentHere = new Map<string, Attachment[]>();
   let attached: Attachment[] = [];
   /** Each thing in the thread as it is drawn: what did not change is not drawn anew. */
-  let shown = new Map<number, { item: Item; element: HTMLElement }>();
+  let shown = new Map<number, Shown>();
+  /** The thread's cards, once it is known which thread this is: the thread and its canvas draw the same ones. */
+  let cards: Cards | undefined;
   let known = named;
   /** Nobody looks at it any more: a picture that comes now would be let go by nobody. */
   let over = false;
@@ -147,7 +153,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     toggle.replaceChildren(symbol(open ? "close" : "threads"), el("span", {}, label));
     if (open) panel.append(toggle);
     else bar()?.prepend(toggle);
-    tellNews();
+    looked();
+  }
+
+  /** Whether the messages are out of sight, with the canvas in their place. */
+  const isAway = () => (ground.posture() === "hand" ? panes.getAttribute("data-shows") === "board" : panes.hasAttribute("data-canvas-wide"));
+  /** That the thread's cards are followed no more is said over the messages, and over the canvas while those are out of sight. */
+  function tellStopped(): void {
+    if (!cards) return;
+    const pane = isAway() ? canvas?.element.querySelector(".cv-banner") : talk;
+    // Where it stands already it is left: put there anew it would be read out again, and lose the keyboard.
+    if (cards.stopped.parentElement === pane) return;
+    if (pane === talk) talk.prepend(cards.stopped);
+    else pane?.append(cards.stopped);
   }
 
   /** The newest that was drawn while the messages were in sight. */
@@ -156,7 +174,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function tellNews(): void {
     const { items, turn } = thread.state;
     const last = items.at(-1)?.place ?? 0;
-    const away = ground.posture() === "hand" ? panes.getAttribute("data-shows") === "board" : panes.hasAttribute("data-canvas-wide");
+    const away = isAway();
     if (!away) read = Math.max(read, last);
     const news = !away ? undefined : turn?.state === "waiting" ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
     for (const way of [toggle, messagesTab]) {
@@ -168,10 +186,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     toggle.setAttribute("title", news ? NEWS[news] : (toggle.textContent ?? ""));
   }
 
+  /** The messages may have come into sight or gone out of it: by a press, or because the window is a hand's now, or a desk's. */
+  function looked(): void {
+    tellNews();
+    tellStopped();
+  }
+
   function shows(pane: "talk" | "board"): void {
     panes.setAttribute("data-shows", pane);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
-    tellNews();
+    looked();
     canvas?.resize();
   }
 
@@ -236,8 +260,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
   function draws(of: string): void {
+    cards = new Cards(kernel, of, live);
     canvas = canvasView({
       port: canvasPort(kernel),
+      cards,
       thread: of,
       live,
       shared: isShared(of),
@@ -263,6 +289,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     bar()?.append(outlined);
     board.hidden = tabs.hidden = panel.hidden = false;
     element.classList.add("drawn");
+    tellStopped();
   }
 
   function draw(state: State): void {
@@ -272,8 +299,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     // Read while it is at its end, a thread stays there. One that was scrolled back stays where it is.
     const follows = said.scrollHeight - said.scrollTop - said.clientHeight < 48;
-    const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as { item: Item; element: HTMLElement }) : { item, element: drawItem(item) }]));
+    const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as Shown) : drawItem(item)]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
+    for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
@@ -305,7 +333,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
-  const drawItem = (item: Item) => ("said" in item ? drawSaid(item.said) : drawCard(item.card));
+  const drawItem = (item: Item): Shown => ("said" in item ? { item, element: drawSaid(item.said) } : { item, ...drawCard(item.card) });
 
   function drawSaid(message: Said): HTMLElement {
     const { id, mine, author, at, attachments = [] } = message;
@@ -353,9 +381,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   }
 
-  function drawCard(card: PlacedCard): HTMLElement {
+  /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
+  function drawCard(card: PlacedCard): View {
+    const view = cardView(cards as Cards, card.id, { aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: people.by(card.author) } });
     const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
-    return el("li", attributes, el("span", { class: "by" }, `${people.by(card.author)}: ${card.card_kind}`), el("strong", {}, card.title));
+    return { element: el("li", attributes, view.element), end: () => view.end?.() };
   }
 
   async function say(): Promise<void> {
@@ -449,6 +479,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   shows("talk");
   showHistory(thread.state);
   if (known) draws(known);
+  addEventListener("resize", looked);
   return {
     element,
     adopt: (of) => thread.adopt(of),
@@ -461,6 +492,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       live = reached;
       tools?.reach(reached, restarted);
       canvas?.reach(live, restarted);
+      cards?.reach(live, restarted);
       thread.reach(live, restarted);
       showHistory(thread.state);
     },
@@ -471,8 +503,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     },
     end() {
       over = true;
+      removeEventListener("resize", looked);
       tools?.reach(false, false);
       thread.end();
+      cards?.end();
       pictures.end();
       canvas?.end?.();
     },
