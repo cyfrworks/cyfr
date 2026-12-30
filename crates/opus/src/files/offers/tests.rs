@@ -610,6 +610,12 @@ async fn a_turn_offers_and_takes_back_where_it_was_asked_and_nowhere_else() {
         let call = home.call_as::<FileWithdraw>(caller, &args).await;
         home.files().withdraw(call).await
     };
+    let names = async |caller: &Caller, files: &[&str]| {
+        let files = files.iter().map(|it| (*it).to_owned()).collect();
+        let args = FileOfferArgs { thread, to, files };
+        let call = home.call_as::<FileOffer>(caller, &args).await;
+        home.files().offer(call).await.unwrap_err()
+    };
     let nothing = |class: Class, reason: &str, what: &str| {
         assert_eq!((class, reason), (Class::NotFound, "not_found"), "{what}");
     };
@@ -627,6 +633,18 @@ async fn a_turn_offers_and_takes_back_where_it_was_asked_and_nowhere_else() {
         }
         let why = withdraws(&turn).await.unwrap_err();
         nothing(why.class, why.reason.as_str(), "withdrawn");
+        // Nor is it told what else its call lacks.
+        for files in [&["data/a.txt", "data/b/a.txt"][..], &["no path"]] {
+            let why = names(&turn, files).await;
+            nothing(why.class, why.reason.as_str(), files[0]);
+        }
+    }
+    for (files, reason) in [
+        (&["data/a.txt", "data/b/a.txt"][..], "offer_names_alike"),
+        (&["no path"], "file_path_invalid"),
+    ] {
+        let turn = home.turn_beside(me, Some(thread));
+        assert_eq!(names(&turn, files).await.reason.as_str(), reason);
     }
     assert_eq!(home.open().await, 2);
     withdraws(&home.turn_beside(me, Some(thread)))

@@ -74,8 +74,18 @@ pub(crate) async fn apply(
     parts: &Arc<Parts>,
     call: Admitted<CanvasApply>,
 ) -> Result<CanvasApplyAnswer, Refusal> {
-    let batch = check(call.args())?;
-    let call = Arc::new(call);
+    let (batch, call) = (check(call.args()), Arc::new(call));
+    let batch = match batch {
+        Ok(batch) => batch,
+        // Whoever may not draw there is told that, and nothing of the batch.
+        Err(why) => {
+            let (parts, store) = (parts.clone(), parts.store().clone());
+            let looks = store
+                .read(move |tx| look(&call, tx, &*parts.threads, call.args().thread).map(drop));
+            looks.await?;
+            return Err(why);
+        }
+    };
     let copied = brings(parts, &call, &batch).await?;
     let (parts, call) = (parts.clone(), call.clone());
     let store = parts.store().clone();

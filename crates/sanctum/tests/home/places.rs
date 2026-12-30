@@ -174,6 +174,35 @@ fn a_place_is_a_turns_own_thread_and_the_one_it_was_asked_beside() {
     assert!(!alone.is_of(ThreadRef::Shared(there)));
 }
 
+/// What a turn was refused with is told again to that turn. Another of its
+/// person's may have been asked elsewhere, and is told that the key is taken:
+/// nothing of the thread, and not what the first was refused with.
+#[tokio::test]
+async fn a_refusal_is_told_again_to_the_turn_that_was_refused_and_to_no_other() {
+    let home = home();
+    let me = home.alice().await;
+    let there = home.makes(&me, "Studio").await;
+    let asks = async |caller: &Caller, is_first: bool| {
+        let first = move |_: Admitted<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
+            assert!(is_first, "it was refused already");
+            Box::pin(async { Err(Repeat::<Draw>::unanswerable()) })
+        };
+        let repeat = |_: Repeat<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let call = keyed("k1", in_thread(there));
+        let gate = home.sanctum.gate();
+        why(gate.answer::<Draw>(caller, call, first, repeat).await)
+    };
+    let person = person_of(&me);
+    let (_, beside) = home.turn(person, 1, Place::new(own(1), Some(there)));
+    let refused = asks(&beside, true).await;
+    assert_eq!(asks(&beside, false).await, refused);
+    let (_, elsewhere) = home.turn(person, 2, Place::new(own(1), None));
+    let taken = at(Class::Conflict, "idempotency_key_reused", Stage::Once);
+    assert_eq!(asks(&elsewhere, false).await, taken);
+}
+
 #[tokio::test]
 async fn a_turn_acts_where_it_was_asked_and_nowhere_else_its_person_sits() {
     let home = home();

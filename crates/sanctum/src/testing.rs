@@ -29,9 +29,9 @@ use prima::teller::{
     MAX_DATA_BYTES, Sealed, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
-    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation,
+    Ingress, Mark, OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -511,6 +511,7 @@ pub struct Decisions(Arc<Mutex<Vec<Row>>>);
 
 struct Row {
     person: Option<PersonId>,
+    actor: Option<Actor>,
     named: Named,
     digest: Digest,
     idem: Option<String>,
@@ -551,6 +552,7 @@ impl Decisions {
         let now = core.store.now();
         let mut row = Row {
             person: met.caller.person(),
+            actor: met.caller.actor(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
@@ -577,6 +579,9 @@ impl Decisions {
                         Err(STILL_AT_WORK.into())
                     }
                     Some((_, Row { ended: None, .. })) => Err(NOT_KNOWN.into()),
+                    Some((_, it)) if matches!(it.ended, Some(Err(_))) && it.actor != row.actor => {
+                        Err(KEY_TAKEN.into())
+                    }
                     Some((
                         _,
                         Row {

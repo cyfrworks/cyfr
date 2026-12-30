@@ -432,6 +432,20 @@ fn beside<'x>(
     there.contains(&to).then_some(seat).ok_or(NOT_THERE)
 }
 
+/// The files at `paths`, if each may be there and no two have one name.
+fn named(paths: &[String]) -> Result<Vec<FilePath>, Refusal> {
+    let paths: Option<Vec<_>> = paths.iter().map(|path| FilePath::parse(path)).collect();
+    let paths = paths.ok_or(PATH_INVALID)?;
+    let mut names: Vec<_> = paths.iter().map(FilePath::name).collect();
+    names.sort_unstable();
+    names.dedup();
+    let is_alike = names.len() != paths.len();
+    if is_alike {
+        return Err(NAMED_ALIKE);
+    }
+    Ok(paths)
+}
+
 /// Why nothing is kept of having looked whether somebody is to be asked.
 enum Unasked {
     /// Nobody is. What they allowed once is for the offer to use up, and for
@@ -462,15 +476,7 @@ impl Files<'_> {
     /// used up by it. It is given back where somebody is asked, and what they
     /// allow is charged and copied then.
     pub(crate) async fn offer(&self, call: Admitted<FileOffer>) -> Result<Offering, Refusal> {
-        let paths = call.args().files.iter().map(|path| FilePath::parse(path));
-        let paths: Option<Vec<_>> = paths.collect();
-        let paths = paths.ok_or(PATH_INVALID)?;
-        let mut names: Vec<_> = paths.iter().map(FilePath::name).collect();
-        names.sort_unstable();
-        names.dedup();
-        if names.len() != paths.len() {
-            return Err(NAMED_ALIKE);
-        }
+        let paths = named(&call.args().files);
         let (call, paths) = (Arc::new(call), Arc::new(paths));
         for _ in 0..TRIES {
             let (own, files) = self.looked_at(&call, &paths).await?;
@@ -495,12 +501,14 @@ impl Files<'_> {
     async fn looked_at(
         &self,
         call: &Arc<Admitted<FileOffer>>,
-        paths: &Arc<Vec<FilePath>>,
+        paths: &Arc<Result<Vec<FilePath>, Refusal>>,
     ) -> Result<(AthanorId, Vec<Offered>), Refusal> {
         let (call, paths) = (call.clone(), paths.clone());
         let sanctum = self.opus.sanctum.clone();
         let looked = self.opus.sanctum.store().read(move |tx| {
+            // Before it says anything, also of what the call itself lacks.
             drop(beside(&sanctum, tx, &call)?);
+            let paths = paths.as_ref().as_ref().map_err(Clone::clone)?;
             let rows = tx.athanor(&call.enter(tx)?);
             let files = paths.iter().map(|path| {
                 let held = tree::find(&rows, path)?.ok_or(NO_FILE)?;
