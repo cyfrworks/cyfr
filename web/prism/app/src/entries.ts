@@ -9,8 +9,8 @@ import { type View, button, el } from "./dom.ts";
 import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
 import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
-import { type Inspected, find, source, write } from "./source.ts";
-import { starter } from "./starters.ts";
+import { type Inspected, fileOf, find, source, write } from "./source.ts";
+import { MANIFEST, starter } from "./starters.ts";
 import { starting } from "./starts.ts";
 
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -85,8 +85,8 @@ export function entries(ground: Ground): View {
   const start = page.form(
     "source.write",
     [
-      { name: "kind", label: "What", kind: "choice", options: [["r", "A reagent, a small program CYFR runs"], ["s", "A scroll, files a program reads"]] },
-      { name: "name", label: "Name", like: "my-thing" },
+      { name: "kind", label: "What", kind: "choice", names: true, options: [["r", "A reagent, a small program CYFR runs"], ["s", "A scroll, files a program reads"]] },
+      { name: "name", label: "Name", like: "my-thing", names: true },
     ],
     (filled) => {
       begun = own(filled);
@@ -100,13 +100,16 @@ export function entries(ground: Ground): View {
     "Write your own",
     "It begins with an example that builds as it is, and you change it from there.",
     {
-      // One that is there is opened, and nothing of it is begun again.
-      looksFirst: true,
-      async there(filled) {
-        const entry = own(filled);
-        if (!(await find(ground, entry))) return { revision: 0 };
-        go({ page: "entries", entry });
-        return { revision: 0, now: { says: `You have ${entry} already. Nothing of it was changed.`, shown: [button("Open it", () => go({ page: "entries", entry }))] } };
+      of: ({ kind, name }) => fileOf(`${kind}:local.${name}`, MANIFEST),
+      over: {
+        // One that is there is opened, and nothing of it is begun again.
+        looksFirst: true,
+        async there(filled) {
+          const entry = own(filled);
+          if (!(await find(ground, entry))) return { revision: 0 };
+          go({ page: "entries", entry });
+          return { revision: 0, now: { says: `You have ${entry} already. Nothing of it was changed.`, shown: [button("Open it", () => go({ page: "entries", entry }))] } };
+        },
       },
     },
   );
@@ -192,10 +195,10 @@ export function entry(ground: Ground, named: string): View {
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
-    if (using && Object.keys(defaults).length > 0) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults)));
-    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF));
+    if (using && Object.keys(defaults).length > 0) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults), { of: () => entry }));
+    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
-      parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run })));
+      parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));
       const functions = el("div", {});
       const show = async () => {
         const answer = await page.does(() => kernel.call("entry.inspect", { entry: using, functions: true }));
@@ -204,7 +207,7 @@ export function entry(ground: Ground, named: string): View {
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
     const copied = using ?? (versions[0] && at(entry, versions[0].version));
-    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: copied, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT));
+    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: copied, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
     parts.push(...written.draw(inspected));
     parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? REMOVED_UNBUILT : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
@@ -249,7 +252,7 @@ export function entry(ground: Ground, named: string): View {
       if (!file || !isWanted()) return;
       if (file === "changed") return reader.replaceChildren(held(version, path));
       pictures.end();
-      shown.replaceChildren(el("h3", {}, path), el("div", {}, ...preview(file.bytes, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", close)));
+      shown.replaceChildren(el("h3", {}, path), el("div", {}, ...preview(file, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", close)));
       shown.hidden = false;
       shown.scrollIntoView({ block: "nearest" });
       if (note !== "") page.feedback(note);

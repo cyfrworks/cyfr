@@ -885,7 +885,7 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
             if let Some(value) = &self.files {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("files", value)?;
             }
             ::prima::op::check_document("manifest", &self.manifest, 65536)?;
             ::prima::op::check_text("version", &self.version, 5, 64)?;
@@ -928,9 +928,14 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
@@ -1047,9 +1052,14 @@ pub mod entry {
     impl ::prima::op::Bounded for Source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),

@@ -352,3 +352,14 @@ func TestADiskRemovalIsAnsweredByItsDiskReply(t *testing.T) {
 		t.Fatalf("the client follows %s after its late answer", late.ID)
 	}
 }
+
+// A host refused to a spawn reaches whoever follows it, by its name.
+func TestARefusedHostReachesItsSpawn(t *testing.T) {
+	c, p, _ := newPeer(t)
+	placed(t, c, p, "pl-1")
+	sp, _ := attachedSpawn(t, c, p)
+	p.reply(t, protocol.NewHostRefused(sp.SpawnID(), protocol.RefusedHost{Host: "raw.githubusercontent.com", Reason: protocol.ReasonNotNamed}))
+	if e := next(t, sp); e.Kind != EventHostRefused || e.Refused.Host != "raw.githubusercontent.com" {
+		t.Fatalf("the spawn heard %+v", e)
+	}
+}

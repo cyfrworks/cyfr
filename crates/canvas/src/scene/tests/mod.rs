@@ -266,7 +266,7 @@ impl Board {
             parts: parts.len() as u64,
             plays: 1,
             surfaces: true,
-            triangles: 12,
+            drawn: 24,
             vertices: 24,
         };
         let parts = parts.iter().map(|(node_index, name)| Part {

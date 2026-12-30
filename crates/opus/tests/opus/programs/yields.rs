@@ -130,7 +130,10 @@ impl Home {
         assert_eq!(brain.rest().await, None);
         if at == At::Woke {
             says(json!({ "t": "woke" }));
-            assert_eq!(self.opus.programs().woke().await.thread, thread(n));
+            // The service hears that it waits for nothing any more.
+            while self.backends.waits(&process) {
+                tokio::task::yield_now().await;
+            }
         }
     }
 

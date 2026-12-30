@@ -45,14 +45,17 @@ type names struct {
 	tcp      net.Listener
 	upstream string
 	known    atomic.Pointer[known]
-	wg       sync.WaitGroup
-	once     sync.Once
+	// unreached takes each name a query asks for that its space does not
+	// reach, before it is answered.
+	unreached func(name, reason string)
+	wg        sync.WaitGroup
+	once      sync.Once
 	// open holds every connection being answered, which stop closes.
 	mu     sync.Mutex
 	open   map[io.Closer]bool
 	closed bool
 	// answered counts the queries answered, and refused those of them for a
-	// name the route does not hold, which the route's withdrawal logs: how
+	// name its space does not reach, which the route's withdrawal logs: how
 	// many, never which.
 	answered, refused atomic.Uint64
 }
@@ -77,9 +80,9 @@ func (n *names) release(c io.Closer) {
 }
 
 // serveNames starts answering the queries a space sends to its sockets from
-// what its route knows, asking upstream where that is every name. Each socket
-// is the guard's to close.
-func serveNames(udp, tcp *os.File, knows known, upstream string) (*names, error) {
+// what its route knows, asking upstream where that is every name, and tells
+// unreached each name it refuses. Each socket is the guard's to close.
+func serveNames(udp, tcp *os.File, knows known, upstream string, unreached func(name, reason string)) (*names, error) {
 	pc, err := net.FilePacketConn(udp)
 	if err != nil {
 		return nil, err
@@ -89,7 +92,7 @@ func serveNames(udp, tcp *os.File, knows known, upstream string) (*names, error)
 		pc.Close()
 		return nil, err
 	}
-	n := &names{udp: pc, tcp: ln, upstream: upstream, open: map[io.Closer]bool{}}
+	n := &names{udp: pc, tcp: ln, upstream: upstream, unreached: unreached, open: map[io.Closer]bool{}}
 	n.know(knows)
 	n.wg.Add(2)
 	go n.datagrams()
@@ -185,12 +188,15 @@ func (n *names) stream(c net.Conn, by time.Time) {
 }
 
 // answer is the answer to query, which came over network, and whether it
-// refuses a name the route does not hold; nil where there is none by by.
+// refuses a name its space does not reach; nil where there is none by by.
 func (n *names) answer(network string, query []byte, by time.Time) ([]byte, bool) {
 	knows := n.known.Load()
 	if !knows.every {
-		answer, held := knows.answer(query, network == "tcp")
-		return answer, !held
+		answer, refused := knows.answer(query, network == "tcp")
+		if refused.name != "" {
+			n.unreached(refused.name, refused.reason)
+		}
+		return answer, refused.name != ""
 	}
 	up, err := net.DialTimeout(network, n.upstream, queryTimeout)
 	if err != nil || !n.hold(up) {

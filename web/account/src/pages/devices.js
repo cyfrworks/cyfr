@@ -7,7 +7,7 @@
 // passkey, over the entry: a new passkey added (`add_key`, made as the
 // recovery page makes one) or another key removed (`remove_key`). A key
 // never removes itself, so the passkey in use is listed without a Remove
-// button: another passkey, a device or the recovery code removes it.
+// button: another passkey or the recovery code removes it.
 //
 // A new entry is made on the log as it is when the person presses, read
 // again then. A signed entry is kept, and sent again unchanged when the

@@ -169,17 +169,17 @@ func TestAHomeAndItsTransferMoveTogether(t *testing.T) {
 	must(t, s.Add(home(2)))
 	other := transfer("t0", home(1).ID)
 	must(t, s.AddTransfer(other))
-	if err := s.Expect(coming, by, public("one")); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 1 {
+	if err := s.Expect(coming, false, nil, by, public("one")); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 1 {
 		t.Fatalf("one of a home that is in another: %v, and it holds %+v", err, rows(t, s))
 	}
 	other.State = TransferAbandoned
 	must(t, s.MoveTransfer(other))
 	taken := coming
 	taken.Host = home(2).Host
-	if err := s.Expect(taken, by, public("one")); !errors.Is(err, ErrTaken) || len(transfers(t, s)) != 1 {
+	if err := s.Expect(taken, false, nil, by, public("one")); !errors.Is(err, ErrTaken) || len(transfers(t, s)) != 1 {
 		t.Fatalf("one of a name that is another's: %v", err)
 	}
-	must(t, s.Expect(coming, by, public("one")))
+	must(t, s.Expect(coming, false, nil, by, public("one")))
 	if got := rows(t, s); len(got) != 2 || !reflect.DeepEqual(got[1], coming) {
 		t.Errorf("it holds %+v", got)
 	}
@@ -249,8 +249,12 @@ func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
 	for _, state := range unfinished {
 		by.State = state
 		must(t, s.MoveTransfer(by))
-		if err := s.Delete(home(1).ID); !errors.Is(err, ErrTransferring) {
-			t.Errorf("%s: the home is removed: %v", state, err)
+		// Also where it was taken away on this node, and something of it is left.
+		for _, is := range []State{Closed, Removed} {
+			must(t, s.Move(home(1).ID, is))
+			if err := s.Delete(home(1).ID); !errors.Is(err, ErrTransferring) {
+				t.Errorf("%s, %s: the home is removed: %v", state, is, err)
+			}
 		}
 		for _, name := range []string{"one", "two"} {
 			if err := s.Untrust(node(name).ID); !errors.Is(err, ErrMoves) {
@@ -266,9 +270,11 @@ func TestWhatATransferIsOfStaysUntilItIsOver(t *testing.T) {
 		t.Error("a home that is open is removed")
 	}
 	must(t, s.Move(home(1).ID, Closed))
-	must(t, s.Delete(home(1).ID))
-	if got := rows(t, s); got[0].State != Removed {
-		t.Errorf("it holds %+v", got)
+	for range 2 {
+		must(t, s.Delete(home(1).ID))
+		if got := rows(t, s); got[0].State != Removed {
+			t.Errorf("it holds %+v", got)
+		}
 	}
 }
 
@@ -281,7 +287,7 @@ func TestATransferBeginsWithANodeThatIsTrustedAlone(t *testing.T) {
 	must(t, s.Add(one))
 	goes, comes := transfer("t1", one.ID), transfer("t2", coming.ID)
 	begins := func() (error, error) {
-		return s.Send(goes, public("two")), s.Expect(coming, comes, public("one"))
+		return s.Send(goes, public("two")), s.Expect(coming, false, nil, comes, public("one"))
 	}
 	nothing := func(what string, errs ...error) {
 		t.Helper()
@@ -297,7 +303,7 @@ func TestATransferBeginsWithANodeThatIsTrustedAlone(t *testing.T) {
 	first, second := begins()
 	nothing("nobody is trusted", first, second)
 	trusts(t, s, "one", "two")
-	nothing("by another key", s.Send(goes, public("one")), s.Expect(coming, comes, public("two")), s.Send(goes, nil))
+	nothing("by another key", s.Send(goes, public("one")), s.Expect(coming, false, nil, comes, public("two")), s.Send(goes, nil))
 	must(t, s.Untrust(node("one").ID))
 	must(t, s.Untrust(node("two").ID))
 	first, second = begins()

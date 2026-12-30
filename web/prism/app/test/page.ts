@@ -15,6 +15,8 @@ export class Page {
   children: (Page | string)[] = [];
   /** Taken out of what it was in. What was never put anywhere is taken to be on the screen. */
   #isOut = false;
+  /** That it opened or closed is about to be said. */
+  #isTold = false;
   parentElement: Page | undefined;
   value = "";
   disabled = false;
@@ -39,11 +41,24 @@ export class Page {
   }
 
   setAttribute(name: string, value: string): void {
+    const isOpened = name === "open" && !this.open;
     this.attributes.set(name, value);
     if (name === "value") this.value = value;
+    if (isOpened) this.#toggles();
   }
   removeAttribute(name: string): void {
+    const isClosed = name === "open" && this.open;
     this.attributes.delete(name);
+    if (isClosed) this.#toggles();
+  }
+  /** A browser says that something opened or closed once whatever did it is done, and once for all of it. */
+  #toggles(): void {
+    if (this.#isTold) return;
+    this.#isTold = true;
+    queueMicrotask(() => {
+      this.#isTold = false;
+      this.dispatch("toggle");
+    });
   }
   hasAttribute(name: string): boolean {
     return this.attributes.has(name);
@@ -72,10 +87,7 @@ export class Page {
     return this.attributes.has("open");
   }
   set open(on: boolean) {
-    if (on === this.open) return;
     this.toggleAttribute("open", on);
-    // A browser says so once whatever opened or closed it is done.
-    queueMicrotask(() => this.dispatch("toggle"));
   }
 
   get isConnected(): boolean {
