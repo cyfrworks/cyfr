@@ -251,7 +251,11 @@ async function opened(profile, isOver, ends) {
       served.set(origin, html);
       return send("Fetch.enable", { patterns: [...served.keys()].map((at) => ({ urlPattern: `${at}/*` })) }, page);
     },
-    goto: (url) => send("Page.navigate", { url }, page),
+    goto(url) {
+      // What the page that is left still asked for is answered to nobody, and not always said to be over.
+      under.clear();
+      return send("Page.navigate", { url }, page);
+    },
     /** Makes the page's window `width` by `height`. */
     resize: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, page),
     /** Calls `fn(...args)` in the page at an address matching `where`, once there is one. */
