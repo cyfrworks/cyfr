@@ -574,13 +574,16 @@ impl Mind {
 mod tests {
     use std::sync::Arc;
 
+    use prima::mask::MASK;
     use serde_json::{Value, json};
 
     use super::super::rests::tests::mind;
-    use super::super::words::BrainCall;
+    use super::super::words::{BrainCall, BrainRefused};
     use super::*;
-    use crate::locus::brain::VERSION;
-    use crate::locus::brain::command::{Config, Start};
+    use crate::locus::brain::command::{Config, Start, Work};
+    use crate::locus::brain::event::{Refusal, Refused};
+    use crate::locus::brain::value::{Detail, Id};
+    use crate::locus::brain::{MAX_DETAIL_BYTES, VERSION};
     use crate::programs::held::Held;
     use crate::programs::held::tests::person;
 
@@ -704,6 +707,48 @@ mod tests {
             let handed = std::iter::from_fn(|| held.takes()).count();
             assert_eq!(handed, 4 + usize::from(is_kept));
         }
+    }
+
+    /// A credential that is masked in a program's words can make them longer than
+    /// its driver may write. The session goes on, and whoever reads them reads
+    /// the mask.
+    #[test]
+    fn words_that_a_mask_made_longer_are_read_and_the_session_goes_on() {
+        let kept = "x".repeat(MAX_DETAIL_BYTES - "It failed: ".len() - 2);
+        let words = format!("It failed: {MASK} {kept}");
+        assert!(words.len() > MAX_DETAIL_BYTES);
+        let mut mind = started();
+        let work = Command::Work(Work {
+            id: Id::new("w").unwrap(),
+            work: Id::new("t").unwrap(),
+        });
+        for answer in [
+            json!({ "t": "refused", "id": "w", "reason": words }),
+            json!({ "t": "accepted", "id": "w" }),
+        ] {
+            mind.session.write(&work, 0).unwrap();
+            hears(&mut mind, &answer);
+        }
+        hears(
+            &mut mind,
+            &json!({ "t": "error", "gen": 1, "work": "t", "type": "provider_error",
+                "message": words }),
+        );
+        let Some(BrainSaid::Failed { says, .. }) = mind.kept() else {
+            panic!("it said why it failed");
+        };
+        assert!(says.starts_with("It failed: [REDACTED] x"), "{says}");
+        assert!(says.len() <= MAX_DETAIL_BYTES);
+        let refused = Refused {
+            id: Id::new("r").unwrap(),
+            reason: Detail::new(words.clone()).unwrap(),
+            how: Refusal::Uncertain,
+        };
+        assert_eq!(BrainRefused::from(&refused).says, says);
+        hears(&mut mind, &json!({ "t": "woke" }));
+        assert!(matches!(mind.kept(), Some(BrainSaid::Woke)));
+        // A mask lets no more be said beside it.
+        assert!(Detail::new(words + "x").is_none());
     }
 
     /// What it has running, what it began by itself and what it said that

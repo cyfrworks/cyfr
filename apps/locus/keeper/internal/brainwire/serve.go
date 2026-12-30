@@ -197,7 +197,8 @@ func (c *Conn) CloseDeadline() time.Time {
 func (c *Conn) CloseDue() <-chan struct{} { return c.closeDue }
 
 // Emit writes one event, once it reads as the wire's, after the streamed
-// text that waits: a native one as of the work the program has (rest.go).
+// text that waits: a native one as of the work the program has (rest.go). Why
+// something was not done or failed is held to its bound here, whoever says it.
 func (c *Conn) Emit(e *Event) error {
 	if written, err := c.of(e); err != nil || !written {
 		return err
@@ -205,6 +206,7 @@ func (c *Conn) Emit(e *Event) error {
 	if err := c.flush(); err != nil {
 		return err
 	}
+	e.hold()
 	line, err := EncodeEvent(e)
 	if err != nil {
 		return Fail(1, WhyBroken, err.Error())
