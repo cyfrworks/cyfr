@@ -262,6 +262,37 @@ async function slice() {
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
   step("an answer is pressed by a key that went down on it once it was armed, as it comes up, and by no button or key that was down before");
 
+  // ── a card longer than its window ──────────────────────────
+  const headers = Array.from({ length: 32 }, (_, at) => ({ label: `Header ${at + 1}`, value: `value-${at + 1} `.repeat(12), untrusted: true }));
+  const long = home.raise({ kind: "line", title: "Send a long request?", sentence: "Your Aqua asks a tool to send it.", facts: headers, verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the long card", says, CARD, "Send a long request?");
+  const opened = () => {
+    const dialog = document.querySelector("dialog.system");
+    const box = dialog.getBoundingClientRect();
+    /** Whether all of `made` is in the part of the card that is drawn. */
+    const seen = (made) => {
+      const { top, bottom } = made.getBoundingClientRect();
+      return top >= box.top && bottom <= Math.min(box.bottom, innerHeight);
+    };
+    return {
+      longer: dialog.scrollHeight > dialog.clientHeight,
+      at: dialog.scrollTop,
+      title: seen(dialog.querySelector("h2")),
+      approving: [...dialog.querySelectorAll("button.approve")].filter(seen).length,
+      focus: document.activeElement?.textContent,
+    };
+  };
+  assert.deepEqual(await page.call(KERNEL, opened), { longer: true, at: 0, title: true, approving: 0, focus: "Deny" });
+  // Escape closes it and it comes straight back: it is read from where its person was, not from its end.
+  for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(100);
+  assert.deepEqual(await page.call(KERNEL, opened), { longer: true, at: 0, title: true, approving: 0, focus: "Deny" });
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  assert.equal(await within(long, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("a card that is longer than its window opens at its beginning: its title is in view, no approving answer is, and nothing is scrolled to the answer that has the focus");
+
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
