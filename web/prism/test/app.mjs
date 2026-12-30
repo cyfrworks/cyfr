@@ -658,6 +658,8 @@ await proof(async (keep) => {
     await page.resize(width, 740);
     // By the pointer, as a person does: a script's press leaves the focus where it was, and the panel open.
     const pressed = async (selector, starts) => {
+      // What is where it stands once the page was drawn at its size.
+      await page.call(APP, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
       const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
       const { x, y } = await page.call(APP, (selector, starts) => {
         const { x, y, width, height } = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim().startsWith(starts) && made.checkVisibility()).getBoundingClientRect();
