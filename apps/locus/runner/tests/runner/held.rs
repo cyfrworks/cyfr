@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use cyfr_runner::attempt::Host;
 use cyfr_runner::budget::{Budget, call_room};
-use cyfr_runner::control::{Event, QUEUED_LINES, Writer};
+use cyfr_runner::control::{Event, Meta, QUEUED_LINES, Writer};
 use cyfr_runner::imports::bindings::cyfr::host::invoke::Child;
 use cyfr_runner::imports::{Run, events, invoke, storage};
 use cyfr_runner::wire::{Document, read, request_body};
@@ -99,7 +99,7 @@ async fn unread(parent: &Job, script: support::Script) -> Run {
     let event = || Event {
         name: "invoke.tool",
         measurements: vec![("duration_ms", 0)],
-        metadata: vec![],
+        metadata: vec![("parent_execution_id", Meta::text(&parent.execution_id))],
     };
     // One is being written, and the queue is full of the rest.
     for _ in 0..=QUEUED_LINES {
