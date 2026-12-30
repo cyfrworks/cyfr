@@ -320,7 +320,7 @@ pub(super) async fn goes_and_is_back(
 #[tokio::test]
 async fn a_call_from_before_an_account_closed_is_over_once_it_is_open_again() {
     for closes in [true, false] {
-        let home = home_of_both();
+        let home = home();
         let admin = home.alice().await;
         let him = home.bob_comes(&admin).await;
         // As a run of his calls, which no session of his is asked of.
