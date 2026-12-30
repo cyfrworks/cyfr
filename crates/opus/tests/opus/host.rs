@@ -14,6 +14,8 @@ mod cards;
 mod children;
 #[path = "host/crash.rs"]
 mod crash;
+#[path = "host/defaults.rs"]
+mod defaults;
 #[path = "host/ends.rs"]
 mod ends;
 #[path = "host/events.rs"]

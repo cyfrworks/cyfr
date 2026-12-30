@@ -683,13 +683,26 @@
                         "type": "array",
                         "uniqueItems": true,
                         "items": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": ["operation", "kind"],
-                          "properties": {
-                            "operation": { "$ref": "#/$defs/Name" },
-                            "kind": { "enum": ["r", "t", "s"] }
-                          }
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["operation", "kind"],
+                              "properties": {
+                                "operation": { "$ref": "#/$defs/Name" },
+                                "kind": { "enum": ["r", "t", "s"] }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["operation", "elsewhere"],
+                              "properties": {
+                                "operation": { "$ref": "#/$defs/Name" },
+                                "elsewhere": { "const": "sends" }
+                              }
+                            }
+                          ]
                         }
                       }
                     }

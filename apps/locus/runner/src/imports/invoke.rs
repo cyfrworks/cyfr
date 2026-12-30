@@ -173,7 +173,7 @@ fn asks(
 /// A child call's body, the key it is admitted under and its ticket, made in
 /// the call's first poll. The guest's lineage keys never reach CYFR: the
 /// child's parent and root are the attempt's, and its input only the call's
-/// own function and args.
+/// own function and args, with its defaults where the child has any.
 fn first_poll_child(run: &Run, child: Child) -> Result<(Zeroizing<String>, String, Ticket), Error> {
     let lifted = (child.reference.len()
         + child.function.len()

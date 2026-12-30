@@ -133,6 +133,7 @@ impl Scripted {
             id: run,
             entry: args.entry.clone(),
             function: args.function.clone(),
+            changes: None,
             answered: None,
             state,
             origin: Origin::Interactive,

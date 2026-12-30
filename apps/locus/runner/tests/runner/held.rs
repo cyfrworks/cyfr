@@ -122,6 +122,7 @@ async fn unread(parent: &Job, script: support::Script) -> Run {
     Run {
         host: Arc::new(host),
         entry_ref: parent.reference.clone(),
+        defaults: None,
         limits: Limits {
             max_request_size: 1 << 20,
             ..Limits::default()

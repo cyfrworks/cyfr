@@ -299,6 +299,10 @@ impl Surface {
     }
 }
 
+/// What stands in the line of an operation in the place of its digest's kind,
+/// where it would have an entry send somewhere else than now.
+const ELSEWHERE: &str = "elsewhere";
+
 /// The card of the settlement tables that a guarded call of `line` is asked
 /// on, as the tables say of the one it is: what is allowed once at a time is
 /// asked on a card of its own. One they do not know is asked as strictly as
@@ -309,7 +313,13 @@ fn asked_on(catalog: &Catalog, line: &str) -> authority::Card {
     let approval = decl.and_then(|decl| decl.turn_approval);
     let entry = entry_of(line).and_then(|it| EntryRef::parse(it).ok());
     let kind = entry.map(|it| it.kind);
-    let card = line_of(line).and_then(|it| authority::tables().card_of(it, what, approval, kind));
+    let done = authority::Done {
+        what,
+        approval,
+        entry: kind,
+        elsewhere: line.split(':').nth(2) == Some(ELSEWHERE),
+    };
+    let card = line_of(line).and_then(|it| authority::tables().card_of(it, done));
     card.unwrap_or(authority::Card::LineSecret)
 }
 
@@ -1148,7 +1158,7 @@ pub(crate) fn lost(
         Definition::Program(it) => {
             let caller = Defined::Program(&it.server).caller(&it.definition);
             for EntryField { entry, field } in &it.environment {
-                let asked = (&caller, &*secret_line(*entry, field));
+                let asked = (&caller, &*secret_line(*entry, field, &[]));
                 found(*entry, given(core, rows, athanor, asked, *entry, read))?;
             }
             for key in &it.keys {
@@ -1431,9 +1441,14 @@ fn credential_line(offer: &str, where_to: &Digest) -> String {
     format!("credential:{offer}:{where_to}")
 }
 
-/// The line of showing `field` of `entry` to code.
-fn secret_line(entry: EntryId, field: &str) -> String {
-    format!("secret:{entry}:{field}")
+/// The line of showing `field` of `entry` to code, which sends to `addresses`
+/// that its person gave it.
+fn secret_line(entry: EntryId, field: &str, addresses: &[String]) -> String {
+    let line = format!("secret:{entry}:{field}");
+    if addresses.is_empty() {
+        return line;
+    }
+    format!("{line}:{}", Digest::of(addresses.join("\n").as_bytes()))
 }
 
 /// Whether `entry` is one that is attached to what is asked for its person: a
@@ -1587,7 +1602,12 @@ fn named(
                 about,
             }])
         }
-        LineKind::Secret { need, field, .. } => {
+        LineKind::Secret {
+            need,
+            field,
+            addresses,
+            ..
+        } => {
             if !is_shown(field, MAX_NAME_CHARS) {
                 return Err(UNSHOWN.into());
             }
@@ -1599,7 +1619,7 @@ fn named(
                 read(entry) && offer.share.is_none() && wanted
             };
             let way = |offer: Offer| Way {
-                line: secret_line(offer.entry.id, field),
+                line: secret_line(offer.entry.id, field, addresses),
                 about: vec![format!("Show {field} of {}", offer.entry.name)],
                 offer: Some(offer),
             };
@@ -1650,6 +1670,7 @@ fn named(
             on,
             entry,
             registry,
+            elsewhere,
         } => {
             let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             let address = registry.as_ref().map(|it| it.address.as_str());
@@ -1682,7 +1703,12 @@ fn named(
             });
             let with = with.unwrap_or_default();
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
-            let said = Digest::of(said.as_bytes());
+            let said = Digest::of(said.as_bytes()).to_string();
+            let said = if *elsewhere {
+                said.replacen("sha256", ELSEWHERE, 1)
+            } else {
+                said
+            };
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
                 line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
@@ -2158,6 +2184,7 @@ fn shown(
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let decl = asked_about(catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             // What it is done to is called what its catalog file calls it.
@@ -2176,8 +2203,12 @@ fn shown(
             );
             decl.title
         }
-        LineKind::Secret { field, .. } => {
+        LineKind::Secret {
+            field, addresses, ..
+        } => {
             facts.push(fact("Field", field, true));
+            let to = addresses.iter();
+            facts.extend(to.map(|it| fact("It may send it to", it, true)));
             "Show a secret to code"
         }
         LineKind::Ask {
@@ -2880,7 +2911,7 @@ pub(crate) fn define(
                     return Err(NOT_SIGNED);
                 }
                 given.push(Given {
-                    line: secret_line(entry.id, field),
+                    line: secret_line(entry.id, field, &[]),
                     about: format!("Show {field} of {}", entry.name),
                     entry,
                 });
@@ -3035,7 +3066,7 @@ fn environment<'p>(
         .environment
         .iter()
         .map(|EntryField { entry, field }| {
-            let line = secret_line(*entry, field);
+            let line = secret_line(*entry, field, &[]);
             let entry = given(core, rows, athanor, (&caller, &line), *entry, read)?;
             Ok((line, entry, field.as_str()))
         });

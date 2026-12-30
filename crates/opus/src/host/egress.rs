@@ -8,6 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
+use compendium::Moved;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -282,6 +283,7 @@ impl Opus {
                 facts: vec![fact("Address", &asked.host, true)],
                 written: vec![written.clone()],
                 stands: None,
+                moved: None,
             };
             decide(tx, &at, &live, &runnable, looked, guarded)
         });
@@ -411,6 +413,8 @@ impl Opus {
             if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
                 return answered(refused);
             }
+            let by_it = |it: &&Moved| it.host == asked.name() && it.needs.contains(&need.name);
+            let moved = runnable.moved.iter().find(by_it);
             // Where the key may go is what its manifest names and nothing
             // more.
             let hosts = need.hosts.iter();
@@ -455,6 +459,7 @@ impl Opus {
                 ],
                 written: vec![written.clone()],
                 stands: None,
+                moved: moved.cloned(),
             };
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to

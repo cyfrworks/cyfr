@@ -23,10 +23,13 @@ pub(super) async fn family(lines: Vec<LineAnswer>) -> (Home, Worker) {
         json!({ "limits": { "timeout": "2m", "rate_limit": { "requests": 7, "window": "1m" } } });
     home.holds_reagent(
         "child",
-        json!({ "caps": {
-            "limits": limits["limits"],
-            "storage": { "paths": ["data/"], "actions": ["read", "write"] },
-        }}),
+        json!({
+            "caps": {
+                "limits": limits["limits"],
+                "storage": { "paths": ["data/"], "actions": ["read", "write"] },
+            },
+            "defaults": { "n": 1 },
+        }),
     )
     .await;
     home.holds_reagent(
@@ -88,7 +91,7 @@ async fn a_child_is_a_run_of_its_own_under_the_one_that_asked() {
         .ok();
     assert_eq!(
         answer.get("input").unwrap().as_text(),
-        Some(r#"{"args":{"n":1},"function":"api#go"}"#)
+        Some(r#"{"args":{"n":1},"defaults":{"n":1},"function":"api#go"}"#)
     );
     let (assignment, mut child) = runner.child(&answer);
     let id = id_of(&assignment);

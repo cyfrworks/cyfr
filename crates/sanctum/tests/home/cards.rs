@@ -93,6 +93,7 @@ fn secret(need: &str, field: &str) -> LineKind {
     LineKind::Secret {
         need: need.to_owned(),
         field: field.to_owned(),
+        addresses: Vec::new(),
         to: attempt(),
     }
 }
@@ -123,6 +124,7 @@ fn fetches(entry: &str) -> LineKind {
         on: entry.to_owned(),
         entry: EntryRef::parse(entry).ok(),
         registry: None,
+        elsewhere: false,
     }
 }
 
@@ -561,6 +563,7 @@ async fn a_line_is_asked_by_what_may_ask_it() {
     let another = LineKind::Secret {
         need: "OpenAI".to_owned(),
         field: "api_key".to_owned(),
+        addresses: Vec::new(),
         to: Reader::Attempt {
             run: RunId::mint(1, [7; 10]),
             attempt: Generation::FIRST,
@@ -580,6 +583,32 @@ async fn a_line_is_asked_by_what_may_ask_it() {
         assert_eq!(why, "line_without_asker", "{kind:?}");
     }
     assert!(home.waiting(&me).await.is_empty());
+}
+
+/// A yes for good to show a secret is for code that sends where it sent then.
+/// Its person may have it send elsewhere without another line of its manifest.
+#[tokio::test]
+async fn a_yes_to_show_a_secret_is_over_once_it_may_be_sent_elsewhere() {
+    let (home, me) = home_that_asks().await;
+    let to = |number, addresses: &[&str]| {
+        let mut kind = secret("OpenAI", "api_key");
+        if let LineKind::Secret { addresses: to, .. } = &mut kind {
+            *to = addresses.iter().map(|it| (*it).to_owned()).collect();
+        }
+        asks(&me, number, "code", kind)
+    };
+    let (one, other) = ("https://gw.example/team-a", "https://gw.example/team-b");
+    asked_card(home.checks(to(1, &[one])).await);
+    let cards = home.waiting(&me).await;
+    let told = cards[0].facts.iter();
+    let told = told.filter(|fact| fact.label == "It may send it to");
+    let told: Vec<_> = told.map(|fact| fact.value.as_str()).collect();
+    assert_eq!(told, [one]);
+    home.asked_and(&me, to(2, &[one]), "allow_always").await;
+    assert!(is_allowed(&home.checks(to(3, &[one])).await));
+    for (number, addresses) in [(4, &[other][..]), (5, &[one, other]), (6, &[])] {
+        asked_card(home.checks(to(number, addresses)).await);
+    }
 }
 
 /// Whoever is paired is shown what they may answer and where the rest is
@@ -863,6 +892,7 @@ async fn a_secret_is_written_down_as_disclosed_before_it_is_allowed() {
     let kind = LineKind::Secret {
         need: "openai".to_owned(),
         field: "api_key".to_owned(),
+        addresses: Vec::new(),
         to: next(),
     };
     let permission = allowed(home.checks(asks(&me, 4, "code", kind)).await);

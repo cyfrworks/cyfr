@@ -409,7 +409,7 @@ async fn a_release_advances_what_nobody_changed_and_offers_the_rest() {
 }
 
 #[tokio::test]
-async fn what_was_changed_is_carried_to_no_version_it_does_not_fit() {
+async fn what_was_changed_waits_for_a_version_that_has_it() {
     let home = Home::new();
     holds(&home, "kept", "1.0.0", r#","defaults":{"days":3}"#).await;
     holds(&home, "kept", "2.0.0", r#","defaults":{"days":"three"}"#).await;
@@ -425,11 +425,6 @@ async fn what_was_changed_is_carried_to_no_version_it_does_not_fit() {
         chosen.map(drop)
     };
     choose("1.0.0", Some(r#"{"days":5}"#)).await.unwrap();
-    for version in ["2.0.0", "3.0.0"] {
-        let refused = choose(version, None).await.unwrap_err();
-        assert_eq!(refused.reason.as_str(), "changes_do_not_fit", "{version}");
-    }
-    // What ran goes on as it was, until its person says what they want.
     let stands = async || {
         let answer = inspect(&home, "r:local.kept").await.unwrap();
         let EntryInspectAnswer::Entry {
@@ -442,9 +437,38 @@ async fn what_was_changed_is_carried_to_no_version_it_does_not_fit() {
         (active.unwrap(), changes)
     };
     let changed = Some(r#"{"days":5}"#.to_owned());
-    assert_eq!(stands().await, ("1.0.0".to_owned(), changed.clone()));
+    let runs = async || {
+        let read = home.read(athanor_of(me()), |compendium, rows| {
+            let runs = compendium
+                .entries()
+                .runnable(rows, &entry("r:local.kept"))?;
+            Ok((runs.defaults, runs.changes))
+        });
+        let (defaults, changes) = read.await.unwrap();
+        (
+            prima::json::write(&prima::json::Value::Object(defaults)),
+            changes,
+        )
+    };
+    // A default of another kind, or of another name, is none that they
+    // changed. It stays for the next that has it.
+    for (version, ships) in [
+        ("2.0.0", r#"{"days":"three"}"#),
+        ("3.0.0", r#"{"weeks":3}"#),
+    ] {
+        choose(version, None).await.unwrap();
+        assert_eq!(stands().await, (version.to_owned(), changed.clone()));
+        assert_eq!(runs().await, (ships.to_owned(), None), "{version}");
+    }
     choose("4.0.0", None).await.unwrap();
-    assert_eq!(stands().await, ("4.0.0".to_owned(), changed));
+    assert_eq!(stands().await, ("4.0.0".to_owned(), changed.clone()));
+    assert_eq!(runs().await, (r#"{"days":5}"#.to_owned(), changed));
+    // Said again with one that this version has, it stays too.
+    let both = r#"{"days":5,"weeks":2}"#;
+    choose("3.0.0", Some(both)).await.unwrap();
+    assert_eq!(stands().await, ("3.0.0".to_owned(), Some(both.to_owned())));
+    let refused = choose("3.0.0", Some(r#"{"days":6}"#)).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "default_unknown");
     choose("2.0.0", Some("{}")).await.unwrap();
     assert_eq!(stands().await, ("2.0.0".to_owned(), None));
 }

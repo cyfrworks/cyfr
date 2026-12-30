@@ -250,7 +250,7 @@ Guarded calls not covered by a standing approval raise one of seven line types:
 | `http` | Unattached outbound HTTP request | Host, caller, and manifest digest |
 | `credential` | Request attaching a vault connection | Entry or share, destination, and caller |
 | `storage` | Filesystem/storage path access | Path prefix, action, and caller |
-| `secret` | Disclosing a disclosable vault field | Entry, field, and caller |
+| `secret` | Disclosing a disclosable vault field | Entry, field, addresses its person set, and caller |
 | `ask` | Reagent invoking `ask` on an `Ask` card (returns `allowed`, `denied`, or `none` per `wit/host.wit`) | Action plus specific caller or any caller |
 | `tool` | Aqua turn or reagent run invoking an external tool-server tool | Tool, declaration digest, and caller |
 | `aloud` | Writing into a shared thread whose members could not read all `read_scopes` | Source, shared thread, caller, and exact member set (a new member triggers a fresh prompt) |
@@ -259,6 +259,7 @@ Standing approval rules:
 
 - Re-checked on every use; revoking, narrowing, or replacing an entry—or reconnecting OAuth via `vault.authorize`—invalidates prior approvals, those for one use that were not used yet among them (routine OAuth token refreshes that change nothing the account may do preserve them). A tool server or program that has a replaced entry is given the new one by the signature that replaces it, on a card that names each.
 - Bound to exact caller identity; changing a manifest digest creates a distinct caller.
+- **Where an entry sends is asked about each time it changes.** When a turn's `entry.activate` would have an entry send somewhere it does not now, by its version or by its defaults, a path at the same host included, or have another stored version send there where it is named exactly, the card shows every such place whole, or is not raised, and the `Line` carries the `once_only` restriction (`contracts/authority.json`, `elsewhere`). A `secret` answer is for the addresses its person had the code send to when it was given, and is over once they are others. A `credential` answer is for the destination the manifest names: one host with every path, or a whole family of hosts where the card named one, and stays so where an address moves within that.
 - Operations marked `turn_approval: once_only` (destructive file/entry/trigger deletes and `entry.publish`) raise a `Line` that carries the `once_only` restriction. It is a `Line`, not a card kind of its own: it accepts only `allow_once` or `deny`, never `allow_always`, only Prism's system surface may allow it, and a chat channel may only `deny` it, whatever that channel has enabled ([sanctum.md](modules/sanctum.md) §4.10).
 - **A scroll is consented to one version at a time.** A scroll is a pack of files a program reads, and may hold hooks, MCP servers, and scripts, so what one version of it runs says nothing of the next. When a turn calls `entry.activate` on an `s:` entry, the `Line` carries the `once_only` restriction although the operation is `scoped` for every other entry. No standing answer ever covers it, and one `allow_once` is good for one use of one version, bound to the digests of its manifest and its files. The card names the files in which reading them finds a hook, a script, or what may bring a server, and any JSON, TOML, or YAML settings, a text's front matter included, that do not read whole or hold a name, a `type`, or a tagged value CYFR cannot tell. It says that there is none of a kind only where all of the settings were read whole; where there are more than it has room for, it says how many it leaves out. That list is what CYFR reads in the files, not a proof that nothing else runs. `contracts/authority.json` holds the rule (`lines`, `once_only.entries`), and Sanctum enforces it whatever the caller sends.
 - Switching an entry off (`entry.deactivate`) atomically invalidates every standing answer and every unspent `allow_once` that would activate it again.
@@ -341,7 +342,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 
 | Caller | Permitted destinations | Enforced by |
 |---|---|---|
-| Reagent run (no connection) | Hosts allowed by manifest and user approval | Opus decides and pins IP; Locus dials |
+| Reagent run (no connection) | Hosts allowed by manifest, with its person's own address where it leaves them one, and user approval | Opus decides and pins IP; Locus dials |
 | Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
 | Program session or build that names hosts | Those hosts by name, over TLS on port 443 of the addresses they resolved to at startup | `locus-guard`, by TLS SNI |
 | Program session or build that names none | Any public address | `locus-guard` |
