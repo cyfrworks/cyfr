@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use prima::json::Value;
-use prima::mask::Forms;
+use prima::mask::{Forms, Lagging};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 use sanctum::Attached;
@@ -133,32 +133,73 @@ impl Body {
     }
 }
 
-/// The most of an answer that is masked in one go. A server names its
-/// session and says what it is to be found in, so what its answer costs to
-/// look through is the server's to choose.
+/// As much of an answer as is looked through before others are given way
+/// to. A server names its session and says what it is to be found in, so
+/// what its answer costs to look through is the server's to choose.
 const MASKED_AT_ONCE: usize = 64 * 1024;
 
-/// `bytes` without the session's name: every byte that a form of the name
-/// covers is masked. Where two forms of it overlap, as its own text and its
-/// hexadecimal may, they are one mask, and no piece of either stands beside
-/// it. Others are given way to between slices of a long answer, so that no
-/// server holds a thread for as long as all of its answer takes.
-async fn masked(masks: &Forms, bytes: &[u8]) -> Vec<u8> {
-    let mut lagging = masks.lagging();
-    let mut masked = Vec::with_capacity(bytes.len());
-    for slice in bytes.chunks(MASKED_AT_ONCE) {
-        masked.extend(lagging.push(slice));
-        tokio::task::yield_now().await;
+/// What an event counts as of that, beside what it says: one that says
+/// nothing is looked at too.
+const AN_EVENT: usize = 64;
+
+/// Takes the session's name out of all that one answer says: every byte that
+/// a form of the name covers is masked. Where two forms of it overlap, as its
+/// own text and its hexadecimal may, they are one mask, and no piece of
+/// either stands beside it.
+///
+/// It is one for the whole answer and begins again at each event, so an
+/// event costs what it says. Others are given way to as it goes, by how much
+/// was looked through and by how many events, so that no server holds a
+/// thread for as long as all of its answer takes.
+struct Unnamed<'a> {
+    lagging: Lagging<'a>,
+    /// How much was looked through since others were given way to.
+    since: usize,
+}
+
+impl<'a> Unnamed<'a> {
+    fn of(masks: &'a Forms) -> Self {
+        Self {
+            lagging: masks.lagging(),
+            since: 0,
+        }
     }
-    masked.extend(lagging.finish());
-    masked
+
+    /// One event of the answer, or the document it is, without the name.
+    async fn masked(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut masked = Vec::with_capacity(bytes.len());
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let (slice, after) = rest.split_at(rest.len().min(MASKED_AT_ONCE - self.since));
+            masked.extend(self.lagging.push(slice));
+            self.looked(slice.len()).await;
+            rest = after;
+        }
+        masked.extend(self.lagging.finish());
+        self.looked(AN_EVENT).await;
+        masked
+    }
+
+    /// Counts `bytes` as looked through, and gives way to others once that
+    /// is as much as is looked through at once.
+    async fn looked(&mut self, bytes: usize) {
+        self.since += bytes;
+        if self.since >= MASKED_AT_ONCE {
+            self.since = 0;
+            tokio::task::yield_now().await;
+        }
+    }
 }
 
 /// What `bytes` answer the request `id`, if they answer it, read without the
 /// session's name.
-async fn read(bytes: Vec<u8>, id: u64, masks: Option<&Forms>) -> Option<Result<Value, Fault>> {
-    let bytes = match masks {
-        Some(masks) => masked(masks, &bytes).await,
+async fn read(
+    bytes: Vec<u8>,
+    id: u64,
+    unnamed: Option<&mut Unnamed<'_>>,
+) -> Option<Result<Value, Fault>> {
+    let bytes = match unnamed {
+        Some(unnamed) => unnamed.masked(&bytes).await,
         None => bytes,
     };
     match message::read(&bytes)? {
@@ -175,21 +216,21 @@ async fn answer(
     id: u64,
     masks: Option<Forms>,
 ) -> Result<Result<Value, Fault>, Refusal> {
-    let masks = masks.as_ref();
+    let mut unnamed = masks.as_ref().map(Unnamed::of);
     if !is_events(&body.of.headers) {
         let whole = body.whole().await?;
-        return read(whole, id, masks).await.ok_or(NO_ANSWER);
+        return read(whole, id, unnamed.as_mut()).await.ok_or(NO_ANSWER);
     }
     let mut events = Events::default();
     while let Some(piece) = body.next().await? {
         for event in events.push(&piece) {
-            if let Some(answer) = read(event, id, masks).await {
+            if let Some(answer) = read(event, id, unnamed.as_mut()).await {
                 return Ok(answer);
             }
         }
     }
     match events.finish() {
-        Some(last) => read(last, id, masks).await.ok_or(NO_ANSWER),
+        Some(last) => read(last, id, unnamed.as_mut()).await.ok_or(NO_ANSWER),
         None => Err(NO_ANSWER),
     }
 }
@@ -295,8 +336,30 @@ impl<P: Posts> Transport for Http<P> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    use sanctum::{Items, Source};
 
     use super::*;
+
+    /// What `does` comes to, and how many turns something else had while it
+    /// was done.
+    async fn beside<T>(does: impl Future<Output = T>) -> (T, usize) {
+        let (turns, is_done) = (Cell::new(0), Cell::new(false));
+        let other = async {
+            while !is_done.get() {
+                turns.set(turns.get() + 1);
+                tokio::task::yield_now().await;
+            }
+        };
+        let does = async {
+            let done = does.await;
+            is_done.set(true);
+            done
+        };
+        let (done, ()) = tokio::join!(does, other);
+        (done, turns.get())
+    }
 
     /// Whatever else is to be done goes on between the slices of a long
     /// answer, and what comes of the answer is what comes of it in one go.
@@ -304,22 +367,50 @@ mod tests {
     async fn a_long_answer_is_masked_in_slices_that_give_way_to_others() {
         let masks = Forms::of_credentials(&["session-0001"]);
         let said = b"it is session-0001, and no more. ".repeat(4 * MASKED_AT_ONCE / 33);
-        let (turns, is_masked) = (Cell::new(0), Cell::new(false));
-        let other = async {
-            while !is_masked.get() {
-                turns.set(turns.get() + 1);
-                tokio::task::yield_now().await;
-            }
-        };
-        let masks_it = async {
-            let masked = masked(&masks, &said).await;
-            is_masked.set(true);
-            masked
-        };
-        let (masked, ()) = tokio::join!(masks_it, other);
-        let slices = said.len().div_ceil(MASKED_AT_ONCE);
-        assert!(turns.get() >= slices, "{} turns", turns.get());
+        let mut unnamed = Unnamed::of(&masks);
+        let (masked, turns) = beside(unnamed.masked(&said)).await;
+        let slices = said.len() / MASKED_AT_ONCE;
+        assert!(turns >= slices, "{turns} turns");
         let whole = b"it is [REDACTED], and no more. ".repeat(4 * MASKED_AT_ONCE / 33);
         assert_eq!(masked, whole);
+    }
+
+    struct Pieces(VecDeque<Vec<u8>>);
+
+    impl Items<Result<Vec<u8>, Refusal>> for Pieces {
+        fn next(&mut self) -> BoxFuture<'_, Option<Result<Vec<u8>, Refusal>>> {
+            Box::pin(async move { self.0.pop_front().map(Ok) })
+        }
+    }
+
+    /// A server may say nothing in as many events as it likes before it
+    /// answers. Whatever else is to be done goes on while they are looked
+    /// at, and its answer is read without its session's name.
+    #[tokio::test]
+    async fn very_many_events_that_say_nothing_give_way_to_others() {
+        const EVENTS: usize = 1_000_000;
+        let mut said = b"data\n\n".repeat(EVENTS);
+        let last = r#"{"jsonrpc":"2.0","id":7,"result":{"you are":"session-0001"}}"#;
+        said.extend(format!("data: {last}\n\n").bytes());
+        let pieces = said.chunks(MASKED_AT_ONCE).map(<[u8]>::to_vec);
+        let of = Attached {
+            status: 200,
+            headers: vec![("content-type".to_owned(), "text/event-stream".to_owned())],
+            body: Source::new(Pieces(pieces.collect())),
+        };
+        let body = Body {
+            of,
+            left: said.len(),
+            until: Instant::now() + Duration::from_secs(600),
+        };
+        let masks = Forms::of_credentials(&["session-0001"]);
+        let (answered, turns) = beside(answer(body, 7, Some(masks))).await;
+        assert!(turns >= EVENTS * AN_EVENT / MASKED_AT_ONCE, "{turns} turns");
+        let result =
+            message::read(br#"{"jsonrpc":"2.0","id":7,"result":{"you are":"[REDACTED]"}}"#);
+        let Some(Message::Answer(7, expected)) = result else {
+            panic!("it is an answer")
+        };
+        assert_eq!(answered.ok(), Some(expected));
     }
 }
