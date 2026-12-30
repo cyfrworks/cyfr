@@ -1681,6 +1681,35 @@ async fn whoever_is_told_that_there_is_more_or_of_a_version_has_read_what_that_i
     assert!(refused.read().contains(&shared));
 }
 
+/// A fork that is there already is answered with its source as it is now, and
+/// one into a name that a source has is refused: whoever is told either has
+/// read what that source was written from.
+#[tokio::test]
+async fn whoever_is_told_what_a_fork_finds_under_its_name_has_read_what_that_is_from() {
+    let home = Turned::new().await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let forks = |into: &str| json!({ "entry": "r:local.kept:1.0.0", "into": into });
+    let (made, taken) = (forks("r:alice.made"), forks("r:alice.taken"));
+    let there = home.does("entry.fork", made.clone()).await;
+    assert!(!home.reads("entry.fork", &made).await.contains(&shared));
+
+    home.has_read(shared);
+    for name in ["made", "taken"] {
+        let writes = json!({
+            "entry": format!("r:alice.{name}"), "at": 0, "path": "cyfr-manifest.json",
+            "content": { "text": manifest(name, "1.1.0").replace("local", "alice") },
+        });
+        home.does_in_a_turn("source.write", &writes).await;
+    }
+    assert_ne!(home.goes("entry.fork", &made).await, there);
+    assert!(home.reads("entry.fork", &made).await.contains(&shared));
+    let key = "taken".to_owned();
+    let refused = home.answers(&home.turn, "entry.fork", taken, key).await;
+    let refused = refused.map(drop).unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "entry_exists");
+    assert!(refused.read().contains(&shared));
+}
+
 /// A build takes a library as it was when it was ordered. One that was made
 /// anew from more, though its component is the same, is not built in.
 #[tokio::test]

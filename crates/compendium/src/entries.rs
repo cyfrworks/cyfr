@@ -503,7 +503,7 @@ impl Entries {
         // The same fork again takes no room, and is asked of nobody.
         let stands = self.core.store().read({
             let (op, fork) = (op.clone(), fork.clone());
-            move |tx| fork.stands(&tx.athanor(&op.enter(tx)?))
+            move |tx| fork.stands(&op, &tx.athanor(&op.enter(tx)?))
         });
         if let Some(stands) = stands.await? {
             return Ok(Acted::Done(stands));
@@ -523,9 +523,7 @@ impl Entries {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                // It may be told that the name is taken.
-                has_read(&op, &drew_on(&rows, &fork.version.manifest.entry)?);
-                Ok(fork.stands(&rows)?.is_none().then_some(asks))
+                Ok(fork.stands(&op, &rows)?.is_none().then_some(asks))
             }
         });
         if let Some(card) = asked.await? {
@@ -538,9 +536,8 @@ impl Entries {
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            has_read(&op, &drew_on(&rows, &fork.version.manifest.entry)?);
             // It may have been made meanwhile.
-            if let Some(stands) = fork.stands(&rows)? {
+            if let Some(stands) = fork.stands(&op, &rows)? {
                 return Ok(Acted::Done(stands));
             }
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
@@ -870,9 +867,15 @@ impl Fork {
     }
 
     /// The very same, where `rows` have it already. Its name is refused where
-    /// it is another entry's.
-    fn stands(&self, rows: &impl ScopedRead) -> Result<Option<Forked>, Refusal> {
+    /// it is another entry's. Whoever asks has read what is there under that
+    /// name, whichever they are told.
+    fn stands(
+        &self,
+        op: &Admitted<EntryFork>,
+        rows: &impl ScopedRead,
+    ) -> Result<Option<Forked>, Refusal> {
         let entry = &self.version.manifest.entry;
+        has_read(op, &drew_on(rows, entry)?);
         let source = sources::find(rows, entry)?.map(|it| it.revision);
         if let Some(there) = rows::find(rows, entry)? {
             let same = there.provenance == self.provenance() && rows::holds(rows, &self.version)?;
