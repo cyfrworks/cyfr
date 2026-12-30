@@ -362,7 +362,7 @@ impl Opus {
             // Nobody is asked about what is not written whatever they say.
             if path.is_some() && is_shown && !is_looked {
                 if let Err(why) = self.unshown(&of, &contents).await {
-                    return self.not_brought(of, &why).await;
+                    return self.not_brought(of, &why, Came::Nowhere).await;
                 }
                 is_looked = true;
             }
