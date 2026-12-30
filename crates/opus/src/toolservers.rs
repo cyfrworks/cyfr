@@ -26,7 +26,7 @@ mod rows;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ use crate::core::tools::{self, Declared};
 use crate::locus::random;
 use crate::mcp::Unanswered;
 use crate::mcp::client::{Client, Greeted, Use, Used};
-use crate::mcp::message::TOO_LONG;
+use crate::mcp::message::{TOO_LARGE, TOO_MUCH};
 use crate::ops::toolserver::{Address, At, Attached, FailingFor, Kept, ServerState};
 use crate::ops::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
@@ -167,9 +167,28 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 /// asked by. None of it is kept: a server is greeted anew.
 #[derive(Default)]
 pub(crate) struct Links {
-    greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
+    greeted: Mutex<BTreeMap<RunId, Greeting>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
+    /// How many greetings began.
+    begun: AtomicU64,
     numbers: AtomicU64,
+}
+
+/// When somebody began to greet a server, of all who did: as it was at which
+/// revision, by which look at it or since which, and which of all greetings of
+/// this opening it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Began {
+    revision: u64,
+    look: u64,
+    number: u64,
+}
+
+/// How a server was greeted by whoever began that last.
+struct Greeting {
+    began: Began,
+    /// None where whoever is next greets it anew.
+    greeted: Option<Greeted>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -177,24 +196,45 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Links {
-    fn greeted(&self, server: &Server) -> Option<Greeted> {
+    /// How `server` was greeted, and when that began.
+    fn greeted(&self, server: &Server) -> Option<(Began, Greeted)> {
         let held = lock(&self.greeted);
-        let (revision, greeted) = held.get(&server.ask)?;
-        (*revision == server.revision).then(|| greeted.clone())
+        let last = held.get(&server.ask)?;
+        let greeted = last.greeted.clone()?;
+        (last.began.revision == server.revision).then_some((last.began, greeted))
     }
 
-    fn greets(&self, server: &Server, greeted: Greeted) {
-        lock(&self.greeted).insert(server.ask, (server.revision, greeted));
+    /// Whoever is about to use `server` greets it from here on.
+    fn begins_to_greet(&self, server: &Server) -> Began {
+        let held = lock(&self.greeted);
+        let last = held.get(&server.ask).map(|last| last.began);
+        let last = last.filter(|last| last.revision == server.revision);
+        self.began(server, last.map_or(0, |last| last.look))
     }
 
-    /// `server`, as it is at its revision, is greeted anew by whoever is next.
-    fn forgets(&self, server: &Server) {
+    /// The look `look` at `server` begins, which greets it anew: how it was
+    /// greeted before that is good for nobody.
+    fn looks(&self, server: &Server, look: u64) -> Began {
+        let began = self.began(server, look);
+        self.greets(server, began, None);
+        began
+    }
+
+    fn began(&self, server: &Server, look: u64) -> Began {
+        Began {
+            revision: server.revision,
+            look,
+            number: self.begun.fetch_add(1, Ordering::Relaxed) + 1,
+        }
+    }
+
+    /// `server` was `greeted` so by whoever `began` it then, or not at all.
+    /// Whoever comes late changes nothing of what began after that.
+    fn greets(&self, server: &Server, began: Began, greeted: Option<Greeted>) {
         let mut held = lock(&self.greeted);
-        if held
-            .get(&server.ask)
-            .is_some_and(|it| it.0 == server.revision)
-        {
-            held.remove(&server.ask);
+        let last = held.get(&server.ask);
+        if last.is_none_or(|last| last.began <= began) {
+            held.insert(server.ask, Greeting { began, greeted });
         }
     }
 
@@ -868,13 +908,14 @@ impl ToolServers<'_> {
             schema: &schema,
             arguments: op.args().arguments.value(),
         };
-        let greeted = match links.greeted(server) {
-            Some(greeted) => greeted,
+        let (mut began, greeted) = match links.greeted(server) {
+            Some(last) => last,
             None => {
+                let began = links.begins_to_greet(server);
                 // Its tool was asked for nothing yet, whatever came of this.
                 let greeted = client.greets(until).await.map_err(unanswered)?.0;
-                links.greets(server, greeted.clone());
-                greeted
+                links.greets(server, began, Some(greeted.clone()));
+                (began, greeted)
             }
         };
         let mut used = client.uses(&greeted, &what, until).await;
@@ -882,16 +923,18 @@ impl ToolServers<'_> {
             if used != Err(Unanswered::Forgotten) {
                 break;
             }
-            links.forgets(server);
+            // That one is over, and none that began since.
+            links.greets(server, began, None);
             if let At::Url(_) = server.at {
                 return Err(SESSION_OVER);
             }
+            began = links.begins_to_greet(server);
             let greeted = client.shakes_hands(until).await.map_err(unanswered)?.0;
-            links.greets(server, greeted.clone());
+            links.greets(server, began, Some(greeted.clone()));
             used = client.uses(&greeted, &what, until).await;
         }
         used.map_err(|why| match why {
-            Unanswered::Lost(why) if why == TOO_LONG => UNREAD,
+            Unanswered::Lost(why) if [TOO_LARGE, TOO_MUCH].contains(&why) => UNREAD,
             Unanswered::Lost(_) => UNCERTAIN,
             why => unanswered(why),
         })
@@ -961,6 +1004,7 @@ fn not_now(reason: Option<FailingFor>) -> Refusal {
         Some(FailingFor::Moved) => "The server sends whoever asks it to another address.",
         Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
         Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
+        Some(FailingFor::TooLong) => "The server's list of tools is longer than CYFR reads.",
         Some(FailingFor::Program) => "The program that the server is does not run.",
         None => "The server does not answer as it should.",
     };

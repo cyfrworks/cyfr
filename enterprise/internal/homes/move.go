@@ -195,8 +195,10 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 	if err := NewName(is.Host); err != nil {
 		return &Declined{err}
 	}
-	if n.Barred {
-		return &Declined{errRestoring}
+	if err := n.restoring(); errors.Is(err, errRestoring) {
+		return &Declined{err}
+	} else if err != nil {
+		return err
 	}
 	if _, err := n.home(is.ID); err == nil {
 		return &Declined{errSameHome}
@@ -297,11 +299,76 @@ func (n *Node) Import(ctx context.Context, id, transfer string, bundle []byte) (
 	return generation, err
 }
 
-// Reclaim has a home that was to go to another node be closed here again, once
-// written has that on the disk, and anybody may open it.
-func (n *Node) Reclaim(ctx context.Context, id string, written func() error) error {
+// Stays is how a home is here that is this node's after all.
+type Stays int
+
+const (
+	// Closed is as it was: anybody may open it, unless it is held for a restore.
+	Closed Stays = iota
+	// PutBack is of one whose files may be from before: it is barred, unless its restore is
+	// declared already.
+	PutBack
+	// Barred is of one that nobody opens before a restore of it is declared.
+	Barred
+)
+
+// Reclaim has a home that was to go to another node, or that another had, be this node's again,
+// once written has that on the disk. Nobody opens one that is barred by it before a restore of
+// it is declared.
+func (n *Node) Reclaim(ctx context.Context, id string, as Stays, written func(from, to store.State) error) error {
+	return n.held(ctx, id, []store.State{store.Moving, store.Standby}, func(_ context.Context, home *Home) error {
+		// It is by the file that is here that it goes on, if by any.
+		if err := n.Machine.Returns(home.told()); err != nil {
+			return err
+		}
+		home.mu.Lock()
+		from, event := home.state, Reclaimed
+		if home.held || as == Barred || as == PutBack && !home.declared || from == store.Standby {
+			event = RestoreBegun
+		}
+		home.mu.Unlock()
+		return home.move(event, func(to store.State) error { return written(from, to) })
+	})
+}
+
+// Gone has a home be on its way that was handed over, or that may have been, whatever it is
+// here: nobody opens it here any more, and no restore waits for it, since nothing is to be
+// declared of it. written has that on the disk first, of a home in that state until then.
+func (n *Node) Gone(ctx context.Context, id string, written func(from store.State) error) error {
+	return n.held(ctx, id, []store.State{store.Closed, store.Barred, store.Moving}, func(_ context.Context, home *Home) error {
+		from := home.listed().State
+		var err error
+		if from == store.Moving {
+			err = written(from)
+		} else {
+			err = home.move(HandedOver, func(store.State) error { return written(from) })
+		}
+		if err != nil {
+			return err
+		}
+		home.mu.Lock()
+		defer home.mu.Unlock()
+		home.held = false
+		return nil
+	})
+}
+
+// Rests has do be done while a home is closed, or barred, and nobody opens it.
+func (n *Node) Rests(ctx context.Context, id string, do func(context.Context) error) error {
+	return n.held(ctx, id, []store.State{store.Closed, store.Barred}, func(ctx context.Context, _ *Home) error { return do(ctx) })
+}
+
+// Renews has nothing be left of the files that were put back of a home which comes to this node
+// again, where a restore of them was declared: what object storage has is not put over those.
+func (n *Node) Renews(ctx context.Context, id string) error {
 	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
-		return home.move(Reclaimed, func(store.State) error { return written() })
+		home.mu.Lock()
+		declared := home.declared
+		home.mu.Unlock()
+		if !declared {
+			return nil
+		}
+		return n.Machine.Empties(home.told())
 	})
 }
 
@@ -314,6 +381,11 @@ func (n *Node) Arrive(ctx context.Context, id string) error {
 
 // arrive opens a home that is in the state until it is open here. takeover is as
 // Machine has it.
+//
+// It opens with what lies here. A file of its own may be from an opening that was cut off before the
+// home had answered here once, and be behind since: with one here cyfrd fetches nothing of a home that
+// is this node's, and refuses one that is behind, with nothing written. That one is set aside then, and
+// the home opens by what object storage has. It is deleted once the home is open.
 func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover string) error {
 	home, err := n.home(id)
 	if err != nil {
@@ -324,7 +396,7 @@ func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover s
 		return err
 	}
 	defer done()
-	for {
+	for aside := false; ; {
 		now, wait, err := home.arrives(in, takeover)
 		if err != nil || now == nil && wait == 0 {
 			return err
@@ -341,6 +413,14 @@ func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover s
 		case <-now.opened:
 			return nil
 		case <-now.over:
+			if now.end.behind && !aside {
+				if aside, err = n.setsAside(ctx, id, in); err != nil {
+					return fmt.Errorf("the home did not open: %w; and its file is not set aside: %w", now.end.why, err)
+				}
+				if aside {
+					continue
+				}
+			}
 			if now.end.why != nil {
 				return fmt.Errorf("the home did not open: %w", now.end.why)
 			}
@@ -349,6 +429,19 @@ func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover s
 			return context.Cause(ctx)
 		}
 	}
+}
+
+// setsAside has the file be out of the way of a home that is in the state, which has not answered
+// here yet, and is whether there was one.
+func (n *Node) setsAside(ctx context.Context, id string, in store.State) (is bool, err error) {
+	err = n.held(ctx, id, []store.State{in}, func(_ context.Context, home *Home) error {
+		is, err = n.Machine.SetsAside(home.told())
+		return err
+	})
+	if is {
+		n.Log.Warn("a home's file has less than object storage was told of, and is set aside until the home is open", "home", id)
+	}
+	return is, err
 }
 
 // arrives is the life of a home by which it opens here, begun if there is none, or
@@ -384,11 +477,12 @@ func (n *Node) Withdraw(ctx context.Context, id string) error {
 	return n.goes(ctx, id, false, store.Moving, store.Standby)
 }
 
-// Depart takes a home away that is another node's by now, with all there is of it here
-// and what its programs kept on this machine. What the object storage has of it is that
+// Depart takes a home away that is another node's by now, with all there is of it here, and
+// with disks what its programs kept on this machine: that stays where the home may have been
+// placed here since by the node that has it. What the object storage has of the home is that
 // one's, and stays. It is as Withdraw where there is no such home any more.
-func (n *Node) Depart(ctx context.Context, id string) error {
-	return n.goes(ctx, id, true, store.Moving)
+func (n *Node) Depart(ctx context.Context, id string, disks bool) error {
+	return n.goes(ctx, id, disks, store.Moving)
 }
 
 // goes takes away what is here of a home that is in one of the states, or that was as

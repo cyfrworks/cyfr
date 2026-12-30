@@ -252,7 +252,7 @@ async fn a_home_answers_every_name_of_the_catalog() {
     // The examples every surface is held to are the catalog, name for
     // name.
     let (operations, streams) = conformance::names();
-    assert_eq!((operations.len(), streams.len()), (134, 11));
+    assert_eq!((operations.len(), streams.len()), (142, 12));
     let catalog = home.sanctum.gate().catalog();
     let known = catalog.operations().map(|decl| decl.name.to_string());
     assert_eq!(BTreeSet::from_iter(known), operations);
@@ -282,9 +282,9 @@ async fn a_home_answers_every_name_of_the_catalog() {
     assert_eq!(BTreeSet::from_iter(opened), streams);
 }
 
-/// A card shows its person each argument that the catalog gives a label. One
-/// that is named as a secret is no card may show, and every call that carries
-/// it is refused before anybody is asked.
+/// A card shows its person each argument that the catalog gives a label, and
+/// each part of one. What is named as a secret is no card may show, and every
+/// call that carries it is refused before anybody is asked.
 #[tokio::test]
 async fn every_argument_with_a_label_is_one_that_a_card_shows() {
     use prima::confirm::Preview;
@@ -297,8 +297,11 @@ async fn every_argument_with_a_label_is_one_that_a_card_shows() {
     };
     let (home, _root) = opened();
     for decl in home.sanctum.gate().catalog().operations() {
-        let says = |(name, _): &(&'static str, &str)| (*name, "x".into());
-        let details: Vec<_> = decl.labels.iter().map(says).collect();
+        // What an argument holds is one detail, by all the names on its path.
+        let named = decl.labels.iter().map(|(name, _)| name.replace('.', "_"));
+        let named: Vec<_> = named.collect();
+        let says = named.iter().map(|name| (name.as_str(), "x".into()));
+        let details: Vec<_> = says.collect();
         let preview = object(&[
             ("home", "https://alice.example".into()),
             ("athanor", "alice".into()),

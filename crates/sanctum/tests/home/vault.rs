@@ -165,7 +165,10 @@ async fn a_credential_is_signed_for_with_where_it_goes_in_a_request() {
     key["placement"] = json!("x-api-key: {}");
     let card = asked(home.put(&me, raw(key.clone())).await);
     let shown = home.card(&me, card).await;
-    let sent_as = shown.facts.iter().find(|fact| fact.label == "Sent as");
+    let sent_as = shown
+        .facts
+        .iter()
+        .find(|fact| fact.label == "Sent as, with {} for the secret");
     let sent_as = sent_as.map(|fact| fact.value.as_str());
     assert_eq!(sent_as, Some("x-api-key: {}"));
     answer(home.signs(&me, &alice(), card).await);
@@ -662,9 +665,15 @@ async fn a_replacement_shows_what_stands_there_now() {
     key["placement"] = json!("x-api-key: {}");
     let wider = of(&[
         gone,
-        ("Until now: sent to", "api.example.com"),
-        ("Until now: paths", "Every path"),
-        ("Until now: sent as", "authorization: Bearer {}"),
+        ("Until now: CYFR sent it only to", "api.example.com"),
+        (
+            "Until now: at these paths, and all below them",
+            "Every path",
+        ),
+        (
+            "Until now: sent as, with {} for the secret",
+            "authorization: Bearer {}",
+        ),
         ("Until now: code may see it", "no"),
         // What it was first among goes elsewhere in a request than it will.
         ("Used first", "It is now, and is no more once this is done."),
@@ -675,13 +684,19 @@ async fn a_replacement_shows_what_stands_there_now() {
     signs.as_object_mut().unwrap().remove("destination");
     let another = of(&[
         gone,
-        ("Until now: kind", "api_key"),
+        ("Until now: kind", "API key"),
         ("Until now: provider", "openai.example"),
-        ("Until now: sent to", "api.example.com"),
-        ("Until now: scheme and port", "https, 443"),
-        ("Until now: methods", "POST"),
-        ("Until now: paths", "Every path"),
-        ("Until now: sent as", "authorization: Bearer {}"),
+        ("Until now: CYFR sent it only to", "api.example.com"),
+        ("Until now: sent over, and at port", "https, 443"),
+        ("Until now: with these kinds of request", "POST"),
+        (
+            "Until now: at these paths, and all below them",
+            "Every path",
+        ),
+        (
+            "Until now: sent as, with {} for the secret",
+            "authorization: Bearer {}",
+        ),
         ("Used first", "It is now, and is no more once this is done."),
     ]);
     assert_eq!(says_of_before(&home, &me, signs).await, another);

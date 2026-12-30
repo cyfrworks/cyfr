@@ -7,11 +7,14 @@
 #![allow(dead_code, reason = "each test file plays the parts it needs")]
 
 use std::collections::VecDeque;
+use std::future::poll_fn;
 use std::net::IpAddr;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::task::Poll;
 
 use arca::testkit::opening_in;
 use arca::{FileStanding, Lane, LeaseKeeper, Quota};
@@ -814,4 +817,20 @@ async fn answers(sanctum: &Arc<Sanctum>, who: &Caller, args: &serde_json::Value)
         sanctum::unrepeatable,
     );
     settled.await.map(|it| it.answer).unwrap();
+}
+
+/// What `work` comes to, unless it waits more than `waits` times: it is let
+/// go of then.
+pub async fn stops<T>(work: impl Future<Output = T>, waits: usize) -> Option<T> {
+    let mut work = pin!(work);
+    let mut left = waits;
+    poll_fn(|cx| match work.as_mut().poll(cx) {
+        Poll::Ready(done) => Poll::Ready(Some(done)),
+        Poll::Pending if left == 0 => Poll::Ready(None),
+        Poll::Pending => {
+            left -= 1;
+            Poll::Pending
+        }
+    })
+    .await
 }

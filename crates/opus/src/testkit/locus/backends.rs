@@ -482,6 +482,14 @@ impl FakeBackends {
         self.service().lets_go(operation, Ok(()));
     }
 
+    /// Holds the next `operation`, and answers what lets it go, whatever the
+    /// home is known by then.
+    pub fn holds_until(&self, operation: Operation) -> impl FnOnce() + use<> {
+        self.holds(operation);
+        let service = self.service();
+        move || service.lets_go(operation, Ok(()))
+    }
+
     /// Answers a held operation with the named refusal.
     pub fn refuses_held(&self, operation: Operation, code: Code) {
         self.service().lets_go(operation, Err(code.into()));

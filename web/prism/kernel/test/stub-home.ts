@@ -20,7 +20,7 @@ import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
 import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
 import { messageSendHasWords } from "../../app/src/gen/message.ts";
-import { ME, reads } from "./stub-roster.ts";
+import { ME, OTHER_PERSON, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
 type Json = Record<string, any>;
@@ -59,6 +59,8 @@ export interface StubHome {
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
   say(data: Json, thread?: string): void;
+  /** Has somebody else begin a shared thread with this person in it, or change one: its title, or who sits there. */
+  shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
   /** The word of an invitation's link, which lets one person in. */
@@ -173,6 +175,8 @@ interface Reading {
   /** Lane 0 has none. */
   credit?: number;
   waiting: Json[];
+  /** The last number it was told, of a stream that says no more. */
+  change?: number;
 }
 
 export async function stubHome(options: Options): Promise<StubHome> {
@@ -245,6 +249,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
   let cardSeq = 0;
+  let listsSeq = 0;
   let turn: { id: string; card?: string } | undefined;
 
   const load = async () => {
@@ -295,12 +300,26 @@ export async function stubHome(options: Options): Promise<StubHome> {
     publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
   }
 
+  /** How far the person has seen each thread, and those with something after that which is not theirs, with the place of the last of it. What an Aqua is at work on is none yet. */
+  const seen = new Map<string, number>();
+  const unread = () => [...journals].sort(([one], [other]) => (one < other ? -1 : 1)).flatMap(([of, journal]) => {
+    const last = journal.findLast(({ seq, data }) => seq > (seen.get(of) ?? 0) && !(turn && of === thread) && ((data.message && data.message.author.person !== ME) || data.turn?.state === "failed"));
+    const archived = [...threads, ...sharedThreads].find((held) => (held.id ?? held.thread) === of)?.archived ?? false;
+    return last ? [{ thread: of, seq: last.seq, archived }] : [];
+  });
+
+  /** Tells whoever follows the lists that they may be others, by the next number. */
+  function listsChanged(): void {
+    for (const reading of readings) if (reading.stream === "thread.changes") deliver(reading, ++listsSeq, { item: { refresh: false, data: { change: (reading.change = (reading.change ?? 1) + 1) } } });
+  }
+
   function say(data: Json, of = thread): number {
     const journal = journalOf(of);
     const seq = journal.length + 1;
     const placed = data.card ? { card: put(of, data.card) } : data;
     journal.push({ seq, data: placed });
     publish("thread.events", seq, placed, of);
+    listsChanged();
     return seq;
   }
 
@@ -375,9 +394,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "vault.put": {
         const waits = fresh(frame, "Store this credential", "Below is where CYFR sends it, and who can read it.", [
           fact("Name", args.name),
-          fact("Kind", args.kind),
-          ...(args.destination ? [fact("Where it may be sent", args.destination.hosts.join(", "))] : []),
-          ...(args.placement ? [fact("Sent as", args.placement)] : []),
+          fact("Kind", args.kind === "api_key" ? "API key" : args.kind === "chat" ? "Chat bot token" : args.kind),
+          ...(args.destination ? [fact("CYFR sends it only to", args.destination.hosts.join(", ")), fact("With these kinds of request", args.destination.methods.join(", ")), fact("At these paths, and all below them", args.destination.paths.length === 0 || args.destination.paths.includes("/") ? "Every path" : args.destination.paths.join(", "))] : []),
+          ...(args.placement ? [fact("Sent as, with {} for the secret", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
@@ -497,20 +516,31 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
+      case "thread.unread":
+        return { ok: { unread: { threads: unread().filter((news) => args.after === undefined || news.thread > args.after), more: false } } };
+      case "thread.seen":
+        if (!knows(args.thread)) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        seen.set(args.thread, Math.max(seen.get(args.thread) ?? 0, Math.min(args.seq, journalOf(args.thread).length)));
+        listsChanged();
+        return { ok: { seen: {} } };
       case "thread.create": {
         const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
         threads.splice(1, 0, made);
+        listsChanged();
         return { ok: { created: { thread: made.id } } };
       }
       case "thread.update": {
         const held = threads.find(({ id }) => id === args.thread);
         if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
         const { thread: _, ...change } = args;
-        return { ok: { updated: { thread: Object.assign(held, change) } } };
+        Object.assign(held, change);
+        listsChanged();
+        return { ok: { updated: { thread: held } } };
       }
       case "shared_thread.create": {
         const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: false };
         sharedThreads.push(made);
+        listsChanged();
         return { ok: { created: { thread: made.thread } } };
       }
       case "shared_thread.list":
@@ -519,6 +549,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const held = sharedThreads.find(({ thread }) => thread === args.thread);
         if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
         Object.assign(held, args);
+        listsChanged();
         return { ok: { updated: { thread: args.thread } } };
       }
       case "thread.stop": {
@@ -615,6 +646,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
+          } else if (frame.stream === "thread.changes") {
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
+            deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
           }
@@ -804,6 +840,12 @@ document.getElementById("sign").onclick = () => {
       return blob;
     },
     say: (data, of) => void say(data, of),
+    shares(thread) {
+      const held = sharedThreads.find((other) => other.thread === thread.thread);
+      if (held) Object.assign(held, thread);
+      else sharedThreads.push({ kind: "group", seated: 2, others: [OTHER_PERSON], archived: false, aqua_listens: false, ...thread });
+      listsChanged();
+    },
     raise: (card) => raise(card).verdict,
     invite() {
       const code = toBase64Url(randomBytes(32));

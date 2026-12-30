@@ -47,7 +47,8 @@ func (d *daemon) says(host string) (status int, text string) {
 
 // What a command does that nothing undoes is said beside what it prints, and
 // what it prints is for a program still. A barred home is refused in one
-// wording whatever is asked of it, and its visitors are told to come later.
+// wording whatever is asked of it but its removal, and its visitors are told to
+// come later.
 func TestAnOperatorIsToldWhatCannotBeUndone(t *testing.T) {
 	t.Parallel()
 	root := daemons(t)
@@ -63,7 +64,7 @@ func TestAnOperatorIsToldWhatCannotBeUndone(t *testing.T) {
 		}
 	}
 	const barred = "cyfr-hostd: the home is barred: `cyfr-hostd node unbar` ends that\n"
-	for _, args := range [][]string{{"home", "open", id}, {"home", "setup-link", "home.example"}, {"home", "remove", id, "--yes"}} {
+	for _, args := range [][]string{{"home", "open", id}, {"home", "setup-link", "home.example"}} {
 		if out, said, exit := types(t, root, args...); exit != operator.NotDone || out != "" || said != barred {
 			t.Errorf("%q ended with %d, and printed %q: %s", args, exit, out, said)
 		}
@@ -95,7 +96,7 @@ func TestALinkAfterARestoreTakesACyfrHostdThatServes(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	id, _ := creates(t, root, "home.example")
-	does(t, root, "node", "bar")
+	does(t, root, "node", "bar", id)
 	d.ends(d.terminate)
 	does(t, root, "node", "unbar")
 	if row := rows(t, root)["home.example"]; !row.Declared {
@@ -185,6 +186,47 @@ func terminal(t *testing.T) (person, theirs *os.File) {
 	return person, theirs
 }
 
+// typesAt has the command typed at a terminal of its own, which it is the session of, and
+// answers what it asks, which ends so, by typing that, or with a signal.
+func typesAt(t *testing.T, root, asks string, answer any, args ...string) (out, said string, exit int) {
+	t.Helper()
+	person, theirs := terminal(t)
+	cmd := hostd(t, append(slices.Clone(args), "--root", root)...)
+	var stdout strings.Builder
+	var stderr hosttest.Log
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, &stdout, &stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "--yes") {
+		eventually(t, "it asks for the hostname", func() bool { return strings.Contains(stderr.String(), asks) })
+	}
+	switch answer := answer.(type) {
+	case string:
+		if _, err := io.WriteString(person, answer); err != nil {
+			t.Fatal(err)
+		}
+	case syscall.Signal:
+		if err := cmd.Process.Signal(answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		<-ended
+		t.Errorf("answered %q, %q did not end: %s", answer, args, stderr.String())
+	}
+	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+}
+
 // At a terminal whoever removes a home is asked for its hostname, and it is
 // removed for that alone.
 func TestAHomeIsRemovedAtATerminalByItsHostname(t *testing.T) {
@@ -192,46 +234,7 @@ func TestAHomeIsRemovedAtATerminalByItsHostname(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	id, _ := creates(t, root, "home.example")
-	// typed has the command typed at a terminal of its own, which it is the
-	// session of, and answers what it asks by typing that, or with a signal.
-	typed := func(answer any, args ...string) (out, said string, exit int) {
-		t.Helper()
-		person, theirs := terminal(t)
-		cmd := hostd(t, append(slices.Clone(args), "--root", root)...)
-		var stdout strings.Builder
-		var stderr hosttest.Log
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, &stdout, &stderr
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(args, "--yes") {
-			eventually(t, "it asks for the hostname", func() bool { return strings.Contains(stderr.String(), "to delete it: ") })
-		}
-		switch answer := answer.(type) {
-		case string:
-			if _, err := io.WriteString(person, answer); err != nil {
-				t.Fatal(err)
-			}
-		case syscall.Signal:
-			if err := cmd.Process.Signal(answer); err != nil {
-				t.Fatal(err)
-			}
-		}
-		ended := make(chan struct{})
-		go func() {
-			_ = cmd.Wait()
-			close(ended)
-		}()
-		select {
-		case <-ended:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-			<-ended
-			t.Errorf("answered %q, %q did not end: %s", answer, args, stderr.String())
-		}
-		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
-	}
+	const asks = "Type the home's hostname to delete it: "
 	const cut, interrupted = "cyfr-hostd: no hostname was typed to the end of its line, and nothing is removed\n", "cyfr-hostd: it was interrupted before a hostname was typed, and nothing is removed\n"
 	for answer, refusal := range map[any]string{
 		"\n":              "cyfr-hostd: no hostname was typed, and nothing is removed\n",
@@ -242,7 +245,7 @@ func TestAHomeIsRemovedAtATerminalByItsHostname(t *testing.T) {
 		// Ctrl-C, as the terminal sends it to who is typed at, and what ends a program.
 		"\x03": interrupted, "home.example\x03": interrupted, syscall.SIGINT: interrupted, syscall.SIGTERM: interrupted,
 	} {
-		out, said, exit := typed(answer, "home", "remove", id)
+		out, said, exit := typesAt(t, root, asks, answer, "home", "remove", id)
 		if exit != operator.NotDone || out != "" || !strings.Contains(said, "Type the home's hostname to delete it: ") || !strings.HasSuffix(said, refusal) {
 			t.Errorf("answered %q it ended with %d, and printed %q: %s", answer, exit, out, said)
 		}
@@ -253,7 +256,7 @@ func TestAHomeIsRemovedAtATerminalByItsHostname(t *testing.T) {
 	if is, status := d.ask("home.example"); status != http.StatusOK || is.Home != id {
 		t.Errorf("it answered %d, %+v", status, is)
 	}
-	out, said, exit := typed("home.example\n", "home", "remove", id)
+	out, said, exit := typesAt(t, root, asks, "home.example\n", "home", "remove", id)
 	if exit != operator.Done || out != "removed "+id+" home.example\n" || !strings.Contains(said, "deletes the home and all it has") {
 		t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
 	}
@@ -262,7 +265,7 @@ func TestAHomeIsRemovedAtATerminalByItsHostname(t *testing.T) {
 	}
 	// With --yes nobody is asked, at a terminal or not.
 	other, _ := creates(t, root, "other.example")
-	if out, said, exit := typed("", "home", "remove", other, "--yes"); exit != operator.Done || out != "removed "+other+" other.example\n" || said != "" {
+	if out, said, exit := typesAt(t, root, asks, "", "home", "remove", other, "--yes"); exit != operator.Done || out != "removed "+other+" other.example\n" || said != "" {
 		t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
 	}
 	d.ends(d.terminate)
@@ -445,7 +448,7 @@ func TestWhatIsDoneToAHomeIsWrittenDownWhoeverDoesIt(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	id, _ := creates(t, root, "home.example")
-	does(t, root, "node", "bar")
+	does(t, root, "node", "bar", id)
 	log := d.ends(d.terminate)
 	if !strings.Contains(log, `"msg":"command","do":"home create","homes":["`+id+`"],"exit":0`) {
 		t.Errorf("it wrote down\n%s", log)

@@ -1204,9 +1204,11 @@ impl Arrival {
     /// given none lets nobody in. After that an account comes in by the
     /// door: a rule that allows it, or an invitation nobody has used, which
     /// is used up here. A rule that denies it lets it in by none of these.
-    /// Whoever begins here is made their athanor in the same commit.
+    /// Whoever begins here is made their athanor in the same commit. A device
+    /// that waits for someone the home knows opens nothing meanwhile: the token
+    /// it brought is unspent, and good wherever they bring it next.
     pub(crate) fn lets_in(
-        self,
+        mut self,
         core: &Arc<Core>,
         tx: &WriteTx<'_>,
     ) -> Result<(PersonId, bool), Refusal> {
@@ -1216,10 +1218,18 @@ impl Arrival {
         }
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
+        let known = rows.person_of(&self.account)?;
+        if let Some(row) = &known
+            && rows.athanor_of(row.id)?.is_some()
+            && devices::key_of(&self.reading.state, &self.signer).is_some()
+            && !devices::stands(&rows, self.signer, row.id)?
+        {
+            self.setup = None;
+        }
         if let Some(brought) = &self.setup {
             self.opens(&rows, brought, now)?;
         }
-        let (id, begins) = match rows.person_of(&self.account)? {
+        let (id, begins) = match known {
             Some(row) if !row.admitted => {
                 return Err(removed(&rows, &row)?);
             }

@@ -5,9 +5,7 @@
 //! lets go of what it waits for wherever that is. Nothing of it is left open,
 //! nothing counts against what its person may have open, and nothing runs.
 
-use std::future::poll_fn;
 use std::pin::pin;
-use std::task::Poll;
 use std::time::Duration;
 
 use arca::Lane;
@@ -16,22 +14,7 @@ use opus::{BrainStart, PROGRAMS_CHANGED};
 
 use super::brain::{going_on, hears, saying, starting, thinker, thread};
 use super::*;
-
-/// What `work` comes to, unless it waits more than `waits` times: it is let
-/// go of then.
-pub(super) async fn stops<T>(work: impl Future<Output = T>, waits: usize) -> Option<T> {
-    let mut work = pin!(work);
-    let mut left = waits;
-    poll_fn(|cx| match work.as_mut().poll(cx) {
-        Poll::Ready(done) => Poll::Ready(Some(done)),
-        Poll::Pending if left == 0 => Poll::Ready(None),
-        Poll::Pending => {
-            left -= 1;
-            Poll::Pending
-        }
-    })
-    .await
-}
+use crate::support::stops;
 
 /// What `work` comes to where `meanwhile` is done once it has waited so many
 /// times, and whether it was done before.

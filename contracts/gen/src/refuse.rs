@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 37] = [
+const OF_OPERATIONS: [Rule<Operation>; 38] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -286,10 +286,18 @@ const OF_OPERATIONS: [Rule<Operation>; 37] = [
         "a destructive operation needs a resource whose argument is required",
         |_, op| op.effect == "destructive" && !names_resource(op),
     ),
-    ("words label an argument there is none of", |_, op| {
+    ("words label an argument there is none of", |family, op| {
         let mut labels = op.words.labels.keys();
-        labels.any(|name| op.args.field(name).is_none())
+        labels.any(|name| !is_member(family, &op.args, name))
     }),
+    (
+        "words label a member of an argument that has no label",
+        |_, op| {
+            let labels = &op.words.labels;
+            let mut whole = labels.keys().filter_map(|name| name.split_once('.'));
+            whole.any(|(argument, _)| !labels.contains_key(argument))
+        },
+    ),
     (
         "message_content needs required plain text, an optional list, and ordered scalar ranges",
         |family, op| {
@@ -853,6 +861,31 @@ fn names_athanor(family: &Family, args: &Object) -> bool {
 }
 
 /// Whether `kind`, or anything a value of it holds, is sealed.
+/// Whether `args` has what `path` names: an argument, or what it holds, each
+/// name after a dot a member or a case of the one before.
+fn is_member(family: &Family, args: &Object, path: &str) -> bool {
+    let mut names = path.split('.');
+    let first = names.next().and_then(|name| args.field(name));
+    let mut found = first.map(|field| &field.kind);
+    for name in names {
+        found = found.and_then(|kind| match family.resolved(kind) {
+            Type::Object(object) => object.field(name).map(|field| &field.kind),
+            Type::OneOf(cases) => {
+                let case = cases.iter().find(|(case, _)| case == name);
+                case.map(|(_, kind)| kind)
+            }
+            Type::Ref(_)
+            | Type::Text { .. }
+            | Type::Enum(_)
+            | Type::Integer { .. }
+            | Type::Boolean
+            | Type::List { .. }
+            | Type::Document { .. } => None,
+        });
+    }
+    found.is_some()
+}
+
 fn holds_secret(family: &Family, kind: &Type) -> bool {
     holds(
         family,

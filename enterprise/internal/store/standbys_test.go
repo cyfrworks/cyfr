@@ -162,6 +162,7 @@ func TestAStandbyBeginsWithItsHomeOrNotAtAll(t *testing.T) {
 	trusts(t, s, "one")
 	nothing("by another key", s.StandBy(coming, false, nil, by, public("two")), ErrUntrusted)
 	must(t, s.StandBy(coming, false, nil, by, public("one")))
+	coming.Theirs = true
 	if got := rows(t, s); len(got) != 1 || !reflect.DeepEqual(got[0], coming) {
 		t.Errorf("it holds %+v", got)
 	}

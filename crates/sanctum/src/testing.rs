@@ -38,8 +38,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Arguments, Attachable, Called, Checked, Confirmed, Content, Defining, Definition,
-    Disclosure, Line, LineKind, preview, unshowable,
+    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Definition, Disclosure,
+    Line, LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -90,7 +90,8 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, revision,
+    unseated,
 };
 
 pub use cards::{
@@ -721,7 +722,7 @@ impl Judge for Allow {
                 .read(move |tx| deck::defining(&held, tx, &basis, decl, Arguments(&members)));
             let asked = Content {
                 args: asked,
-                called: &Called::new(),
+                called: &crate::handlers::plainly(decl, asked),
                 first: first.await?.said,
                 also,
             };
@@ -1181,7 +1182,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
     let read = sanctum.core.store.read(move |tx| {
         let rows = core.rows(tx);
         let mut written = Vec::new();
-        for id in 1..=rows.last_decision()? {
+        for id in 1..=rows.last_decision(None)?.unwrap_or_default() {
             let Some(row) = rows.decision(id)? else {
                 continue;
             };

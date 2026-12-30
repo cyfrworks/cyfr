@@ -363,6 +363,20 @@ impl Loci {
         self.place(Whom::Athanor(athanor)).await
     }
 
+    /// Where the builds of `athanor` go as things are, for whoever only looks.
+    /// None where they have no place, or one that is in doubt. A look uses no
+    /// place: one that is held is let go of as soon for it, and none is asked for.
+    pub(crate) fn builds_now(&self, athanor: AthanorId) -> Option<Arc<LocusClient>> {
+        if self.0.own.endpoint().is_ok() || !self.is_placing() {
+            return Some(self.0.own.clone());
+        }
+        let mut known = self.known();
+        known.hears_doubts();
+        let held = known.held.get(&Whom::Athanor(athanor));
+        let held = held.filter(|held| !held.is_doubted)?;
+        Some(known.nodes.get(&held.node)?.locus.clone())
+    }
+
     /// The node `node`, for whoever looks it over.
     pub(crate) async fn node(&self, node: &str) -> Result<At, Refusal> {
         self.place(Whom::Left(node.to_owned())).await

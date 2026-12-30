@@ -59,13 +59,16 @@ fn failing_for(why: &Refusal, at: &At) -> FailingFor {
         "tool_server_troubled" | "tool_server_turned_away" | "tool_server_asked_too_often" => {
             FailingFor::Troubled
         }
-        "tool_server_too_many_tools" | "tool_server_list_too_long" => FailingFor::TooMany,
+        "tool_server_too_many_tools" => FailingFor::TooMany,
+        // Whichever of them its person names, all are read first.
+        "tool_server_list_too_long" => FailingFor::TooLong,
         "tool_server_not_spoken"
         | "tool_server_not_greeted"
         | "tool_server_session_unknown"
         | "tool_server_not_listed"
         | "tool_server_asked_back"
         | "tool_server_answer_unknown"
+        | "tool_server_answer_too_large"
         | "tool_server_answer_too_long" => FailingFor::Unreadable,
         _ if matches!(at, At::Program(_)) => FailingFor::Program,
         _ => match why.class {
@@ -142,6 +145,7 @@ impl ToolServers<'_> {
     /// nothing from another. Why it does not answer as it should is kept too,
     /// and what it offered before stays.
     async fn hears(&self, server: &Server, person: PersonId, look: u64) -> Result<(), Refusal> {
+        let began = self.opus.links.looks(server, look);
         let (offers, greeted) = match self.offers(server, person).await {
             Ok((tools, greeted)) => (Ok(tools), Some(greeted)),
             Err(why) => (Err(why), None),
@@ -176,11 +180,12 @@ impl ToolServers<'_> {
         });
         let kept = kept.await;
         match (&kept, greeted) {
-            (Ok(true), Some(greeted)) => self.opus.links.greets(server, greeted),
+            // It is greeted anew where it does not answer.
+            (Ok(true), greeted) => self.opus.links.greets(server, began, greeted),
             (Ok(false), _) => {}
-            // It does not answer, or it, or the program it is, was changed or
-            // removed meanwhile, or the home let go of whoever it was asked for.
-            (Ok(true), None) | (Err(_), _) => self.opus.links.forgets(server),
+            // It, or the program it is, was changed or removed meanwhile, or the
+            // home let go of whoever it was asked for.
+            (Err(_), _) => self.opus.links.greets(server, began, None),
         }
         kept.map(drop)
     }
@@ -190,7 +195,8 @@ impl ToolServers<'_> {
     /// it was made meanwhile, which nobody asked. What is kept says whether
     /// it was heard, and is read again until then, and before any refusal: of
     /// this look or a later one, whoever began that and whatever became of
-    /// them.
+    /// them. A look is over within `ASK_WITHIN`, and whoever waits for it is
+    /// answered as soon as what came of it is kept.
     pub async fn check(
         &self,
         op: Admitted<ToolserverCheck>,
@@ -284,7 +290,6 @@ impl ToolServers<'_> {
             transport: &*transport,
             numbers: &self.opus.links.numbers,
         };
-        self.opus.links.forgets(server);
         let (greeted, has_tools) = client.greets(until).await.map_err(unanswered)?;
         let place = server.place();
         let mut taking = Taking::of(server.patterns.as_deref(), &place);
@@ -387,6 +392,28 @@ mod tests {
             // What says itself what it is is so wherever the server is.
             (
                 refusal(Class::Unavailable, "tool_server_answer_unknown"),
+                FailingFor::Unreadable,
+                FailingFor::Unreadable,
+            ),
+            // More than are kept is less once some are named, and a list that is
+            // not read to its end is not.
+            (
+                refusal(Class::Unavailable, "tool_server_too_many_tools"),
+                FailingFor::TooMany,
+                FailingFor::TooMany,
+            ),
+            (
+                refusal(Class::Unavailable, "tool_server_list_too_long"),
+                FailingFor::TooLong,
+                FailingFor::TooLong,
+            ),
+            (
+                refusal(Class::Unavailable, "tool_server_answer_too_large"),
+                FailingFor::Unreadable,
+                FailingFor::Unreadable,
+            ),
+            (
+                refusal(Class::Unavailable, "tool_server_answer_too_long"),
                 FailingFor::Unreadable,
                 FailingFor::Unreadable,
             ),

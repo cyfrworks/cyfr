@@ -4,6 +4,8 @@
 package cgroup
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -60,12 +62,13 @@ func TestOwnReadsTheV2PathAndRefusesAnyOtherHierarchy(t *testing.T) {
 		"0::/work/runtime/keeper-30101/bound":                                    "/work/runtime/keeper-30101",
 		"0::/work/rest/backends/keeper-s-0123456789abcdef0123456789abcdef/bound": "/work/rest/backends/keeper-s-0123456789abcdef0123456789abcdef",
 		"0::/service/runtime":                                                    "/service/runtime",
+		"0::/work/rest/backends/machines/keeper-40001/bound":                     "/work/rest/backends/machines/keeper-40001",
 	} {
 		if got, err := Own([]byte(self)); err != nil || got != want {
 			t.Errorf("Own(%q) = %q, %v; want %q", self, got, err, want)
 		}
 	}
-	for _, self := range []string{"", "\n", "12:memory:/docker/abc\n0::/docker/abc\n", "1:name=systemd:/\n", "0::relative\n", "0::/keeper-30001\n", "0::/work/runtime/keeper-30101\n", "0::/work/rest/builds/keeper-30001\n"} {
+	for _, self := range []string{"", "\n", "12:memory:/docker/abc\n0::/docker/abc\n", "1:name=systemd:/\n", "0::relative\n", "0::/keeper-30001\n", "0::/work/runtime/keeper-30101\n", "0::/work/rest/builds/keeper-30001\n", "0::/work/rest/builds/machines/keeper-30001\n"} {
 		if got, err := Own([]byte(self)); err == nil {
 			t.Errorf("Own(%q) = %q, want a refusal", self, got)
 		}
@@ -489,6 +492,14 @@ func TestSplitPathNamesASpawnsGroupInItsRole(t *testing.T) {
 		"/work/runtime/keeper-30101":            {"runtime", "keeper-30101", "true"},
 		"/work/rest/b2/keeper-s-" + hex32:       {"b2", "keeper-s-" + hex32, "true"},
 		"/work/rest/builds/keeper-30001":        {"builds", "keeper-30001", "true"},
+		"/work/rest/b2/machines/keeper-30001":   {"b2", "keeper-30001", "true"},
+		"/work/runtime/machines/keeper-30001":   {"runtime", "keeper-30001", "true"},
+		"/machines/keeper-30001":                {"", "", "false"},
+		"/work/machines/keeper-30001":           {"", "", "false"},
+		"/work/rest/machines/keeper-30001":      {"", "", "false"},
+		"/work/machines/machines/keeper-30001":  {"", "", "false"},
+		"/work/rest/b2/machines":                {"", "", "false"},
+		"/work/b2/machines/machines/keeper-1":   {"", "", "false"},
 		"/service/runtime":                      {"", "", "false"},
 		"/work/runtime":                         {"", "", "false"},
 		"/work/rest/keeper-30001":               {"", "", "false"},
@@ -581,13 +592,15 @@ func TestTheTreeIsMadeWholeBeforeAnyMemoryBound(t *testing.T) {
 		"service/runtime/cpu.max": "100000 100000", "work/runtime/cpu.max": "300000 100000",
 		"service/builds/cpu.max": "50000 100000", "work/rest/builds/cpu.max": "150000 100000",
 		"service/backends/memory.swap.max": "0", "work/rest/backends/memory.swap.max": "0",
-		"work/rest/backends/cgroup.subtree_control": "+memory +cpu",
+		"work/rest/backends/cgroup.subtree_control":   "+memory +cpu",
+		"work/rest/backends/machines/memory.swap.max": "0", "work/rest/backends/machines/cgroup.subtree_control": "+memory +cpu",
+		"work/runtime/machines/cgroup.subtree_control": "+memory +cpu",
 	} {
 		if got, err := os.ReadFile(filepath.Join(root, file)); err != nil || string(got) != want {
 			t.Errorf("%s: %q, %v; want %q", file, got, err, want)
 		}
 	}
-	for _, file := range []string{"service/backends/cpu.max", "work/rest/backends/cpu.max", "service/memory.max", "service/runtime/memory.max"} {
+	for _, file := range []string{"service/backends/cpu.max", "work/rest/backends/cpu.max", "service/memory.max", "service/runtime/memory.max", "work/rest/builds/machines/cpu.max", "work/rest/builds/machines/memory.max"} {
 		if _, err := os.Stat(filepath.Join(root, file)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s is written: %v", file, err)
 		}
@@ -610,13 +623,75 @@ func TestTheTreeIsMadeWholeBeforeAnyMemoryBound(t *testing.T) {
 	if role, name, ok := SplitPath(g.Path()); !ok || role != "builds" || name != "keeper-30001" {
 		t.Errorf("SplitPath of a spawn's group: %q %q %v", role, name, ok)
 	}
-	for _, bad := range []string{"", "Runtime", "a_b", "log-x", "rest", "keeper"} {
+	for _, bad := range []string{"", "Runtime", "a_b", "log-x", "rest", "keeper", "machines"} {
 		if _, _, err := tree.Role(bad, 0, false); err == nil {
 			t.Errorf("role %q accepted", bad)
 		}
 	}
 	if _, err := runtime.NewTree(); err == nil {
 		t.Error("a tree inside a role's group was made")
+	}
+}
+
+// Whoever hosts homes on this machine counts their persons' VMs by the groups
+// they are in: each is where the vector says, and nothing else of a role's is
+// in such a one.
+func TestAMachinesGroupIsWhereWhoeverHostsHomesCountsIt(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../contracts/vectors/locus_groups.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Comment  string `json:"comment"`
+		Keeper   string `json:"keeper"`
+		Machines []struct {
+			Role  string `json:"role"`
+			Floor bool   `json:"floor"`
+			UID   int    `json:"uid"`
+			Group string `json:"group"`
+		} `json:"machines"`
+		Others []struct {
+			Why   string `json:"why"`
+			Group string `json:"group"`
+		} `json:"others"`
+	}
+	in := json.NewDecoder(bytes.NewReader(raw))
+	in.DisallowUnknownFields()
+	if err := in.Decode(&v); err != nil || len(v.Machines) == 0 || len(v.Others) == 0 {
+		t.Fatalf("%d machines, %d others, %v", len(v.Machines), len(v.Others), err)
+	}
+	if v.Keeper != "/"+keeperLeaf {
+		t.Errorf("the keeper's own group is %q", v.Keeper)
+	}
+	for _, m := range v.Machines {
+		tree, err := (&Manager{root: t.TempDir()}).NewTree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups, _, err := tree.Role(m.Role, 0, m.Floor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := groups.Machines().Create(Name(m.UID), 1<<20, CPUPeriod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Path()+"/"+boundLeaf != m.Group || !OfMachine(g.Path()) {
+			t.Errorf("a VM of role %s runs in %q, want %q", m.Role, g.Path(), m.Group)
+		}
+		own, err := Own([]byte("0::" + m.Group + "\n"))
+		if role, name, ok := SplitPath(own); err != nil || !ok || role != m.Role || name != Name(m.UID) {
+			t.Errorf("%q is read as %q, %q, %v, %v", m.Group, role, name, ok, err)
+		}
+		if g, err = groups.Create(Name(m.UID), 1<<20, CPUPeriod); err != nil || OfMachine(g.Path()) {
+			t.Errorf("a spawn of role %s runs in %q, %v", m.Role, g.Path(), err)
+		}
+	}
+	for _, other := range v.Others {
+		own, err := Own([]byte("0::" + other.Group + "\n"))
+		if _, _, ok := SplitPath(own); err == nil && ok && OfMachine(own) {
+			t.Errorf("%s: %q is a VM's", other.Why, other.Group)
+		}
 	}
 }
 

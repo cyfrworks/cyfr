@@ -54,6 +54,7 @@ Where the host has KVM, every session of a person runs in one Firecracker VM of 
 Rules that hold throughout:
 
 - **One disk, one VM.** An image is mounted by its person's guest alone. The host never mounts it; it reads the image's bytes only.
+- **One group, in the VMs' own branch.** A person's VMM runs in a group named for its disk's user, in its role's `machines` and beside the spawns' groups. The keeper puts nothing else there, and the stage of a spawn refuses to be: so whoever hosts homes on the machine counts VMs there, by where the kernel says each process is (`locus_groups.json`, [enterprise.md](enterprise.md) §4.9).
 - **Disk flushes.** Firecracker's `Writeback` cache mode carries the guest's disk flushes through to the host's backing file. Programs that flush each write wait for the storage on each flush. When work waits for a VM to get its memory back, it has 20 seconds in all, including time spent retrying requests delayed by a flush.
 - **One charge.** The pool is charged for a VM by its VMM's group's reading. A session in it is a subject under that charge, never an addition to it.
 - **Reserve first.** Memory is reserved in the ledger (`internal/admission`) before a VM is given it.

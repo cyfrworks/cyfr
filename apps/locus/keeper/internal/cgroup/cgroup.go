@@ -45,8 +45,12 @@
 //	    <role>       every other role, at the rest of its processors
 //
 // A spawn's mark is made in its role's group under work, and so is the
-// group of the process that holds a person's network. No group of the
-// tree sets memory.oom.group, so a kill for work's or rest's bound is
+// group of the process that holds a person's network. A person's VM's is
+// made in that group's own `machines`, beside its spawns' and under the same
+// bounds, and nothing else's is: so what runs in one is a VM, whatever it is
+// called. Whoever hosts homes on this machine counts them there, by where the
+// kernel says each process is (contracts/vectors/locus_groups.json). No group
+// of the tree sets memory.oom.group, so a kill for work's or rest's bound is
 // counted in the mark as a limit above the spawn's own, and every group of
 // it has memory.swap.max 0.
 //
@@ -94,6 +98,8 @@ const (
 	serviceGroup = "service"
 	workGroup    = "work"
 	restGroup    = "rest"
+	// machinesGroup, in a role's group in work, holds its persons' VMs'.
+	machinesGroup = "machines"
 	// keeperLeaf is the group the namespace root's processes move to.
 	keeperLeaf = serviceGroup + "/keeper"
 	// drainAttempts and drainInterval bound the passes that empty the
@@ -136,25 +142,28 @@ func SpawnName(id string) string { return "keeper-s-" + id }
 func ValidName(name string) bool { return namePattern.MatchString(name) }
 
 // ValidRoleName reports whether name is a role's: a lowercase letter, then
-// at most 15 lowercase letters and digits, and neither keeper nor rest,
-// whose groups are the tree's own.
+// at most 15 lowercase letters and digits, and none of keeper, rest and
+// machines, whose groups are the tree's own.
 func ValidRoleName(name string) bool {
-	return roleNamePattern.MatchString(name) && name != "keeper" && name != restGroup
+	return roleNamePattern.MatchString(name) && name != "keeper" && name != restGroup && name != machinesGroup
 }
 
 // RoleLeaf is the role name's leaf as Own reads it of a process in it.
 func RoleLeaf(name string) string { return "/" + serviceGroup + "/" + name }
 
 // SplitPath splits a spawn's group as Own reads it, `/<name>`,
-// `/work/<role>/<name>` or `/work/rest/<role>/<name>`, into its role, ""
-// for none, and its name, which is a spawn's (ValidName). ok is false for
-// any other path.
+// `/work/<role>/<name>` or `/work/rest/<role>/<name>`, and a VM's, which is
+// in its role's `machines` (OfMachine), into its role, "" for none, and its
+// name, which is a spawn's (ValidName). ok is false for any other path.
 func SplitPath(p string) (role, name string, ok bool) {
 	rest, abs := strings.CutPrefix(p, "/")
 	if !abs {
 		return "", "", false
 	}
 	parts := strings.Split(rest, "/")
+	if n := len(parts); n > 3 && OfMachine(p) {
+		parts = append(parts[:n-2], parts[n-1])
+	}
 	switch {
 	case len(parts) == 1 && ValidName(parts[0]):
 		return "", parts[0], true
@@ -166,8 +175,13 @@ func SplitPath(p string) (role, name string, ok bool) {
 	return "", "", false
 }
 
+// OfMachine reports whether the group p, which SplitPath splits, is in its
+// role's group for VMs.
+func OfMachine(p string) bool { return path.Base(path.Dir(p)) == machinesGroup }
+
 // Manager makes groups under the root of the keeper's cgroup namespace, or
-// under a role's group in work, whose path from that root is prefix.
+// under a role's group in work or that one's for VMs, whose path from that
+// root is prefix.
 type Manager struct {
 	root   string
 	prefix string
@@ -447,7 +461,7 @@ func WorkCPU(cpu uint64, floor bool) uint64 { return cpu - ServiceCPU(cpu, floor
 // Role makes the role name's two groups: its leaf in service, which holds
 // its process and its relays, and its group in work, in which its spawns'
 // groups are made, directly in work for the floor's role and in rest for
-// every other. A bound of cpu is split between the two (ServiceCPU). It
+// every other, with the one for its VMs' in that (Machines). A bound of cpu is split between the two (ServiceCPU). It
 // answers the Manager of its spawns' groups and its leaf. Groups of that
 // name an earlier keeper left are removed first: every group of a spawn or
 // a VM it left in them is ended (cgroup.kill) and removed, so nothing of
@@ -474,7 +488,7 @@ func (t *Tree) Role(name string, cpu uint64, floor bool) (*Manager, *Group, erro
 		dir    string
 		parent bool
 		cpu    uint64
-	}{{leaf.path, false, ServiceCPU(cpu, floor)}, {work, true, WorkCPU(cpu, floor)}} {
+	}{{leaf.path, false, ServiceCPU(cpu, floor)}, {work, true, WorkCPU(cpu, floor)}, {filepath.Join(work, machinesGroup), true, 0}} {
 		if err := makeGroup(g.dir, g.parent); err != nil {
 			return nil, nil, fmt.Errorf("role %s: %w", name, err)
 		}
@@ -562,6 +576,12 @@ func (m *Manager) Limit() (uint64, bool, error) {
 		return 0, false, fmt.Errorf("memory.max of %s holds %q", m.root, value)
 	}
 	return bytes, true, nil
+}
+
+// Machines is the Manager of the groups of a role's VMs, where m is that of
+// its spawns' (Tree.Role).
+func (m *Manager) Machines() *Manager {
+	return &Manager{root: filepath.Join(m.root, machinesGroup), prefix: path.Join(m.prefix, machinesGroup)}
 }
 
 // Path is the manager's group as Own reads it, "/" for the namespace root.

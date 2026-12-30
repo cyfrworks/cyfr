@@ -133,6 +133,71 @@ operations:
       title: Stop
       labels: { thread: Thread }
 
+  # Of one's own threads and of the shared ones one sits in, those put away
+  # among them: in which something stands that somebody else said or put
+  # there, or that one's Aqua did, after the last thing one has seen. What an
+  # Aqua is still at work on is not there before that is done. A page is in
+  # the order of the threads' ids, and `more` says whether another follows.
+  thread.unread:
+    summary: In which of your threads there is something you have not seen.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last thread of the page before. It is a place in this list and
+        # reaches no thread.
+        after: { type: string, minLength: 1, maxLength: 64 }
+    answers:
+      unread:
+        type: object
+        additionalProperties: false
+        required: [threads, more]
+        properties:
+          threads:
+            type: array
+            maxItems: 500
+            items: { $ref: "#/$defs/Unread" }
+          more: { type: boolean }
+    words:
+      title: Unread threads
+      labels: { after: After }
+
+  # It is kept for its person alone, and told to nobody else who sits there.
+  # What was seen stays seen: an earlier place changes nothing.
+  thread.seen:
+    summary: Say how far you have seen a thread.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: thread, kind: thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, seq]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # The place of the last thing in it that was in view.
+        seq: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    answers:
+      seen: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { seen: done }
+    words:
+      title: Mark as seen
+      labels: { thread: Thread, seq: Up to }
+
 streams:
   thread.events:
     summary: What is said and done in a thread, in order.
@@ -151,7 +216,42 @@ streams:
     scope: thread
     kernel_only: false
 
+  # That these lists may not be as they were, and never what of them is
+  # another, nor whether anything is: a title, a name or a word is read of
+  # `thread.list`, `shared_thread.list` and `thread.unread`, by the right their
+  # reader has then.
+  thread.changes:
+    summary: That your threads, those you share, or what is unread there may not be as they were.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Lists" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+
 $defs:
+  Unread:
+    type: object
+    additionalProperties: false
+    required: [thread, seq, archived]
+    properties:
+      thread: { $ref: "#/$defs/ThreadRef" }
+      # The place of the last thing there that is not seen: whoever has seen as
+      # far has nothing unread.
+      seq: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      # Whether its person has put it away.
+      archived: { type: boolean }
+  Lists:
+    type: object
+    additionalProperties: false
+    required: [change]
+    properties:
+      # One as the stream opens, and one more each time: whoever hears it
+      # reads the lists again.
+      change: { type: integer, minimum: 1, maximum: 9007199254740991 }
   ThreadId:
     type: string
     minLength: 40

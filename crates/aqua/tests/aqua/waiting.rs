@@ -115,10 +115,13 @@ async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
     let (thread, _) = waits_at(&home, card(5)).await;
     let schedule = schedule(&home, thread, "A scheduled note").await;
     let text = "花".repeat(3_974);
+    let mut seen = 1;
     for n in 1..=22 {
         let note = format!("Scheduled pending {n:02}: {text}");
         let settings = json!({
             "schedule": schedule,
+            "seen": seen,
+            "seen_paused": false,
             "title": "Say it",
             "when": { "at": 4_102_444_800_000_u64 },
             "starts": { "thread": { "thread": thread, "note": note } },
@@ -130,10 +133,17 @@ async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
             &settings,
         )
         .await;
-        assert!(matches!(
-            home.opus.set(call).await.unwrap(),
-            ScheduleSetAnswer::Set { schedule: current, .. } if current == schedule
-        ));
+        let set = home.opus.set(call).await.unwrap();
+        let ScheduleSetAnswer::Set {
+            schedule: current,
+            revision,
+            ..
+        } = set
+        else {
+            panic!("nobody is asked")
+        };
+        assert_eq!(current, schedule);
+        seen = revision;
         fires(&home, schedule, n).await;
     }
     assert!(home.begun().is_none());

@@ -43,7 +43,20 @@ operations:
     words:
       title: Make a webhook
       sentence: Whoever can sign with this credential can start this under your name, until you end it.
-      labels: { title: Called, signed_with: Signed with, sent: Sent, starts: Starts, digest: As it was looked at }
+      labels:
+        title: Called
+        signed_with: Signed with
+        sent: Sent
+        sent.header: Header with the signature
+        sent.prefix: What stands before the signature
+        sent.delivery: Header that tells deliveries apart
+        starts: Starts
+        starts.reagent.entry: Starts the reagent
+        starts.reagent.function: By its function
+        starts.reagent.input: With
+        starts.thread.thread: Writes in the thread
+        starts.thread.note: What it writes there
+        digest: Fingerprint of what you looked at
 
   webhook.list:
     summary: What other services start for you by sending to an address.

@@ -10,9 +10,9 @@ export interface BuildCompileArgs {
 }
 export type BuildCompileAnswer = { asked: { card: CardId } } | { build: Build };
 
-/** What this CYFR can build with. */
+/** What this CYFR can build with, where that is known yet. A build waits for no such word. */
 export type BuildToolchainsArgs = Record<string, never>;
-export type BuildToolchainsAnswer = { toolchains: { toolchains: Array<Offered> } };
+export type BuildToolchainsAnswer = { toolchains: { toolchains: Array<Offered> } } | { unknown: Record<string, never> };
 
 /** Whether an entry's source can be built. */
 export interface BuildValidateArgs {
@@ -94,7 +94,7 @@ export const turns = {
   "build.toolchains": {
     "approval": "none",
     "effect": "read",
-    "summary": "What this CYFR can build with.",
+    "summary": "What this CYFR can build with, where that is known yet. A build waits for no such word.",
     "title": "Toolchains"
   },
   "build.validate": {

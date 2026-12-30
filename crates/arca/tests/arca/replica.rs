@@ -2281,3 +2281,65 @@ async fn what_is_committed_is_sent_before_all_that_waits() {
     }
     drop((store, opening));
 }
+
+/// A takeover that did not get to write the claim leaves the file here that it
+/// fetched. The home goes on where it is, and this node's witness is told how
+/// far. Once the home is this node's by its claim, and this node is put back to
+/// that moment, the file is refused: by what the witness knows, which is asked
+/// first, or by what the storage was told of. With the file out of the way the
+/// home has all that was acknowledged, and nothing of the file is lost by it.
+#[tokio::test]
+async fn a_file_that_a_takeover_left_is_refused_as_an_old_one_and_is_not_needed() {
+    let (storage, clock, folder) = (storage(), testkit::clock(), Folder::new());
+    let first = Replica {
+        standby: Some("node-b".to_owned()),
+        ..storage.replica("node-a")
+    };
+    let opening = kept(&folder, &clock, &first).await;
+    adds(&opening.store, 1).await.unwrap();
+    eventually("a copy", || has_base(&storage));
+    assert!(is_shipped(&opening.store, LONG));
+    killed(opening).await;
+    let takes = |storage: &Storage| Replica {
+        takeover: storage.version("claim"),
+        ..storage.replica("node-b")
+    };
+    storage.fails(|asked| match asked.op == "put" && asked.key == "claim" {
+        true => Fault::Lost,
+        false => Fault::None,
+    });
+    let here = Folder::new();
+    assert!(opened(&here, &clock, &takes(&storage)).is_err());
+    let left = Was::of(&here);
+    assert!(here.join("home.db").exists());
+    storage.fails(|_| Fault::None);
+    clock.start_again();
+    let more = opened(&folder, &clock, &first).unwrap();
+    adds(&more.store, 2).await.unwrap();
+    assert!(is_shipped(&more.store, LONG));
+    let known = more.store.generation();
+    killed(more).await;
+    let taken = opened(&here, &clock, &takes(&storage)).unwrap();
+    adds(&taken.store, 3).await.unwrap();
+    assert!(is_shipped(&taken.store, LONG));
+    killed(taken).await;
+    left.is_put_back(&here);
+    clock.start_again();
+    let own = storage.replica("node-b");
+    let version = storage.version("claim");
+    let refused = |floor| testkit::opening_claimed(&here, floor, DOMAINS, &clock, &own).err();
+    assert_eq!(refused(None), Some(OpenError::Behind));
+    assert!(matches!(
+        refused(Some(Mark::of(known))),
+        Some(OpenError::RolledBack { .. })
+    ));
+    assert_eq!(storage.version("claim"), version);
+    // As cyfr-hostd sets it aside.
+    for name in ["home.db-wal", "home.db-shm", "home.db"] {
+        let _ = std::fs::rename(here.join(name), here.join(format!("{name}.aside")));
+    }
+    let again =
+        testkit::opening_claimed(&here, Some(Mark::of(known)), DOMAINS, &clock, &own).unwrap();
+    assert_eq!(there(&again.store).await, [1, 2, 3]);
+    assert!(here.join("home.db.aside").exists());
+}

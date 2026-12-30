@@ -27,10 +27,12 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 	witnesses "github.com/cyfrworks/cyfr/enterprise/internal/witness"
 )
 
@@ -94,6 +96,12 @@ type side struct {
 	// wraps has something be done as its homes are asked, or is nil.
 	wraps func(Homes) Homes
 	runs  bool
+	// moves has the node's transfers go on too, as cyfr-hostd does.
+	moves     bool
+	transfers *transfer.Transfers
+	// rests has no standby go on while hostd.db holds something for a restore, as is so of
+	// cyfr-hostd.
+	rests bool
 }
 
 // at is a node of the bucket's with a hosting root of its own, which runs.
@@ -136,6 +144,7 @@ func (s *side) starts() {
 	}
 	s.witness = &witnesses.Witness{Rows: rows, Log: log}
 	s.host.Witness = s.witness
+	s.host.Unplaced = func(home string, do func()) error { return rows.Unplaced(home, s.key.ID(), do) }
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
@@ -145,6 +154,9 @@ func (s *side) starts() {
 	if s.change != nil {
 		s.change(&config, &stands)
 	}
+	if locus, is := s.host.Locus.(*locusdir.Locus); is {
+		rows.Unknown = locus.Take
+	}
 	if s.Node, err = homes.New(s.Context(), config); err != nil {
 		s.Fatal(err)
 	}
@@ -152,8 +164,15 @@ func (s *side) starts() {
 	if s.wraps != nil {
 		stands.Homes = s.wraps(s.Node)
 	}
-	if s.Standbys, err = Start(stands); err != nil {
+	if held, _ := rows.Restoring(); held && s.rests {
+		s.Standbys = still(stands)
+	} else if s.Standbys, err = Start(stands); err != nil {
 		s.Fatal(err)
+	} else if s.moves {
+		s.transfers, err = transfer.Start(transfer.Config{Key: s.key, Homes: s.Node, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+		if err != nil {
+			s.Fatal(err)
+		}
 	}
 	s.runs = true
 }
@@ -165,6 +184,10 @@ func (s *side) stops() {
 	}
 	s.runs = false
 	s.Standbys.Stop()
+	if s.transfers != nil {
+		s.transfers.Stop()
+		s.transfers = nil
+	}
 	within, done := context.WithTimeout(context.Background(), time.Minute)
 	defer done()
 	if err := errors.Join(s.Node.Stop(within), s.rows.Close()); err != nil {
@@ -334,7 +357,7 @@ func (s *side) is() fakehome.Answer {
 // eventually waits for what is to be so, and fails the test where it never is.
 func eventually(t *testing.T, what string, is func() bool, sides ...*side) {
 	t.Helper()
-	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(2 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {
 			for _, one := range sides {
 				all, _ := one.Standbys.List()
@@ -446,8 +469,8 @@ func (s *side) stands(bucket *replicatest.Bucket, home string, d time.Duration) 
 		s.Standbys.mu.Lock()
 		defer s.Standbys.mu.Unlock()
 		for _, t := range s.under {
-			if t.Home == home && t.watch.until.After(t.watch.since) {
-				version = t.watch.version
+			if t.Home == home && t.watch.Stood() > 0 {
+				version = t.watch.Version()
 			}
 		}
 		return version

@@ -42,6 +42,19 @@ async function watched(ms) {
   return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: dialog.contains(document.elementFromPoint(x + 4, y + 4)) };
 }
 
+/** In the kernel: presses the first `selector` whose text is `text` the moment its card is there, and says whether it found one. The card is closed as Escape closes it, and is back at once: a busy machine takes longer than a guard to get here. */
+function soon(selector, text) {
+  const dialog = document.querySelector("dialog.system");
+  return new Promise((pressed) => {
+    dialog.addEventListener("close", () => setTimeout(() => {
+      const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
+      found?.click();
+      pressed(Boolean(found));
+    }), { once: true });
+    dialog.close();
+  });
+}
+
 /** In the kernel: presses the open form's key once the form has stood for `ms`, as its person does who has read it. */
 export async function send(ms) {
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -75,7 +88,7 @@ export function person(page, kernel) {
   /** Signs on the account's page, and waits to be back at the home's kernel document. */
   async function sign() {
     await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
-    await page.call(ACCOUNT, () => document.getElementById("sign").click());
+    await page.call(ACCOUNT, () => void setTimeout(() => document.getElementById("sign").click()));
     await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/" && document.querySelector("iframe[src^='/_app/']") !== null);
   }
 
@@ -89,7 +102,7 @@ export function person(page, kernel) {
     // Above all a card says stands the kernel's own line: this CYFR, and who is signed in.
     await page.waitFor(kernel, "whose card it is", () => document.querySelector("dialog.system").firstElementChild.matches(".whose") && document.querySelector("dialog.system .whose").textContent.startsWith(`${location.origin} `) && /^(@[^ ]+ )?\(…[0-9a-f]{8}\)/.test(document.querySelector("dialog.system .whose .who").textContent));
     assert.equal(await page.call(kernel, () => document.activeElement?.className), "safe", "the safe answer has the focus");
-    assert.equal(await page.call(kernel, click, "dialog.system button", label), true);
+    assert.equal(await page.call(kernel, soon, "dialog.system button", label), true);
     const stood = await page.call(kernel, watched, GUARD_MS);
     assert.ok(stood.frames >= 5, "the card was watched frame by frame");
     assert.deepEqual({ ...stood, frames: 0 }, { frames: 0, moved: false, hidden: false, inView: true, top: true }, "the card stood still, in sight and on top for its guard");

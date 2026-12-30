@@ -93,6 +93,19 @@ pub(crate) const fn kind_word(kind: CredentialKind) -> &'static str {
     }
 }
 
+/// The same as a card says it: the words the form of a credential has.
+pub(crate) const fn kind_named(kind: CredentialKind) -> &'static str {
+    match kind {
+        CredentialKind::ApiKey => "API key",
+        CredentialKind::Bundle => "Bundle of secrets for code",
+        CredentialKind::Oauth => "Account you sign in to",
+        CredentialKind::OauthClient => "Client at a provider, for everyone here",
+        CredentialKind::Registry => "Registry login",
+        CredentialKind::Chat => "Chat bot token",
+        CredentialKind::Signing => "Signing secret",
+    }
+}
+
 /// Where a credential stands, as its person is told, or none for one that
 /// is not made yet: its person is at the provider's page.
 const fn state_said(state: EntryState) -> Option<State> {
@@ -385,11 +398,50 @@ pub(crate) fn called(
         };
         called.extend(name.map(|name| (arg, Says::NameAndId(inert(&name)))));
     }
+    called.extend(plainly(decl, asked));
     Ok(called)
 }
 
-/// What a confirmation calls the digest of what a secret is bound to.
+/// What a card of `decl` says of the credential it stores in words, where its
+/// argument is one of the wire's, or is empty and means something: its kind,
+/// and any path.
+pub(crate) fn plainly(decl: &OpDecl, asked: Arguments<'_>) -> Called {
+    if ![VaultPut::NAME, VaultAuthorize::NAME].contains(&decl.name) {
+        return Called::new();
+    }
+    let kind = asked.get("kind").and_then(json::Value::as_text);
+    let kind = KINDS.into_iter().find(|it| Some(kind_word(*it)) == kind);
+    let to = asked.get("destination").map(json::write);
+    let to = to.and_then(|to| serde_json::from_str::<Destination>(&to).ok());
+    let kind = kind.map(|it| ("kind", Says::Name(kind_named(it).to_owned())));
+    let paths = to.map(|to| ("destination.paths", Says::Each(paths_said(&to))));
+    kind.into_iter().chain(paths).collect()
+}
+
+const KINDS: [CredentialKind; 7] = [
+    CredentialKind::ApiKey,
+    CredentialKind::Bundle,
+    CredentialKind::Oauth,
+    CredentialKind::OauthClient,
+    CredentialKind::Registry,
+    CredentialKind::Chat,
+    CredentialKind::Signing,
+];
+
+/// The paths a credential that is bound to `to` goes to, as its card says them:
+/// each as it is matched, however it was spelled, and all of them as soon as
+/// one lets every path through.
+pub(crate) fn paths_said(to: &Destination) -> Vec<String> {
+    if to.has_every_path() {
+        return vec!["Every path".to_owned()];
+    }
+    to.paths.iter().map(ToString::to_string).collect()
+}
+
+/// What a confirmation calls the digest of what a secret is bound to, and what
+/// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
+pub(crate) const BOUND: &str = "Fingerprint of the limits sealed with this secret";
 
 /// A call's arguments as its operation has them.
 pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args, Refusal> {
@@ -438,7 +490,7 @@ pub(crate) fn shown_too(
         let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
         shown.push(Also::says("serves", "Whom it serves", everyone));
     }
-    shown.push(Also::says(BINDING, "Bound as", digest.to_string()));
+    shown.push(Also::says(BINDING, BOUND, digest.to_string()));
     Ok(shown)
 }
 

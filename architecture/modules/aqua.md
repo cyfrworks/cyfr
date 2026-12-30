@@ -108,6 +108,10 @@ Six operation families span the two persistence crates—one file each in `contr
 
 **`message.send` carries what its author points at.** `pointing?` is a `prima::canvas::Pointing` ([canvas.md](canvas.md) §4.10), accepted from a person and refused from a channel. It is of the canvas of the thread the message names, also when the message is sent `aside`. It is stored with the message and comes back in `thread.events`.
 
+**`thread.changes` says that a person's lists may not be as they were.** It is a projection of one item, a number: one as the stream opens, and one more after each change in the scopes the lists are of. It names no thread and no person, and says neither what changed nor whether anything did; whoever hears a number reads `thread.list`, `shared_thread.list`, and `thread.unread`, by the right they have then. A number too many costs one reading, and never a wrong list. Nothing is read to make one. The stream watches the person's athanor (`aqua.thread.listed`, and `sanctum.shared_thread.changed` for how they sit in a thread, which is theirs alone) and each shared thread they have a seat in (`sanctum.shared_thread.changed`, and `aqua.thread.listed` for what is said and put there) by one counter (`arca::Watch`), so what a change costs does not grow with the threads they sit in. Which threads those are is read again only as `sanctum.seat.changed` rises within their athanor. What happens in a thread they do not sit in wakes nothing of theirs, and what has changed by the time a number is made is told by that one. It ends with the session it was opened in, and with the person's right.
+
+**What is unread is kept by the home, for each person alone.** `aqua_seen` holds in the person's own athanor the last place they have seen of a thread, their own or one they sit in, so that it is the same on each of their devices; no row, stream, or answer of a shared thread says how far anybody has read. `thread.seen` moves it forward, never back, and never past what is there. `thread.unread` names the threads with something after that place, each with the place of the last of it, in pages and by the right their reader has then: in one's own, what one's Aqua or the home said, a card it put down, or that it could not answer; in a shared one, what somebody else or their Aqua said or put there. What a turn says and puts in its person's own thread counts once the turn has ended. A seat taken away leaves the place where it was, and is no way back in: without a seat the thread is not looked at.
+
 A message needs words or a file. `message.send` takes an empty body with one or more attachments and refuses a blank one without attachments as `message_empty`. An attachment-only message gives the brain the attached filenames. A text-only channel gets a prompt to write something if it sends a blank message.
 
 ### 3.3 Ports implemented
@@ -139,6 +143,7 @@ Each persistence crate declares its own crate-private `arca::Domain` marker and 
 | `aqua_notes` | `Athanor` | Body, source turn or person, `source_scopes`, and `gone` tombstone flag (clearing body and `source_scopes` while preserving note numbers and keyed replay) |
 | `aqua_cards` | `Either` | Thread cards: thread, kind, declared acts, published state, revision, `source_scopes` |
 | `aqua_attachments` | `Either` | Message, blob reference, name, media type, size |
+| `aqua_seen` | `Athanor` | How far its person has seen a thread, their own or one they sit in: the place of the last thing that was in their view |
 | `aqua_outbox_cursors` | `Home` | One row per `crates/aqua` consumer: the outbox position processed |
 | `aqua_parked` | `Home` | Outbox records a `crates/aqua` consumer failed ten times, retained until resolved ([arca.md](arca.md) §4.4) |
 
@@ -167,7 +172,7 @@ Only reactions that must execute reliably use outbox records with a named consum
 |---|---|---|
 | `aqua.message.posted` | outbox | `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`) |
 | `aqua.turn.ended` | outbox | `aqua.next`; `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`); `sanctum.run` (to withdraw the turn's open cards) |
-| `aqua.card.changed`, and each stream's head | `Signal` only | None: active stream subscribers re-read the row |
+| `aqua.card.changed`, `aqua.thread.listed` within its athanor, and each stream's head | `Signal` only | None: active stream subscribers re-read the row |
 
 Eleven outbox consumers run across the two persistence crates—eight in `crates/aqua` and three in `crates/aqua-memory`:
 

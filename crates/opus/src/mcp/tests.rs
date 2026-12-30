@@ -198,8 +198,8 @@ fn what_is_no_one_answer_is_none() {
     let many = format!("[{}]", vec!["0"; message::MAX_VALUES].join(","));
     let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
     for (what, why, says) in [
-        (&*many, Unreadable::TooMany, message::TOO_LONG),
-        (&*deep, Unreadable::TooDeep, message::TOO_LONG),
+        (&*many, Unreadable::TooMany, message::TOO_MUCH),
+        (&*deep, Unreadable::TooDeep, message::TOO_MUCH),
         ("1e999", Unreadable::Number, message::NO_ANSWER),
         (
             r#"{"a":1,"a":2}"#,
@@ -843,7 +843,7 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
                     ..response(200, JSON, "")
                 })
             }),
-            "tool_server_answer_too_long",
+            "tool_server_answer_too_large",
         ),
         // One its own transport ends for that, before the last of it is here.
         (
@@ -853,7 +853,7 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
                     ..response(200, JSON, "")
                 })
             }),
-            "tool_server_answer_too_long",
+            "tool_server_answer_too_large",
         ),
         // And one of more values than are read, in few bytes.
         (
@@ -1011,8 +1011,39 @@ async fn a_list_is_read_page_by_page_and_no_further_than_twenty() {
         )
     };
     let (listed, asked) = lists(wide).await;
-    assert_eq!(reason(listed.unwrap_err()), "tool_server_answer_too_long");
+    assert_eq!(reason(listed.unwrap_err()), "tool_server_list_too_long");
     assert_eq!(asked.lock().unwrap().len(), 2);
+    // So is one page that is past them by itself.
+    let huge = |asked: &Asked| {
+        let text = "x".repeat(9 * 1024 * 1024);
+        answers(asked, serde_json::json!({ "tools": [text] }))
+    };
+    let (listed, asked) = lists(huge).await;
+    assert_eq!(reason(listed.unwrap_err()), "tool_server_list_too_long");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+/// One small tool that is nested past what is read is no list that is too long:
+/// fewer of them would be read no better.
+#[tokio::test(start_paused = true)]
+async fn a_single_small_tool_with_deep_json_is_an_unreadable_answer() {
+    let (listed, asked) = lists(|asked| {
+        let mut schema = serde_json::json!({ "type": "string" });
+        for _ in 0..140 {
+            schema = serde_json::json!({ "type": "array", "items": schema });
+        }
+        let answer = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": asked.body["id"],
+            "result": { "tools": [{ "name": "one", "inputSchema": schema }] },
+        });
+        let body = answer.to_string();
+        assert!(body.len() < 8 * 1024);
+        Ok(response(200, JSON, &body))
+    })
+    .await;
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert_eq!(reason(listed.unwrap_err()), "tool_server_answer_too_long");
 }
 
 /// Nothing of a page is there any more once its tools were taken: whoever

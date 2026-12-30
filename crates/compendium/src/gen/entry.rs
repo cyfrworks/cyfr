@@ -67,6 +67,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("changes", "Changed defaults"), ("entry", "Entry")],
+            as_written: &["changes"],
             summary: "Choose the version of a reagent, a tincture or a scroll that is used.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"changes\":{\"description\":\"Changed defaults\",\"type\":\"object\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -143,6 +144,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            as_written: &[],
             summary: "Switch a reagent, a tincture or a scroll off and keep every version of it.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -233,6 +235,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "From"), ("into", "Yours")],
+            as_written: &[],
             summary: "Make a reagent, a tincture or a scroll of your own from one you have.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"From\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"into\":{\"description\":\"Yours\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\",\"into\"],\"type\":\"object\"}",
@@ -430,7 +433,7 @@ pub mod entry {
             revision: u64,
         },
         #[serde(rename = "functions")]
-        Functions { document: ::prima::json::Document, version: String },
+        Functions { digest: String, document: ::prima::json::Document, version: String },
         #[serde(rename = "held")]
         Held {
             content: Content,
@@ -465,6 +468,12 @@ pub mod entry {
             digest: Option<String>,
             fills: String,
             is: EntryInspectWebhookIs,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
             others: Vec<String>,
         },
     }
@@ -504,6 +513,7 @@ pub mod entry {
                 ("log", "Build"),
                 ("webhook", "Webhook"),
             ],
+            as_written: &[],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"webhook\":{\"description\":\"Webhook\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -617,6 +627,7 @@ pub mod entry {
                 ("public", "Public"),
                 ("registry", "Registry"),
             ],
+            as_written: &[],
             summary: "Make a version you built public in a registry.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"public\":{\"description\":\"Public\",\"type\":\"boolean\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -712,6 +723,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("registry", "Registry")],
+            as_written: &[],
             summary: "Get a version of a reagent, a tincture or a scroll from a registry.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -788,6 +800,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            as_written: &[],
             summary: "Remove a reagent, a tincture or a scroll and every version of it.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
@@ -883,6 +896,7 @@ pub mod entry {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "The reagents, tinctures and scrolls you have.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"kind\":{\"enum\":[\"reagent\",\"tincture\",\"scroll\"],\"type\":\"string\"},\"text\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",

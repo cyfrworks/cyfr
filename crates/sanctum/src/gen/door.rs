@@ -10,6 +10,7 @@ pub mod door {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct DoorAllowArgs {
         pub account: String,
+        pub seen: u64,
     }
     ::prima::object_only!(DoorAllowArgs);
     impl ::std::fmt::Debug for DoorAllowArgs {
@@ -20,6 +21,12 @@ pub mod door {
     impl ::prima::op::Bounded for DoorAllowArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("account", &self.account, 1, 255)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -36,6 +43,8 @@ pub mod door {
             )]
             person: Option<::prima::PersonId>,
         },
+        #[serde(rename = "changed")]
+        Changed { revision: u64 },
     }
     ::prima::object_only!(DoorAllowAnswer);
     impl ::std::fmt::Debug for DoorAllowAnswer {
@@ -63,7 +72,8 @@ pub mod door {
                 arg: "account",
                 kind: "account",
             }),
-            labels: &[("account", "Account")],
+            labels: &[("account", "Account"), ("seen", "As seen")],
+            as_written: &[],
             summary: "Let an account into this CYFR.",
             args_schema: None,
             title: "Let into this CYFR",
@@ -72,8 +82,13 @@ pub mod door {
         type Args = DoorAllowArgs;
         type Answer = DoorAllowAnswer;
         const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
-        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
-            Some(::prima::op::CameTo::Done)
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    DoorAllowAnswer::Allowed { .. } => ::prima::op::CameTo::Done,
+                    DoorAllowAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
         }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
@@ -131,6 +146,7 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            as_written: &[],
             summary: "Make someone an administrator of this CYFR no more.",
             args_schema: None,
             title: "Remove as administrator",
@@ -206,6 +222,7 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            as_written: &[],
             summary: "Let an account into this CYFR no more.",
             args_schema: None,
             title: "Remove from this CYFR",
@@ -303,6 +320,7 @@ pub mod door {
             recorded: true,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "Who may come into this CYFR, and who is in it.",
             args_schema: None,
             title: "People",
@@ -370,6 +388,7 @@ pub mod door {
                 kind: "account",
             }),
             labels: &[("account", "Account")],
+            as_written: &[],
             summary: "Make someone an administrator of this CYFR.",
             args_schema: None,
             title: "Make an administrator",
@@ -456,6 +475,7 @@ pub mod door {
         )]
         pub name: Option<String>,
         pub person: ::prima::PersonId,
+        pub revision: u64,
         pub state: MemberState,
     }
     ::prima::object_only!(Member);
@@ -485,6 +505,12 @@ pub mod door {
                 ::prima::op::check_text("name", value, 1, 39)?;
             }
             ::prima::op::check_written("person", &self.person, 40, 40)?;
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }

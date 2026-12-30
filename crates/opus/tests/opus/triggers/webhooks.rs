@@ -3,11 +3,14 @@
 
 //! A webhook as whoever sends to it meets one.
 
+use std::collections::BTreeSet;
+
 use compendium::ops::entry::EntryInspectWebhookIs;
 use compendium::ops::{
     EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer, EntryRemoveAnswer,
 };
 use opus::WEBHOOK_RECEIVED;
+use opus::ops::WebhookCreate;
 use prima::dest::{Destination, Scheme};
 use prima::digest::Digest;
 use prima::teller::{CredentialKind, Job};
@@ -16,7 +19,7 @@ use sanctum::VaultEntry;
 use sanctum::testing::store;
 
 use super::*;
-use crate::support::signs;
+use crate::support::{raised, settles, signs};
 
 const SIGNED: &str = "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -55,6 +58,7 @@ async fn told(
         is,
         digest,
         others,
+        ..
     } = answer.unwrap()
     else {
         panic!("of a webhook")
@@ -157,6 +161,62 @@ async fn a_webhook_is_not_made_of_another_reagent_than_was_looked_at() {
     removes_hook(&home).await;
     hook::held(&home, hook::LEAST).await;
     makes(&first).await.unwrap();
+}
+
+/// A person chooses among all of them, whichever answer they are in.
+#[tokio::test]
+async fn every_function_that_a_webhook_may_start_is_told_some_at_a_time() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let push = "push: func(webhook: webhook-request, branch: string) -> string;";
+    let more = |n| format!("    push-n{n}: func(webhook: webhook-request) -> string;\n");
+    let all: String = (0..129).map(more).collect();
+    let wit = hook::WIT.replacen(push, &format!("{push}\n{all}"), 1);
+    home.holds_component("hook", hook::LEAST, &wit).await;
+    let page = async |from: Option<u64>| {
+        let mut args = json!({ "entry": "r:local.hook", "webhook": "none" });
+        if let Some(from) = from {
+            args["from"] = json!(from);
+        }
+        let (me, gate) = (me(&home), home.sanctum.gate());
+        let call = gate.admit(&me, RawCall::new(to_raw_value(&args).unwrap().into()));
+        let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+        let EntryInspectAnswer::Webhook { others, next, .. } = answer.unwrap() else {
+            panic!("of a webhook")
+        };
+        (others, next)
+    };
+    let (mut found, mut pages, mut from) = (BTreeSet::new(), Vec::new(), None);
+    loop {
+        let (others, next) = page(from).await;
+        pages.push(others.len());
+        found.extend(others);
+        from = next;
+        if from.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages, [64, 64, 2]);
+    assert_eq!(found.len(), 130);
+    for named in ["push", "push-n0", "push-n128"] {
+        assert!(
+            found.contains(&format!("local:hook/api#{named}")),
+            "{named}"
+        );
+    }
+    // What each of them takes is told of the very same.
+    let (_, digest, _) = told(&home, "r:local.hook", "none").await;
+    let args = to_raw_value(&json!({ "entry": "r:local.hook", "functions": true })).unwrap();
+    let (me, gate) = (me(&home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+    let EntryInspectAnswer::Functions { digest: of, .. } = answer.unwrap() else {
+        panic!("its functions")
+    };
+    assert_eq!(digest, Some(of));
+    // The very last of a page is the last there is.
+    assert_eq!(page(Some(66)).await.0.len(), 64);
+    assert_eq!(page(Some(66)).await.1, None);
+    assert_eq!(page(Some(500)).await, (Vec::new(), None));
 }
 
 /// Removes every version of the reagent, as its person does.
@@ -416,15 +476,9 @@ async fn a_body_too_large_for_a_run_is_not_taken() {
     assert_eq!(given.len(), least.len() - 1 + most);
 }
 
-/// Whoever is to sign for a webhook is told first of all that keeps it from
-/// being made: how it is said, what it starts, what its sender signs with, and
-/// that there is no room for one more.
-#[tokio::test]
-async fn nobody_signs_for_a_webhook_that_would_not_be_made() {
-    let runtime = Runtime::nowhere();
-    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
-    hook::held(&home, hook::LEAST).await;
-    let entry = |number: u8, live: bool| VaultEntry {
+/// A credential that is sent nowhere, the one of this `number`.
+fn secret(number: u8, live: bool) -> VaultEntry {
+    VaultEntry {
         entry: EntryId::mint(1, [number; 10]),
         revision: 1,
         name: format!("Secret {number}"),
@@ -440,28 +494,202 @@ async fn nobody_signs_for_a_webhook_that_would_not_be_made() {
         live,
         entered: 1,
         expires_at: None,
+    }
+}
+
+/// Makes the webhook `args` in a home that asks its person to sign for it, who
+/// is at `browser` and may have signed `card`.
+async fn makes(
+    home: &Home,
+    browser: &Caller,
+    args: &Value,
+    card: Option<CardId>,
+) -> Result<(), GateRejection> {
+    let call = RawCall {
+        confirmation: card,
+        ..RawCall::new(to_raw_value(args).unwrap().into())
     };
+    let (first, again) = (home.opus.clone(), home.opus.clone());
+    let answered = home.sanctum.gate().answer::<WebhookCreate>(
+        browser,
+        call,
+        |call| Box::pin(async move { WebhookHandlers::create(&*first, call).await }),
+        |call| Box::pin(async move { WebhookHandlers::create_repeat(&*again, call).await }),
+    );
+    answered.await.map(drop)
+}
+
+/// What the card of the webhook `args` says, or none where nobody is asked.
+async fn card_of(home: &Home, browser: &Caller, args: &Value) -> Option<Vec<(String, String)>> {
+    let waits = makes(home, browser, args, None).await.unwrap_err();
+    let shown = raised(&home.sanctum, browser, waits.card()?).await;
+    settles(&home.sanctum, browser, shown.card, "cancel").await;
+    let facts = shown.facts.into_iter();
+    Some(facts.map(|fact| (fact.label, fact.value)).collect())
+}
+
+fn facts(said: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(label, value): &(&str, &str)| ((*label).to_owned(), (*value).to_owned());
+    said.iter().map(owned).collect()
+}
+
+/// The card of a webhook calls each part of it what its form does, and nothing
+/// by a name of the wire's.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_each_part_of_it_in_words() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    hook::held(&home, hook::LEAST).await;
+    store(
+        &home.sanctum,
+        home.me,
+        CredentialKind::Signing,
+        secret(6, true),
+    )
+    .await;
+    let sent = [
+        "What stands before the signature",
+        "Header that tells deliveries apart",
+        "Header with the signature",
+    ];
+    for (args, starts) in [
+        (
+            pushing("local:hook/api#push", json!({ "branch": "main" })),
+            vec!["Starts the reagent", "By its function", "With: branch"],
+        ),
+        (
+            noting(),
+            vec!["Writes in the thread", "What it writes there"],
+        ),
+    ] {
+        let said = card_of(&home, &browser, &args).await.unwrap();
+        let labels: BTreeSet<_> = said.iter().map(|(label, _)| label.as_str()).collect();
+        let whole = ["Called", "Signed with"].into_iter().chain(sent);
+        assert_eq!(labels, whole.chain(starts).collect());
+    }
+}
+
+/// What stands before a signature may be nothing, and that takes other
+/// deliveries than any text does: each reads as what it is, to its last space,
+/// and one that was not said is not on the card.
+#[tokio::test]
+async fn the_card_of_a_webhook_tells_an_empty_prefix_from_every_other() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    hook::held(&home, hook::LEAST).await;
+    store(
+        &home.sanctum,
+        home.me,
+        CredentialKind::Signing,
+        secret(6, true),
+    )
+    .await;
+    for starts in [noting(), pushing("local:hook/api#push", json!({}))] {
+        for (prefix, said) in [
+            (None, None),
+            (Some(""), Some(r#""""#)),
+            (Some(r#""""#), Some(r#""\"\"""#)),
+            (Some("sha256="), Some(r#""sha256=""#)),
+            (Some("sha256= "), Some(r#""sha256= ""#)),
+            (Some("null"), Some(r#""null""#)),
+        ] {
+            let mut args = starts.clone();
+            let sent = args["sent"].as_object_mut().unwrap();
+            sent.remove("prefix");
+            sent.extend(prefix.map(|it| ("prefix".to_owned(), json!(it))));
+            let whole = card_of(&home, &browser, &args).await.unwrap();
+            let mut of = whole
+                .iter()
+                .filter(|(label, _)| label == "What stands before the signature");
+            assert_eq!(
+                of.next().map(|(_, value)| value.as_str()),
+                said,
+                "{prefix:?}"
+            );
+            assert_eq!(of.next(), None);
+        }
+    }
+}
+
+/// What a webhook starts its function with is the caller's own document: its
+/// card says every member of it, as JSON writes that, and what a card cannot
+/// say whole is signed for by nobody.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_all_of_what_its_function_is_given() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    hook::held(&home, hook::LEAST).await;
+    store(
+        &home.sanctum,
+        home.me,
+        CredentialKind::Signing,
+        secret(6, true),
+    )
+    .await;
+    let says = async |input: Value| {
+        let args = pushing("local:hook/api#push", input);
+        let mut said = card_of(&home, &browser, &args).await?;
+        said.retain(|(label, _)| label.starts_with("With"));
+        Some(said)
+    };
+    for (input, said) in [
+        (json!({}), &[("With", "{}")][..]),
+        (
+            json!({ "branch": "main" }),
+            &[("With: branch", r#""main""#)],
+        ),
+        (
+            json!({ "branch": "main", "note": null }),
+            &[("With: branch", r#""main""#), ("With: note", "null")],
+        ),
+        (json!({ "publish": true }), &[("With: publish", "true")]),
+        (
+            json!({ "publish": "yes" }),
+            &[("With: publish", r#""yes""#)],
+        ),
+        (
+            json!({ "publish": "true" }),
+            &[("With: publish", r#""true""#)],
+        ),
+        (json!({ "options": {} }), &[("With: options", "{}")]),
+        (json!({ "options": "{}" }), &[("With: options", r#""{}""#)]),
+        (
+            json!({ "options": { "deep": { "is": [1, null, "2"] } } }),
+            &[("With: options: deep: is", r#"[1,null,"2"]"#)],
+        ),
+        (json!({ "": 1 }), &[(r#"With: """#, "1")]),
+        (json!({ "user-id": "" }), &[("With: user-id", r#""""#)]),
+    ] {
+        assert_eq!(says(input.clone()).await, Some(facts(said)), "{input}");
+    }
+    for input in [
+        // Two that have one name in what is signed.
+        json!({ "a_b": 1, "a": { "b": 2 } }),
+        json!({ "a.b": 1, "a": { "b": 2 } }),
+        // One that is named as a secret, and one that nobody would see.
+        json!({ "deep": { "password": "x" } }),
+        json!({ "note": "a\u{202e}b" }),
+    ] {
+        assert_eq!(says(input.clone()).await, None, "{input}");
+    }
+}
+
+/// Whoever is to sign for a webhook is told first of all that keeps it from
+/// being made: how it is said, what it starts, what its sender signs with, and
+/// that there is no room for one more.
+#[tokio::test]
+async fn nobody_signs_for_a_webhook_that_would_not_be_made() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    hook::held(&home, hook::LEAST).await;
     for (kind, kept) in [
-        (CredentialKind::Signing, entry(6, true)),
-        (CredentialKind::Signing, entry(7, false)),
-        (CredentialKind::Bundle, entry(8, true)),
+        (CredentialKind::Signing, secret(6, true)),
+        (CredentialKind::Signing, secret(7, false)),
+        (CredentialKind::Bundle, secret(8, true)),
     ] {
         store(&home.sanctum, home.me, kind, kept).await;
     }
-    let makes = async |args: &Value, card: Option<CardId>| {
-        let call = RawCall {
-            confirmation: card,
-            ..RawCall::new(to_raw_value(args).unwrap().into())
-        };
-        let (first, again) = (home.opus.clone(), home.opus.clone());
-        let answered = home.sanctum.gate().answer::<WebhookCreate>(
-            &browser,
-            call,
-            |call| Box::pin(async move { WebhookHandlers::create(&*first, call).await }),
-            |call| Box::pin(async move { WebhookHandlers::create_repeat(&*again, call).await }),
-        );
-        answered.await.map(drop)
-    };
+    let makes = async |args: &Value, card| makes(&home, &browser, args, card).await;
     let push = "local:hook/api#push";
     let with = |name: &str, value: Value| {
         let mut args = pushing(push, json!({}));

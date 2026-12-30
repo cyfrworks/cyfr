@@ -248,8 +248,12 @@ fn schedule(it: &Standing) -> Result<Document, Refusal> {
 }
 
 /// Every schedule there is, those that are paused with them.
-fn schedules(rows: &impl ScopedRead) -> Result<Picture<Document>, Refusal> {
-    let found = standings(rows)?;
+fn schedules(
+    opus: &Opus,
+    tx: &ReadTx<'_>,
+    rows: &impl ScopedRead,
+) -> Result<Picture<Document>, Refusal> {
+    let found = standings(opus, tx, rows)?;
     let revision = found.iter().map(|it| it.revision).max();
     let items = found.iter();
     let items = items.map(|it| Ok((it.schedule.id.to_string(), schedule(it)?)));
@@ -370,8 +374,10 @@ impl Opus {
         grant: Grant<SchedulesChanges>,
         after: Option<Seq>,
     ) -> Result<Items, Refusal> {
-        let look =
-            |_: &ReadTx<'_>, rows: &EitherRead<'_, '_>, _: &Of<SchedulesChanges>| schedules(rows);
+        let opus = self.clone();
+        let look = move |tx: &ReadTx<'_>, rows: &EitherRead<'_, '_>, _: &Of<SchedulesChanges>| {
+            schedules(&opus, tx, rows)
+        };
         let removed = |schedule_id: &str, at: u64| {
             document(&ScheduleItem::Removed {
                 schedule_id,

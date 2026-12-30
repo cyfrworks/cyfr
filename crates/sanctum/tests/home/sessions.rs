@@ -13,9 +13,9 @@ use prima::device::wire::{Admission, FromDevice, Hello};
 use prima::identity::Identifier;
 use prima::json as wire;
 use sanctum::ops::{
-    AthanorGet, AthanorHandlers, DoorAllow, DoorDeny, DoorHandlers, InvitationCreate,
-    InvitationHandlers, PairingHandlers, PairingReadmit, PairingRemove, PairingSettle,
-    PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock,
+    AthanorGet, AthanorHandlers, DoorDeny, DoorHandlers, InvitationCreate, InvitationHandlers,
+    PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd,
+    SessionHandlers, SessionList, SessionLock, SessionUnlock,
 };
 use sanctum::{DEVICES, Greeted, LetIn, NewSession, PersonCaller, Waits};
 
@@ -108,7 +108,7 @@ impl Unlocked {
 
 impl Home {
     /// `account`'s device says hello at `origin`, and signs in.
-    async fn says_hello(
+    pub(super) async fn says_hello(
         &self,
         account: &Account,
         origin: &str,
@@ -1458,7 +1458,7 @@ async fn whoever_begins_here_by_a_device_comes_in_by_the_door() {
     assert!(let_in.caller.device().unwrap().revoked().is_cancelled());
     let certificate = certificate_of(&let_in);
     not_let_in(&why_not(home.connects(&bob, ORIGIN, &certificate).await));
-    answer(call!(home, &admin, DoorAllow, DoorHandlers::allow, named));
+    super::door::lets_back(&home, &admin, &bob).await;
     not_let_in(&why_not(home.connects(&bob, ORIGIN, &certificate).await));
     not_let_in(&why_not(home.says_hello(&bob, ORIGIN, None).await));
 }

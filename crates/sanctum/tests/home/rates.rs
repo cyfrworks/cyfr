@@ -228,7 +228,7 @@ async fn every_operation(
         ChannelRevoke: json!({ "channel": standing }),
         ChannelUpdate: json!({ "channel": standing, "paused": true }),
         DecisionList: json!({}),
-        DoorAllow: json!({ "account": "a" }),
+        DoorAllow: json!({ "account": "a", "seen": 0 }),
         DoorDemote: json!({ "account": "a" }),
         DoorDeny: json!({ "account": "a" }),
         DoorList: json!({ "show": "people" }),

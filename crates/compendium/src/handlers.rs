@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use arca::ScopedRead;
+use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
@@ -84,7 +85,7 @@ const PIECE_BYTES: usize = 32 * 1024;
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
 /// The most functions a webhook may start that one answer names.
-const OTHERS: usize = 8;
+const OTHERS: usize = 64;
 
 /// Where the piece of `bytes` that begins at `from` ends, and where the next
 /// one begins. None begins past the end or within a character of a text.
@@ -304,11 +305,12 @@ fn described(
 }
 
 /// Whether a webhook may start `function` of `entry`, and what may be started
-/// so.
+/// so, `from` that one of them on.
 fn webhook(
     rows: &impl ScopedRead,
     entry: &EntryRef,
     function: &str,
+    from: Option<u64>,
 ) -> Result<EntryInspectAnswer, Refusal> {
     use entry::EntryInspectWebhookIs as Is;
     let (is, at) = match started::start(rows, entry, function)? {
@@ -317,6 +319,8 @@ fn webhook(
         Start::Function(at, function) if takes_delivery(&function) => (Is::Takes, Some(at)),
         Start::Function(at, _) => (Is::TakesNone, Some(at)),
     };
+    let from = usize::try_from(from.unwrap_or_default()).map_err(|_| NO_PIECE)?;
+    let (others, more) = started::receiving(rows, entry, from, OTHERS)?;
     Ok(EntryInspectAnswer::Webhook {
         fills: DELIVERY_ARGUMENT.to_owned(),
         is,
@@ -324,7 +328,8 @@ fn webhook(
             .map(|at| started::content(rows, &at))
             .transpose()?
             .map(|it| it.to_string()),
-        others: started::receiving(rows, entry, OTHERS)?,
+        next: more.then_some((from + others.len()) as u64),
+        others,
     })
 }
 
@@ -366,13 +371,14 @@ async fn inspect(
         }
         if call.args().functions == Some(true) {
             let held = of.held_for(&call, &rows, asked)?;
+            let digest = started::content_of(&rows, &held);
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
-            return Ok(Read::Functions(version.to_owned(), functions));
+            return Ok(Read::Functions(version.to_owned(), digest, functions));
         }
         has_read(&call, &entries::drew_on(&rows, asked)?);
         if let Some(function) = &call.args().webhook {
-            let answer = webhook(&rows, asked, function)?;
+            let answer = webhook(&rows, asked, function, from)?;
             return Ok(Read::Entry(Box::new(answer), None));
         }
         let (answer, source) = described(&of, &rows, asked, page)?;
@@ -392,7 +398,8 @@ async fn inspect(
             };
             Ok(EntryInspectAnswer::Log { build, next, text })
         }
-        Read::Functions(version, functions) => Ok(EntryInspectAnswer::Functions {
+        Read::Functions(version, digest, functions) => Ok(EntryInspectAnswer::Functions {
+            digest: digest.to_string(),
             document: document(&format!("{{\"functions\":{functions}}}"))?,
             version,
         }),
@@ -453,8 +460,9 @@ enum Read {
     File(String, sources::Tree),
     /// Of which version of a scroll, the file's path, and that version's files.
     Held(String, String, arca::BlobRef),
-    /// Of which version, and its functions as they are stored.
-    Functions(String, String),
+    /// Of which version, what all of that is, and its functions as they are
+    /// stored.
+    Functions(String, Digest, String),
     Log(prima::RunId, Option<arca::BlobRef>),
 }
 
@@ -655,7 +663,7 @@ impl BuildHandlers for Compendium {
 
     fn toolchains(
         &self,
-        _call: Admitted<BuildToolchains>,
+        call: Admitted<BuildToolchains>,
     ) -> BoxFuture<'_, Result<BuildToolchainsAnswer, Refusal>> {
         const NOTHING_BUILDS: Refusal = Refusal::new(
             Class::Unavailable,
@@ -663,8 +671,14 @@ impl BuildHandlers for Compendium {
             "Nothing builds just now.",
         );
         Box::pin(async move {
-            let found = self.builds().toolchains().await;
-            let toolchains = found.map_err(|_| NOTHING_BUILDS)?;
+            let whose = self
+                .core
+                .store()
+                .read(move |tx| Ok::<_, Refusal>(call.enter(tx)?.athanor()));
+            let found = self.builds().toolchains(whose.await?).await;
+            let Some(toolchains) = found.map_err(|_| NOTHING_BUILDS)? else {
+                return Ok(BuildToolchainsAnswer::Unknown {});
+            };
             let offered = |it: crate::Toolchain| build::Offered {
                 digest: it.digest.to_string(),
                 name: it.name,

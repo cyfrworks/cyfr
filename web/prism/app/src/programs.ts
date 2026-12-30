@@ -11,6 +11,7 @@ import { type Field, type Ground, type Listing, Missing, type Page, bytes, metad
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, misfit } from "./settings/credentials.ts";
+import type { Choice } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
 const PROVIDERS: Record<string, { url: string; placement: string }> = {
@@ -131,6 +132,12 @@ function filled(count: number): string {
 
 /** What is said of a folder once it was emptied. */
 const GONE = "What was in it is gone.";
+
+/** The programs a person added that are used in the way `way`, by name. */
+export async function programChoices({ kernel }: Ground, way: "mcp" | "brain"): Promise<Choice[]> {
+  const { programs } = await kernel.call("program.list", {});
+  return programs.programs.filter((one) => one.way === way).map(({ program }) => [program, program]);
+}
 
 /** Why a program did not reach a host it asked for by name, and what to do about it. */
 const REFUSED: Record<RefusalReason, string> = {

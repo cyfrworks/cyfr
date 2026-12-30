@@ -289,6 +289,7 @@ func newRolesKeeper(t *testing.T, cpus map[string]uint64) *rolesKeeper {
 		for _, r := range k.s.roles {
 			r.leaf.KillBy(time.Now())
 			_ = r.leaf.Remove()
+			_ = os.Remove(r.groups.Machines().Dir())
 			_ = os.Remove(r.groups.Dir())
 		}
 	})

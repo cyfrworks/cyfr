@@ -87,7 +87,7 @@ operations:
       labels: { entry: Entry }
 
   build.toolchains:
-    summary: What this CYFR can build with.
+    summary: What this CYFR can build with, where that is known yet. A build waits for no such word.
     effect: read
     planes: [external, turn]
     turn_approval: none
@@ -108,6 +108,9 @@ operations:
             type: array
             maxItems: 16
             items: { $ref: "#/$defs/Offered" }
+      # Where the caller's builds go is settled with the first thing of theirs
+      # that is built or run, and holds for a while after the last.
+      unknown: { type: object, additionalProperties: false, properties: {} }
     words:
       title: Toolchains
 

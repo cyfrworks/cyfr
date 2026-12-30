@@ -7,6 +7,7 @@
       "host_api": ["crates/opus", "crates/prima", "crates/teller"],
       "instance_wire": ["crates/prima"],
       "keeper_protocol": ["crates/compendium", "crates/opus", "crates/prima"],
+      "locus_groups": [],
       "locus_homes": ["crates/cyfrd", "crates/prima", "crates/teller"],
       "locus_pool": ["crates/opus", "crates/prima"],
       "locus_roles": [],
@@ -29,7 +30,7 @@
       "cards_stream": ["crates/aqua"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
-      "json_form": ["crates/compendium", "crates/prima"],
+      "json_form": ["crates/compendium", "crates/prima", "web/prism/app"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
       "prose_links": ["crates/aqua-core"],
       "reagent_features": ["crates/compendium"]

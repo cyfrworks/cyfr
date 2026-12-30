@@ -220,6 +220,7 @@ impl Operation for Titled {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
         labels: &[("title", "Called"), ("tags", "Tags")],
+        as_written: &[],
         ..*Posing::DECL
     };
     type Args = Title;
@@ -602,11 +603,11 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     let details = [
         ("destination_hosts", list("api.example.com")),
         ("destination_methods", list("POST")),
-        ("destination_paths", Detail::List(Vec::new())),
+        ("destination_paths", list("Every path")),
         ("destination_port", text("443")),
         ("destination_scheme", text("https")),
         ("disclosable", text("no")),
-        ("kind", text("api_key")),
+        ("kind", text("API key")),
         ("name", text("My key")),
         ("placement", text("authorization: Bearer {}")),
         (
@@ -634,11 +635,18 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         let label = shown.labels.iter().find(|(named, _)| named == name);
         label.map(|(_, label)| label.as_str())
     };
-    assert_eq!(label("binding"), Some("Bound as"));
-    assert_eq!(label("name"), Some("Name"));
     assert_eq!(
-        label("destination_hosts"),
-        Some("Where it may be sent: hosts")
+        label("binding"),
+        Some("Fingerprint of the limits sealed with this secret")
+    );
+    assert_eq!(label("name"), Some("Name"));
+    assert_eq!(label("destination_hosts"), Some("CYFR sends it only to"));
+    // Nothing is called by a name of the wire's, after what holds it.
+    let mut called = shown.labels.iter().map(|(_, label)| label);
+    assert!(
+        called.all(|label| !label.contains(": ")),
+        "{:?}",
+        shown.labels
     );
     // The secret is no part of it, and neither is what nobody has a word for.
     let shown = prima::json::write(&shown.to_json());

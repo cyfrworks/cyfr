@@ -468,11 +468,15 @@ impl Home {
     }
 
     async fn acts(&self, raw: RawCall) -> Result<Value, GateRejection> {
+        self.acts_as(&self.who, raw).await
+    }
+
+    async fn acts_as(&self, who: &Caller, raw: RawCall) -> Result<Value, GateRejection> {
         // No two things happen at one time, so that the last one is told.
         self.clock.advance_ms(1);
         let (first, again) = (self.opus.clone(), self.opus.clone());
         let answered = self.sanctum.gate().answer::<ProgramSession>(
-            &self.who,
+            who,
             raw,
             |call| Box::pin(async move { ProgramHandlers::session(&*first, call).await }),
             |call| Box::pin(async move { again.session_repeat(call).await }),

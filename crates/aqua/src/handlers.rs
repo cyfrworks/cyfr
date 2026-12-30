@@ -17,6 +17,7 @@ use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
 use crate::engine::Engine;
 use crate::hand::Doing;
+use crate::lists::News;
 use crate::messages::{self, Attaching, By, Messages};
 use crate::notes::{self, NoteBy, Notes};
 use crate::ops::card::{
@@ -24,20 +25,21 @@ use crate::ops::card::{
     CardStands, Now,
 };
 use crate::ops::note::{Note, NoteBy as Wrote};
-use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
+use crate::ops::thread::{Lists, Thread, ThreadEvent, ThreadKind as Kind, Unread};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
     CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
     CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
     MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
     NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
-    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
+    ThreadListAnswer, ThreadSeen, ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread,
+    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
 use crate::turns::Begun;
-use crate::{Aqua, canvas, events};
+use crate::{Aqua, canvas, events, lists};
 
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -367,6 +369,68 @@ impl ThreadHandlers for Aqua {
             });
             stopped.await
         })
+    }
+
+    fn unread(
+        &self,
+        call: Admitted<ThreadUnread>,
+    ) -> BoxFuture<'_, Result<ThreadUnreadAnswer, Refusal>> {
+        let shared_threads = self.engine.sanctum.shared_threads();
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let seats = call.seats(tx)?;
+            let shared = seats.iter().map(|seat| (seat.thread(), tx.shared(seat)));
+            let mut news = lists::unread(call.person(), &rows, shared)?;
+            if let Some(after) = &call.args().after {
+                news.retain(|news| news.thread.to_string() > *after);
+            }
+            let more = news.len() > threads::UNREAD;
+            news.truncate(threads::UNREAD);
+            let sits = |thread| seats.iter().find(|seat| seat.thread() == thread);
+            let threads = news.into_iter().map(|News { thread, seq }| {
+                let archived = match thread {
+                    ThreadRef::Own(own) => Threads::get(&rows, own)?.archived,
+                    ThreadRef::Shared(shared) => match sits(shared) {
+                        Some(seat) => shared_threads.is_put_away(tx, seat)?,
+                        None => false,
+                    },
+                };
+                Ok(Unread {
+                    archived,
+                    seq: seq.0,
+                    thread,
+                })
+            });
+            let threads = threads.collect::<Result<_, Refusal>>()?;
+            Ok(ThreadUnreadAnswer::Unread { more, threads })
+        }))
+    }
+
+    fn seen(&self, call: Admitted<ThreadSeen>) -> BoxFuture<'_, Result<ThreadSeenAnswer, Refusal>> {
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let args = call.args();
+            let rows = tx.athanor(&call.enter(tx)?);
+            let last = match args.thread {
+                // They sit there now, or have seen nothing of it.
+                at @ ThreadRef::Shared(thread) => {
+                    threads::head(&tx.shared(&call.seat(tx, thread)?), at)?
+                }
+                at @ ThreadRef::Own(thread) => {
+                    Threads::get(&rows, thread)?;
+                    threads::head(&rows, at)?
+                }
+            };
+            lists::sees(&rows, args.thread, Seq(args.seq), last)?;
+            Ok(ThreadSeenAnswer::Seen {})
+        }))
+    }
+
+    fn changes(
+        &self,
+        grant: Grant<ThreadChanges>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Lists>>>, Refusal>> {
+        Box::pin(lists::open(self.engine.store(), grant, after))
     }
 
     fn events(

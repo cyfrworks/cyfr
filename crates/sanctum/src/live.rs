@@ -319,6 +319,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
     Ok(DecisionRow {
         id: 0,
         person: met.caller.person().ok_or(NOBODY)?,
+        place: 0,
         actor: serde_json::to_string(&actor).ok(),
         named,
         stream,

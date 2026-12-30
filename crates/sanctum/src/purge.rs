@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use arca::{Consumer, ConsumerSpec, Delivered, Lane, OutboxRecord, Reaction, StoreError, WriteTx};
 use prima::task::{Exit, Token};
-use prima::{Reason, Refusal, Revision, ScopeId};
+use prima::{PersonId, Reason, Refusal, Revision, ScopeId};
 use tokio::time::{sleep, timeout};
 
 use crate::Core;
@@ -47,12 +47,24 @@ const AGAIN_IN: Duration = Duration::from_millis(100);
 /// What was only counted of the last hour is in no row.
 const COUNT_LOST: Reason = Reason::new("decision_count_lost");
 
+/// Has `person` be at another revision: what they kept is no more what an
+/// administrator was shown of it, and whoever says yes to that is told so
+/// (`door::allow`).
+fn is_other(rows: &RowsMut<'_, '_>, person: PersonId) -> Kept<()> {
+    if let Some(mut row) = rows.person(person)? {
+        row.rev += 1;
+        rows.set_person(&row)?;
+    }
+    Ok(())
+}
+
 /// Begins erasing `athanor`: nobody enters it again, and every domain is owed
 /// the record that has it delete what it keeps there.
 pub(crate) fn begin(rows: &RowsMut<'_, '_>, mut athanor: AthanorRow) -> Kept<()> {
     athanor.state = AthanorState::Purging;
     athanor.rev += 1;
     rows.set_athanor(&athanor)?;
+    is_other(rows, athanor.person)?;
     let record = OutboxRecord {
         kind: ATHANOR_PURGING,
         source_id: athanor.id.to_string(),
@@ -247,6 +259,7 @@ impl Consumer for Purge {
                     if !rows.purge_athanor(athanor.id, athanor.person, BATCH)? {
                         return Ok(Reaction::More);
                     }
+                    is_other(&rows, athanor.person)?;
                     tx.forgets_parked(record)?;
                 }
             }
