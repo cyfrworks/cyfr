@@ -1167,9 +1167,11 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
     assert_eq!(grant, asked);
 
     // New tokens are the account's next revision.
-    let (came_to, job) = step(GrantStep::Refresh { address }, granted.clone()).await;
+    let revision = account.revision;
+    let refresh = || GrantStep::Refresh { revision, address };
+    let (came_to, job) = step(refresh(), granted.clone()).await;
     let next = prima::teller::Binding {
-        revision: account.revision + 1,
+        revision: revision + 1,
         ..account
     };
     assert_eq!(came_to, Ok((granted, Some(next))));
@@ -1180,11 +1182,7 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
     assert_eq!(grant, Grant::Refresh { account, address });
 
     let (why, sent) = (TellerRefusal::GrantRefused, true);
-    let refused = step(
-        GrantStep::Refresh { address },
-        Answer::Refused { why, sent },
-    )
-    .await;
+    let refused = step(refresh(), Answer::Refused { why, sent }).await;
     let refused = refused.0.unwrap_err();
     assert_eq!(named(&refused), (Class::SetupRequired, "grant_refused"));
 }
@@ -1814,7 +1812,11 @@ async fn a_provider_that_may_have_been_asked_is_not_asked_again() {
     let begin = GrantStep::Begin;
     assert!(jobs::exchange(&custody, entry(), begin).await.is_ok());
     let address = "104.18.6.192:443".parse().unwrap();
-    let lost = jobs::exchange(&custody, entry(), GrantStep::Refresh { address }).await;
+    let refresh = GrantStep::Refresh {
+        revision: 1,
+        address,
+    };
+    let lost = jobs::exchange(&custody, entry(), refresh).await;
     assert_eq!(named(&lost.unwrap_err()), UNCERTAIN);
     served.await.unwrap();
 }
