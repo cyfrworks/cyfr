@@ -59,6 +59,13 @@ const (
 	// its guest rather than send it.
 	MaxCalls   = 64
 	MaxFetches = 16
+	// ConnectionPlaces are those of a runner's pinned fetches, which have a connection
+	// at the service, and PlainPlaces and SecuredPlaces what one has over http and over
+	// https. A runner waits for them before it asks for a pin, and the service makes
+	// no connection past them.
+	ConnectionPlaces = 42
+	PlainPlaces      = 3
+	SecuredPlaces    = 7
 )
 
 // Kind is a relay frame's kind.

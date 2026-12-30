@@ -176,6 +176,13 @@ func (s *relayState) fetchFrame(f runnerwire.Frame, room *request) (error, bool)
 		if far {
 			defer func() { <-s.p.Shared.far }()
 		}
+		// Its runner waited for them. One that is past them all the same, as another that
+		// was given up is just ending, waits here.
+		place, ok := s.places.Ask(ctx, request.places())
+		if !ok {
+			return "timeout"
+		}
+		defer place.Return()
 		return s.pinnedFetch(ctx, ft.re, b, request)
 	})
 	return nil, false
@@ -810,6 +817,17 @@ func names(pin pinned.Pin, uri network.URI) bool {
 		return false
 	}
 	return network.Downcase(unbracket(pin.Host)) == network.Downcase(unbracket(*uri.Host))
+}
+
+// places is how many of its runner's places the fetch has. One stands for 24 KiB of what a
+// fetch holds beside the 15 that an attached one does, which has no connection of its own
+// here and no place: over http a fetch holds 72 more, and TLS tlsHolds beside that. So what
+// a runner's fetches hold at the most is all of its places, and sixteen attached.
+func (r *pinnedRequest) places() int64 {
+	if r.pin.Scheme == "https" {
+		return runnerwire.SecuredPlaces
+	}
+	return runnerwire.PlainPlaces
 }
 
 const (
