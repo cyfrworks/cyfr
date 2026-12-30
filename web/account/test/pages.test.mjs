@@ -102,8 +102,10 @@ function der(raw) {
 // The directory and registry at ORIGIN, in memory: every write is checked
 // as cyfr.run checks it (a genesis walked, an entry extended onto the
 // head), and `lose(path)` drops the answer to the next write on a path
-// after applying it, as a network that fails on the way back does.
-function world({policy = {version: "v1", url: `${ORIGIN}/terms`}, required = null} = {}) {
+// after applying it, as a network that fails on the way back does. The
+// current terms are `policy`'s, which a test changes as an operator does: an
+// acceptance of another version is refused, and one that was taken stands.
+function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
   const logs = new Map()
   const accepted = new Map()
   const handles = new Map()
@@ -144,17 +146,16 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}, required = nul
     if (!(await crypto.subtle.verify("Ed25519", key, unb64(sig, 64), utf8(jcs(unsigned))))) return envelope(401, "BAD_SIGNATURE")
     sent.push(request)
     if (path === "/v1/legal/accept") {
+      if (request.body.policy_version !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
       accepted.set(request.identifier, request.body.policy_version)
       return json(200, {accepted: request.body.policy_version})
     }
-    if (required.version && accepted.get(request.identifier) !== required.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
+    if (policy && !accepted.has(request.identifier)) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
     const holder = handles.get(request.body.handle)
     if (holder && holder !== request.identifier) return envelope(409, "SLUG_TAKEN")
     handles.set(request.body.handle, request.identifier)
     return json(200, {handle: request.body.handle})
   }
-
-  required = {version: required}
 
   async function fetch(url, init = {}) {
     const {pathname, search} = new URL(url)
@@ -184,7 +185,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}, required = nul
     return json(200, {identifier, from: after + 1, next: null, head: state.head, length: entries.length, entries: entries.slice(after + 1)})
   }
 
-  return {fetch, logs, handles, sent, required, lose: (path) => losing.add(path)}
+  return {fetch, logs, handles, sent, lose: (path) => losing.add(path)}
 }
 
 function memoryStorage() {
@@ -1307,7 +1308,6 @@ describe("review regressions", () => {
     await assert.rejects(first.submit(), Unreachable)
 
     policy.version = "v2"
-    net.required.version = "v2"
     const env = environment(passkey, net, {storage})
     env.clock.now += 10 * 60 * 1000
     const resumed = await Creation.open(env)
@@ -1560,9 +1560,12 @@ describe("/account/new terms", () => {
   test("draws the terms again when the registry asks for them after they changed", async () => {
     const doc = documentFor("new")
     const passkey = await authenticator(identity.keys.passkey_1, null)
-    const env = servingTerms({...environment(passkey, world({required: "v2"})), location: {hash: ""}}, termsAnswer)
+    const policy = {version: "v1", url: `${ORIGIN}/terms`}
+    const net = world({policy})
+    const env = servingTerms({...environment(passkey, net), location: {hash: ""}}, termsAnswer)
     await createdRun(doc, env)
     await settled()
+    policy.version = "v2"
     doc.getElementById("name").value = "alice"
     doc.getElementById("accept").checked = true
     doc.getElementById("accept").handlers.change()
@@ -1575,7 +1578,92 @@ describe("/account/new terms", () => {
     assert.equal(box.hidden, false)
     assert.deepEqual(box.children.flatMap(tags), ["h2", "p"])
     assert.equal(doc.getElementById("policy-again-link").textContent, "Terms of Service")
-    assert.equal(doc.getElementById("policy-again-version").textContent, ", version v1")
+    assert.equal(doc.getElementById("policy-again-version").textContent, ", version v2")
+    assert.equal(net.handles.size, 0)
+    doc.getElementById("accept-again").checked = true
+    doc.getElementById("accept-again").handlers.change()
+    await doc.getElementById("policy-again-submit").click()
+    await settled()
+    assert.deepEqual([...net.handles.keys()], ["alice"], "the terms shown are the ones accepted, and the account is finished")
+  })
+
+  // "That's me" and "I saved it" on a page whose terms change once they were
+  // accepted: it stands at the question for the new ones. Answers the code.
+  async function changedMeanwhile(doc, env, policy) {
+    await createdRun(doc, env)
+    await settled()
+    doc.getElementById("name").value = "alice"
+    doc.getElementById("accept").checked = true
+    doc.getElementById("accept").handlers.change()
+    await doc.getElementById("create").click()
+    const code = text(doc.getElementById("code"))
+    policy.version = "v2"
+    await doc.getElementById("saved").click()
+    await settled()
+    assert.equal(doc.getElementById("policy-again").hidden, false)
+    return code
+  }
+  const accepting = (net) => net.sent.filter((request) => request.operation === "policy.accept").map((request) => request.body.policy_version)
+
+  test("asks with an empty box after every change, and accepts nothing while it is empty", async () => {
+    const doc = documentFor("new")
+    const policy = {version: "v1", url: `${ORIGIN}/terms`}
+    const net = world({policy})
+    const env = servingTerms({...environment(await authenticator(identity.keys.passkey_1, null), net), location: {hash: ""}}, termsAnswer)
+    await changedMeanwhile(doc, env, policy)
+    const box = doc.getElementById("accept-again")
+    const button = doc.getElementById("policy-again-submit")
+    for (const [shown, next] of [["v2", "v3"], ["v3", "v4"], ["v4", "v4"]]) {
+      const asked = accepting(net)
+      assert.equal(doc.getElementById("policy-again").hidden, false)
+      assert.equal(doc.getElementById("policy-again-version").textContent, `, version ${shown}`)
+      assert.equal(box.checked, false, `the box for ${shown} is empty`)
+      assert.equal(button.disabled, true, `the button for ${shown} waits for it`)
+      await button.handlers.click()
+      await settled()
+      assert.deepEqual(accepting(net), asked, `${shown} is not accepted while the box is empty`)
+      box.checked = true
+      box.handlers.change()
+      assert.equal(button.disabled, false)
+      policy.version = next
+      await button.click()
+      await settled()
+    }
+    assert.deepEqual(accepting(net), ["v1", "v2", "v3", "v4"])
+    assert.deepEqual([...net.handles.keys()], ["alice"])
+  })
+
+  test("goes on with the same account for whoever left at the question", async () => {
+    const policy = {version: "v1", url: `${ORIGIN}/terms`}
+    const net = world({policy})
+    const storage = memoryStorage()
+    const passkey = await authenticator(identity.keys.passkey_1, null)
+    const opened = (now) => servingTerms({...environment(passkey, net, {storage, now}), location: {hash: ""}}, termsAnswer)
+    const start = 1790000000000
+    const code = await changedMeanwhile(documentFor("new"), opened(start), policy)
+    assert.equal(net.logs.size, 1, "the account is registered, and has no name")
+    assert.equal(net.handles.size, 0)
+
+    const doc = documentFor("new")
+    await createdRun(doc, opened(start + 23 * 60 * 60 * 1000))
+    await settled()
+    assert.equal(doc.getElementById("resume").hidden, false, "the page offers to go on")
+    assert.equal(doc.getElementById("resume-name").textContent, "@alice")
+    doc.getElementById("resume-code").value = code
+    await doc.getElementById("resume-continue").click()
+    await settled()
+    assert.equal(doc.getElementById("policy-again").hidden, false, "and asks for the terms now current")
+    assert.equal(doc.getElementById("policy-again-version").textContent, ", version v2")
+    assert.equal(doc.getElementById("accept-again").checked, false)
+    assert.equal(doc.getElementById("policy-again-submit").disabled, true)
+    doc.getElementById("accept-again").checked = true
+    doc.getElementById("accept-again").handlers.change()
+    await doc.getElementById("policy-again-submit").click()
+    await settled()
+    assert.equal(doc.getElementById("done").hidden, false)
+    assert.equal(net.logs.size, 1, "no second account")
+    assert.deepEqual([...net.handles], [["alice", [...net.logs.keys()][0]]])
+    assert.equal(storage.length, 0, "nothing is left to go on with")
   })
 })
 

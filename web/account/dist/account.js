@@ -1794,15 +1794,18 @@
       }
       if (found.error !== "handle_not_found") refuse(found.error);
       const { accepted, accept } = this.attempt;
-      if (accepted !== null && !accept?.done) {
-        await this.send("accept", "policy.accept", { policy_version: accepted });
-        this.keep({ accept: { ...this.attempt.accept, done: true } });
-      }
       try {
+        if (accepted !== null && !accept?.done) {
+          await this.send("accept", "policy.accept", { policy_version: accepted });
+          this.keep({ accept: { ...this.attempt.accept, done: true } });
+        }
         await this.send("claim", "handle.claim", { handle: name });
       } catch (error) {
         if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken");
-        if (error instanceof Refusal && error.reason === "policy_required") refuse("policy_changed");
+        if (error instanceof Refusal && error.reason === "policy_required") {
+          this.config = { ...this.config, policy: (await readConfig(this.env.origin, this.env.fetch)).policy };
+          refuse("policy_changed");
+        }
         throw error;
       }
     }
@@ -1861,6 +1864,15 @@
       showWayBack(doc, request);
       only(doc, "done-late");
     };
+    const acceptAgain = $(doc, "accept-again");
+    const again = $(doc, "policy-again-submit");
+    const readyAgain = () => again.disabled = !acceptAgain.checked;
+    const askAgain = () => {
+      acceptAgain.checked = false;
+      readyAgain();
+    };
+    acceptAgain.addEventListener("change", readyAgain);
+    askAgain();
     const proceed = async () => {
       only(doc, "working");
       say(doc, "working-error", "");
@@ -1876,7 +1888,7 @@
         }
         if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
           showTerms(doc, env2, creation.config.policy, TERMS_AGAIN);
-          $(doc, "accept-again").checked = false;
+          askAgain();
           only(doc, "policy-again");
           return;
         }
@@ -1931,14 +1943,10 @@
         await proceed();
       })
     );
-    const acceptAgain = $(doc, "accept-again");
-    const again = $(doc, "policy-again-submit");
-    const readyAgain = () => again.disabled = !acceptAgain.checked;
-    acceptAgain.addEventListener("change", readyAgain);
-    readyAgain();
     again.addEventListener(
       "click",
       () => attempt(doc, again, "policy-again-error", async () => {
+        if (!acceptAgain.checked) return;
         creation.acceptPolicy();
         await proceed();
       })
