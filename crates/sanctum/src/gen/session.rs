@@ -72,7 +72,14 @@ pub mod session {
     pub struct SessionList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct SessionListArgs {}
+    pub struct SessionListArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<String>,
+    }
     ::prima::object_only!(SessionListArgs);
     impl ::std::fmt::Debug for SessionListArgs {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -81,6 +88,9 @@ pub mod session {
     }
     impl ::prima::op::Bounded for SessionListArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_text("after", value, 1, 71)?;
+            }
             Ok(())
         }
     }
@@ -88,7 +98,7 @@ pub mod session {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum SessionListAnswer {
         #[serde(rename = "listed")]
-        Listed { devices: Vec<Device>, sessions: Vec<Session> },
+        Listed { devices: Vec<Device>, more: bool, sessions: Vec<Session> },
     }
     ::prima::object_only!(SessionListAnswer);
     impl ::std::fmt::Debug for SessionListAnswer {
@@ -331,6 +341,8 @@ pub mod session {
     pub enum DeviceState {
         #[serde(rename = "admitted")]
         Admitted,
+        #[serde(rename = "suspended")]
+        Suspended,
         #[serde(rename = "removed")]
         Removed,
     }
@@ -339,6 +351,12 @@ pub mod session {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Device {
         pub at: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub calls_itself: Option<String>,
         pub device: String,
         pub name: String,
         pub state: DeviceState,
@@ -352,6 +370,9 @@ pub mod session {
     impl ::prima::op::Bounded for Device {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
+            if let Some(value) = &self.calls_itself {
+                ::prima::op::check_text("calls_itself", value, 1, 64)?;
+            }
             ::prima::op::check_text("device", &self.device, 1, 71)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             Ok(())

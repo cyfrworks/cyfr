@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A reagent that takes a webhook's delivery, `r:local.hook:1.0.0`.
+//! A reagent that takes a webhook's delivery, `r:local.hook:1.0.0`. One of its
+//! functions answers what is no JSON.
 
 use super::super::support::Home;
 
-const WIT: &str = "package local:hook;
+pub const WIT: &str = "package local:hook;
 
 interface api {
     use cyfr:host/types@1.0.0.{webhook-request};
+    resource held;
     push: func(webhook: webhook-request, branch: string) -> string;
     pushes: func(webhook: string) -> string;
+    holds: func(webhook: webhook-request) -> held;
+    at-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long: func(webhook: webhook-request) -> string;
 }
 
 world hook {

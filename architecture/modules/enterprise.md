@@ -439,7 +439,7 @@ The row then becomes `taking`, with that version pinned, and is on the disk befo
 | `serve --place` | Serves each of its homes `run/place.sock`, and asks the KVM nodes it trusts what room they have. |
 | `serve --kvm-listen <address:port> --kvm-host <host>` | Runs virtual machines for the homes of the nodes it trusts, in its own Locus. `--kvm-memory` bounds how much memory is for them, and `--kvm-asleep` names the folder where the Locus keeps those that sleep. |
 
-**What an operator does.** Each of the two nodes trusts the other (`node trust`), and the one that places is told where the other is asked (`--at`). The homes dial the KVM node's Locus themselves at `--kvm-host`, at its three ports (4200, 4100, 4101), so the operator lets the group's nodes, and nobody else, reach those and `--kvm-listen`.
+**What an operator does.** Each of the two nodes trusts the other (`node trust`), and the one that places is told where the other is asked (`--at`). The homes dial the KVM node's Locus themselves at `--kvm-host`, at its three ports (4200, 4100, 4101), so the operator lets the group's nodes, and nobody else, reach those and `--kvm-listen`. All that passes there is over TLS 1.3, by the key that the place was answered with ([SECURITY.md](../SECURITY.md) §11).
 
 **What a home asks** (`place_wire.json`). The socket is served as the witness's is: mode `0600`, given to `uid_cyfrd`, each connection's user asked of the kernel, and never root. A home asks for a place by a handle of its own making, with how much memory and how many processors. The handle says nothing to `cyfr-hostd`, which returns it, and neither keeps nor logs it. The answer is where that node's Locus is dialled, who it is, and the credential the home is known there by.
 

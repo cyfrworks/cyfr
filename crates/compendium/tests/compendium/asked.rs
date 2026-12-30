@@ -22,6 +22,7 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::op::{CameTo, TurnApproval};
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
 use prima::{
     CardId, Catalog, EntryId, GateRejection, Generation, Refusal, ScopeId, ScopeSet, Seq,
@@ -206,6 +207,7 @@ impl Turned {
                     methods: vec![Method::Get, Method::Head],
                     paths: Vec::new(),
                 },
+                placement: Some(Placement::declared("authorization: Bearer {}")),
                 disclosable: false,
                 live: true,
                 entered: 1,
@@ -219,7 +221,12 @@ impl Turned {
 
     /// Release `of` ships `r:local.{name}` at `version`.
     async fn ships(&self, of: &str, name: &str, version: &str) {
-        let root = release(of, name, version, r#","defaults":{"days":3}"#);
+        let root = release(
+            of,
+            name,
+            version,
+            r#","defaults":{"days":3,"to":"https://a.example/"}"#,
+        );
         let named = entry(&format!("r:local.{name}:{version}"));
         let shipped = Shipped::read(&root, &named).unwrap();
         self.home.fill(athanor_of(me()), &[shipped]).await.unwrap();
@@ -2078,6 +2085,28 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
     assert_eq!(home.first_card().await.card, card);
 }
 
+/// Changed defaults say where an entry goes with what it is given, so they are on
+/// the card to the last letter, or nobody is asked.
+#[tokio::test]
+async fn changed_defaults_are_shown_whole_or_nobody_is_asked() {
+    let home = Turned::new().await;
+    let goes = |letters: usize| {
+        let to = format!("https://a.example:{}@b.example/", "x".repeat(letters));
+        json!({ "entry": "r:local.kept:1.1.0", "changes": { "to": to } })
+    };
+    let long = goes(5_000);
+    let card = home.asked("entry.activate", &long).await;
+    let (_, _, facts) = home.shown(card).await;
+    let changed = facts
+        .iter()
+        .filter(|(label, _)| label == "Changed defaults?");
+    let changed: String = changed.map(|(_, value)| value.as_str()).collect();
+    assert_eq!(changed, long["changes"].to_string());
+    let longer = goes(20_000);
+    let why = home.refused("entry.activate", &longer).await;
+    assert_eq!(why, "line_not_shown");
+}
+
 /// What tells one such call from another is on its card, and what a file is
 /// to hold is not. What a model or an outsider wrote is marked as such.
 /// What a copy of a tincture is changed by is the source it was built from, or
@@ -2370,7 +2399,12 @@ async fn a_registry_is_asked_by_a_turn_once_its_person_let_it_and_not_before() {
         let call = home.home.sanctum.gate().admit::<EntryPull>(&home.turn, raw);
         let (call, sanctum) = (call.await.unwrap(), home.home.sanctum.clone());
         let read = home.home.sanctum.store().read(move |tx| {
-            let allowed = sanctum.cards().registry(tx, &call, credential);
+            let allowed = sanctum.cards().registry(
+                tx,
+                &call,
+                credential,
+                &Placement::declared("authorization: Bearer {}"),
+            );
             Ok::<_, Refusal>(
                 allowed
                     .map(drop)
@@ -2478,6 +2512,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
                 .map(|path| PathPrefix::parse(path).unwrap())
                 .collect(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live,
         entered: 1,
@@ -2485,6 +2520,10 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
     };
     let reads = &[Method::Get, Method::Head];
     let registry = CredentialKind::Registry;
+    let placed_elsewhere = VaultEntry {
+        placement: Some(Placement::declared("x-api-key: {}")),
+        ..kept(30, there, reads, &[], true)
+    };
     let other = testing::people().seated[1];
     testing::known(&home.home.sanctum, &[&person(other)]).await;
     for (whose, kind, entry) in [
@@ -2509,6 +2548,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
         ),
         (me(), registry, kept(27, there, reads, &["/"], true)),
         (me(), registry, kept(28, there, reads, &[], true)),
+        (me(), registry, placed_elsewhere),
     ] {
         store(&home.home.sanctum, whose, kind, entry).await;
     }
@@ -2517,7 +2557,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
         json!({ "registries": [{ "address": at, "credential": credential }] })
     };
     // Number 29 is nobody's.
-    for number in [20, 21, 22, 23, 24, 25, 29] {
+    for number in [20, 21, 22, 23, 24, 25, 29, 30] {
         let refused = home.sets(with(number)).await;
         let refused = refused.map(drop).unwrap_err();
         assert_eq!(
@@ -2579,6 +2619,7 @@ async fn a_list_is_asked_with_the_credential_that_may_go_there() {
                 methods: vec![Method::Get, Method::Head],
                 paths: vec![PathPrefix::parse(path).unwrap()],
             },
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

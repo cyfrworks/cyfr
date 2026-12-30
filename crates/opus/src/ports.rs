@@ -7,13 +7,15 @@
 use std::net::IpAddr;
 
 use arca::AthanorRead;
+use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq};
 use sanctum::cards::{Defining, Definition};
 use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::Programs;
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
 
@@ -44,11 +46,40 @@ pub struct DialedLocus {
     pub exporter: [u8; 32],
 }
 
-/// Why a home is not on its Locus.
+/// A role of a Locus that is asked over a connection of its own, one for each
+/// question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LocusRole {
+    Builds,
+    /// The one that runs people's programs.
+    Backends,
+}
+
+impl LocusRole {
+    /// What its Locus certifies it as.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Builds => "builds",
+            Self::Backends => "backends",
+        }
+    }
+}
+
+/// The bytes of a connection, both ways.
+pub trait Bytes: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Bytes for T {}
+
+/// A connection to a role, whose other end proved to be it.
+pub type RoleBytes = Box<dyn Bytes>;
+
+/// Why a home is not on its Locus, or does not reach a role of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoLocus {
     /// No connection to it could be made, and why.
     Unreached(String),
+    /// Whoever answers there did not prove to be it, and why.
+    Another(String),
     /// It does not take this home, or this opening of it.
     Refused(Unwelcome),
     /// It said nothing that reads.
@@ -58,8 +89,20 @@ pub enum NoLocus {
 /// What dials the home's Locus. Opus speaks TLS to nobody, and `cyfrd`
 /// implements it.
 pub trait LocusDial: Send + Sync {
-    /// Makes one connection, or says why there is none.
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>>;
+    /// Makes one connection to its runtime, or says why there is none.
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>>;
+    /// Makes one connection to its role `role`, which listens at the host and
+    /// port `at`, or says why there is none, in a time of its own.
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>>;
+    /// Whom it takes for the Locus, where whoever placed the home there said.
+    /// None for the home's own, which says so itself.
+    fn whom(&self) -> Option<&Identities> {
+        None
+    }
     /// What came of a dial, once the Locus answered the home on it or did not.
     fn comes_to(&self, told: Result<(), &NoLocus>);
     /// Whether `signature` is of `statement`, by the key that the Locus called
@@ -141,6 +184,24 @@ impl Fences {
             || crate::toolservers::holds(rows, run, attempt)?)
     }
 
+    /// The place among the home's records of what asked for `run`, a run or a
+    /// session of a program, while `attempt` is the one it has open. None for
+    /// whatever else goes on as an attempt: what the home does by itself with
+    /// what is a person's already, such as putting files they accepted in their
+    /// places.
+    pub fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        run: RunId,
+        attempt: Generation,
+    ) -> Result<Option<Seq>, Refusal> {
+        if !crate::rows::holds(rows, run, attempt)? && !crate::programs::holds(rows, run, attempt)?
+        {
+            return Ok(None);
+        }
+        Ok(crate::rows::asked_by(rows, run)?)
+    }
+
     /// Everything `run` was shown so far, while `attempt` is the one it has
     /// open. What goes on as an attempt and is no run, a transfer or a
     /// session of a program, keeps no such account and has none.
@@ -205,6 +266,10 @@ impl Definitions for DefinitionTable {
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Defining, Refusal> {
-        crate::toolservers::shows(rows, operation, args, lost)
+        let shown = match crate::toolservers::shows(rows, operation, args, lost)? {
+            None => Programs::shows(rows, operation, args, lost)?,
+            of_a_server => of_a_server,
+        };
+        Ok(shown.unwrap_or_default())
     }
 }

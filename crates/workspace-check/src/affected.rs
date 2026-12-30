@@ -76,7 +76,16 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/rings.sh",
         ],
     ),
-    ("prism-app", false, &["web/prism/app/", "web/prism/shared/"]),
+    (
+        "prism-app",
+        false,
+        &[
+            "web/prism/app/",
+            "web/prism/shared/",
+            // The providers each driver asks with a key, which its form offers.
+            "apps/locus/keeper/internal/drivers/drivers.json",
+        ],
+    ),
     // The native client, of a workspace apart. Its host is built of Prima and
     // reads the vectors; the rest is what its own table is written from, and
     // what its workspace is held to the home's in.
@@ -264,6 +273,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/cyfrd/",
             // The teller's wire, and what it masks by.
             "crates/prima/src/mask.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/teller.rs",
             "crates/teller/",
             ".env.example",
@@ -291,6 +301,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/wasm/probe/",
             "crates/teller/",
             "crates/prima/src/teller.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/mask.rs",
             "crates/compendium/src/registry/",
             "crates/opus/src/host/",
@@ -1149,6 +1160,10 @@ mod tests {
             (
                 "crates/teller/src/process.rs",
                 "compose hosting stack teller",
+            ),
+            (
+                "crates/prima/src/placement.rs",
+                "account codex harness keeper locus prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/prima/src/teller.rs",

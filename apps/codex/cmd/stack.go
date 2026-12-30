@@ -100,9 +100,17 @@ func neverBooted() bool {
 // container that mounts nothing and has no network, unless it is own, this
 // cyfr's release's, there is none, or there is no database
 // (errNothingToAsk). An own cyfrd that runs and does not answer has nothing
-// to say against its release either.
+// to say against its release either. No other folder's cyfrd is asked
+// (access.Engine.CheckOwner).
 func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
-	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+access.ProjectName("."), "--filter", "label=com.docker.compose.service="+access.CyfrService, "--filter", "label=com.docker.compose.oneoff=False", "--filter", "status=running")
+	e, err := openEngine(".")
+	if err == nil {
+		err = e.CheckOwner(ctx)
+	}
+	if err != nil {
+		return "", engineFailure(err)
+	}
+	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+e.Project(), "--filter", "label=com.docker.compose.service="+access.CyfrService, "--filter", "label=com.docker.compose.oneoff=False", "--filter", "status=running")
 	if err != nil {
 		return "", err
 	}

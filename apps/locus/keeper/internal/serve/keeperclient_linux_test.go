@@ -413,10 +413,10 @@ func admitted(g *fakeRouteGuard) bool {
 	return slices.ContainsFunc(g.taken(), func(c routeCall) bool { return c.op == guard.TypeAdmit && c.reach == guard.ReachIsland })
 }
 
-// A relay's connection is read one read at a time, again only once its
-// owner took every data event of the last: what the runner writes past a
-// read waits in the socket and the relay until then, and reaches the
-// owner whole and in order.
+// A relay's connection is read one frame ahead of what its owner took, and
+// that one is handed on its word: what the runner writes past it waits in
+// the socket and the relay until then, and reaches the owner whole and in
+// order.
 func TestARelaysConnectionIsReadOnlyOnItsOwnersWord(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	const total = 4 << 20
@@ -629,15 +629,15 @@ func TestARunnersLastLineReadBeforeAFailedWriteReachesItsOwnerFirst(t *testing.T
 	}
 }
 
-// A line a runner wrote that was still unread in the socket when a write
+// What a runner wrote that was still unread in the socket when a write
 // failed is lost with the connection, as when the runner dies before
-// writing it: the runner writes a line the client does not read, its
-// owner owing its word for the one before, and reads no more; the owner's
-// writes then fail at their bound, and it hears the close alone
-// (21f6766e2's second case).
+// writing it: its owner owing its word for a first line, the runner writes
+// one, which the client reads, and one behind it, which it does not, and
+// reads no more; the owner's writes then fail at their bound, and it hears
+// the line that was read and the close.
 func TestARunnersLineUnreadWhenAWriteFailsIsLostWithTheConnection(t *testing.T) {
 	ck := newClientKeeper(t, false)
-	sp := ck.spawn(t, "s1", `printf first >&3; IFS= read -r go <&3; printf 'complete\n' >&3; exec sleep 600`, nil, true)
+	sp := ck.spawn(t, "s1", `printf first >&3; IFS= read -r go <&3; printf 'complete\n' >&3; sleep 1; printf 'behind\n' >&3; exec sleep 600`, nil, true)
 	first, _ := madeAnd(t, sp, evData)
 	if string(first.Data) != "first" {
 		t.Fatalf("the runner's first bytes %q", first.Data)
@@ -648,8 +648,8 @@ func TestARunnersLineUnreadWhenAWriteFailsIsLostWithTheConnection(t *testing.T) 
 	failed(t, sp)
 	sp.Taken()
 	sp.Release(0)
-	if h := untilDone(t, sp); !closedThenGone(h.kinds) || len(h.data) != 0 {
-		t.Fatalf("after the unread line, heard %v and %q", h.kinds, h.data)
+	if h := untilDone(t, sp); h.kinds[0] != evData || !closedThenGone(h.kinds[1:]) || string(h.data[frame.StreamControl]) != "complete\n" {
+		t.Fatalf("after the first line, heard %v and %q", h.kinds, h.data)
 	}
 }
 
@@ -697,7 +697,8 @@ func TestARunnersLastFramesReachItsOwnerBeforeItsRelease(t *testing.T) {
 // From a spawn's release asked, an owner that owes its word and takes
 // nothing for the drain's bound loses what its connection had not read:
 // the connection is closed, which the log says, so the relay can end and
-// the keeper retire the spawn.
+// the keeper retire the spawn. It hears the one frame that was read behind
+// what it owes for, and none of the rest.
 func TestAnOwnerThatTakesNothingOnceTheEndBeganLosesWhatWasUnread(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	sp := ck.spawn(t, "s1", "head -c 8388608 /dev/zero >&3; exec sleep 600", nil, true)
@@ -708,7 +709,7 @@ func TestAnOwnerThatTakesNothingOnceTheEndBeganLosesWhatWasUnread(t *testing.T) 
 	for len(kinds) == 0 || kinds[len(kinds)-1] != evReleased {
 		kinds = append(kinds, hear(t, sp).Kind)
 	}
-	if !closedThenGone(kinds) {
+	if kinds[0] != evData || !closedThenGone(kinds[1:]) {
 		t.Fatalf("heard %v", kinds)
 	}
 	if took := time.Since(owing); took < keeperclient.DrainBound {

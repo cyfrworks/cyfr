@@ -67,7 +67,7 @@ export interface Mounted {
   status: HTMLElement;
   /** An input method is composing in it: it is not drawn anew under the caret. */
   composing(): boolean;
-  /** Says anew who drew it, who sees it and who used it last, in the strip alone: what the node itself says stays as it is, under whatever caret is in it. */
+  /** Says anew who drew it, who sees it and who used it last, in the strip, and who put the card there that it shows. All else the node itself says stays as it is, under whatever caret is in it. */
   attributed(): void;
   /** Says where someone else holds a slider, before they let go. */
   remote?(says: string): void;
@@ -165,12 +165,12 @@ function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outco
 export const aquaOf = (drawing: Pick<Drawing, "name">, person: string): string => (drawing.name(person) === "You" ? "Your Aqua" : `${drawing.name(person)}’s Aqua`);
 
 /** A card of the canvas, and the card of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
-function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; end?: () => void } {
+function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; named?: () => void; end?: () => void } {
   const { shows } = card;
   const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { aqua: (person) => aquaOf(drawing, person), brief: true });
   return {
     content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
-    ...(shown?.end ? { end: shown.end } : {}),
+    ...(shown?.end ? { named: shown.named, end: shown.end } : {}),
   };
 }
 
@@ -417,12 +417,13 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   const tone = (propsOf(view, "card") ?? propsOf(view, "button") ?? propsOf(view, "annotation"))?.tone;
   let content: Child[];
   let plot: Plot | undefined;
+  let named: (() => void) | undefined;
   let end: (() => void) | undefined;
   if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${called(view)} is not drawn: ${placeholder}`)];
   else {
     switch (kind) {
       case "card":
-        ({ content, end } = drawCard(propsOf(view, "card") ?? {}, drawing));
+        ({ content, named, end } = drawCard(propsOf(view, "card") ?? {}, drawing));
         break;
       case "table":
         content = drawTable(view, propsOf(view, "table") ?? {}, drawing);
@@ -474,6 +475,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
     const now = strip(view, drawing);
     said.replaceWith(now);
     said = now;
+    named?.();
   };
   const inside = el("div", { class: "cv-inside" });
   // What became of a press is said beside the control, where no rectangle is too small for it.

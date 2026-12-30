@@ -46,7 +46,8 @@ use opus::{RunEnd, RunState};
 use prima::dest::{HostPattern, Method, Scheme};
 use prima::json::MAX_DEPTH;
 use prima::locus::host_api::{Callback, Frame};
-use prima::teller::{Answer, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, Job};
 use prima::{CardId, Class};
 use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
@@ -572,7 +573,6 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
                 binding,
                 head,
                 address,
-                placement,
                 limits,
                 ..
             },
@@ -590,13 +590,8 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
     );
     assert!(body.is_empty());
     assert_eq!(address, std::net::SocketAddr::new(public(), 443));
-    let Placement::Header { name, template } = placement else {
-        panic!("placed in a header")
-    };
-    assert_eq!(
-        (name.as_str(), template.halves()),
-        ("Authorization", ("Bearer ", ""))
-    );
+    let placement = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!(limits.timeout_ms, 180_000);
     assert_eq!(limits.response_bytes, 5 * 1024 * 1024);
     let destination = &binding.destination;

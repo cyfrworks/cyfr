@@ -23,7 +23,7 @@ aside p { order: 1; min-width: 0; padding: 7px 0; color: var(--ink); }
 aside a, main a { padding: 7px 10px; border-radius: 8px; text-decoration: none; }
 main a { display: inline-block; margin: 16px; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
-aside p, aside q, .row p, dialog p, dd, pre { overflow-wrap: anywhere; }
+aside p, aside q, .row p, dialog p, dt, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 .row { gap: 8px; padding: 6px 0; }
@@ -37,7 +37,8 @@ dialog {
 }
 dialog::backdrop { background: rgb(0 0 0 / 0.55); }
 h2 { margin: 0 0 8px; font-size: 1.15rem; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0; }
+/* What a fact is called takes two fifths of its line at the most, and wraps there: what it says is what is signed for. */
+dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }
 dd { margin: 0; }
 .untrusted { font-family: ui-monospace, monospace; border-left: 3px solid var(--line); padding-left: 8px; }
 pre { margin: 12px 0; max-height: 14rem; overflow: auto; }

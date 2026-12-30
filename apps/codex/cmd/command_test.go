@@ -6,8 +6,18 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -40,31 +50,125 @@ func runCommand(t *testing.T, ctx context.Context, args ...string) (string, erro
 	return out, err
 }
 
+// standInStreams puts in, out and errOut in the place of this process's own streams,
+// nil for one that stays, and answers what puts them back. No test does so but by
+// it (TestTheStreamsAreStoodInForInOnePlace): the test program reports to os.Stdout
+// and writes its coverage there last, so with another left behind it ends with an
+// error and names no test. What has not been put back when the test ends is, and the
+// test fails.
+func standInStreams(t *testing.T, in, out, errOut *os.File) (back func()) {
+	t.Helper()
+	stdin, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+	if in != nil {
+		os.Stdin = in
+	}
+	if out != nil {
+		os.Stdout = out
+	}
+	if errOut != nil {
+		os.Stderr = errOut
+	}
+	back = sync.OnceFunc(func() { os.Stdin, os.Stdout, os.Stderr = stdin, stdout, stderr })
+	t.Cleanup(func() {
+		left := out != nil && os.Stdout == out || errOut != nil && os.Stderr == errOut || in != nil && os.Stdin == in
+		back()
+		if left {
+			t.Error("the test ended with other streams in the place of the test program's own")
+		}
+	})
+	return back
+}
+
 // captureStdout redirects os.Stdout+os.Stderr for the duration of fn and
 // returns their combined output. Simplest way to snapshot renderWhoami
-// since it writes to fmt.Println (stdout) and fmt.Fprintln(os.Stderr, ...).
+// since it writes to fmt.Println (stdout) and fmt.Fprintln(os.Stderr, ...). They
+// are put back however fn ends, one that ends its goroutine included.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
+	var said [2]bytes.Buffer
+	var ends [2]*os.File
+	var read sync.WaitGroup
+	for i := range ends {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ends[i] = w
+		read.Go(func() {
+			_, _ = io.Copy(&said[i], r)
+			r.Close()
+		})
+	}
+	func() {
+		back := standInStreams(t, nil, ends[0], ends[1])
+		defer func() {
+			back()
+			ends[0].Close()
+			ends[1].Close()
+		}()
+		fn()
+	}()
+	read.Wait()
+	return said[0].String() + said[1].String()
+}
 
-	origStdout := os.Stdout
-	origStderr := os.Stderr
+// The streams are stood in for by standInStreams alone, in every test of the
+// module.
+func TestTheStreamsAreStoodInForInOnePlace(t *testing.T) {
+	var found []string
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		for _, decl := range file.Decls {
+			ast.Inspect(decl, func(n ast.Node) bool {
+				assigned, is := n.(*ast.AssignStmt)
+				if !is {
+					return true
+				}
+				for _, to := range assigned.Lhs {
+					field, is := to.(*ast.SelectorExpr)
+					if !is {
+						continue
+					}
+					if of, is := field.X.(*ast.Ident); is && of.Name == "os" && strings.HasPrefix(field.Sel.Name, "Std") {
+						in := path
+						if f, is := decl.(*ast.FuncDecl); is {
+							in = f.Name.Name
+						}
+						if !slices.Contains(found, in) {
+							found = append(found, in)
+						}
+					}
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	if err != nil || !slices.Equal(found, []string{"standInStreams"}) {
+		t.Errorf("os's streams are assigned in %v (%v), want standInStreams alone", found, err)
+	}
+}
 
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	fn()
-
-	wOut.Close()
-	wErr.Close()
-	os.Stdout = origStdout
-	os.Stderr = origStderr
-
-	var outBuf, errBuf bytes.Buffer
-	_, _ = io.Copy(&outBuf, rOut)
-	_, _ = io.Copy(&errBuf, rErr)
-
-	return outBuf.String() + errBuf.String()
+// A test that ends with its output still captured has the test program's own back.
+func TestTheStreamsAreBackHoweverACommandEnds(t *testing.T) {
+	stdout, stderr := os.Stdout, os.Stderr
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		captureStdout(t, runtime.Goexit)
+	}()
+	<-done
+	if os.Stdout != stdout || os.Stderr != stderr {
+		t.Fatal("a command that ended midway left its streams behind")
+	}
+	// More than a pipe holds.
+	if said := captureStdout(t, func() { fmt.Print(strings.Repeat("a", 1<<17)) }); len(said) != 1<<17 {
+		t.Errorf("of %d bytes %d were read", 1<<17, len(said))
+	}
 }

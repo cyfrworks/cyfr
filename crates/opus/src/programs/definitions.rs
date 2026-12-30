@@ -10,21 +10,33 @@
 //! epoch: whatever ran by the last one ends in that same commit, and what it
 //! was given is given to nobody by it any more.
 
-use arca::{Lane, ScopedRead, ScopedTx, WriteTx};
-use prima::{Class, Operation, Reason, Refusal};
-use sanctum::cards::{self, Confirmed, Defined};
-use sanctum::{Admitted, Repeat};
+use std::time::Duration;
 
+use arca::{Lane, ScopedRead, ScopedTx, WriteTx};
+use prima::{Class, EntryId, OpName, Operation, Reason, Refusal};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
+use sanctum::{Admitted, Repeat};
+use serde::Serialize;
+use tokio::time::timeout;
+
+use super::held::Owner;
+use super::resume::nonce;
 use super::rows::{self, Program, Session};
-use super::sessions::{MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
+use super::sessions::{
+    CHANGED_SINCE, KEEPS_NOTHING, MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down,
+};
 use super::{NO_PROGRAM, Programs};
+use crate::Opus;
+use crate::card::{Listed, Stands, said, text, until_now};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
+use crate::locus::backends::OwnerVersion;
 use crate::locus::backends::answer::HostReason;
 use crate::locus::random;
-use crate::ops::program::{self, Made, SessionState};
+use crate::ops::program::{self, Folder, Key, Made, SessionState, Variable, VariableIs, Way};
 use crate::ops::{
-    ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramUpdate, ProgramUpdateArgs,
+    ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramEmpty, ProgramFolder,
+    ProgramFolderAnswer, ProgramInspect, ProgramInspectAnswer, ProgramUpdate, ProgramUpdateArgs,
 };
 use crate::revisions;
 use crate::tables::OpusTables;
@@ -40,11 +52,62 @@ const TOO_MANY: Refusal = Refusal::new(
     Reason::new("program_limit"),
     "You have as many programs as you may. Remove one first.",
 );
-const CHANGED_SINCE: Refusal = Refusal::new(
+
+const ANOTHER_FOLDER: Refusal = Refusal::new(
     Class::Conflict,
-    Reason::new("program_changed"),
-    "The program was changed meanwhile. Look at it again.",
+    Reason::new("program_folder_changed"),
+    "The program keeps another folder by now. Look at it again.",
 );
+
+/// How long whoever looks at a folder waits for how full it is.
+const MEASURED_WITHIN: Duration = Duration::from_secs(2);
+
+const ENVIRONMENT: Listed = Listed {
+    name: "environment",
+    label: "Environment",
+    new: ("new_environment", "New in its environment"),
+    again: Some((
+        "again_environment",
+        "Given again in its environment, after you took it back or changed it",
+    )),
+};
+const KEYS: Listed = Listed {
+    name: "keys",
+    label: "Provider keys",
+    new: ("new_keys", "New provider keys"),
+    again: Some((
+        "again_keys",
+        "Provider keys given again, after you took them back or changed them",
+    )),
+};
+const HOSTS: Listed = Listed {
+    name: "hosts",
+    label: "May reach",
+    new: ("new_hosts", "May reach from now on"),
+    again: None,
+};
+const EVERY_HOST: &str = "Every public host";
+/// What else the card of a change says of a program in one fact: its name.
+const OTHERS: usize = 1;
+
+/// An item of a list as a card shows one that is several things together.
+fn written(item: &impl Serialize) -> String {
+    serde_json::to_string(item).unwrap_or_default()
+}
+
+/// What becomes of what a program writes to `folder`, and of what it wrote to
+/// the one it keeps until now, if it `keeps` one.
+fn kept_in(folder: &Folder, keeps: bool) -> String {
+    match folder {
+        Folder::Kept(kept) => format!("Kept, up to {} megabytes", kept.megabytes),
+        Folder::Scratch(_) if keeps => {
+            "None from now on. Everything in the one it keeps is erased, what it installed and \
+             signed in to there too."
+                .to_owned()
+        }
+        Folder::Scratch(_) => "None: what it writes is gone as each session ends".to_owned(),
+    }
+}
 
 /// The most programs of one person: a list of them is one answer.
 const MAX_PROGRAMS: usize = 32;
@@ -213,11 +276,75 @@ impl Programs<'_> {
             opus.programs().leaves(tx, program.folder.as_deref())?;
             ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
-            let (held, server) = (opus.held.clone(), program.server);
-            tx.after_commit(move || held.forgets(&server));
+            let (held, athanor) = (opus.held.clone(), owner.athanor());
+            let server = program.server;
+            tx.after_commit(move || {
+                held.errors.forgets(athanor, &server);
+                held.forgets(&server);
+            });
             Ok(program.name)
         });
         gone.await
+    }
+
+    /// Empties the folder a program keeps, if it is the one its person looked
+    /// at: what runs of it ends, and it goes on with another folder. The one it
+    /// had is removed at the service afterwards, however long that takes.
+    pub async fn empty(&self, op: Admitted<ProgramEmpty>) -> Result<String, Refusal> {
+        let another = drawn("fld")?;
+        let opus = self.opus.clone();
+        // It takes a sign-in away and makes room, and is done though the disk is
+        // nearly full.
+        let emptied = self.opus.sanctum.store().write(Lane::Control, move |tx| {
+            let owner = op.enter(tx)?;
+            let rows = tx.athanor(&owner);
+            let program = rows::program(&rows, &op.args().program)?.ok_or(NO_PROGRAM)?;
+            let had = program.folder.as_deref().ok_or(KEEPS_NOTHING)?;
+            if had != op.args().seen {
+                return Err(ANOTHER_FOLDER);
+            }
+            opus.programs()
+                .ends_all(tx, &rows, &program.server, &Over::EMPTIED)?;
+            rows::set_folder(&rows, &program.name, &another)?;
+            // What it did in the one it had is held against it no more.
+            rows::has_faults(&rows, &program.server, program.faults.forgiven())?;
+            let home = tx.home::<OpusTables>();
+            rows::add_folder(&home, &another, owner.athanor())?;
+            opus.programs().leaves(tx, Some(had))?;
+            rows.signal(PROGRAMS_CHANGED);
+            Ok(program.name)
+        });
+        emptied.await
+    }
+
+    /// Which folder a program keeps, and how full it is, as far as the service
+    /// measured it: it does while something of the program runs. What it runs
+    /// of the program as it was before had another.
+    pub async fn folder(
+        &self,
+        op: Admitted<ProgramFolder>,
+    ) -> Result<ProgramFolderAnswer, Refusal> {
+        let named = self.opus.sanctum.store().read(move |tx| {
+            let owner = op.enter(tx)?;
+            let program = rows::program(&tx.athanor(&owner), &op.args().program)?;
+            program.ok_or(NO_PROGRAM)
+        });
+        let program = named.await?;
+        let (Folder::Kept(kept), Some(folder)) = (&program.definition.folder, program.folder)
+        else {
+            return Err(KEEPS_NOTHING);
+        };
+        let runs = self.opus.held.runs(&program.server);
+        let bytes = match runs.filter(|it| it.of.epoch == program.epoch) {
+            Some(owner) => self.opus.measured(&owner).await,
+            None => None,
+        };
+        Ok(ProgramFolderAnswer::Folder {
+            program: program.name,
+            folder,
+            megabytes: kept.megabytes,
+            bytes,
+        })
     }
 
     /// What `op` made or changed, asked for again.
@@ -228,6 +355,117 @@ impl Programs<'_> {
         let changed = rows::program_by_key(rows, op.key().key())?;
         let changed = changed.ok_or(Repeat::<O>::unanswerable())?;
         Ok(made(&changed))
+    }
+
+    /// One program of `rows` as `update` takes it. One that can no longer be
+    /// used is not changed, and so begins no change.
+    pub(crate) fn inspected(
+        rows: &impl ScopedRead,
+        op: &Admitted<ProgramInspect>,
+    ) -> Result<ProgramInspectAnswer, Refusal> {
+        let it = rows::program(rows, &op.args().program)?.ok_or(NO_PROGRAM)?;
+        Ok(ProgramInspectAnswer::Program {
+            program: it.name,
+            revision: it.revision,
+            way: it.way.ok_or(NO_USE)?,
+            command: it.definition.command,
+            environment: it.definition.environment,
+            keys: it.definition.keys,
+            folder: it.definition.folder,
+            hosts: it.definition.hosts,
+        })
+    }
+
+    /// What a confirmation of a program shows first, and the credentials the
+    /// program is given. It shows what the program runs, what it is given and
+    /// where it may reach: what of all that is new, then what is given again,
+    /// then what stays, and that it is every public host where none is named.
+    /// How each part that changes was stands behind that. `lost` says which
+    /// credentials the program is not given any more: one that its person took
+    /// back is given again by a change that names it. What cannot be run as it
+    /// is written, or was changed since they looked, is refused before they
+    /// sign.
+    pub(crate) fn shows(
+        rows: &impl ScopedRead,
+        operation: &OpName,
+        args: &str,
+        lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
+    ) -> Result<Option<Defining>, Refusal> {
+        let (now, was) = if *operation == ProgramCreate::NAME {
+            let args: ProgramCreateArgs = said(args)?;
+            check_name(&args.program)?;
+            let definition = Definition::from(&args);
+            definition.check(args.way)?;
+            (definition, None)
+        } else if *operation == ProgramUpdate::NAME {
+            let args: ProgramUpdateArgs = said(args)?;
+            let was = rows::program(rows, &args.program)?.ok_or(NO_PROGRAM)?;
+            let way = was.way.ok_or(NO_USE)?;
+            if was.revision != args.seen {
+                return Err(CHANGED_SINCE);
+            }
+            let definition = Definition::from(&args);
+            definition.check(way)?;
+            (definition, Some(was))
+        } else {
+            return Ok(None);
+        };
+        let lost = match was.as_ref().map(Program::as_signed).transpose()?.flatten() {
+            Some(signed) => lost(&cards::Definition::Program(signed))?,
+            None => Vec::new(),
+        };
+        // Of one that is added all of it is new, and none of it is said to be.
+        let before = was.as_ref().map_or(&now, |was| &was.definition);
+        let stood = |was_there: bool| match was_there {
+            true => Stands::Before,
+            false => Stands::New,
+        };
+        // A credential that is given again is, under whatever name.
+        let given = |entry: &EntryId, was_there: bool| match lost.contains(entry) {
+            true => Stands::Again,
+            false => stood(was_there),
+        };
+        let runs = stood(before.command == now.command);
+        let command = match runs {
+            Stands::New => "Command from now on",
+            Stands::Again | Stands::Before => "Command",
+        };
+        let mut shown = vec![(runs, text("command", command, &now.command))];
+        let variable = |it: &Variable| {
+            let was_there = before.environment.contains(it);
+            match &it.is {
+                VariableIs::Text(_) => stood(was_there),
+                VariableIs::Credential(shown) => given(&shown.entry, was_there),
+            }
+        };
+        shown.extend(ENVIRONMENT.apart(&now.environment, variable, written));
+        let key = |it: &Key| given(&it.entry, before.keys.contains(it));
+        shown.extend(KEYS.apart(&now.keys, key, written));
+        match (&now.hosts, &before.hosts) {
+            (None, None) => shown.push((Stands::Before, text(HOSTS.name, HOSTS.label, EVERY_HOST))),
+            (None, Some(_)) => {
+                shown.push((Stands::New, text(HOSTS.name, HOSTS.new.1, EVERY_HOST)));
+            }
+            (Some(hosts), was) => {
+                let host = |it: &String| stood(was.as_ref().is_none_or(|was| was.contains(it)));
+                shown.extend(HOSTS.apart(hosts, host, String::clone));
+            }
+        }
+        let folder = kept_in(&now.folder, before.is_kept());
+        let stays = stood(before.folder == now.folder);
+        shown.push((stays, text("folder", "Folder", &folder)));
+        // What is allowed anew stands first, of whichever part it is.
+        shown.sort_by_key(|(stands, _)| *stands);
+        let mut first: Vec<_> = shown.into_iter().map(|(_, also)| also).collect();
+        let taken = OTHERS + first.iter().map(Also::facts).sum::<usize>();
+        let room = cards::MAX_FACTS.saturating_sub(taken);
+        first.extend(until_now(&before.was(&now), room));
+        let variables = now.shown().map(|(entry, _)| entry);
+        let given = variables.chain(now.keys.iter().map(|key| key.entry));
+        Ok(Some(Defining {
+            first,
+            given: given.collect(),
+        }))
     }
 
     /// The programs of `rows`, each with every session of it that goes on and
@@ -249,7 +487,7 @@ impl Programs<'_> {
                 folder: it.definition.folder,
                 environment: environment.map(|variable| variable.name).collect(),
                 keys,
-                hosts: it.definition.hosts.unwrap_or_default(),
+                hosts: it.definition.hosts,
                 sessions: open.into_iter().map(program::Session::from).collect(),
                 ended: over.map(program::Ended::from).collect(),
             })
@@ -309,6 +547,26 @@ impl Programs<'_> {
         Ok(())
     }
 
+    /// Nothing uses the program `name` as a server of tools any more: what
+    /// runs of it so ends. It stays, with its folder.
+    pub(crate) fn serves_nobody(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &arca::AthanorTx<'_, '_>,
+        name: &str,
+    ) -> Result<(), Refusal> {
+        let Some(program) = rows::program(rows, name)? else {
+            return Ok(());
+        };
+        let sessions = rows::sessions_of(rows, &program.server)?.into_iter();
+        let serving = |it: &Session| it.state != State::Ended && it.way == Way::Mcp;
+        for session in sessions.filter(serving) {
+            settle(&self.opus.held, tx, rows, session.id, &Over::CLOSED)?;
+        }
+        rows.signal(PROGRAMS_CHANGED);
+        Ok(())
+    }
+
     /// No program keeps `folder` from here on.
     fn leaves(&self, tx: &WriteTx<'_>, folder: Option<&str>) -> Result<(), Refusal> {
         if let Some(folder) = folder {
@@ -324,6 +582,7 @@ impl From<Session> for program::Session {
     fn from(session: Session) -> Self {
         Self {
             session: session.id.to_string(),
+            way: session.way,
             state: if session.state == State::Opening {
                 SessionState::Opening
             } else {
@@ -342,5 +601,22 @@ impl From<Session> for program::Ended {
             opened_at: session.opened.at,
             reason: over.says().into_owned(),
         }
+    }
+}
+
+impl Opus {
+    /// How much is in the folder of the program that `owner` runs, by the
+    /// service, unless it does not say in time.
+    async fn measured(&self, owner: &Owner) -> Option<u64> {
+        let reported = async {
+            let locus = self.programs_of(owner.of.athanor).await.ok()?;
+            let (backends, by) = (locus.backends().ok()?, self.controller(&owner.of.boot));
+            let version = OwnerVersion::from(&owner.of);
+            let owners = vec![version.owner.clone()];
+            let reports = backends.status(&by, owners, nonce().ok()?).await.ok()?;
+            let report = reports.into_iter().find(|it| it.of == version)?;
+            report.programs.into_iter().next()?.home_bytes
+        };
+        timeout(MEASURED_WITHIN, reported).await.ok().flatten()
     }
 }

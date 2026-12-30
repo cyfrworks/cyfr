@@ -7,6 +7,7 @@
 use prima::dest::Destination;
 use prima::json::{self, Value};
 use prima::locus::recipient::Disclosed;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Recipient};
 use prima::{EntryId, Reason, Refusal, RunId};
 use sanctum::testing::{card_state, disclosed, renews, sealed as sealed_for, settle, store};
@@ -389,6 +390,7 @@ fn kept(entry: EntryId, name: &str, expires_at: Option<u64>) -> VaultEntry {
             methods: vec![Method::Get],
             paths: Vec::new(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,

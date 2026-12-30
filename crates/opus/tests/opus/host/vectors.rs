@@ -10,6 +10,7 @@ use prima::dest::Destination;
 use prima::json::{Value, object};
 use prima::locus::envelope::VERSION;
 use prima::locus::recipient::Disclosed;
+use prima::placement::Placement;
 use prima::testkit::{text, vectors};
 use sanctum::VaultEntry;
 
@@ -292,6 +293,7 @@ async fn a_child_s_connection_is_answered_as_the_vectors_say() {
         revision: 1,
         name: "Personal".to_owned(),
         destination,
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,

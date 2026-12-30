@@ -20,10 +20,10 @@ import { Bar } from "../kernel/src/bar.ts";
 import { Bridge } from "../kernel/src/app.ts";
 import { Assets } from "../kernel/src/assets.ts";
 import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
-import { Confirmations, elsewhere } from "../kernel/src/confirm.ts";
+import { Confirmations } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, until, send } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
 import { OTHER_PERSON } from "../kernel/test/stub-roster.ts";
@@ -44,6 +44,14 @@ after(() => {
   return home.close();
 });
 
+/** Lets every guard there is run out: what was shown has stood. */
+const stands: (() => void)[] = [];
+/** Sends the form that is open in `dialog` by a press of its key, once it has stood for its guard. */
+function sends(dialog: FakeElement): void {
+  for (const stand of stands) stand();
+  send(dialog);
+}
+
 /** A kernel connected to the stub home, and an application on its port. */
 function rings(store = new FakeStore()) {
   fakeDocument();
@@ -59,6 +67,9 @@ function rings(store = new FakeStore()) {
     return fetch(`${home.origin}/api/v2/call/canvas.asset`, { method: "POST", headers: { origin: home.origin, "content-type": "application/json" }, body, signal }).catch(() => undefined);
   }, clock, 64_000_000);
   let activation = "";
+  /** Resolves once the home said which session this is: what comes back with a signature is held against it. */
+  let greeted = () => {};
+  const ready = new Promise<void>((resolve) => void (greeted = resolve));
   const tellHome = (state: "live" | "lost") => kernelEnd.postMessage({ t: "home", home: { origin: home.origin, name: "Test home", epoch: 1, activation, state } });
   const sync = new Sync(
     (heard) => {
@@ -71,6 +82,8 @@ function rings(store = new FakeStore()) {
     {
       ready(ready) {
         activation = ready.activation;
+        confirmations.session(ready.session_id);
+        greeted();
         tellHome("live");
       },
       revoke() {},
@@ -85,14 +98,11 @@ function rings(store = new FakeStore()) {
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
   const guard = new Guard(() => now);
-  const forms = new Forms(confirmations, () => layer.open, guard);
+  stands.push(() => void (now += GUARD_MS));
+  const forms = new Forms(confirmations, () => layer.open, guard, () => {});
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
-      return undefined;
-    },
+    sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
@@ -104,6 +114,7 @@ function rings(store = new FakeStore()) {
       for (const buffer of bytes) transferred.push(buffer.byteLength);
     },
     draft() {},
+    page() {},
   });
   bridge.raise(1);
   bridge.enable();
@@ -136,7 +147,7 @@ function rings(store = new FakeStore()) {
     appEnd.close();
   };
   ends.push(end);
-  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, store, answer, end };
+  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, store, answer, end, ready };
 }
 
 /** What the account's pages would send back for what they were handed. */
@@ -174,7 +185,7 @@ test("the application may not reach what is the kernel's alone, over a real port
 });
 
 /** Stores a credential through the kernel's form and its signature, as a person does across the two pages. */
-async function stored(kind: "api_key" | "chat" | "signing", named: string, host: string, typed: string) {
+async function stored(kind: "api_key" | "chat" | "signing", named: string, host: string, typed: string, under = "") {
   const first = rings();
   const filled = first.app.form("secret_form");
   const form = first.forms.dialog as unknown as FakeElement;
@@ -185,9 +196,12 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement | undefined];
   name.value = named;
   secret.value = typed;
-  // A signing secret is sent nowhere, and is asked for no address.
+  // A signing secret is sent nowhere, and is asked for no address. Where in a
+  // request any other goes the form fills in, as the hosts are typed.
   if (hosts) hosts.value = host;
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  hosts?.dispatch("input");
+  if (under) (form.querySelectorAll("textarea")[0] as FakeElement).value = under;
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
 
   // The home asks with a card, and signing it leaves for the account's pages.
@@ -199,6 +213,7 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
 
   // Back in a new page of the same tab: the card is settled and the call made again.
   const second = rings(first.store);
+  await second.ready;
   const handoff = second.confirmations.returned();
   assert.equal(handoff?.kind, "confirm");
   const { card, revision } = handoff as { card: string; revision: number };
@@ -222,6 +237,7 @@ test("the kernel seals and stores a secret under a signature", async () => {
         revision: 1,
         kind: "api_key",
         destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+        placement: "authorization: Bearer {}",
         disclosable: false,
       },
       fields: { value: SECRET },
@@ -244,7 +260,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   // The bot's token is stored through the same form, as a credential of its own kind.
   const bot = await stored("chat", "Telegram bot", "api.telegram.org", TOKEN);
   assert.deepEqual(home.opened.at(-1)?.fields, { value: TOKEN });
-  assert.equal(home.opened.at(-1)?.binding.kind, "chat");
+  assert.deepEqual([home.opened.at(-1)?.binding.kind, home.opened.at(-1)?.binding.placement], ["chat", "/bot{}"]);
 
   // The form offers that bot, and no other credential.
   const first = rings(bot.store);
@@ -252,13 +268,14 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
   assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 
   const second = rings(bot.store);
+  await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   // A signature for another card does not settle this one, and its call is not made.
   const forged = await second.confirmations.signed(card, revision, Buffer.from('{"challenge":"other"}').toString("base64url"));
@@ -288,13 +305,14 @@ test("a chat app that posts what is written to it is paired with what it signs w
   platform.dispatch("change");
   bot.value = bot.querySelectorAll("option").find((option) => option.textContent === "Shop bot")?.getAttribute("value") ?? "";
   assert.deepEqual(form.querySelectorAll("select")[2]?.querySelectorAll("option").map((option) => option.textContent), ["Shop secret"]);
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 
   const second = rings(signing.store);
+  await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
   assert.deepEqual([asked?.args.platform, asked?.args.signed_with], ["whatsapp", signing.asked?.args.entry]);
@@ -306,27 +324,37 @@ test("a chat app that posts what is written to it is paired with what it signs w
 });
 
 test("a share is made in the kernel's form, with the audience its person chose, under a signature", { timeout: 5000 }, async () => {
+  // Two keys of its own: one that may go below one path, and one that may go anywhere at its host.
+  const [lent, wide] = [await stored("api_key", "Lent", "lent.example", `${SECRET}-lent`, "/v1"), await stored("api_key", "Wide", "wide.example", `${SECRET}-wide`)];
+  const [subject, unbounded] = [String(lent.asked?.args.entry), String(wide.asked?.args.entry)];
   const first = rings();
   const filled = first.app.form("share_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = fixtureId("ent", 1);
+  const [what, , who] = form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
+  // The one is offered by its name, as is whoever else is here. The other is shown with what it lacks, and the home refuses it before anybody signs.
+  const offered = new Map(what.elements.map((option) => [option.getAttribute("value"), option.textContent]));
+  assert.deepEqual([offered.get(subject), offered.has(unbounded), who.elements[1]?.textContent], ["Lent, sent to lent.example", false, "@bob"]);
+  assert.match(form.textContent, /Name a path below \/ .*Wide, sent to wide\.example/);
+  const refused = await first.confirmations.call("share.create", { subject: unbounded, audience: { person: OTHER_PERSON } });
+  assert.equal("refusal" in refused && refused.refusal.reason, "credential_unbounded");
+  what.value = subject;
   who.value = OTHER_PERSON;
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Share this", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 
   const second = rings(first.store);
+  await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
-  assert.deepEqual(asked?.args, { subject: fixtureId("ent", 1), audience: { person: OTHER_PERSON } });
+  assert.deepEqual(asked?.args, { subject, audience: { person: OTHER_PERSON } });
   assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
   second.forms.done(asked, outcome);
   assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");
-  const shares = home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "share.create");
+  const shares = home.heard.map((text) => JSON.parse(text)).filter(({ op, args }) => op === "share.create" && args.subject === subject);
   assert.deepEqual(shares.map(({ idem, confirmation }) => [idem, confirmation]), [[asked?.idem, undefined], [asked?.idem, card]]);
   second.end();
 });
@@ -372,7 +400,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
   const thread = new Thread(app, (state) => void states.push(state));
-  await thread.send("What is the weather in Paris?");
+  await thread.send({ text: "What is the weather in Paris?", aside: false, files: [] });
   await until(() => thread.working);
   await answer("Send your OpenAI key?", "Allow once");
   await until(() => thread.state.turn?.state === "answered");
@@ -384,7 +412,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   assert.deepEqual(sys.at(-1), [false, 0]);
 
   // A turn that waits at a card is stopped, and its card is withdrawn.
-  await thread.send("And tomorrow?");
+  await thread.send({ text: "And tomorrow?", aside: false, files: [] });
   await until(() => thread.state.turn?.state === "waiting" && sys.at(-1)?.[0] === true);
   await thread.stop();
   await until(() => thread.state.turn?.state === "stopped" && sys.at(-1)?.[0] === false);

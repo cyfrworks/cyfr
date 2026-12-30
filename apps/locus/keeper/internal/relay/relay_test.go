@@ -214,6 +214,27 @@ func TestRelayCarriesAllThreeStreams(t *testing.T) {
 	}
 }
 
+// What a spawn with a control channel says comes in frames of OwnPayload at the most,
+// however much of it is there, and any other's as long as a frame may be.
+func TestASpawnWithAControlChannelSpeaksInShortFrames(t *testing.T) {
+	for withControl, most := range map[bool]int{true: frame.OwnPayload, false: frame.MaxPayload} {
+		s := start(t, withControl)
+		go func() { _, _ = s.p.stdoutW.Write(bytes.Repeat([]byte("o"), 1<<20)) }()
+		longest := 0
+		for total := 0; total < 1<<20; {
+			payload, ok := s.next(t, frame.StreamStdout)
+			if !ok {
+				t.Fatalf("the output ended after %d bytes", total)
+			}
+			total += len(payload)
+			longest = max(longest, len(payload))
+		}
+		if longest > most || !withControl && longest <= frame.OwnPayload {
+			t.Errorf("with a control channel %v, a frame of %d bytes came", withControl, longest)
+		}
+	}
+}
+
 func TestRelayEndsWhenTheClientCloses(t *testing.T) {
 	s := start(t, false)
 	defer s.p.stdoutW.Close()

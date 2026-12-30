@@ -10,7 +10,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
@@ -93,19 +92,15 @@ func ServerTLS(id locushomes.Identity) (*tls.Config, error) {
 }
 
 // clientTLS is how a home dials the Locus name, whose key is key. The two are
-// all there is to trust, as a trust anchor is a name and a key and no
-// certificate (RFC 5280, 6.1.1): the one shown is that Locus's where the key
-// signed it, and is the key's own.
+// all there is to trust (locushomes.Anchor): the certificate shown is that
+// Locus's where the key signed it, and is the key's own.
 func clientTLS(name string, key ed25519.PublicKey) (*tls.Config, error) {
-	subject, err := asn1.Marshal(pkix.Name{CommonName: name}.ToRDNSequence())
+	anchor, err := locushomes.Anchor(name, key)
 	if err != nil {
 		return nil, err
 	}
 	roots := x509.NewCertPool()
-	roots.AddCert(&x509.Certificate{
-		Version: 3, RawSubject: subject, PublicKeyAlgorithm: x509.Ed25519, PublicKey: key,
-		BasicConstraintsValid: true, IsCA: true, NotBefore: validFrom, NotAfter: validTo,
-	})
+	roots.AddCert(anchor)
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13, NextProtos: []string{ls.ALPN}, ServerName: name, RootCAs: roots,
 		VerifyConnection: func(c tls.ConnectionState) error {

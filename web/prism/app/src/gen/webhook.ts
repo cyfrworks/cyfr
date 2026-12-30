@@ -5,6 +5,7 @@
 
 /** Let another service start something by sending to an address of its own. */
 export interface WebhookCreateArgs {
+  digest?: string;
   sent: Sent;
   signed_with: EntryId;
   starts: Starts;
@@ -85,6 +86,7 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
+        "digest": "As it was looked at",
         "sent": "Sent",
         "signed_with": "Signed with",
         "starts": "Starts",

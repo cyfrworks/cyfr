@@ -4,7 +4,7 @@
 // The application's one way out. Requests and streams go through the
 // same HostBridge on the browser and native hosts.
 
-import { HostBridge, type Bridged, type ToHost, type Transport } from "./bridge.ts";
+import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 
 /** An asset's bytes, whole. */
@@ -182,6 +182,11 @@ export class Kernel {
   /** Hands the host the unsent composer text. */
   draft(text: string): boolean {
     return this.#bridge.draft(text);
+  }
+
+  /** Tells the host which page its person is on: where they come back to when the application is loaded anew. */
+  page(page: Page): void {
+    this.#bridge.page(page);
   }
 
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */

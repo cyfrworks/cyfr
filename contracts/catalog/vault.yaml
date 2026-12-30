@@ -66,6 +66,10 @@ operations:
         # is shown the one, signatures are compared with the other, and neither
         # goes with any request.
         destination: { $ref: "#/$defs/Destination" }
+        # Where in a request it goes. What is sent to nobody names none, and
+        # neither does a client at a provider: the teller alone sends its secret,
+        # in what it asks there itself.
+        placement: { $ref: "#/$defs/Placement" }
         # A bundle always is, a key may be, and nothing else ever is.
         disclosable: { type: boolean }
         sealed: { $ref: "#/$defs/Sealed" }
@@ -87,6 +91,7 @@ operations:
         provider: Provider
         client: Client
         destination: Where it may be sent
+        placement: Sent as
         disclosable: Whether code may see it
 
   # Where an account can be connected: the providers this home has a client
@@ -140,13 +145,14 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [entry, revision, name, provider, destination, returns]
+      required: [entry, revision, name, provider, destination, placement, returns]
       properties:
         entry: { $ref: "#/$defs/EntryId" }
         revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
         name: { type: string, minLength: 1, maxLength: 80 }
         provider: { $ref: "#/$defs/Provider" }
         destination: { $ref: "#/$defs/Destination" }
+        placement: { $ref: "#/$defs/Placement" }
         scopes: { $ref: "#/$defs/Scopes" }
         returns: { $ref: "#/$defs/Returns" }
     answers:
@@ -167,6 +173,7 @@ operations:
         name: Name
         provider: Provider
         destination: Where it may be sent
+        placement: Sent as
         scopes: What it asks the provider for
 
   # What a secret is bound to is only ever narrowed. Sending it anywhere else,
@@ -341,7 +348,10 @@ $defs:
   Returns: { type: string, enum: [browser, native] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
-  # An entry in a list: where it goes by its hosts alone.
+  # Whether others can be let use it by a share: as it is, or once it names a
+  # path below the root.
+  Shareable: { type: string, enum: [now, narrowed] }
+  # An entry in a list: where it goes by its hosts and its place in a request.
   Listed:
     type: object
     additionalProperties: false
@@ -357,9 +367,12 @@ $defs:
         type: array
         maxItems: 16
         items: { type: string, minLength: 1, maxLength: 255 }
+      placement: { $ref: "#/$defs/Placement" }
       disclosable: { type: boolean }
       default: { type: boolean }
       state: { $ref: "#/$defs/EntryState" }
+      # None for one that is not shared, whatever it names.
+      shareable: { $ref: "#/$defs/Shareable" }
   Entry:
     type: object
     additionalProperties: false
@@ -377,6 +390,7 @@ $defs:
       scopes: { $ref: "#/$defs/Scopes" }
       # None for one that is sent nowhere.
       destination: { $ref: "#/$defs/Destination" }
+      placement: { $ref: "#/$defs/Placement" }
       disclosable: { type: boolean }
       default: { type: boolean }
       state: { $ref: "#/$defs/EntryState" }
@@ -402,6 +416,16 @@ $defs:
         type: array
         maxItems: 16
         items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
+  # The one place of a request it goes in, with `{}` for the secret: a header,
+  # a member of the query, or what the path begins with. A bot's token that
+  # opens a socket too says before the header which member of the first message
+  # it is: `socket /d/token + authorization: Bot {}`.
+  Placement:
+    type: string
+    minLength: 3
+    maxLength: 512
+    x-rust: prima::placement::Placement
+    examples: ["authorization: Bearer {}", "?key={}"]
   # HPKE's encapsulated key and ciphertext, each unpadded base64url.
   Sealed:
     type: object

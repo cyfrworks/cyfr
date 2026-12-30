@@ -234,7 +234,7 @@ A provider grant returns by one protocol for both of Prism's hosts, pinned by `o
 
 ### 4.9 Device channel and link control
 
-- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device connects with its certificate and proof. A first connection has no certificate: its hello sends its public key, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and admission issues its first certificate, under which the same connection then proceeds. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
+- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device connects with its certificate and proof. A first connection has no certificate: its hello sends its public key, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and admission issues its first certificate, under which the same connection then proceeds. A device its person has yet to answer for hears `waits` first, with the words it shows them meanwhile, and nothing more until they answer. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
 - `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`, and is told how many connections the listener takes of the link service (§4.11); every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
 
 ### 4.10 Chat gateway
@@ -285,7 +285,7 @@ All of this is written down and nothing of it is remembered, so the next opening
 | Channel setting | What the bridge renders for a system card |
 |---|---|
 | `link_only` (**Default**) | The server's preview, a link to Prism's system surface, and Deny (or Cancel on a `FreshConfirmation`) |
-| `allow_once` (opt-in per channel) | The same, plus Allow once on an eligible non-secret `Line` |
+| `allow_once` (opt-in per channel) | The same, plus Allow once on an eligible non-secret `Line` that one message of the platform shows whole |
 
 Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above the ceiling. Pressing a button submits `system.settle` naming the card, whereas typed text that looks like an approval is treated strictly as ordinary message text.
 

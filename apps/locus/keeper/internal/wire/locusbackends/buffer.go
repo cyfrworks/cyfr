@@ -349,6 +349,19 @@ func (s StderrSnapshot) Tail(secrets []string) string {
 	return ValidText(last([]byte(masked), StderrTailBytes))
 }
 
+// End is the last StderrEndBytes of the tail, which the answer that says how
+// its process ended carries.
+func (s StderrSnapshot) End(secrets []string) string {
+	tail := s.Tail(secrets)
+	if past := len(tail) - StderrEndBytes; past > 0 {
+		tail = tail[past:]
+		for !utf8.RuneStart(tail[0]) {
+			tail = tail[1:]
+		}
+	}
+	return tail
+}
+
 // leftOut is how much of a cut stream's masked front a tail leaves out:
 // the larger of StderrTailSlackBytes and the longest masked value's length
 // times len(maskMarker) over minMaskedBytes, rounded up. A credential begun

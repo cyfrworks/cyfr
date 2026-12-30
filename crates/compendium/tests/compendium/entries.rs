@@ -14,12 +14,14 @@ use compendium::ops::{
     EntryInspectArgs, EntryRemove, EntryRemoveArgs, EntrySearch, EntrySearchAnswer,
     EntrySearchArgs, SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
+use compendium::ports::Facts;
 use compendium::testkit::{FakeBuilds, fill, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
 use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Refusal};
+use sanctum::EntryFacts;
 use sanctum::testing::{Outside, athanor_of, people, person};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
@@ -36,6 +38,7 @@ fn whole(named: &str) -> EntryInspectArgs {
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     }
 }
 
@@ -481,9 +484,18 @@ async fn an_entry_that_is_switched_off_is_told_from_one_that_is_not_there() {
     let args = EntryDeactivateArgs {
         entry: entry("r:local.kept"),
     };
+    // Which version is in use, as the Gate and Aqua are told.
+    let used = async || {
+        let read = home.read(athanor_of(me()), |_, rows| {
+            Facts.manifest(rows, &entry("r:local.kept"))
+        });
+        read.await.unwrap()
+    };
+    assert!(used().await.is_some());
     let call = home.admit::<EntryDeactivate>(args).await;
     let off = EntryHandlers::deactivate(&*home.compendium, call).await;
     off.unwrap();
+    assert_eq!(used().await, None);
     for (named, why) in [
         ("r:local.kept", Some("entry_not_active")),
         ("r:local.kept:1.0.0", None),

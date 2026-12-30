@@ -244,11 +244,12 @@ export class Session {
     return this.first("system.cards", {}, (item) => (item.card === card ? item : undefined));
   }
 
-  /** Stores a credential: `fields` sealed to the teller's own key, bound to all that is said beside it. A bundle and a secret that signs are given no `destination`: neither is sent anywhere. */
-  async stores({ name, kind = "api_key", fields, destination, disclosable = false, provider }) {
+  /** Stores a credential: `fields` sealed to the teller's own key, bound to all that is said beside it. A bundle and a secret that signs are given no `destination`: neither is sent anywhere. One that is sent goes in the `authorization` header, unless `placement` says where else, and a client's secret in no request a home asks for. */
+  async stores({ name, kind = "api_key", fields, destination, placement = "authorization: Bearer {}", disclosable = false, provider }) {
     const { intake } = await this.call("vault.intake", {});
     const entry = `ent_${uuidv7()}`;
-    const bound = { entry, revision: 1, kind, ...(destination ? { destination } : {}), disclosable };
+    const goes = destination && kind !== "oauth_client";
+    const bound = { entry, revision: 1, kind, ...(destination ? { destination } : {}), ...(goes ? { placement } : {}), disclosable };
     const nowhere = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] };
     const binding = { home: intake.home, athanor: intake.athanor, destination: nowhere, ...bound };
     const secret = await sealed(intake, canonical(binding), canonical(fields));

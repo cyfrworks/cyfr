@@ -95,8 +95,10 @@ impl Opus {
         let (least, most) = AGAIN_AFTER_MS;
         let mut wait = least;
         // What its runners had as the stream before was over, and when that
-        // was.
-        let (mut held, mut over) = (Vec::new(), Instant::now());
+        // was. On a node the client before this one may have left some, by a
+        // secret that the home is known by no more.
+        let mut held = self.held_there(locus).await.unwrap_or_default();
+        let mut over = Instant::now();
         loop {
             let greeted = timeout(GREETED_WITHIN, self.arrives(endpoint)).await;
             let greeted = greeted.unwrap_or(Err(NoLocus::Silent));
@@ -130,7 +132,8 @@ impl Opus {
                         wait = least;
                     }
                 }
-                Err(_) => {
+                Err(why) => {
+                    locus.doubt().hears(&why);
                     locus.is(At::Nowhere);
                     // Whether or not it is there, it has ended them by now.
                     if over.elapsed() > ENDS_AFTER {
@@ -148,7 +151,7 @@ impl Opus {
 
     /// A connection to the home's Locus, which welcomed this opening on it.
     async fn arrives(&self, endpoint: &LocusEndpoint) -> Result<Greeted, NoLocus> {
-        let mut dialed = endpoint.dial.dial().await.map_err(NoLocus::Unreached)?;
+        let mut dialed = endpoint.dial.dial().await?;
         let store = self.sanctum.store();
         let key = endpoint.root.worker_key(&endpoint.service);
         let hello = key.and_then(|key| {

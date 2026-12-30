@@ -42,7 +42,13 @@ async function watched(ms) {
   return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
 }
 
-/** In the kernel: fills the secret form and submits it. */
+/** In the kernel: presses the open form's key once the form has stood for `ms`, as its person does who has read it. */
+export async function send(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  document.querySelector("dialog.form button[type=submit]").click();
+}
+
+/** In the kernel: fills the secret form. */
 export function fill(kind, name, secret, hosts) {
   const of = document.querySelector("dialog.form select");
   of.value = kind;
@@ -51,7 +57,8 @@ export function fill(kind, name, secret, hosts) {
   named.value = name;
   typed.value = secret;
   if (to) to.value = hosts;
-  document.querySelector("dialog.form form").requestSubmit();
+  // The form fills in where in a request it goes, as the hosts are typed.
+  to?.dispatchEvent(new Event("input"));
 }
 
 /** In the application: says `text` in the thread. */
@@ -94,6 +101,7 @@ export function person(page, kernel) {
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
     await page.call(kernel, fill, kind, name, secret, hosts);
+    await page.call(kernel, send, GUARD_MS);
     await answer("Store this credential", "Sign");
     await sign();
     await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");

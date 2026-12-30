@@ -224,6 +224,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   /** The credentials it holds, as it lists them. */
   const entries = new Map<string, Json>();
+  /** What a home says of whether a credential can be shared. */
+  const shareable = ({ kind, state, disclosable, destination }: Json): { shareable?: "now" | "narrowed" } => {
+    if (kind !== "api_key" || state !== "live" || disclosable) return {};
+    const paths = (destination?.paths ?? []) as string[];
+    return { shareable: paths.length === 0 || paths.includes("/") ? "narrowed" : "now" };
+  };
   const used = new Set<string>();
   const thread = id("thr");
   const day = Math.floor(Date.now() / 86_400_000);
@@ -371,12 +377,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
           fact("Name", args.name),
           fact("Kind", args.kind),
           ...(args.destination ? [fact("Where it may be sent", args.destination.hosts.join(", "))] : []),
+          ...(args.placement ? [fact("Sent as", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, disclosable, client, sealed } = args;
+        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, placement, disclosable, client, sealed } = args;
         const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
-        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable, ...oauth };
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, ...(placement ? { placement } : {}), disclosable, ...oauth };
         try {
           const plain = await open(
             teller,
@@ -390,7 +397,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
         const { provider } = args;
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), ...(placement ? { placement } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
       case "vault.providers":
@@ -401,7 +408,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           const { hosts: _, ...entry } = held ?? {};
           return held ? { ok: { entry: { entry } } } : { refusal: refusal("not_found", "credential_not_found", "There is no such credential in your vault.", "handler") };
         }
-        return { ok: { entries: { entries: [...entries.values()].map(({ destination: _, client: __, ...listed }) => listed), more: false } } };
+        return { ok: { entries: { entries: [...entries.values()].map(({ destination, client: _, ...listed }) => ({ ...listed, ...shareable({ destination, ...listed }) })), more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
@@ -417,6 +424,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { unpaired: { channel: id("std"), code: "PAIR-4729", expires_at: Date.now() + 600_000, ...(args.signed_with ? { verify_token: "verify-0123456789-abcdef" } : {}) } } };
       }
       case "share.create": {
+        const lent = entries.get(args.subject);
+        if (!lent || shareable(lent).shareable !== "now") return { refusal: refusal("invalid_argument", "credential_unbounded", "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.", "fresh") };
         const [[kind, who] = ["everyone", {}]] = Object.entries(args.audience);
         const whom = kind === "everyone" ? "this CYFR" : who;
         const waits = fresh(frame, "Share this", "They can use it and never see what it holds.", [fact("What", args.subject), fact("With", `${kind}: ${whom}`)]);
@@ -499,14 +508,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { updated: { thread: Object.assign(held, change) } } };
       }
       case "shared_thread.create": {
-        const made = { thread: id("sth"), kind: "group", title: args.title, archived: false, aqua_listens: true };
+        const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: false };
         sharedThreads.push(made);
         return { ok: { created: { thread: made.thread } } };
       }
       case "shared_thread.list":
         return { ok: { threads: { threads: sharedThreads, more: false } } };
-      case "shared_thread.update":
+      case "shared_thread.update": {
+        const held = sharedThreads.find(({ thread }) => thread === args.thread);
+        if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        Object.assign(held, args);
         return { ok: { updated: { thread: args.thread } } };
+      }
       case "thread.stop": {
         if (!turn) return { ok: { idle: {} } };
         const stopped = turn;

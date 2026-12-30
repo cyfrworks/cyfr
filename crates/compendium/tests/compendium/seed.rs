@@ -15,8 +15,8 @@ use compendium::testkit::{FakeBuilds, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::placement::Placement;
 use prima::task::Exit;
-use prima::teller::Placement;
 use prima::{AthanorId, Class, Ingress, Refusal};
 use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Outside, Parts, alice};
 use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
@@ -147,11 +147,8 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
     };
     assert_eq!((need.name.as_str(), need.required), ("api_key", true));
     assert_eq!(need.hosts, ["api.openai.com"]);
-    let Some(Placement::Header { name, template }) = &need.attach else {
-        panic!("attached in a header")
-    };
-    assert_eq!(name, "Authorization");
-    assert_eq!(template.halves(), ("Bearer ", ""));
+    let placement = need.attach.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!(runnable.egress.domains, ["api.openai.com"]);
     assert_eq!(runnable.egress.schemes, ["https"]);
     assert_eq!(runnable.limits.timeout, "3m");
@@ -577,6 +574,7 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
             from: None,
             functions: None,
             log: None,
+            webhook: None,
         });
         let call = sanctum.gate().admit::<EntryInspect>(&me, call.unwrap());
         let call = call.await.unwrap();

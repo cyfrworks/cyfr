@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::dest::PathPrefix;
+use prima::placement::Placement;
 use prima::teller::{Answer, CredentialKind, Envelope, Job};
 use prima::{Class, EntryId, PersonId, Refusal, ShareId, SharedThreadId, Stage};
 use sanctum::ops::{
@@ -195,6 +196,7 @@ fn lendable() -> VaultEntry {
         revision: 1,
         name: "OpenAI".to_owned(),
         destination: serde_json::from_value(to(&["/v1"])).unwrap(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: 1,
@@ -452,6 +454,7 @@ fn entered(kind: &str) -> Value {
     });
     if !matches!(kind, "bundle" | "signing") {
         args["destination"] = to(&["/v1"]);
+        args["placement"] = json!("authorization: Bearer {}");
     }
     args
 }

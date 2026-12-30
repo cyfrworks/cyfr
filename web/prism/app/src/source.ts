@@ -6,11 +6,12 @@
 
 import { textOf } from "./blobs.ts";
 import { button, el } from "./dom.ts";
-import type { EntryInspectAnswer } from "./gen/entry.ts";
+import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { type Form, type Ground, type Page, type There, bytes, part, row } from "./parts.ts";
-import { byWords } from "../../shared/src/lists.ts";
+import { Choices, type Form, type Ground, Missing, type Page, type There, bytes, part, row } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
+import { type Column, has, rows } from "./rows.ts";
+import type { Choice } from "../../shared/src/names.ts";
 import { type Written, raised, starter } from "./starters.ts";
 import { there, whole } from "./there.ts";
 
@@ -52,6 +53,65 @@ export async function write({ kernel }: Ground, page: Page, entry: string, files
     seen = answer.written.revision;
   }
   return true;
+}
+
+/** One reagent that is built in, as a row names it. */
+function exactly({ entry, version }: Record<string, string>): string {
+  if (!version) throw new Missing(`Which version of ${entry} is built in has to be chosen.`);
+  return `${entry}:${version}`;
+}
+
+/** What a build may have built into it: the reagents there are, an earlier version of the same one too, and the versions of the one that is chosen. */
+function libraries({ kernel }: Ground): Column[] {
+  /** The reagents that have a version, by name. */
+  const reagents = async (): Promise<Choice[]> => {
+    const found: Found[] = [];
+    for (let after: string | undefined, more = true; more; more = after !== undefined) {
+      const { entries } = await kernel.call("entry.search", { kind: "reagent", ...(after ? { after } : {}) });
+      found.push(...entries.entries);
+      after = entries.more ? entries.entries.at(-1)?.entry : undefined;
+    }
+    return found.filter(({ origin }) => origin !== undefined).map(({ entry }): Choice => [entry, entry]);
+  };
+  let there: ReturnType<typeof reagents> | undefined;
+  return [
+    {
+      name: "entry",
+      label: "Reagent",
+      pick() {
+        const choices = new Choices("You have no reagent with a version");
+        void choices.offer(() => {
+          there ??= reagents();
+          // Whoever asks after it could not be read has it read once more.
+          there.catch(() => void (there = undefined));
+          return there;
+        });
+        return { choices, follows() {}, keeps: (chosen) => has(choices, chosen), lacks: () => undefined };
+      },
+    },
+    {
+      name: "version",
+      label: "Version",
+      pick(row) {
+        const choices = new Choices("Choose a reagent first");
+        let of = "";
+        const versions = async (entry: string): Promise<Choice[]> => {
+          const answer = await kernel.call("entry.inspect", { entry });
+          if (!("entry" in answer)) return [];
+          const { active, versions } = answer.entry;
+          return versions.map(({ version }): Choice => [version, version === active ? `${version}, in use` : version]);
+        };
+        const follows = () => {
+          const { entry = "" } = row();
+          if (entry === of) return;
+          of = entry;
+          void choices.offer(async () => (entry === "" ? [] : versions(entry)));
+        };
+        void choices.offer(async () => []);
+        return { choices, follows, keeps: (chosen) => has(choices, chosen), lacks: () => undefined };
+      },
+    },
+  ];
 }
 
 /** What a person has open and may have changed. */
@@ -166,8 +226,8 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   const isReagent = named.startsWith("r:");
   const compile = page.form(
     "build.compile",
-    isReagent ? [{ name: "libraries", optional: true, like: "r:local.http:2.0.4" }] : [],
-    ({ libraries }) => ({ entry: own, ...(libraries ? { libraries: byWords.read(libraries) } : {}) }),
+    isReagent ? [{ name: "libraries", optional: true, about: "Two reagents at most, each at one version.", make: () => rows(libraries(ground), [], { adds: "Add a reagent" }) }] : [],
+    ({ libraries = [] }) => ({ entry: own, ...(libraries.length > 0 ? { libraries: libraries.map(exactly) } : {}) }),
     again,
     undefined,
     undefined,

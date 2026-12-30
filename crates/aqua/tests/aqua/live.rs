@@ -158,6 +158,7 @@ async fn chat(home: &Home, teller: &FakeCustody, me: &Caller) -> (StandingId, Ca
     let _ = teller.clone().answers(Ok(sealed));
     let bot = json!({
         "entry": BOT, "revision": 1, "name": "Bot", "kind": "chat", "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "destination": {
             "hosts": ["api.example.com"], "scheme": "https", "port": 443, "methods": ["POST"],
             "paths": []
@@ -753,8 +754,9 @@ async fn a_carrier_that_had_not_begun_as_an_account_was_closed_does_nothing_of_i
     assert_eq!(home.runs.started().len(), 1);
 }
 
-/// What she had asked behind another turn as her account was closed is over by
-/// itself. What she says next in the same place is answered, and not that.
+/// A turn that goes on as her account is closed stops there, and what she had
+/// asked behind it is over by itself. What she says next in the same place is
+/// answered, and not that.
 #[tokio::test]
 async fn what_was_asked_before_a_closing_is_not_answered_with_what_was_asked_after() {
     let script = Scripted::default()
@@ -781,8 +783,8 @@ async fn what_was_asked_before_a_closing_is_not_answered_with_what_was_asked_aft
     let expected = [
         "person: Hi",
         "person: Throw it all away",
-        "person: Are you there?",
         "Stopped",
+        "person: Are you there?",
         "Stopped",
         "aqua: Hello again.",
         "Answered",

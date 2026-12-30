@@ -77,7 +77,7 @@ The wire protocol defines nine job kinds:
 | `hello` | `home`, and an `opening` (`activation`, `generation`, `authority_rev`), or none: a probe | `floor` (`generation`, `authority_rev`) before this call, current intake key (`kid`, public key), and wire version; raises the floor unless it is a probe |
 | `seal` | `binding`, a trusted host's HPKE message (`kid`, `enc`, `ciphertext`) | Envelope sealed under the current master key |
 | `rewrap` | Envelope, current `binding`, narrower or equal `binding` | New envelope under the updated binding |
-| `send` | Envelope and `binding`, request head, pinned IP address, placement, optional `field` (for a `bundle`), limits; then body as data frames | Masked response head, masked response body as data frames, then `end` |
+| `send` | Envelope and `binding`, request head, pinned IP address, limits; then body as data frames. It says nothing of where the credential goes: the binding does | Masked response head, masked response body as data frames, then `end` |
 | `exchange` | Grant step (`begin`, `code`, or `refresh`), client and account envelopes with bindings, pinned IP address | New envelopes, expiry, and granted scopes—never a plaintext token |
 | `disclose` | List of envelopes, `binding`s, and field names (`1` for a `runner`, list for a `session`), plus the recipient: its facts, its public key, and its Locus's signature for that | HPKE's `enc` and `ciphertext`: the values sealed together for the recipient |
 | `mask` | Envelopes disclosed to one attempt or session | Bidirectional stream: raw data in, masked data out |
@@ -88,14 +88,14 @@ The wire protocol defines nine job kinds:
 
 | Job | Refused when |
 |---|---|
-| `seal` | Message names a `kid` that is not an intake key Teller holds; message fails to open under this binding (`binding_mismatch`); or it opens to what is not the kind's own document (`kind_refused`, §4.3) |
-| `rewrap` | New binding widens any field—a host, method, path, or turning `disclosable` on (`binding_widened`)—lowers `revision` (raising `revision` is allowed), or changes `home`, `athanor`, `entry`, or `kind` |
-| `send` | Kind is `oauth_client` or `signing` (neither attaches to HTTP requests); placement is `path` and kind is not `chat`; `field` is missing on a `bundle` or set on another kind (`field_absent`); or any rule in §4.4 fails |
+| `seal` | Message names a `kid` that is not an intake key Teller holds; message fails to open under this binding (`binding_mismatch`); or it opens to what is not the kind's own document, or the kind is `oauth`, which Teller alone seals (`kind_refused`, §4.3) |
+| `rewrap` | New binding widens any field—a host, method, path, or turning `disclosable` on (`binding_widened`)—lowers `revision` (raising `revision` is allowed), or changes `home`, `athanor`, `entry`, `kind`, or `placement` |
+| `send` | The binding has no `placement`; kind is `oauth_client`, `signing`, or `bundle` (none attaches to HTTP requests); the placement is in the path or a socket and kind is not `chat` (`kind_refused`); or any rule in §4.4 fails |
 | `exchange` | Kind is not `oauth` paired with an `oauth_client`, the client's destination does not cover the token endpoint, or the endpoint or client ID does not match the binding (`client` and `account` may belong to two athanors of the same home; Sanctum enforces client access) |
 | `disclose` | The recipient is another home's or athanor's, or of another opening than the job's, or no Locus that `--locus-identities` names signed for its key (`recipient_refused`, before any envelope opens); **`disclosable` is false**; kind is `oauth_client`, `registry`, `chat`, or `signing` (never disclosed); the field is a refresh token (never disclosed regardless of `disclosable`); or the requested field is absent from the envelope |
 | `mask` | Any named envelope is not disclosable (undisclosed secrets never need masking, so naming one indicates a bug or attack), or 256 `mask`/`socket` sessions are already open (`busy`) |
 | `verify` | Kind is not `signing` (a webhook's or chat platform's shared secret) |
-| `socket` | Kind is not `chat`; any rule in §4.4 fails; the template does not contain `{}` exactly once inside a JSON string value; or 256 `mask`/`socket` sessions are already open (`busy`) |
+| `socket` | Kind is not `chat`, or its placement names no member of a socket's message (`kind_refused`); any rule in §4.4 fails; that member of the template is not `{}`, or it has `{}` anywhere else (`template_refused`); or 256 `mask`/`socket` sessions are already open (`busy`) |
 
 Every refusal names only the violated rule and the entry ID—never what the envelope contains. All envelope jobs authenticate against the shared `Binding` structure from `prima::teller`:
 
@@ -104,6 +104,7 @@ pub struct Binding {              // prima::teller; canonical JSON of it is the 
     pub home: HomeId, pub athanor: AthanorId, pub entry: EntryId, pub revision: u64,
     pub kind: CredentialKind,     // api_key | bundle | oauth | oauth_client | registry | chat | signing
     pub destination: Destination, // hosts, scheme, port, methods, paths
+    pub placement: Option<Placement>,  // its one place in a request; none goes in no request
     pub disclosable: bool,
     pub oauth: Option<OauthBinding>,   // client id, token endpoint. Of the kinds a host seals, an `oauth_client` alone has it
 }
@@ -135,7 +136,7 @@ Every stored secret uses envelope format version `0x05`, authenticated against i
 
 - Each envelope uses a fresh random 256-bit data key with AES-256-GCM throughout.
 - The wrapping key is `HKDF-SHA256(master, salt = home id, info = "cyfr/v2/vault/" + kind)`.
-- Payload associated data is the version byte plus the canonical JSON of `Binding`; key-wrap associated data appends the master key label. An envelope moved to another athanor, entry, revision, or destination fails both decryption layers.
+- Payload associated data is the version byte plus the canonical JSON of `Binding`; key-wrap associated data appends the master key label. An envelope moved to another athanor, entry, revision, destination, or place in a request fails both decryption layers.
 - Master-key rotation is *(Not built yet)*: a keyring is created with one master key (`k1`) and no command adds a master key, changes `primary`, or rewraps a home's envelopes. When `rewrap` receives an equal binding for an older label it rewraps only the data key under the primary label while leaving the payload ciphertext unchanged; narrowing a binding re-encrypts the payload under a fresh data key.
 - Envelopes with any other version byte are rejected.
 
@@ -166,9 +167,9 @@ A secret a person types is encrypted directly to Teller using HPKE, by the trust
 | Key | Asked with `vault.intake` for every seal, never kept from an earlier one: `{home, athanor, kid, public_key}` |
 | Suite | HPKE base mode, fixed and never negotiated: `DHKEM(P-256, HKDF-SHA256)`, `HKDF-SHA256`, `AES-256-GCM` |
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
-| Associated data | The canonical JSON of the `Binding` as the sealing host built it: `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
+| Associated data | The canonical JSON of the `Binding` as the sealing host built it: `{home, athanor, entry, revision, kind, destination, placement?, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination?, placement?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -178,9 +179,9 @@ A secret a person types is encrypted directly to Teller using HPKE, by the trust
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.5).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, `placement`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form, and `placement` in `prima::placement`'s. A `bundle` and a `signing` secret are sent nowhere: their call names neither, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path, and no placement. Nor has an `oauth_client` a placement: Teller sends its secret itself, in what it asks its provider.
 - **The home builds the same binding.** `seal` opens the message under the binding the home reconstructed from the call's own arguments ([Sanctum](sanctum.md) §4.9). Any difference returns `binding_mismatch`, and nothing is stored: a message sealed for anything else does not open.
-- **What a document may hold.** A document has its kind's members and no other. For `api_key` and `chat` it is `{"value":"…"}` of `1..=8192` bytes with no extra fields or whitespace: `api_key` allows visible ASCII excluding `"` and `\`, and `chat` restricts characters to RFC 3986 path-segment characters (`A–Z`, `a–z`, `0–9`, `-._~!$&'()*+,=:@`) so tokens embed safely in URL path templates. Teller validates member names and bounds against the credential kind (`kind_refused`) and never returns a value.
+- **What a document may hold.** A document has its kind's members and no other. For `api_key` and `chat` it is `{"value":"…"}` of `1..=8192` bytes with no extra fields or whitespace: `api_key` allows visible ASCII excluding `"` and `\`, and `chat` restricts characters to RFC 3986 path-segment characters (`A–Z`, `a–z`, `0–9`, `-._~!$&'()*+,=:@`) so tokens embed safely in URL paths. Teller validates member names and bounds against the credential kind (`kind_refused`) and never returns a value.
 - **Rotation.** The intake key rotates every 30 days. Teller keeps the previous private key for 1 day and opens a message sealed to it during that day. The host asks for the key as the page is sent and a confirmation waits five minutes for its signature, so a message opens when its person has signed for it, and a host seals once. One can still come too late: a `vault.put` that nobody answered is sent again when the connection is back, and that may be days after. A message that names a `kid` Teller holds no more is not opened: `seal` refuses it as `binding_mismatch`, and the home refuses its `vault.put`. Nothing is stored then and nothing that was stored changes, and the host that made the call says so and asks for the secret again.
 
 ### 4.4 Send
@@ -189,11 +190,11 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 1. `generation` is not below the persisted floor.
 2. The envelope opens cleanly under the supplied binding.
-3. Credential kind and placement (`header`, `query`, or `path`) are permitted together (`path` is permitted only for kind `chat`), `field` matches the kind, and the template holds `{}` once—verified before any secret text is substituted or compared.
-4. The request's scheme, host, port, method, and path match `binding.destination` under Prima's destination grammar.
+3. The binding has a placement its kind may have (the path and a socket are for kind `chat` alone, and a `bundle` has none: nothing in it says which field would go there)—verified before any secret text is substituted or compared.
+4. The request's scheme, host, port, method, and path match `binding.destination` under Prima's destination grammar. A token placed in the path is what the path begins with, and the URL's own path comes after it: what is matched is the path as it is sent.
 5. The scheme is `https`, unless the binding itself allows `http`.
 6. The pinned IP address passes Prima's address policy: metadata, link-local, loopback, multicast, and unspecified addresses are always refused; private addresses are permitted only when `policy.json` lists the host.
-7. Caller-supplied headers carry no credential, framing, routing, or override header.
+7. Caller-supplied headers carry no credential, framing, routing, or override header, none asks for a part of the answer (`range`, `if-range`, `request-range`), and the request says nothing of its own in the credential's place: no header of its name, and no member of the query that may be read as its name (`header_refused`).
 8. TLS connects to the pinned IP address using the URL's host as the verification name.
 
 What a coding program asks its provider goes out by this same job: Opus names the address its person signed for with the key, and the driver that passed the request on is handed only the masked response ([opus.md](opus.md) §4.10).
@@ -210,6 +211,7 @@ Once connected, request and response bodies stream both ways within the job's li
 | Upstream answers in lines and does not end its body | A line feed passes on everything up to it at once, where no form of the credential holds one: a form that begins before it does not go on behind it. Each line, and so each event of an event stream, reaches the home as it ends, whatever it says |
 | Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
+| Upstream answers with a part (`206`, or a `content-range`) | Fails with `unmaskable` and closes, asked for or not, before any of it is told, and whatever it answers: a request, an exchange or an upgrade. A credential echoed in slices is whole in none of them. A run is told that its request was answered and why the answer is not passed on |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
 | Upstream never ends | The job's deadline and byte limit terminate it; the home marks the call `uncertain`, and says of the limit that the answer went past it |
 
@@ -254,9 +256,9 @@ When a run or program session requires direct access to a disclosable credential
 Discord requires sending its bot token inside an initial WebSocket *identify* message rather than in HTTP upgrade headers. Because the home must not hold that token, Teller sends that single frame and relays the rest of the connection:
 
 - The HTTP upgrade passes all checks in §4.4 with no credential placement in headers, query, or path.
-- **One frame, once:** The caller supplies a JSON text template holding `{}` exactly once inside a string value before opening the connection. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection.
+- **One frame, once, and the first:** The caller supplies a JSON text template before opening the connection. Its `{}` is the whole of the member that the credential's placement names, and is nowhere else: whoever writes the message cannot have the token said as something others are shown. For Discord that is `/d/token`, of an *identify* and of a *resume* alike, and its bots' tokens are sealed for `socket /d/token + authorization: Bot {}`. One that is sealed for no socket opens none. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection, and so does anything `cyfrd` sends before the first: the platform is sent nothing ahead of the token, so no frame is left open for it to fall into. What a bridge owes a platform by then, an answer to a ping, waits in the home and goes right behind it.
 - **Greeting passthrough:** Because the platform speaks first, `cyfrd` reads the greeting from the relayed bytes and tells Teller when to inject; Teller parses none of the platform's protocol messages.
-- **Byte relay:** Everything else flows as raw bytes in both directions. Reconnecting requires a new `socket` job.
+- **Byte relay:** Behind it everything flows as raw bytes in both directions. Reconnecting requires a new `socket` job.
 - **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately. What a message says is passed on as a response body is (§4.4): a set length behind where it has come to, a line as it ends, and all of it once the message has ended. So how much of a message has passed tells the home nothing of what the token begins with.
 - **Awake lifetime:** An open `socket` job keeps Teller awake past the idle timer; a home without such a channel never holds one open.
 
@@ -342,7 +344,7 @@ These boundaries constrain what each compromise exposes:
 
 | Attacker | Can obtain | Cannot obtain |
 |---|---|---|
-| Compromised `cyfrd` | Requests sent to sealed destinations; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination; service for an older generation |
+| Compromised `cyfrd` | Requests sent to sealed destinations, with the credential in its sealed place; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination, or another place in a request; service for an older generation |
 | Hostile upstream | The credential bound to that destination | Any other credential |
 | Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
 | Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |
@@ -365,7 +367,7 @@ Every change to `crates/teller` or `prima::teller` runs in the **kernel fortress
 
 Because Teller depends only on Prima, it builds independently with nothing to wait for:
 
-- **Frozen first:** `prima::teller` (jobs, answers, `Binding`, `Placement`) and `teller_wire.json`.
+- **Frozen first:** `prima::teller` (jobs, answers, `Binding`), `prima::placement`, and `teller_wire.json`.
 - **For Sanctum, Opus, and Emissary:** `sanctum::testing::FakeCustody` speaks the same types in process, recording attachment requests and answering from a script.
 - **For both trusted hosts:** `teller_intake.json` holds an intake key and, for every kind a person can enter, its binding, its document, and the exact HPKE message for a fixed ephemeral key. The kernel document and `prism-host` each seal against it without a server, and are held to the same bytes.
 - **For a provider grant:** the return is pinned by `oauth_return.json` for both hosts, Emissary, and Sanctum ([Prism](prism.md) §4.8). Teller's part is `exchange` in `teller_wire.json`, the same for a `browser` and a `native` grant.

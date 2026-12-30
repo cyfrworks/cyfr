@@ -46,9 +46,11 @@ var (
 // Home whose boot is CyfrBoot, its instants from Now (Unix ms). Root is what the
 // service is given of the home (locushomes.RoleKey of backends).
 type Client struct {
-	Home     string
-	Root     macenvelope.Key
-	Base     string
+	Home string
+	Root macenvelope.Key
+	Base string
+	// HTTP is what asks there, http.DefaultClient where it is nil.
+	HTTP     *http.Client
 	G        uint64
 	CyfrBoot string
 	Boot     string // the service's, once a hello named it
@@ -89,7 +91,11 @@ func (c *Client) Post(t testing.TB, route, header string, body []byte) Answer {
 		t.Fatal(err)
 	}
 	req.Header.Set(macenvelope.AuthHeader, header)
-	resp, err := http.DefaultClient.Do(req)
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("%s: %v", route, err)
 	}

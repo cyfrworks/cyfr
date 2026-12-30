@@ -42,9 +42,9 @@ export const copyButton = (name: string, run: () => unknown): HTMLButtonElement 
 
 /**
  * A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in.
- * With `look` the first press reads what would be done, which the button then says, and the second does it to what was `seen` then.
+ * With `look` the first press reads what would be done, which the button then says, and the second does it to what was `seen` then. With `says` what it comes to is said beside it as it asks.
  */
-export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, look?: () => Promise<{ label: string; seen: Seen } | undefined>): HTMLButtonElement {
+export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, look?: () => Promise<{ label: string; seen: Seen } | undefined>, says?: () => unknown): HTMLButtonElement {
   let asks: { seen: Seen } | undefined;
   /** Which look is the last: an older one, or one whose person has turned away, asks nothing. */
   let looks = 0;
@@ -58,6 +58,7 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
     asks = { seen };
     made.textContent = `${label}: press again`;
     made.classList.add("sure");
+    says?.();
   };
   const made = button(label, async () => {
     if (asks) {
@@ -94,4 +95,6 @@ export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
 export interface View {
   element: HTMLElement;
   end?(): void;
+  /** The home is in reach, or out of it, and may have begun again since. */
+  reach?(live: boolean, restarted: boolean): void;
 }

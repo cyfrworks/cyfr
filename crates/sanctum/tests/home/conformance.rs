@@ -31,10 +31,10 @@ use sanctum::ops::{
     PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionHandlers,
     SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
-    VaultRevoke, VaultUpdate,
+    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList,
+    VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -366,6 +366,7 @@ fn answered() -> Vec<Bound> {
         ShareRevoke: ShareHandlers::revoke;
         SharedThreadAdd: SharedThreadHandlers::add;
         SharedThreadCreate: SharedThreadHandlers::create / create_repeat;
+        SharedThreadEveryone: SharedThreadHandlers::everyone;
         SharedThreadPair: SharedThreadHandlers::pair / pair_repeat;
         SharedThreadList: SharedThreadHandlers::list;
         SharedThreadPeople: SharedThreadHandlers::people;
@@ -442,9 +443,19 @@ fn args(name: &str, of: &Things) -> Value {
         "athanor.erase" => json!({ "account": of.gone }),
         // Nobody's: whoever ends one says which it is (`asker`).
         "session.end" => json!({ "session": SessionId::mint(1, [9; 10]) }),
-        "athanor.get" | "channel.list" | "pairing.waiting" | "session.list" | "session.unlock"
-        | "settings.get" | "share.list" | "shared_thread.list" | "system.answers"
-        | "vault.intake" | "vault.list" | "vault.providers" => json!({}),
+        "athanor.get"
+        | "channel.list"
+        | "pairing.waiting"
+        | "session.list"
+        | "session.unlock"
+        | "settings.get"
+        | "share.list"
+        | "shared_thread.everyone"
+        | "shared_thread.list"
+        | "system.answers"
+        | "vault.intake"
+        | "vault.list"
+        | "vault.providers" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),

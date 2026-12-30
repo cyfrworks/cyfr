@@ -392,9 +392,8 @@ func TestInitRunsTheRealSudoTwiceUnderOneLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved := os.Stdin
-	os.Stdin = f
-	t.Cleanup(func() { os.Stdin = saved; f.Close() })
+	back := standInStreams(t, f, nil, nil)
+	t.Cleanup(func() { back(); f.Close() })
 	if continued, out, err := prepare(t); continued || err != nil {
 		t.Fatalf("continued = %t, err = %v\n%s", continued, err, out)
 	}
@@ -1216,7 +1215,7 @@ func TestADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 		cyfrHere(t)
 		start := time.Now()
 		err := runCommandLine(t, "down")
-		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "docker ps failed") {
+		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "Docker could not say whose the stack is (") {
 			t.Fatalf("down answered %v after %s", err, took)
 		}
 	})

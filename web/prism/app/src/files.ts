@@ -11,7 +11,7 @@ import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -31,7 +31,7 @@ export function files(ground: Ground, at = ROOT): View {
 
 function folder(ground: Ground, at: string): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.");
+  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
   const list = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
@@ -272,19 +272,24 @@ type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"]
 function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const { kernel, people } = ground;
   const threads = new Choices("You share no threads.");
-  const whom = new Choices("Nobody else sits in this thread.");
+  const whom = new Choices("Nobody else sits in this thread.", { ofPeople: true });
   const thread = picker("Shared thread", threads, {
     chose: () => {
       // What is still being read is of the thread that was chosen before.
       reading++;
       offer.hidden = thread.read() === undefined;
       if (offer.hidden) return shown.replaceChildren();
-      void whom.offer(others());
+      const chosen = thread.read() as string;
+      void whom.offer(() => seated(ground, chosen));
       return read();
     },
   });
-  void threads.offer(sharedChoices(ground));
-  const others = async (): Promise<Choice[]> => (await seated(ground, thread.read() as string)).map(({ person, words }) => [person, words]);
+  void threads.offer(() => sharedChoices(ground));
+  // Somebody may be called something else by now, or somebody else what they are, and a home that was away is back.
+  people.says(thread.element, () => {
+    threads.anew();
+    if (thread.read() !== undefined) whom.anew();
+  });
   const shown = el("div", { class: "rows" });
   let reading = 0;
   const read = async () => {
@@ -307,7 +312,7 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
         const open = state === "offered";
         const mine = from === people.me?.person;
         const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
-        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, `${people.name(from)} to ${people.name(to)}`), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
         return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
       }),
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),

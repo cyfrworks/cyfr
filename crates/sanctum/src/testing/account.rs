@@ -20,7 +20,9 @@ use prima::task::{BoxFuture, Canceller, Token};
 use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
 
-use crate::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, NewSession, Sanctum, SignInAnswer};
+use crate::{
+    ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming, NewSession, Sanctum, SignInAnswer,
+};
 
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
 const DIRECTORY: &str = "https://dir.test";
@@ -346,7 +348,19 @@ pub struct Directory {
     closed: Mutex<BTreeSet<String>>,
     /// The next answers, each on its way until it is let go.
     slow: Mutex<VecDeque<Token>>,
+    /// What its registry answers of the name each account holds.
+    names: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Whose name was asked for, and when.
+    named: Mutex<Vec<(String, tokio::time::Instant)>>,
+    /// The accounts its registry gives no answer of.
+    unanswered: Mutex<BTreeSet<String>>,
 }
+
+const DOWN: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("directory_down"),
+    "The directory cannot be reached.",
+);
 
 impl Directory {
     pub fn holding(accounts: &[&Account]) -> Self {
@@ -385,6 +399,43 @@ impl Directory {
         self.logs.lock().unwrap().insert(account.to_owned(), log);
     }
 
+    /// Has `account` hold `name` at the registry from here on.
+    pub fn names(&self, account: &str, name: &str) {
+        let answer = format!(
+            r#"{{"protocol":"cyfr-handle/v1","registry":"dir.test","handle":"{name}","identifier":"{account}","directory":"https://dir.test"}}"#
+        );
+        self.answers_of_name(account, answer.into_bytes());
+    }
+
+    /// Has the registry answer `answer` of the name `account` holds.
+    pub fn answers_of_name(&self, account: &str, answer: Vec<u8>) {
+        let mut names = self.names.lock().unwrap();
+        names.insert(account.to_owned(), answer);
+    }
+
+    /// Has the registry give no answer of `account`, whatever it says of
+    /// others.
+    pub fn never_answers_of(&self, account: &str) {
+        let mut unanswered = self.unanswered.lock().unwrap();
+        unanswered.insert(account.to_owned());
+    }
+
+    /// Has `account` hold no name at the registry from here on.
+    pub fn unnames(&self, account: &str) {
+        self.names.lock().unwrap().remove(account);
+    }
+
+    /// Whose name was asked for since this was last called.
+    pub fn named(&self) -> Vec<String> {
+        let named = self.named_at().into_iter();
+        named.map(|(account, _)| account).collect()
+    }
+
+    /// The same, each with when it was.
+    pub fn named_at(&self) -> Vec<(String, tokio::time::Instant)> {
+        std::mem::take(&mut self.named.lock().unwrap())
+    }
+
     /// Whose log was asked for since this was last called, page by page.
     pub fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
@@ -403,11 +454,6 @@ impl Directory {
 
 impl DirectoryTransport for Directory {
     fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
-        const DOWN: Refusal = Refusal::new(
-            Class::Unavailable,
-            Reason::new("directory_down"),
-            "The directory cannot be reached.",
-        );
         self.asked.lock().unwrap().push(account.to_owned());
         let answer = if self.down.load(Ordering::Relaxed) {
             Err(DOWN)
@@ -434,6 +480,30 @@ impl DirectoryTransport for Directory {
                 );
                 Logged::Page(page.into_bytes())
             })
+        };
+        let on_its_way = self.slow.lock().unwrap().pop_front();
+        Box::pin(async {
+            if let Some(on_its_way) = on_its_way {
+                on_its_way.cancelled().await;
+            }
+            answer
+        })
+    }
+
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
+        let asked = (account.to_owned(), tokio::time::Instant::now());
+        self.named.lock().unwrap().push(asked);
+        let silent = self.unanswered.lock().unwrap().contains(account);
+        let answer = if silent || self.down.load(Ordering::Relaxed) {
+            Err(DOWN)
+        } else {
+            let names = self.names.lock().unwrap();
+            Ok(names
+                .get(account)
+                .map_or(Naming::Nameless, |answer| Naming::Answer {
+                    registry: "dir.test".to_owned(),
+                    answer: answer.clone(),
+                }))
         };
         let on_its_way = self.slow.lock().unwrap().pop_front();
         Box::pin(async {
