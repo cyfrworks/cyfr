@@ -595,6 +595,12 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(KERNEL, inSight), whose, "as the page opens");
   await page.call(KERNEL, () => void (document.querySelector("dialog.form").scrollTop = 1e6));
   assert.deepEqual(await page.call(KERNEL, inSight), whose, "scrolled to its end");
+  // What gets the focus going back up the page stands below the line, and not behind it.
+  const behind = await page.call(KERNEL, () => {
+    const line = document.querySelector("dialog.form .whose").getBoundingClientRect();
+    return [...document.querySelectorAll("dialog.form button")].reverse().filter((made) => (made.focus(), made.getBoundingClientRect().top < line.bottom)).map((made) => made.textContent);
+  });
+  assert.deepEqual(behind, [], "no control that has the focus is behind the kernel's line");
   await page.resize(1280, 860);
   await page.call(KERNEL, click, "dialog.form button", "Close");
   await page.call(KERNEL, click, "button", "Sign out");

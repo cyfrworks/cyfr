@@ -207,6 +207,31 @@ test("a press that was on its way before the page was there, or as a card over i
   assert.deepEqual(await early.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
 });
 
+test("every button of the page is pressed while the line does not say who is signed in: only what takes something away is done, and the rest once it says so", async () => {
+  const { forms, page, pass, answer } = await shown();
+  /** Presses every button of every row and the page's own, and says what the home was asked for it. */
+  const all = async () => {
+    const sent: [string, string][] = [];
+    for (const made of page.querySelectorAll("button")) {
+      if (made.textContent === "Close") continue;
+      pass();
+      made.click();
+      await settle();
+      for (const [op] of await answer()) sent.push([made.textContent, op as string]);
+    }
+    return sent;
+  };
+  forms.guard.sure(false);
+  const before = await all();
+  // What refuses, removes, pauses or stops is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets, goes on or invites is.
+  assert.deepEqual(before.map(([label]) => label).sort(), ["Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  assert.equal(page.querySelectorAll("h2")[0]?.textContent, "Security");
+  // Once the line says who is signed in, the rest is done too.
+  forms.guard.sure(true);
+  const after = await all();
+  for (const label of ["Let back in", "Forget", "Allow for any reagent", "Go on", "Use again"]) assert.ok(after.some(([did]) => did === label), label);
+});
+
 test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
