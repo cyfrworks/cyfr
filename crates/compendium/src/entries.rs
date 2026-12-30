@@ -720,8 +720,10 @@ fn built_from(rows: &impl ScopedRead, held: &Held) -> Result<Option<BlobRef>, Re
 fn unbuilt(manifest: &str) -> Result<String, Refusal> {
     let read = json::read(manifest.as_bytes()).map_err(|_| CORRUPT)?;
     let mut members = read.as_object().ok_or(CORRUPT)?.clone();
-    if let Some(json::Value::Object(page)) = members.get_mut("tincture") {
+    if let Some(page) = members.get("tincture").and_then(json::Value::as_object) {
+        let mut page = page.clone();
         page.remove("build");
+        members.insert("tincture".to_owned(), json::Value::Object(page));
     }
     Ok(json::write(&json::Value::Object(members)))
 }
