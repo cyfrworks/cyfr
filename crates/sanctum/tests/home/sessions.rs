@@ -278,7 +278,7 @@ impl Home {
         answer(waiting)["waiting"]["devices"].clone()
     }
 
-    async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
+    pub(super) async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
         call!(
             self,
             me,

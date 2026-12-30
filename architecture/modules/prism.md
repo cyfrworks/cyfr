@@ -648,9 +648,10 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 | Checked | Desk: the home's bound | Hand |
 |---|---|---|
 | One asset's bytes; assets of a canvas; their bytes together | 20 MB; 64; 200 MB | The same |
-| Triangles per asset; per scene | 500,000; 1,500,000 | 200,000; 400,000 |
+| Rendering cost per asset; per scene ([canvas.md](canvas.md) §4.4) | 1,000,000; 3,000,000 | 400,000; 800,000 |
 | Vertices per asset | 1,000,000 | 400,000 |
 | glTF nodes; morph targets of a mesh | 4,096; 128 | The same |
+| Adjustments to starting positions per model file ([canvas.md](canvas.md) §4.11) | 8,000,000 | The same |
 | Movements; joints per skin | 64; 256 | 32; 128 |
 | Scenes; nodes in one; lights in one | 8; 1,000; 8 | The same |
 | Copies by one `again`; by one scene | 10,000; 50,000 | 2,000; 10,000 |

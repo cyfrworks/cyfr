@@ -55,15 +55,15 @@ export interface Filled {
 export interface Listener<Item> {
   /** One item, and its place in the stream. */
   item(item: Item, seq: string): void;
-  end(reason: string): void;
+  end(reason: string, message?: string): void;
 }
 
 /** Who follows a stream past what the home replays: `reread` drops what was read, which the stream then says anew. */
 export interface Follower<Item> {
   item(item: Item, seq: string): void;
   reread(): void;
-  /** It is over, and not for having fallen behind. */
-  end(reason: string): void;
+  /** It is over, and not for having fallen behind. One the home refused says why. */
+  end(reason: string, message?: string): void;
 }
 
 export interface Told {
@@ -134,8 +134,8 @@ export class Kernel {
     const read = () => {
       stop = this.sub(stream, subject, {
         item: (item, seq) => on.item(item, seq),
-        end: (reason) => {
-          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason);
+        end: (reason, message) => {
+          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason, message);
           on.reread();
           if (!over) read();
         },
@@ -195,7 +195,7 @@ export class Kernel {
           asked?.reject(new Refused(data.refusal));
           const stream = this.#streams.get(id);
           this.#streams.delete(id);
-          stream?.on.end(data.refusal.reason);
+          stream?.on.end(data.refusal.reason, data.refusal.message);
         } else asked?.resolve(data.ok);
         return;
       }
