@@ -15,9 +15,9 @@ use prima::entry::EntryKind;
 use prima::json::{self, Members, Value};
 use prima::locus::authority::{Egress, Limits, parse_duration};
 use prima::teller::{Placement, Template};
-use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs, net};
+use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs};
 
-use crate::shape;
+use crate::{defaults, shape};
 
 /// The most bytes a manifest spans.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -69,7 +69,7 @@ const INVALID: Refusal = Refusal::new(
     Reason::new("manifest_invalid"),
     "The manifest is not one CYFR reads.",
 );
-const TOO_LARGE: Refusal = Refusal::new(
+pub(crate) const TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("manifest_too_large"),
     "The manifest is too large.",
@@ -84,7 +84,7 @@ const PAST_CEILING: Refusal = Refusal::new(
     Reason::new("limit_past_ceiling"),
     "The manifest asks for more than any entry may have.",
 );
-const NO_DEFAULT: Refusal = Refusal::new(
+pub(crate) const NO_DEFAULT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("default_unknown"),
     "This changes a default the version does not have.",
@@ -101,7 +101,8 @@ pub struct Need {
     pub required: bool,
     /// The values it has, by the names the entry reads them by.
     pub fields: Vec<String>,
-    /// Where the credential may go.
+    /// Where the credential may go. In a manifest, `{base_url}` is the host of
+    /// that default.
     pub hosts: Vec<String>,
     /// How it is attached, for a need the reagent never sees the value of.
     pub attach: Option<Placement>,
@@ -141,6 +142,7 @@ pub struct Manifest {
     pub(crate) asks: Vec<String>,
     /// `dependencies.static`: each at a version.
     pub(crate) invokes: Vec<EntryRef>,
+    /// What its person may change, as it ships.
     pub(crate) defaults: Members,
     /// For a tincture alone.
     pub(crate) page: Option<Page>,
@@ -249,7 +251,9 @@ fn egress(value: &Value) -> Result<Egress, Refusal> {
         private_ips: Vec::new(),
     };
     reading.done()?;
-    let domain = |domain: &String| domain == "*" || HostPattern::parse(domain).is_ok();
+    let domain = |domain: &String| {
+        domain == "*" || defaults::named(domain).is_some() || HostPattern::parse(domain).is_ok()
+    };
     let known = egress
         .schemes
         .iter()
@@ -374,8 +378,9 @@ fn need(name: &str, value: &Value) -> Result<Need, Refusal> {
         Some(hosts) => texts(hosts, 255)?,
         None => Vec::new(),
     };
-    for host in &hosts {
-        HostPattern::parse(host).map_err(|_| INVALID)?;
+    let is_host = |it: &String| defaults::named(it).is_some() || HostPattern::parse(it).is_ok();
+    if !hosts.iter().all(is_host) {
+        return Err(INVALID);
     }
     let attach = reading.may("attach").map(attach).transpose()?;
     reading.done()?;
@@ -651,14 +656,8 @@ impl Manifest {
         };
         let page = reading.may("tincture").map(page).transpose()?;
         reading.done()?;
-        // A tincture has a page and nothing else has one, and a credential
-        // goes nowhere its entry does not.
-        let reached = |host: &String| match host.strip_prefix("*.") {
-            Some(base) => net::domain_allowed(&format!("any.{base}"), &egress.domains),
-            None => net::domain_allowed(host, &egress.domains),
-        };
-        let within = needs.iter().flat_map(|need| &need.hosts).all(reached);
-        if page.is_some() != (stored_as.kind == EntryKind::Tincture) || !within {
+        // A tincture has a page and nothing else has one.
+        if page.is_some() != (stored_as.kind == EntryKind::Tincture) {
             return Err(INVALID);
         }
         // A number can be spelt in fewer bytes than its canonical text has,
@@ -667,7 +666,7 @@ impl Manifest {
         if canonical.len() > MAX_MANIFEST_BYTES {
             return Err(TOO_LARGE);
         }
-        Ok(Self {
+        let manifest = Self {
             entry: stored_as.clone(),
             digest: Digest::of(canonical.as_bytes()),
             canonical,
@@ -680,30 +679,10 @@ impl Manifest {
             invokes: invokes.unwrap_or_default(),
             defaults: defaults.ok_or(INVALID)?,
             page,
-        })
-    }
-
-    /// What a person changed of the version's defaults, held to them: each
-    /// is one the version has, and a value of the same kind.
-    pub(crate) fn customized(&self, changes: &Value) -> Result<String, Refusal> {
-        let kind = |value: &Value| match value {
-            Value::Null => 0,
-            Value::Bool(_) => 1,
-            Value::Integer(_) | Value::Float(_) => 2,
-            Value::Text(_) => 3,
-            Value::List(_) => 4,
-            Value::Object(_) => 5,
         };
-        for (name, value) in changes.as_object().ok_or(NO_DEFAULT)?.iter() {
-            let shipped = self.defaults.get(name).ok_or(NO_DEFAULT)?;
-            if kind(shipped) != kind(value) {
-                return Err(NO_DEFAULT);
-            }
-        }
-        let canonical = jcs::canonical(changes).map_err(|_| NO_DEFAULT)?;
-        (canonical.len() <= MAX_MANIFEST_BYTES)
-            .then_some(canonical)
-            .ok_or(TOO_LARGE)
+        // A credential goes nowhere its entry does not.
+        let holds = manifest.reaches_what_it_names();
+        holds.then_some(manifest).ok_or(INVALID)
     }
 }
 
@@ -995,7 +974,7 @@ mod tests {
         let manifest =
             format!(r#"{SMALL},"defaults":{{"base_url":"https://a.example","days":3}}}}"#);
         let manifest = read("r:local.a:1.0.0", &manifest).unwrap();
-        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap());
+        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap(), None);
         assert_eq!(changed(r#"{ "days": 5 }"#).unwrap(), r#"{"days":5}"#);
         for wrong in [r#"{"days":"5"}"#, r#"{"weeks":1}"#, "[]"] {
             assert_eq!(

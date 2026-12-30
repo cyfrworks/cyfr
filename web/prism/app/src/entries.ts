@@ -13,6 +13,7 @@ const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const kindOf = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "list" : typeof value);
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
 
 export function entries(ground: Ground): View {
@@ -108,7 +109,12 @@ export function entry(ground: Ground, named: string): View {
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),
     ];
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
-    if (changes) parts.push(part("Changed defaults", facts(changes)));
+    if (changes) {
+      // What another version has and this one has not, or as another kind of value, does nothing here.
+      const own = (described?.manifest.defaults ?? {}) as Record<string, unknown>;
+      const idle = Object.keys(changes).filter((name) => !Object.hasOwn(own, name) || kindOf(own[name]) !== kindOf(changes[name]));
+      parts.push(part("Changed defaults", facts(changes), described !== undefined && idle.length > 0 && el("p", { class: "quiet" }, `Not used by version ${described.version}: ${idle.join(", ")}.`)));
+    }
     // A scroll has no defaults, and nothing runs one.
     if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF));
