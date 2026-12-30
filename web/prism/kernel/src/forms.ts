@@ -9,7 +9,7 @@
 
 import type { Guard } from "./cards.ts";
 import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
-import { button, el, trapFocus } from "./dom.ts";
+import { el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
@@ -130,17 +130,17 @@ export class Forms {
       const [key, value] = [line({ required: "", maxlength: "64" }), hidden()];
       const one = { key, value };
       bundled.push(one);
-      const away = button("Take away", () => {
+      const away = this.guard.button("Take away", () => {
         key.value = value.value = "";
         bundled = bundled.filter((it) => it !== one);
         row.remove();
         more.disabled = false;
-      });
+      }, {}, true);
       const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
       more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
-    const more = button("Add another", another);
+    const more = this.guard.button("Add another", another, {}, true);
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
@@ -376,13 +376,16 @@ export class Forms {
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    const close = button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" });
+    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, true);
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = next ? [button(...next, { class: "approve" })] : submit && fields.length > 0 ? [send] : [];
+    const more = next ? [this.guard.button(...next, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
-    form.addEventListener("submit", (event) => {
+    // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
+    form.addEventListener("submit", (event) => event.preventDefault());
+    // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
+    this.guard.on(send, (event) => {
       event.preventDefault();
-      if (!submit || send.disabled) return;
+      if (!submit || send.disabled || !form.reportValidity()) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const at = document.activeElement as Partial<HTMLElement> | null;
       const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
@@ -398,7 +401,7 @@ export class Forms {
         if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
-    });
+    }, false, form);
     this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
