@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
+use tokio::sync::oneshot::{Receiver, Sender, channel};
 
 use crate::custody::Attached;
 use crate::outward::{CUT, OutwardHttp, TOO_LONG, Unattached};
@@ -15,10 +16,17 @@ use crate::source::{Items, Source};
 /// and whether that breaks off behind them.
 type Answer = (u16, Vec<(String, String)>, Vec<Vec<u8>>, bool);
 
+/// What becomes of one request.
+enum Came {
+    At(Result<Answer, Refusal>),
+    /// It is answered once a test lets it be.
+    Once(Receiver<()>, Answer),
+    Never,
+}
+
 #[derive(Default)]
 struct Script {
-    /// None is a request that is never answered.
-    answers: VecDeque<Option<Result<Answer, Refusal>>>,
+    answers: VecDeque<Came>,
     sent: Vec<Unattached>,
 }
 
@@ -70,23 +78,31 @@ impl Outside {
     /// The next request is answered so.
     pub fn answers(&self, status: u16, headers: Vec<(String, String)>, body: Vec<Vec<u8>>) {
         let answer = Ok((status, headers, body, false));
-        self.script().answers.push_back(Some(answer));
+        self.script().answers.push_back(Came::At(answer));
     }
 
     /// The next request is answered with `body` and no end of it.
     pub fn breaks_off(&self, status: u16, body: Vec<Vec<u8>>) {
         let answer = Ok((status, Vec::new(), body, true));
-        self.script().answers.push_back(Some(answer));
+        self.script().answers.push_back(Came::At(answer));
+    }
+
+    /// The next request is answered so once that is told.
+    pub fn answers_once(&self, status: u16, headers: Vec<(String, String)>) -> Sender<()> {
+        let (tells, comes) = channel();
+        let answer = (status, headers, Vec::new(), false);
+        self.script().answers.push_back(Came::Once(comes, answer));
+        tells
     }
 
     /// The next request comes to `why`.
     pub fn refuses(&self, why: Refusal) {
-        self.script().answers.push_back(Some(Err(why)));
+        self.script().answers.push_back(Came::At(Err(why)));
     }
 
     /// The next request is on its way for as long as it is waited for.
     pub fn keeps_silent(&self) {
-        self.script().answers.push_back(None);
+        self.script().answers.push_back(Came::Never);
     }
 
     /// Every request that left so far, in order.
@@ -101,11 +117,16 @@ impl OutwardHttp for Outside {
         let answer = {
             let mut script = self.script();
             script.sent.push(request);
-            script.answers.pop_front().unwrap_or(Some(Err(NOBODY)))
+            script.answers.pop_front().unwrap_or(Came::At(Err(NOBODY)))
         };
         Box::pin(async move {
-            let Some(answer) = answer else {
-                return std::future::pending().await;
+            let answer = match answer {
+                Came::At(answer) => answer,
+                Came::Once(comes, answer) => {
+                    comes.await.map_err(|_| NOBODY)?;
+                    Ok(answer)
+                }
+                Came::Never => std::future::pending().await,
             };
             let (status, headers, pieces, breaks_off) = answer?;
             Ok(Attached {
