@@ -166,7 +166,7 @@ fn identity_chains() {
 #[test]
 fn identity_names() {
     let vectors = vectors("identity");
-    for (account, case) in vectors.section("identifiers").as_object().unwrap() {
+    for (whose, case) in vectors.section("identifiers").as_object().unwrap() {
         let identifier = Identifier::parse(text(&case["identifier"])).unwrap();
         assert_eq!(identifier.to_string(), text(&case["identifier"]));
         assert_eq!(identifier.user_id(), text(&case["user_id"]));
@@ -174,9 +174,9 @@ fn identity_names() {
             Identifier::from_user_id(text(&case["user_id"])),
             Some(identifier)
         );
-        let genesis = &vectors.section("entries")[format!("{account}_genesis")];
+        let genesis = &vectors.section("entries")[format!("{whose}_genesis")];
         let hash = Entry::read(&value(&genesis["entry"])).unwrap().hash();
-        assert_eq!(identifier, Identifier(hash), "{account}");
+        assert_eq!(identifier, Identifier(hash), "{whose}");
     }
     let refused = vectors.section("user_ids");
     for name in refused["refused_identifiers"].as_array().unwrap() {
