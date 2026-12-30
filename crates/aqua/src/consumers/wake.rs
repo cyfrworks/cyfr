@@ -8,9 +8,8 @@
 
 use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use canvas::{ACTED, Acted};
-use opus::ops::schedule::Note;
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
-use prima::{Class, Refusal, ScopeSet, ThreadRef};
+use prima::{Class, Refusal, ThreadRef};
 use sanctum::Entered;
 
 use super::pressed;

@@ -1228,7 +1228,7 @@ async fn a_call_that_may_have_been_made_is_not_said_to_be_refused() {
         let on = format!("{unheard:?}, leaves: {leaves}");
         let there = people().thread;
         let offer = json!({
-            "thread": there, "to": people().seated[1], "files": ["data/page.txt"],
+            "beside": true, "to": people().seated[1], "files": ["data/page.txt"],
         });
         let script = Scripted::default()
             .then(ended(&calls("file-offer", &offer.to_string())))
@@ -1240,7 +1240,15 @@ async fn a_call_that_may_have_been_made_is_not_said_to_be_refused() {
         };
         let home = home_with(script, parts, None);
         testing::resident(&home.sanctum, me()).await;
-        let thread = home.say("k1", "Offer the page").await;
+        let aside = json!({ "body": "Offer the page", "thread": there, "aside": true });
+        let sent = home.send(&person(me()), "k1", aside).await.unwrap();
+        let MessageSendAnswer::Sent {
+            thread: ThreadRef::Own(thread),
+            ..
+        } = sent
+        else {
+            panic!("it is said to her own Aqua")
+        };
         let (store, full) = (home.sanctum.store().clone(), clock.clone());
         match unheard {
             Unheard::Closed(_) | Unheard::PutBack => {
