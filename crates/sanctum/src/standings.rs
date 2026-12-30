@@ -225,6 +225,18 @@ impl Standings {
         let core = &self.core;
         core.judge.acting(&core.rows(tx), id)
     }
+
+    /// The revision of the standing `id` in `tx`, whether or not it acts: it is
+    /// another each time that one is suspended, given back or ended, and stays
+    /// for as long as the standing does. None where there is no such standing.
+    pub fn revision<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        id: StandingId,
+    ) -> Result<Option<Revision>, Refusal> {
+        let core = &self.core;
+        core.judge.revision(&core.rows(tx), id)
+    }
 }
 
 /// The athanor of `owner`, whose own person acts there. Whoever visits it by
@@ -424,6 +436,11 @@ pub(crate) trait Acting: Send + Sync {
 
     /// Its revision, if it acts (`Standings::acting`).
     fn acting(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal>;
+
+    /// Its revision, whether or not it acts (`Standings::revision`).
+    fn revision(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        Ok(rows.standing(id)?.map(|row| Revision(row.rev)))
+    }
 
     /// Makes a standing of `owner`'s (`Standings::mint`).
     fn mint(

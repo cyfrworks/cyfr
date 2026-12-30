@@ -133,18 +133,23 @@ impl Feed {
     }
 
     /// The same before it is paused in `tx`.
-    fn pausing(&self, tx: &WriteTx<'_>) -> Result<About, arca::StoreError> {
+    pub(crate) fn pausing(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
         let facts = vec![
             Fact::written("Called", &self.binding.label),
             Fact::written("Starts", self.binding.starts(&self.version)),
         ];
-        triggers::turning(tx, self.itself(), self.revision, facts)
+        triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
     /// The same before it goes on: all that it then does.
-    fn resuming(&self, tx: &WriteTx<'_>, is_by_a_turn: bool) -> Result<About, Refusal> {
+    pub(crate) fn resuming(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'_>,
+        is_by_a_turn: bool,
+    ) -> Result<About, Refusal> {
         let facts = does((&self.binding, &self.version), "At once", is_by_a_turn)?;
-        Ok(triggers::turning(tx, self.itself(), self.revision, facts)?)
+        triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
     /// All that its person set of it.
@@ -476,7 +481,7 @@ impl Feeds<'_> {
             if triggers::stands(&opus, tx, &rows, it.id)? == Stands::Paused {
                 return Ok(FeedPauseAnswer::Paused { name });
             }
-            let about = it.pausing(tx)?;
+            let about = it.pausing(&opus, tx)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedPauseAnswer::Asked { card });
             }
@@ -504,7 +509,7 @@ impl Feeds<'_> {
                 return Ok(FeedResumeAnswer::Resumed { name });
             }
             triggers::function(&opus, &rows, &it.version, &it.binding.function)?;
-            let about = it.resuming(tx, op.is_by_a_turn())?;
+            let about = it.resuming(&opus, tx, op.is_by_a_turn())?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedResumeAnswer::Asked { card });
             }
