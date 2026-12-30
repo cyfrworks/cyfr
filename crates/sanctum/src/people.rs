@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use arca::{
     Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, StorageCeiling, Store,
-    StoreError, Tx, WallTime, WriteTx,
+    StoreError, WallTime, WriteTx,
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
