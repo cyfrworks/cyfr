@@ -29,7 +29,7 @@ import (
 // work folder at /work (package stage, Spec.KeptRoot).
 const KeptRootMode = fs.ModeDir | fs.ModeSticky | 0o773
 
-// KeptHomeMode is the mode every kept home has: its own uid's alone.
+// KeptHomeMode is the mode used to create and reopen a kept home.
 const KeptHomeMode = fs.ModeDir | 0o700
 
 // MaxKeptUIDs bounds the size of the kept-home uid range.
