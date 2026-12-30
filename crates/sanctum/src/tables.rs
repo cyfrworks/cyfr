@@ -151,10 +151,10 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, at FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, at);
-    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, at = :at" where "device_kid = :device_kid";
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, at FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, put_out, at);
+    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, put_out = :put_out, at = :at" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
     STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
@@ -244,7 +244,7 @@ arca::statements! { SanctumTables;
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     // The key that let one in stays with it: what takes that away takes its way
     // back, too.
-    REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL" where "state <> 'removed'";
+    REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, put_out = 1" where "state <> 'removed'";
     // One that an earlier restore suspended is of this one's snapshot, too.
     SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended', unread = 1" where "1";
     READ_LINK_PEERS = update sanctum_link_peers set "unread = 0" where "person_id = :person_id AND unread = 1";
@@ -1190,6 +1190,7 @@ impl Record for DeviceRow {
             certificate: read.maybe_text("certificate")?.map(str::to_owned),
             signer: read.maybe_parsed("signing_kid", Digest::parse)?,
             state: read.parsed("state", device_state_of)?,
+            put_out: read.flag("put_out")?,
             at: read.number("at")?,
         })
     }
@@ -1204,6 +1205,7 @@ fn device(row: &DeviceRow) -> Binds {
         ("certificate", maybe(row.certificate.as_ref(), text)),
         ("signing_kid", maybe(row.signer, text)),
         ("state", text(device_state_word(row.state))),
+        ("put_out", flag(row.put_out)),
         ("at", number(row.at)),
     ])
 }
@@ -2112,6 +2114,7 @@ impl RowsMut<'_, '_> {
             "certificate",
             "signing_kid",
             "state",
+            "put_out",
             "at",
         ];
         self.run(SET_DEVICE, device(row).only(&names))

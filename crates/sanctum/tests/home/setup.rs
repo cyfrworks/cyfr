@@ -17,7 +17,7 @@ use tokio::time::timeout;
 use super::door::{
     caller_of, demotes, door, invites, keeps_out, lets_back, refused, signed, takes_back,
 };
-use super::sessions::{bob_and_device, home_of_both};
+use super::sessions::{bob_and_device, device_of, home_of_both};
 use super::*;
 
 /// How long nothing has to come for it to be taken that nothing does.
@@ -774,6 +774,66 @@ async fn a_device_a_restore_put_out_is_listed_and_can_be_removed() {
     let again = home.asks_removal(&me, raw(json!({ "device": kid }))).await;
     let not_found = at(Class::NotFound, "device_not_found", Stage::Fresh);
     assert_eq!(super::why(again), not_found);
+}
+
+/// A device that a restore put out is let back in with her passkey alone, on
+/// whichever browser or device she gives it: another device's key does not do,
+/// and the card says so. That is so where the device waits, where she removed it
+/// since, and where it came by no installation. Everything else she signs for
+/// with either, and this one too once she let it back in.
+#[tokio::test]
+async fn a_device_a_restore_put_out_is_let_back_in_with_a_passkey_alone() {
+    let args = || json!({ "device": alice().device_kid() });
+    for how in ["it waits", "she removed it", "it came by no installation"] {
+        let home = if how == "it came by no installation" {
+            let home = home_with(Some(Folder::new()), everyone(), &[]);
+            let me = home.alice().await;
+            home.lets_device_in(&me, &alice()).await;
+            restored(home).await
+        } else {
+            restored_with_a_device(false).await
+        };
+        let me = home.alice().await;
+        let other = home.adds_device(alice(), "alice-recovery");
+        let let_in = home.lets_device_in(&me, &other).await;
+        let its = device_of(&let_in);
+        let removes = async || {
+            let card = asked(home.asks_removal(&me, raw(args())).await);
+            answer(home.signs_by_device(&me, &other, card).await);
+            answer(home.asks_removal(&me, with(card, args())).await);
+        };
+        if how == "she removed it" {
+            removes().await;
+        }
+        let says_so = async |card| {
+            let facts = home.card(&me, card).await.facts;
+            let mut said = facts.into_iter().filter(|it| it.label == "Confirm with");
+            said.next().map(|fact| fact.value)
+        };
+
+        let card = asked(home.asks_return(&me, raw(args())).await);
+        let said = says_so(card).await.expect("its card says so");
+        assert!(said.starts_with("Your passkey alone"), "{how}: {said}");
+        let no = at(Class::Forbidden, "passkey_needed", Stage::Handler);
+        for caller in [&me, &its] {
+            let signed = home.signs_by_device(caller, &other, card).await;
+            assert_eq!(super::why(signed), no, "{how}");
+            // It is asked for still.
+            let again = home.asks_return(caller, with(card, args())).await;
+            assert_eq!(asked(again), card, "{how}");
+        }
+        // Her passkey does, where that other device asks.
+        answer(home.signs(&its, &alice(), card).await);
+        answer(home.asks_return(&its, with(card, args())).await);
+        let back = home.greets_through(peer(1), &alice(), None).await;
+        assert!(matches!(back, Ok(Greeted::LetIn(_))), "{how}");
+
+        removes().await;
+        let card = asked(home.asks_return(&me, raw(args())).await);
+        assert_eq!(says_so(card).await, None, "{how}");
+        answer(home.signs_by_device(&me, &other, card).await);
+        answer(home.asks_return(&me, with(card, args())).await);
+    }
 }
 
 /// A home that was restored, which Alice's device had come into through its

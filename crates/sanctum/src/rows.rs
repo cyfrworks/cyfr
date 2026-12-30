@@ -249,6 +249,9 @@ pub(crate) struct DeviceRow {
     /// The account key that let it in, or had until a restore put it out.
     pub(crate) signer: Option<Digest>,
     pub(crate) state: DeviceState,
+    /// Whether a declared restore put it out, and its person has not let it
+    /// back in since: they do that with their passkey alone.
+    pub(crate) put_out: bool,
     pub(crate) at: u64,
 }
 

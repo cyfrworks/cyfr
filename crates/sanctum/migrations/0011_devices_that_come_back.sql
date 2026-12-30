@@ -11,3 +11,9 @@ ALTER TABLE sanctum_devices ADD COLUMN calls_itself TEXT;
 ALTER TABLE sanctum_link_peers ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
 UPDATE sanctum_link_peers SET unread = 1 WHERE state = 'suspended';
 DELETE FROM sanctum_link_peers WHERE state = 'suspended' AND device_kid IS NULL;
+
+-- Its person lets a device that a restore put out back in with their passkey
+-- alone. Of those an earlier one put out, their installations say which.
+ALTER TABLE sanctum_devices ADD COLUMN put_out INTEGER NOT NULL DEFAULT 0;
+UPDATE sanctum_devices SET put_out = 1
+    WHERE device_kid IN (SELECT device_kid FROM sanctum_link_peers WHERE state = 'suspended');

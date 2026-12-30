@@ -121,6 +121,10 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_answers" if row["verdict"] == "allow" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
+            // One that was let in or waited then is let back in with a passkey.
+            if row["state"] != "removed" {
+                set(&mut row, "put_out", "1");
+            }
             set(&mut row, "state", "removed");
             set(&mut row, "certificate", "NULL");
         }

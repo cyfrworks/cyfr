@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
-use prima::confirm::Detail;
+use prima::confirm::{Detail, Record};
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
@@ -79,6 +79,9 @@ const UNREAD_SINCE: Refusal = Refusal::new(
 const LET_IT_IN: &str = "This device waits for you. Open this CYFR in a browser or on another device of yours, and let it in under Security.";
 /// The same of one that a restore put out.
 const LET_IT_BACK_IN: &str = "This CYFR was restored, so this device waits for you. Open this CYFR in a browser or on another device of yours, and let it back in under Security.";
+/// What a card says that is signed for with a passkey alone, under this name.
+const BY_PASSKEY: &str = "confirm_with";
+const WITH_PASSKEY: &str = "Your passkey alone: a restore put this device out";
 /// Said to a device that calls itself what its person could not be shown,
 /// wherever it stands with the home. What the home calls it stays.
 const NOT_A_NAME: Refusal = Refusal::new(
@@ -424,6 +427,7 @@ fn admit(
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
+    device.put_out = false;
     rows.signal(DEVICES);
     certify(core, rows, person, device, home, now)
 }
@@ -637,7 +641,9 @@ pub(crate) fn is(
 /// What a confirmation shows of the device it is for, beside the id of its
 /// key: the name its person let it in by, and what it calls itself since,
 /// where that is another. The key says which device it is, so a name that
-/// cannot be shown is left out and keeps nobody from signing.
+/// cannot be shown is left out and keeps nobody from signing. Of one that a
+/// restore put out it says that a passkey alone lets it back in, which holds
+/// whoever answers the card to one (`is_by_passkey`).
 /// Nothing for any other operation, and nobody is asked to sign for a device
 /// there is none of.
 pub(crate) fn confirming(
@@ -664,7 +670,18 @@ pub(crate) fn confirming(
         let value = Detail::Text(value.filter(|value| is_name(value))?);
         Some(Also { name, label, value })
     });
-    Ok(shown.collect())
+    let by_passkey = (decl.name == PairingReadmit::NAME && found.put_out).then(|| Also {
+        name: BY_PASSKEY,
+        label: "Confirm with",
+        value: Detail::Text(WITH_PASSKEY.to_owned()),
+    });
+    Ok(shown.chain(by_passkey).collect())
+}
+
+/// Whether the change of `record` is signed for with a passkey alone, as its
+/// card says: no device's key does for it.
+pub(crate) fn is_by_passkey(record: &Record) -> bool {
+    record.preview.details.contains_key(BY_PASSKEY)
 }
 
 /// The challenge that begins an unlock by the device that makes `call`. It
@@ -1044,6 +1061,7 @@ impl Devices {
                 certificate: None,
                 signer: None,
                 state: DeviceState::Waiting,
+                put_out: false,
                 at: now.0,
             });
             if device.person != id || (device.state == DeviceState::Removed && !returns) {

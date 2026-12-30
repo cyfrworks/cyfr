@@ -29,11 +29,12 @@ use prima::{
 
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
+use crate::devices::is_by_passkey;
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
-use crate::people::signed_by;
+use crate::people::{SignedWith, signed_by};
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
@@ -872,8 +873,13 @@ impl Cards {
             }
             // The account's own key signed the very record the card
             // holds, at the address the card was raised at.
-            let (request, _) = deck::signing(&row)?;
-            signed_by(&core, found.person, &home, &request, &signed).await?;
+            let (request, record) = deck::signing(&row)?;
+            let by = if is_by_passkey(&record) {
+                SignedWith::Passkey
+            } else {
+                SignedWith::AnyKey
+            };
+            signed_by(&core, found.person, &home, &request, (&signed, by)).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
         // While the home's storage is depleted any answer is taken where what

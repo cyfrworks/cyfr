@@ -264,6 +264,7 @@ mod tests {
             certificate: None,
             signer: None,
             state: DeviceState::Waiting,
+            put_out: false,
             at: 1,
         };
         held(
