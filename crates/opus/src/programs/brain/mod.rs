@@ -17,6 +17,7 @@
 mod asks;
 mod mind;
 mod rests;
+mod size;
 mod words;
 
 use std::sync::atomic::Ordering;
@@ -24,19 +25,17 @@ use std::sync::atomic::Ordering;
 use prima::{Class, Reason, Refusal, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
-pub use rests::BrainWoke;
 pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
 use super::held::Live;
 use super::rows::{self, Program};
-use super::sessions::{Enter, TOO_MANY, Wants, over};
+use super::sessions::{Does, Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
-use crate::locus::brain::SIGN_IN_WORD;
 use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::value::Id;
@@ -163,7 +162,7 @@ impl Programs<'_> {
                 call_key: None,
                 person,
                 standing,
-                repairs: false,
+                does: Does::Work,
             };
             match opus.opens(wants, enter.clone()).await {
                 Ok(live) => break live,
@@ -188,19 +187,12 @@ impl Programs<'_> {
         };
         opus.works(mind, turn, &enter, began).await
     }
-
-    /// The next brain that began something by itself while it rested, once
-    /// there is one. It is told of once, and holds what it began unread
-    /// until a turn goes on with it.
-    pub async fn woke(&self) -> BrainWoke {
-        self.opus.held.rests.woke().await
-    }
 }
 
 impl Opus {
     /// The program `name` of whoever `enter`s their rows, if it is one that
     /// is used as a brain.
-    async fn thinks(&self, name: &str, enter: &Enter) -> Result<Program, Refusal> {
+    pub(super) async fn thinks(&self, name: &str, enter: &Enter) -> Result<Program, Refusal> {
         let (enter, name) = (enter.clone(), name.to_owned());
         let store = self.sanctum.store();
         let found = store.write(arca::Lane::Normal, move |tx| {
@@ -318,10 +310,6 @@ impl Opus {
 }
 
 impl Brain {
-    /// The one word after its command that has such a program, at its
-    /// terminal, sign its person in by its own way.
-    pub const SIGN_IN: &'static str = SIGN_IN_WORD;
-
     /// How it began for this turn.
     pub fn began(&self) -> &BrainBegan {
         &self.began

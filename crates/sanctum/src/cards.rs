@@ -585,6 +585,16 @@ pub struct Also {
     pub value: Detail,
 }
 
+/// The most facts a card shows.
+pub const MAX_FACTS: usize = deck::MAX_FACTS;
+
+impl Also {
+    /// How many facts of its card it takes.
+    pub fn facts(&self) -> usize {
+        deck::values(&self.value).len()
+    }
+}
+
 /// What the owner of the thing a change defines says of that change.
 #[derive(Default)]
 pub struct Defining {
@@ -764,14 +774,14 @@ impl Cards {
         self.core.judge.line(&self.core, tx, line)
     }
 
-    /// Whether its person allowed what `by` asked about at `fence` under
-    /// `number`, and that number lets nothing on by itself any more. A yes to
+    /// Whether the card `by` asked on at `fence` under `number` is over, so that
+    /// the same thing again is another question, for another number. A yes to
     /// one use was used, or its time is up. A yes for good is a standing
     /// answer, which `check` finds under any number for as long as it stands.
+    /// And one that was withdrawn went with what it was about.
     ///
-    /// Once none stands `check` refuses that number, as it does one that was
-    /// refused, and this alone tells the two apart. The same thing again is
-    /// another question, for another number; what was refused stays so.
+    /// `check` refuses that number from then on, as it does one that was
+    /// refused, and this alone tells the two apart: what was refused stays so.
     pub fn is_used_up<'x>(
         &self,
         tx: &impl Tx<'x>,
@@ -808,11 +818,7 @@ impl Cards {
     ) -> Result<SystemSettleAnswer, Refusal> {
         let core = self.core.clone();
         let args = call.args();
-        let settlement = Settlement {
-            card: args.card,
-            revision: args.revision,
-            verdict: args.verdict,
-        };
+        let settlement = Settlement::of(args);
         let found = call.found();
         if args.verdict == Verdict::Sign {
             let session = call.session().map(|session| session.id());
@@ -861,16 +867,16 @@ impl Cards {
             signed_by(&core, found.person, &home, &request, &signed).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
-        // While the home's storage is depleted an answer is taken in the
-        // lane of what only takes authority away, and only one that does is
-        // taken there (`deck::settle`).
+        // While the home's storage is depleted any answer is taken where what
+        // takes authority away is, and only one that does is taken there
+        // (`deck::settle`): any other is told what its surface may not.
         let lane = match self.core.store.reserve() {
-            ReserveState::Ok => Lane::Normal,
+            ReserveState::Ok => call.lane(),
             ReserveState::Depleted => Lane::Control,
         };
         let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
-            deck::settle(&core, tx, &found, &settlement)
+            deck::settle(&core, tx, call.admission(), &settlement)
         });
         Ok(SystemSettleAnswer::Settled {
             card,

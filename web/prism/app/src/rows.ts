@@ -6,7 +6,7 @@
 // in a row is given back to the letter, a space or a comma of its own too.
 
 import { button, el } from "./dom.ts";
-import { type Choice, type Control, type Field, Missing } from "./parts.ts";
+import { type Choice, type Control, type Field, Missing, holds } from "./parts.ts";
 
 /** One part of a row: what it is called, and what it looks like or is one of. */
 export interface Column {
@@ -27,10 +27,9 @@ export function rows(columns: Column[], is: Row[], adds = "Add another"): Contro
   const add = (written: Row = {}): HTMLElement => {
     const parts = columns.map(({ name, label, like, options, long }) => {
       const part = options ? el("select", { "aria-label": label }, ...options.map(([of, words]) => el("option", { value: of }, words))) : long ? el("textarea", { rows: "1", "aria-label": label, placeholder: like }) : el("input", { type: "text", "aria-label": label, placeholder: like, autocomplete: "off" });
-      part.value = written[name] ?? options?.[0]?.[0] ?? "";
-      return { name, part, typed: !options };
+      return { name, part, stands: holds(part, written[name] ?? options?.[0]?.[0] ?? ""), typed: !options };
     });
-    const read = () => Object.fromEntries(parts.map(({ name, part }) => [name, part.value]));
+    const read = () => Object.fromEntries(parts.map(({ name, stands }) => [name, stands()]));
     const row = el("div", { class: "filled-row" }, ...parts.map(({ part }) => part), button("Remove", () => {
       held.delete(reads);
       row.remove();

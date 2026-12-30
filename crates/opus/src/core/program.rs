@@ -12,6 +12,7 @@ use prima::teller;
 use prima::{Class, EntryId, Reason, Refusal};
 use serde::{Deserialize, Serialize};
 
+use crate::card::Was;
 use crate::core::Url;
 use crate::locus::backends::LITERAL_ENV_NAMES;
 use crate::locus::backends::message::{self, Unread, Why};
@@ -232,52 +233,68 @@ impl Definition {
         }
     }
 
-    /// What of it that `before` had too is a credential among `lost`: a
-    /// variable by its name, and a key by its provider.
-    pub(crate) fn given_again(&self, before: &Self, lost: &[EntryId]) -> Vec<String> {
-        let variables = self.environment.iter().filter(|it| match &it.is {
-            VariableIs::Text(_) => false,
-            VariableIs::Credential(shown) => {
-                lost.contains(&shown.entry) && before.environment.contains(it)
-            }
-        });
-        let keys = self.keys.iter();
-        let keys = keys.filter(|it| lost.contains(&it.entry) && before.keys.contains(it));
-        let keys = keys.map(|it| format!("the key for {}", it.provider.wire().word()));
-        variables.map(|it| it.name.clone()).chain(keys).collect()
-    }
-
-    /// Each part of it that `now` has otherwise, and what it is called.
-    pub(crate) fn apart_from(&self, now: &Self) -> Vec<(&'static str, String)> {
-        let list = |names: Vec<&str>| match names.is_empty() {
-            true => "nothing".to_owned(),
-            false => names.join(", "),
-        };
+    /// How each part of it was that `now` has otherwise: what a variable or a
+    /// provider's key of the same name was, and the names of those it has no
+    /// more. What `now` has beside them was not there.
+    pub(crate) fn was(&self, now: &Self) -> Vec<Was> {
         let mut parts = Vec::new();
+        let mut says = |label: &str, said: String, wrote: Option<&String>| {
+            parts.push(Was {
+                label: label.to_owned(),
+                said,
+                wrote: wrote.cloned(),
+            });
+        };
         if self.command != now.command {
-            parts.push(("Command", self.command.clone()));
+            says("Command", String::new(), Some(&self.command));
         }
-        if self.environment != now.environment {
-            let names = self.environment.iter().map(|it| it.name.as_str());
-            parts.push(("Environment", list(names.collect())));
+        let mut gone = Vec::new();
+        for Variable { name, is } in &self.environment {
+            match now.environment.iter().find(|it| it.name == *name) {
+                None => gone.push(name.as_str()),
+                Some(it) if it.is == *is => {}
+                Some(_) => match is {
+                    VariableIs::Text(text) => says(name, String::new(), Some(text)),
+                    VariableIs::Credential(shown) => match &shown.field {
+                        None => says(name, shown.entry.to_string(), None),
+                        field => says(name, format!("{}, its field ", shown.entry), field.as_ref()),
+                    },
+                },
+            }
         }
-        if self.keys != now.keys {
-            let names = self.providers().map(|it| it.wire().word());
-            parts.push(("Provider keys", list(names.collect())));
+        if !gone.is_empty() {
+            says("Also in its environment", gone.join(", "), None);
+        }
+        let mut gone = Vec::new();
+        for key in &self.keys {
+            let provider = key.provider.wire().word();
+            match now.keys.iter().find(|it| it.provider == key.provider) {
+                None => gone.push(provider),
+                Some(it) if it == key => {}
+                Some(_) => {
+                    let label = format!("The key for {provider}");
+                    says(&label, format!("{} at {}", key.entry, key.url), None);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            says("Also a key for", gone.join(", "), None);
         }
         if self.folder != now.folder {
             let folder = match &self.folder {
                 Folder::Scratch(_) => "none kept".to_owned(),
                 Folder::Kept(kept) => format!("{} megabytes kept", kept.megabytes),
             };
-            parts.push(("Folder", folder));
+            says("Folder", folder, None);
         }
-        if self.hosts != now.hosts {
+        if self.reaches_past(now) || now.reaches_past(self) {
             let every = || "every public host".to_owned();
             let hosts = self.hosts.as_ref();
-            let hosts =
-                hosts.map_or_else(every, |it| list(it.iter().map(String::as_str).collect()));
-            parts.push(("May reach", hosts));
+            says(
+                "May reach",
+                hosts.map_or_else(every, |it| it.join(", ")),
+                None,
+            );
         }
         parts
     }

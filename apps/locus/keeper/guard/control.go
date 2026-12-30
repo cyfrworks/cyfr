@@ -15,22 +15,23 @@
 // island's service mounts read-only: only root reaches it, and in the
 // service that is the keeper alone. Each route is made in the IPv4 /16 the
 // guard's static rules chose for routes. Each message is one packet
-// holding one JSON object, carrying `"v": 5` and a `type`:
+// holding one JSON object, carrying `"v": 6` and a `type`:
 //
-//	{"v":5,"type":"hello","netns":"net:[…]"}                                    guard, on connect
-//	{"v":5,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
-//	{"v":5,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
-//	{"v":5,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
-//	{"v":5,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
-//	{"v":5,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
-//	{"v":5,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
-//	{"v":5,"type":"clear","spawn_id":…}                                         keeper
-//	{"v":5,"type":"admitted","spawn_id":…}                                      guard
-//	{"v":5,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
-//	{"v":5,"type":"changed","spawn_id":…}                                       guard
-//	{"v":5,"type":"cleared","spawn_id":…}                                       guard
-//	{"v":5,"type":"refused","spawn_id":…,"reason":…}                            guard
-//	{"v":5,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
+//	{"v":6,"type":"hello","netns":"net:[…]"}                                    guard, on connect
+//	{"v":6,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
+//	{"v":6,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
+//	{"v":6,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
+//	{"v":6,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
+//	{"v":6,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
+//	{"v":6,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
+//	{"v":6,"type":"clear","spawn_id":…}                                         keeper
+//	{"v":6,"type":"admitted","spawn_id":…}                                      guard
+//	{"v":6,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
+//	{"v":6,"type":"changed","spawn_id":…}                                       guard
+//	{"v":6,"type":"cleared","spawn_id":…}                                       guard
+//	{"v":6,"type":"refused","spawn_id":…,"reason":…}                            guard
+//	{"v":6,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
+//	{"v":6,"type":"unreached","spawn_id":…,"name":…,"reason":…}                guard, by itself
 //
 // The hello names the network namespace the guard's rules judge, as
 // /proc/self/ns/net links to it; a keeper whose own differs is not behind
@@ -74,6 +75,10 @@
 // gateway), so the route's rules judge its traffic as a space's. The VMM
 // attaches to the tap with no capability, as its owner.
 //
+// An admit names in `whose` the person the route is of, as the keeper calls
+// their athanor, `<home>/<athanor>`, where the keeper knows them: it is who the
+// route's connections are counted for (places.go).
+//
 // Under every reach, what the island refuses every space stays refused:
 // the metadata addresses, the control plane, the island's own subnets,
 // every other space, and every
@@ -97,6 +102,14 @@
 // not be removed. Requests are answered one at a time, in the order they
 // arrive.
 //
+// An `unreached` answers no request: it says that the space of a route held to
+// its hosts asked for `name`, a hostname, in a query or in a TLS connection, and
+// does not reach it, and why (`reason`): it is none of them (`not_named`), or
+// one that has no IPv4 address (`no_ipv4`). It is said once for each name, for
+// the first MaxUnreached of a route, and before the space is answered, so it
+// comes before whatever the space makes of that. What a resolver tries next, a
+// name it was refused below a search domain of its own, is not said.
+//
 // A connection that ends withdraws every route made over it and not
 // cleared since, established connections with them: the keeper that spoke
 // over it is gone, or will kill every routed space before it dials again
@@ -112,6 +125,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"regexp"
 
 	"github.com/cyfr/locus/keeper/internal/pool"
@@ -119,18 +133,19 @@ import (
 )
 
 // Version is the version every message carries as `v`.
-const Version = 5
+const Version = 6
 
 // Message types.
 const (
-	TypeHello    = "hello"
-	TypeAdmit    = "admit"
-	TypeChange   = "change"
-	TypeClear    = "clear"
-	TypeAdmitted = "admitted"
-	TypeChanged  = "changed"
-	TypeCleared  = "cleared"
-	TypeRefused  = "refused"
+	TypeHello     = "hello"
+	TypeAdmit     = "admit"
+	TypeChange    = "change"
+	TypeClear     = "clear"
+	TypeAdmitted  = "admitted"
+	TypeChanged   = "changed"
+	TypeCleared   = "cleared"
+	TypeRefused   = "refused"
+	TypeUnreached = "unreached"
 )
 
 // An admit's reach.
@@ -165,10 +180,15 @@ const (
 	// have together.
 	MaxHosts     = 256
 	MaxAddresses = 1024
+	// MaxUnreached is the most names of one route the guard says it did not
+	// reach.
+	MaxUnreached = 16
 	// MaxMessageBytes is the largest message either side reads: an admit
 	// of MaxHosts of the longest names with MaxAddresses IPv6 addresses
 	// fits.
 	MaxMessageBytes = 128 << 10
+	// maxWhoseBytes bounds an admit's whose.
+	maxWhoseBytes = 256
 	// AdmitDescriptors is how many descriptors an admit carries: the
 	// space's network namespace, its UDP and its TCP name socket; and
 	// MachineDescriptors a machine's, which carries a route netlink socket
@@ -196,6 +216,9 @@ type Message struct {
 	SpawnID string `json:"spawn_id,omitempty"`
 	Reach   string `json:"reach,omitempty"`
 	Hosts   []Host `json:"hosts,omitempty"`
+	// Whose is an admit's: the person the route is of, absent for one of
+	// nobody's.
+	Whose string `json:"whose,omitempty"`
 	// Port and Private are a role admit's, present exactly there.
 	Port    *int  `json:"port,omitempty"`
 	Private *bool `json:"private,omitempty"`
@@ -207,6 +230,8 @@ type Message struct {
 	Inner   string `json:"inner,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// Name is an unreached's: the hostname asked for.
+	Name string `json:"name,omitempty"`
 	// Withdrawn is a refused change's: the route is withdrawn, its rules in
 	// no known state, where without it the old reach stands.
 	Withdrawn bool `json:"withdrawn,omitempty"`
@@ -254,7 +279,10 @@ func ParseRequest(packet []byte, descriptors int) (Message, error) {
 	if !spawnIDPattern.MatchString(m.SpawnID) {
 		return Message{}, errors.New("spawn_id must be 32 lowercase hexadecimal digits")
 	}
-	if m.Netns != "" || m.Reason != "" || m.Inner != "" || m.Gateway != "" || m.Withdrawn || m.Machines != "" {
+	if len(m.Whose) > maxWhoseBytes || m.Whose != "" && m.Type != TypeAdmit {
+		return Message{}, fmt.Errorf("only an admit names whose it is, in at most %d bytes", maxWhoseBytes)
+	}
+	if m.Netns != "" || m.Reason != "" || m.Inner != "" || m.Gateway != "" || m.Withdrawn || m.Machines != "" || m.Name != "" {
 		return Message{}, errors.New("a request carries only spawn_id and, for an admit, its reach and what the reach names")
 	}
 	switch m.Type {
@@ -381,7 +409,7 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" {
+	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" || m.Name != "" || m.Whose != "" {
 		return Message{}, fmt.Errorf("an answer naming spawn %q, not %q, or carrying more than it may", m.SpawnID, spawnID)
 	}
 	if (m.Inner != "") != (m.Gateway != "") || (m.Inner != "" && m.Type != TypeAdmitted) {
@@ -404,6 +432,18 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 		return Message{}, fmt.Errorf("%s does not answer a %s", m.Type, asked)
 	}
 	return m, nil
+}
+
+// checkUnreached checks what the guard says by itself: a spawn, a hostname and
+// a reason, and nothing else.
+func checkUnreached(m Message) error {
+	if !reflect.DeepEqual(m, Message{V: Version, Type: TypeUnreached, SpawnID: m.SpawnID, Name: m.Name, Reason: m.Reason}) {
+		return errors.New("an unreached names a spawn_id, a name and a reason alone")
+	}
+	if !spawnIDPattern.MatchString(m.SpawnID) || !(protocol.RefusedHost{Host: m.Name, Reason: m.Reason}).Valid() {
+		return errors.New("an unreached's spawn_id, name or reason is none")
+	}
+	return nil
 }
 
 // CanonicalAddress parses an address the guard installs: an IP address

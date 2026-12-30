@@ -179,11 +179,9 @@ func TestAReplicatedHomeOpensWhenItsNextCopyIsDue(t *testing.T) {
 	})
 }
 
-// A home whose file is gone from this node has it back from object storage as
-// it opens, which takes as long as it takes. Whoever asks for it meanwhile is
-// told so once they have waited as long as for any other. No other home has
-// longer: not one with its file, nor one that is not kept there.
-func TestAHomeThatHasToBeFetchedHasLongerToOpen(t *testing.T) {
+// A replicated home has longer to fetch its file or make a copy before serving.
+// Whoever asks for it meanwhile waits as long as for another home.
+func TestAReplicatedHomeHasLongerToOpen(t *testing.T) {
 	const takes = 20 * time.Minute
 	slow := func(p *fake) {
 		select {
@@ -195,13 +193,13 @@ func TestAHomeThatHasToBeFetchedHasLongerToOpen(t *testing.T) {
 			close(p.lines)
 		}
 	}
-	for _, one := range []struct{ replicated, lacks, opens bool }{{true, true, true}, {true, false, false}, {false, true, false}} {
+	for _, one := range []struct{ replicated, lacks, opens bool }{{true, true, true}, {true, false, true}, {false, true, false}} {
 		synctest.Test(t, func(t *testing.T) {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Replicated: one.replicated}}, slow)
 			b.machine.lacks = one.lacks
 			began := time.Now()
 			_, err := b.node.Enter(b.Context(), host)
-			if waited := time.Since(began); err == nil || waited != WakeWithin || strings.Contains(err.Error(), "on its way") != one.opens {
+			if waited := time.Since(began); err == nil || waited != WakeWithin || strings.Contains(err.Error(), "on its way") != (one.replicated && one.lacks) {
 				t.Errorf("%+v: after %s it is %v", one, waited, err)
 			}
 			if !one.opens {

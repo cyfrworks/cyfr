@@ -456,7 +456,7 @@ func bindWith(source, target string, set uint64) error {
 // /dev/shm; its own /tmp, /var/tmp and /run, the first two, and the sysfs,
 // those of its person's network where it shares them; its home, writable, where
 // it sees it (Spec.SeenHome), the only home it sees, and a kept home's work folder, writable, at
-// home.WorkPath: nothing else of the kept homes' root, so no other home,
+// home.WorkPath, but for one that is Apart: nothing else of the kept homes' root, so no other home,
 // no other disk and no record; given packs, its person's pack generation
 // read only at scrolls.Path in its own /run; and a machine's space also its
 // device, read only at its path, /dev/kvm and the folders of its own
@@ -468,6 +468,9 @@ func bindWith(source, target string, set uint64) error {
 // the space holds of it only the path to its own home.
 func buildFiles(spec Spec) error {
 	own, work, packs, machine := spec.Home, spec.Work, spec.Packs, spec.Machine
+	if spec.Apart {
+		work = ""
+	}
 	covered := spec.KeptRoot != "" && !Covered(spec.KeptRoot)
 	sys := -1
 	steps := []func() error{

@@ -48,7 +48,7 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [entry, revision, name, kind, destination, disclosable, sealed]
+      required: [entry, revision, name, kind, disclosable, sealed]
       properties:
         # The form makes a new entry's id, so that the secret is sealed for
         # it before the home has heard of it.
@@ -56,13 +56,17 @@ operations:
         revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
         name: { type: string, minLength: 1, maxLength: 80 }
         kind: { $ref: "#/$defs/CredentialKind" }
-        # Who it is a key or a client at.
+        # Who it is a key or a client at, as whatever asks for one names it.
         provider: { $ref: "#/$defs/Provider" }
         # What a client at a provider is beside its secret, and nothing else
         # has. An administrator alone stores one: everyone's accounts at that
         # provider are authorized with it.
         client: { $ref: "#/$defs/Client" }
+        # Where CYFR sends it. A bundle and a secret that signs name none: code
+        # is shown the one, signatures are compared with the other, and neither
+        # goes with any request.
         destination: { $ref: "#/$defs/Destination" }
+        # A bundle always is, a key may be, and nothing else ever is.
         disclosable: { type: boolean }
         sealed: { $ref: "#/$defs/Sealed" }
     answers:
@@ -75,7 +79,7 @@ operations:
           revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
     words:
       title: Store this credential
-      sentence: It is sent only to the addresses below, and nobody can read it back.
+      sentence: Below is where CYFR sends it, and who can read it.
       labels:
         name: Name
         kind: Kind
@@ -83,6 +87,38 @@ operations:
         client: Client
         destination: Where it may be sent
         disclosable: Whether code may see it
+
+  # Where an account can be connected: the providers this home has a client
+  # at. Whose clients they are, and what they are, is not said.
+  vault.providers:
+    summary: The providers you can connect an account at.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last provider of the page before.
+        after: { $ref: "#/$defs/Provider" }
+    answers:
+      providers:
+        type: object
+        additionalProperties: false
+        required: [providers, more]
+        properties:
+          providers:
+            type: array
+            maxItems: 32
+            items: { $ref: "#/$defs/ProviderHere" }
+          more: { type: boolean }
+    words:
+      title: Providers
 
   # An account at a provider that signs its person in itself. The answer is
   # the provider's page, and the entry is made when its person comes back
@@ -103,7 +139,7 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [entry, revision, name, provider, destination]
+      required: [entry, revision, name, provider, destination, returns]
       properties:
         entry: { $ref: "#/$defs/EntryId" }
         revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
@@ -114,6 +150,7 @@ operations:
           type: array
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 255 }
+        returns: { $ref: "#/$defs/Returns" }
     answers:
       authorizing:
         type: object
@@ -126,7 +163,7 @@ operations:
           expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
     words:
       title: Connect this account
-      sentence: What it lets CYFR do is sent only to the addresses below, and nobody can read it back.
+      sentence: Below is where CYFR uses it, and where its tokens come from.
       labels:
         name: Name
         provider: Provider
@@ -156,7 +193,8 @@ operations:
       properties:
         entry: { $ref: "#/$defs/EntryId" }
         name: { type: string, minLength: 1, maxLength: 80 }
-        # Whether it is offered first where several fit.
+        # Whether it is offered first where several fit. Whatever could be given
+        # in its place is offered first no more.
         default: { type: boolean }
         destination: { $ref: "#/$defs/Destination" }
     answers:
@@ -260,14 +298,21 @@ $defs:
     x-rust: prima::EntryId
     examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
   KeyId: { type: string, minLength: 1, maxLength: 64 }
-  # What a credential is for. A run's request is sent with a key, or with one
-  # field of a bundle that holds several. The others go with no run's
-  # request: this CYFR's client at a provider, which accounts are authorized
+  # What a credential is for. A run's request is sent with a key. A bundle
+  # holds several secrets for code to be shown, each by its name. The others go
+  # with no run's request: this CYFR's client at a provider, which accounts are authorized
   # with, the login of a registry that releases are pulled from, a chat's bot,
   # and the secret that signs what a webhook or a chat platform delivers.
   CredentialKind:
     { type: string, enum: [api_key, bundle, oauth_client, registry, chat, signing] }
   Provider: { type: string, minLength: 1, maxLength: 80 }
+  # A provider the home has a client at.
+  ProviderHere:
+    type: object
+    additionalProperties: false
+    required: [provider]
+    properties:
+      provider: { $ref: "#/$defs/Provider" }
   # The name the provider knows this CYFR by, the page there that asks a
   # person's leave, and the address that hands over what they allowed, which
   # the client's destination covers.
@@ -282,6 +327,10 @@ $defs:
   # The same, and an account its person signed in to at a provider.
   EntryKind:
     { type: string, enum: [api_key, bundle, oauth, oauth_client, registry, chat, signing] }
+  # The host whose session asks for a grant, which its person comes back to
+  # from the provider's page: the home's page posts what they bring for a
+  # browser, and hands it to the app for a native one.
+  Returns: { type: string, enum: [browser, native] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
   # An entry in a list: where it goes by its hosts alone.
@@ -295,9 +344,9 @@ $defs:
       name: { type: string, minLength: 1, maxLength: 80 }
       kind: { $ref: "#/$defs/EntryKind" }
       provider: { $ref: "#/$defs/Provider" }
+      # None for one that is sent nowhere.
       hosts:
         type: array
-        minItems: 1
         maxItems: 16
         items: { type: string, minLength: 1, maxLength: 255 }
       disclosable: { type: boolean }
@@ -306,13 +355,14 @@ $defs:
   Entry:
     type: object
     additionalProperties: false
-    required: [entry, revision, name, kind, destination, disclosable, default, state]
+    required: [entry, revision, name, kind, disclosable, default, state]
     properties:
       entry: { $ref: "#/$defs/EntryId" }
       revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
       name: { type: string, minLength: 1, maxLength: 80 }
       kind: { $ref: "#/$defs/EntryKind" }
       provider: { $ref: "#/$defs/Provider" }
+      # None for one that is sent nowhere.
       destination: { $ref: "#/$defs/Destination" }
       disclosable: { type: boolean }
       default: { type: boolean }

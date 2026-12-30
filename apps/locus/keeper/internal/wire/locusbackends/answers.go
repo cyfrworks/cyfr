@@ -374,14 +374,21 @@ type Line struct {
 	Text string `json:"text"`
 }
 
-// RecvAnswer answers a recv. ExitCode is nil when absent, and present only
-// once Running is false; EndedBy is as SessionStatus's.
+// RecvAnswer answers a recv. RefusedHosts are the hosts its process asked for
+// by name so far and did not reach, empty when absent. ExitCode is nil when absent, and present only
+// once Running is false; EndedBy is as SessionStatus's. Then it also says what
+// that process wrote of its errors: of a scratch program StderrTail, their end,
+// masked, and of a kept one StderrBytes, how many there were, each absent for a
+// process that wrote none.
 type RecvAnswer struct {
-	Lines    []Line `json:"lines"`
-	Dropped  uint64 `json:"dropped"`
-	Running  bool   `json:"running"`
-	ExitCode *int   `json:"exit_code"`
-	EndedBy  string `json:"ended_by"`
+	Lines        []Line                 `json:"lines"`
+	Dropped      uint64                 `json:"dropped"`
+	RefusedHosts []protocol.RefusedHost `json:"refused_hosts"`
+	Running      bool                   `json:"running"`
+	ExitCode     *int                   `json:"exit_code"`
+	EndedBy      string                 `json:"ended_by"`
+	StderrTail   string                 `json:"stderr_tail"`
+	StderrBytes  uint64                 `json:"stderr_bytes"`
 }
 
 // Chunk is one buffered chunk of a terminal's bytes, by its sequence
@@ -393,11 +400,12 @@ type Chunk struct {
 
 // OutputAnswer answers an output, as RecvAnswer a recv.
 type OutputAnswer struct {
-	Chunks   []Chunk `json:"chunks"`
-	Dropped  uint64  `json:"dropped"`
-	Running  bool    `json:"running"`
-	ExitCode *int    `json:"exit_code"`
-	EndedBy  string  `json:"ended_by"`
+	Chunks       []Chunk                `json:"chunks"`
+	Dropped      uint64                 `json:"dropped"`
+	RefusedHosts []protocol.RefusedHost `json:"refused_hosts"`
+	Running      bool                   `json:"running"`
+	ExitCode     *int                   `json:"exit_code"`
+	EndedBy      string                 `json:"ended_by"`
 }
 
 // PacksAnswer answers a packs_hold (State "held" or "missing") and a
@@ -475,7 +483,19 @@ func WriteRecv(a RecvAnswer) ([]byte, error) {
 		lines[i] = map[string]any{"seq": l.Seq, "text": l.Text}
 	}
 	m := map[string]any{"lines": lines}
+	c.refusedHosts(m, a.RefusedHosts)
 	c.ended(m, a.Dropped, a.Running, a.ExitCode, a.EndedBy)
+	if tail := a.StderrTail; tail != "" && (a.Running || len(tail) > StderrEndBytes) {
+		c.fail("invalid_field", "stderr_tail")
+	}
+	optionalText(m, "stderr_tail", a.StderrTail)
+	if n := a.StderrBytes; n > 0 {
+		if a.Running || a.StderrTail != "" {
+			c.fail("invalid_field", "stderr_bytes")
+		}
+		c.wantCount(n, "stderr_bytes")
+		m["stderr_bytes"] = n
+	}
 	return c.write(m, "session", MaxSessionBytes)
 }
 
@@ -498,8 +518,30 @@ func WriteOutput(a OutputAnswer) ([]byte, error) {
 		chunks[i] = map[string]any{"seq": ch.Seq, "bytes": base64.StdEncoding.EncodeToString(ch.Bytes)}
 	}
 	m := map[string]any{"chunks": chunks}
+	c.refusedHosts(m, a.RefusedHosts)
 	c.ended(m, a.Dropped, a.Running, a.ExitCode, a.EndedBy)
 	return c.write(m, "session", MaxSessionBytes)
+}
+
+// refusedHosts checks and sets the hosts a process did not reach: each an exact
+// hostname and a reason, no host twice, MaxRefusedHosts at most, and absent for
+// none.
+func (c *checker) refusedHosts(m map[string]any, hosts []protocol.RefusedHost) {
+	if len(hosts) == 0 {
+		return
+	}
+	if len(hosts) > MaxRefusedHosts {
+		c.fail("too_many", "refused_hosts")
+	}
+	said, seen := make([]any, len(hosts)), map[string]bool{}
+	for i, h := range hosts {
+		if !h.Valid() || seen[h.Host] {
+			c.fail("invalid_field", at("refused_hosts", i))
+		}
+		seen[h.Host] = true
+		said[i] = map[string]any{"host": h.Host, "reason": h.Reason}
+	}
+	m["refused_hosts"] = said
 }
 
 // ended checks and sets what a recv's and an output's answers carry after
@@ -560,7 +602,7 @@ func WriteClosed() []byte {
 }
 
 // WriteRefusal writes the body a refusal is answered with,
-// {"version": 12, "error": code}, at its status (Status). code is one of
+// {"version": 14, "error": code}, at its status (Status). code is one of
 // the wire's codes; another is a fault of its caller, which Prima's
 // code/1 refuses too.
 func WriteRefusal(code string) []byte {
@@ -591,7 +633,7 @@ func WriteCapacity(held protocol.Held) ([]byte, error) {
 	return b, nil
 }
 
-// WriteHealth writes the health probe's answer, {"version": 12}: the
+// WriteHealth writes the health probe's answer, {"version": 14}: the
 // service's answer carries nothing else.
 func WriteHealth() []byte {
 	return mustWrite(map[string]any{"version": Version})

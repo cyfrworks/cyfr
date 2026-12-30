@@ -112,31 +112,32 @@ arca::statements! { OpusTables;
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open.
-    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, l.runner, l.claim_until, l.lease_until,
+    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+        r.read_scopes, r.started_at, r.ended_at, r.output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
-    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, l.runner, l.claim_until, l.lease_until,
+    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+        r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
-        WHERE r.run_id < :before AND (:entry IS NULL OR r.entry = :entry OR r.entry LIKE :entry || ':%')
+        WHERE r.run_id < :before AND (:named IS NULL OR instr(lower(r.entry), :named) > 0)
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
-    // What a page draws of the last ones. Of what each returned, only whether
-    // it is one case of two, and which.
+    // What one was called with, as far as it is kept.
+    INPUT = query "SELECT r.input FROM own_opus_runs r WHERE r.run_id = :run_id AND r.input IS NOT NULL";
+    // What a page draws of the last ones.
     RECENT_RUNS = query "SELECT r.run_id, r.parent_id, r.entry, r.function, r.origin, r.started_at, r.ended_at,
-            coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal,
-            CASE WHEN substr(r.output, 1, 6) = '{\"ok\":' THEN 'ok'
-                WHEN substr(r.output, 1, 7) = '{\"err\":' THEN 'err' END AS answered
+            coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal, r.answered
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
-    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
-        root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
-        output, ended_at);
+    // The column `connection` is written and read by nothing: to drop it would
+    // write every run there is anew as the home opens.
+    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, thread_id, parent_id,
+        root_id, depth, call_key, call_digest, read_scopes, started_at, ended, refusal,
+        output, ended_at, input, answered);
     // The first end stands.
-    END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, ended_at = :ended_at"
+    END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, answered = :answered, ended_at = :ended_at"
         where "run_id = :run_id AND ended IS NULL";
     TREE = query "SELECT r.run_id, r.parent_id, r.ended FROM own_opus_runs r
         WHERE r.root_id = :root_id ORDER BY r.run_id";
@@ -149,7 +150,7 @@ arca::statements! { OpusTables;
         WHERE r.call_key > :begins AND r.call_key < :ends
         AND substr(r.call_key, length(:begins) + 1) NOT GLOB '*[^0-9]*'
         ORDER BY r.run_id DESC LIMIT 1";
-    CALLED = query "SELECT r.run_id, r.call_digest, r.connection, r.ended
+    CALLED = query "SELECT r.run_id, r.call_digest, r.ended
         FROM own_opus_runs r WHERE r.call_key = :call_key";
     // Whether an attempt of a run of this athanor is open and still held at
     // the time given for both of its deadlines, or this very transaction
