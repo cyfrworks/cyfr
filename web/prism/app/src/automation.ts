@@ -6,10 +6,13 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import { type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
+import type { Starts } from "./gen/schedule.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
+import { credentialChoices } from "./settings/credentials.ts";
+import { ownChoices } from "./threads.ts";
 
 const json = { kind: "json", value: "{}" } as const;
 /** A cron line says a clock's time, and this is how far this screen's clock is from UTC. */
@@ -31,15 +34,27 @@ export function automation(ground: Ground): View {
   const ran = runs(ground, page, () => void schedules?.again());
 
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
+  const threads = new Choices("You have no thread of your own but the days'. Begin one first.");
+  const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
+  void threads.offer(ownChoices(ground));
+  void secrets.offer(credentialChoices(ground, "signing"));
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. */
-  const starting = [
+  const starting: Field[] = [
     { name: "entry", label: "Reagent", optional: true, like: "r:local.http" },
     { name: "function", label: "Function", optional: true, like: "api#fetch" },
     { name: "input", label: "With", optional: true, ...json },
-    { name: "thread", label: "Or a note in this thread of yours", optional: true, like: "thr_…" },
+    { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: threads },
     { name: "note", label: "Which says", optional: true },
   ];
-  const started = ({ entry, function: called = "", input = {}, thread = "", note = "" }: Record<string, any>) => (entry ? { reagent: { entry, function: called, input } } : { thread: { thread, note } });
+  /** What it is to start, which is one of the two and all of it. */
+  const started = ({ entry, function: called, input = {}, thread, note }: Record<string, any>): Starts => {
+    if ((entry || called) && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
+    if (entry && called) return { reagent: { entry, function: called, input } };
+    if (thread && note) return { thread: { thread, note } };
+    if (entry || called) throw new Missing(entry ? "Which function of the reagent it starts is missing." : "Which reagent the function is of is missing.");
+    if (thread || note) throw new Missing(thread ? "What the note says is missing." : "Which thread the note goes to is missing.");
+    throw new Missing("What it starts is missing: a reagent and its function, or a thread and what the note says.");
+  };
 
   schedules = page.list(
     async (after) => {
@@ -113,7 +128,7 @@ export function automation(ground: Ground): View {
   );
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting],
+    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting],
     ({ title, signed_with, header, prefix, delivery, ...rest }) => ({ title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) }),
     () => webhooks.again(),
     "New webhook",

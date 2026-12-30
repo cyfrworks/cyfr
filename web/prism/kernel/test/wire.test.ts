@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { CREDIT, FRAME_BYTES, SILENCE_MS } from "../src/sync.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
-import { BUILT, type Json, settle, wired } from "./fakes.ts";
+import { BUILT, type Json, settle, wiredWithMalformedCalls } from "./fakes.ts";
 
 const written: string = readFileSync(new URL("../../../../contracts/vectors/sync_wire.json", import.meta.url), "utf8");
 /** The digest the vectors name is of no catalog there is: it stands for the one both ends were built of. */
@@ -22,7 +22,7 @@ const { activation: ACTIVATION, session_id: SESSION } = JSON.parse(FIRST);
 
 /** A kernel that is played to: `told` is all it read of its home, each thing as the vectors spell what is read. */
 function played() {
-  const { sync, home, clock, told: hooks } = wired();
+  const { sync, home, clock, told: hooks } = wiredWithMalformedCalls("message.gone", "message.send", "channel.pair", "thread.stop", "thread.events");
   const told: Json[] = [];
   const heard = (text: string) => home.last.heard.message(text);
   /** All it read since it was last asked: what streams and calls were told first, and then what its hooks were. */

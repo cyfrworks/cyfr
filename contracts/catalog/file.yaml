@@ -149,6 +149,10 @@ operations:
         properties:
           revision: { $ref: "#/$defs/Revision" }
           size: { $ref: "#/$defs/Bytes" }
+          # It had exactly this already, whoever wrote it, and nothing was
+          # written: as after the same call before, and as where another file
+          # there is alike. Not said of what this call wrote.
+          already: { type: boolean }
       # It is another than was seen, and nothing was written.
       changed:
         type: object

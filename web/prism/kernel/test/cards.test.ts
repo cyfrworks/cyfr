@@ -2,12 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, watchedBy, wired } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, watchedBy, wiredWithMalformedCalls } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
@@ -62,9 +63,9 @@ const checklist: Card = {
 };
 
 /** The System Layer over a fake home, as the kernel document wires it. */
-function layered() {
+function layered(...malformedCalls: string[]) {
   const document = fakeDocument();
-  const { sync, home } = wired();
+  const { sync, home } = wiredWithMalformedCalls(...malformedCalls);
   sync.start();
   home.greet();
   const store = new FakeStore();
@@ -175,7 +176,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
 
 test("a card left to be signed is held to nothing: come back to, or its leaving stopped, it is answered again", async () => {
   const { layer, button, home, left, confirmations, wait, guard } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   layer.take(fresh);
@@ -409,7 +410,7 @@ test("what is no card is not shown", () => {
 
 test("a name every object has is no card of this tab's: nothing is held, signed or settled under one", async () => {
   const { home, store, confirmations } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   assert.equal(confirmations.holds(CARD), true);
@@ -439,7 +440,7 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
 
 test("a tab whose storage cannot be read holds no call and was left for nothing", async () => {
   const { home, store, confirmations } = layered();
-  void confirmations.call("vault.put", { entry: "e" }, "k1");
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 3 }));
@@ -457,7 +458,7 @@ test("a tab whose storage cannot be read holds no call and was left for nothing"
 test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
   const { home, store, confirmations } = layered();
   const sent = home.sent.length;
-  const call = { op: "vault.put", args: { entry: "e" }, idem: "k1" };
+  const call = { op: "vault.put", args: VAULT_PUT, idem: "k1" };
   const none: unknown[] = [null, 7, {}, "vault.put", [], [call], true];
   // A call with a part missing, or of another kind than a call's.
   none.push({ op: call.op, args: call.args }, { op: call.op, idem: call.idem }, { args: call.args, idem: call.idem });
@@ -495,7 +496,7 @@ test("what the tab's storage holds under a card that is no call is not signed fo
 });
 
 test("a change is signed on the account's pages, settled, and made again to the letter", async () => {
-  const { layer, button, home, store, left, confirmations, wait } = layered();
+  const { layer, button, home, store, left, confirmations, wait } = layered("vault.put");
   const [, first, repeated] = vectors.calls as [Json, Json, Json];
   const asked = JSON.parse(first.frame);
 
@@ -516,7 +517,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   assert.equal(home.sent.filter(({ op }) => op === "system.settle").length, 0);
 
   // Back from them, in a page that remembers only what the tab kept.
-  const { sync, home: later } = wired();
+  const { sync, home: later } = wiredWithMalformedCalls("vault.put");
   sync.start();
   later.greet();
   const back = new Confirmations(sync, store, "https://accounts.example", () => {});
@@ -991,7 +992,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
   wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
-  const asking = confirmations.call("vault.put", { entry: "e" }, "k1");
+  const asking = confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await asking;
   layer.take({ ...fresh, revision: 4 });
@@ -1001,7 +1002,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
 });
 
 test("a card that did not settle, or was cancelled, makes no call", async () => {
-  const { layer, button, home, store, confirmations, wait } = layered();
+  const { layer, button, home, store, confirmations, wait } = layered("vault.put");
   const [, first] = vectors.calls as [Json, Json];
   const asked = JSON.parse(first.frame);
   const answer = confirmations.call(asked.op, asked.args, asked.idem);
