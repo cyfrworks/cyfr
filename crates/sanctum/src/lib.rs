@@ -218,7 +218,6 @@ impl Foundation {
     /// How much each person may store.
     pub fn quota(&self) -> Arc<dyn arca::Quota> {
         Arc::new(people::StorageQuota {
-            store: self.store.clone(),
             cap: self.cap.clone(),
         })
     }

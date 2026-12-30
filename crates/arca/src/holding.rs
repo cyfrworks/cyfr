@@ -19,6 +19,7 @@ use crate::points::Point;
 use crate::reserve::Marks;
 use crate::schema::number;
 use crate::sql;
+use crate::storage::StorageAllowance;
 use crate::store::{Lane, ReserveState, WallTime};
 
 /// What `storage_reserve` calls the disk the home's folder is on.
@@ -77,7 +78,7 @@ impl Engine {
         }
     }
 
-    /// Charges `payer` for `bytes`, unless that is past `limit` with all they
+    /// Charges `payer` for `bytes`, unless that is past their ceiling with all they
     /// store and all they were charged for besides. What was staged for them
     /// and nobody has any more, and so nobody can publish, is not theirs to
     /// pay for while it waits to be collected. Where the disk has no room for
@@ -87,20 +88,21 @@ impl Engine {
         &self,
         payer: AthanorId,
         bytes: u64,
-        limit: Option<u64>,
-    ) -> Result<Option<Charge>, StoreError> {
-        self.transact(Point::Charge, Lane::Normal, |_| {
-            let room = limit.map_or(Ok(u64::MAX), |limit| {
-                Ok(limit.saturating_sub(self.stored_bytes(payer, Some(&self.had()))?))
-            })?;
+        allowance: &StorageAllowance,
+    ) -> Result<Charge, StoreError> {
+        self.transact(Point::Charge, Lane::Normal, |tx| {
+            let room = match allowance.limit(&tx.read_only())? {
+                Some(limit) => limit.saturating_sub(self.stored_bytes(payer, &self.had())?),
+                None => u64::MAX,
+            };
             let free = self.reserve.free().unwrap_or(0);
             let free = free.saturating_sub(self.reserve.marks.mark);
             match self.depot.charge(payer, bytes, room, free) {
                 Ok(charge) => {
                     self.hold()?;
-                    Ok(Some(charge))
+                    Ok(charge)
                 }
-                Err(Unmet::Quota) => Ok(None),
+                Err(Unmet::Quota) => Err(StoreError::StorageQuota),
                 Err(Unmet::Disk) => Err(StoreError::Depleted),
             }
         })

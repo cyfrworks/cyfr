@@ -309,6 +309,15 @@ impl<'x> WriteTx<'x> {
         self.claimed.borrow().clone()
     }
 
+    /// A read-only view of the writer's transaction.
+    pub(crate) fn read_only(&self) -> ReadTx<'x> {
+        ReadTx {
+            engine: self.engine,
+            now: self.now,
+            _brand: PhantomData,
+        }
+    }
+
     /// What is owed once it has committed.
     pub(crate) fn owed(self) -> (Vec<Tell>, Vec<Head>) {
         (self.told.into_inner(), self.raised.into_inner())
@@ -617,7 +626,8 @@ impl AthanorTx<'_, '_> {
         let write = || engine.declared(D::PREFIX, statement, place, &params, &mut |_| Ok(()));
         match quota {
             RowQuota::Within(allowance) if allowance.covers(engine.opening, payer) => {
-                engine.within_bytes(payer, allowance, write)
+                let limit = allowance.limit(&self.tx.read_only())?;
+                engine.within_bytes(payer, limit, write)
             }
             RowQuota::Ending if self.tx.lane == Lane::Control => write(),
             _ => Err(defect(
@@ -885,10 +895,10 @@ impl<'t> SecurityRead<'t, '_> {
     }
 
     /// How many bytes `payer` is charged for: what they have stored, and
-    /// what is staged for them. Sanctum says it to that person and to
+    /// what is held in staging for them. Sanctum says it to that person and to
     /// whoever administers the home, and nothing says what the bytes are.
     pub fn stored(&self, payer: AthanorId) -> Result<u64, StoreError> {
-        self.engine.stored_bytes(payer, None)
+        self.engine.stored_bytes(payer, &self.engine.had())
     }
 }
 

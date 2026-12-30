@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arca::{
     BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, PurgeTx, Purged, Quota, RowBytes, RowQuota,
-    SharedTx, StagedBlob,
+    SharedTx, StagedBlob, StorageCeiling,
 };
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
@@ -21,8 +21,8 @@ use super::*;
 struct Ceiling(CapacityCeiling);
 
 impl Quota for Ceiling {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(self.0) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(self.0.into()) })
     }
 }
 
@@ -66,6 +66,7 @@ impl Domain for PaidRows {
     const MIGRATIONS: &'static [Migration] = &[Migration {
         name: "0001_paid",
         sql: "
+            CREATE TABLE paid_limit (bytes INTEGER PRIMARY KEY) STRICT;
             CREATE TABLE paid_books (
                 athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
                 book INTEGER NOT NULL,
@@ -83,6 +84,10 @@ impl Domain for PaidRows {
     }];
     const TABLES: &'static [Table] = &[
         Table {
+            name: "paid_limit",
+            scope: TableScope::Home,
+        },
+        Table {
             name: "paid_books",
             scope: TableScope::Athanor,
         },
@@ -99,6 +104,9 @@ impl Domain for PaidRows {
 }
 
 arca::statements! { PaidRows;
+    READ_LIMIT = query "SELECT bytes AS n FROM paid_limit";
+    DROP_LIMIT = delete paid_limit where "1";
+    SET_LIMIT = insert paid_limit (bytes);
     PAID_BOOK = insert paid_books (book);
     PAID_NOTE = insert paid_notes (note, book, stored_bytes);
     RESIZE_NOTE = update paid_notes set "stored_bytes = :stored_bytes" where "note = :note";
@@ -134,6 +142,217 @@ async fn stored(store: &Store, cap: &Arc<SecurityCap>, payer: AthanorId) -> u64 
         .read(move |tx| tx.security(&cap).stored(payer))
         .await
         .unwrap()
+}
+
+struct CurrentLimit;
+
+impl Quota for CurrentLimit {
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        let ceiling = StorageCeiling::in_transaction(|tx| {
+            let limit: Option<Num> = tx.home::<PaidRows>().one(READ_LIMIT, ())?;
+            Ok(limit.map_or(CapacityCeiling::Unlimited, |Num(bytes)| {
+                CapacityCeiling::At(bytes.try_into().unwrap())
+            }))
+        });
+        Box::pin(async { Ok(ceiling) })
+    }
+}
+
+#[tokio::test]
+async fn row_bytes_use_the_limit_in_the_writing_transaction() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let blobs = store.blobs(Arc::new(CurrentLimit));
+    let allowance = Arc::new(blobs.allowance(payer).await.unwrap());
+    let limit = |bytes| {
+        store.write(Lane::Control, move |tx| {
+            let rows = tx.home::<PaidRows>();
+            rows.run(DROP_LIMIT, ())?;
+            rows.run(SET_LIMIT, [("bytes", Value::Integer(bytes))])?;
+            Ok::<_, StoreError>(())
+        })
+    };
+    let add = |bytes| {
+        let allowance = allowance.clone();
+        mine(&store, move |rows| {
+            rows.run_charged(
+                PAID_NOTE,
+                paid_note(1, 1, bytes),
+                RowQuota::Within(&allowance),
+            )
+        })
+    };
+
+    limit(10).await.unwrap();
+    assert_eq!(add(11).await, Err(StoreError::StorageQuota));
+    limit(0).await.unwrap();
+    assert_eq!(add(0).await, Err(StoreError::StorageQuota));
+    assert_eq!(reason(blobs.charge(payer, 0).await), FULL);
+    store
+        .write(Lane::Control, move |tx| {
+            tx.athanor(&testkit::athanor(tx, payer)).run_charged(
+                PAID_NOTE,
+                paid_note(1, 1, 3),
+                RowQuota::Ending,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 3);
+}
+
+#[test]
+fn row_bytes_need_a_nonnegative_column_constraint() {
+    const TABLES: &[Table] = &[Table {
+        name: "paid_items",
+        scope: TableScope::Athanor,
+    }];
+    const BYTES: &[RowBytes] = &[RowBytes {
+        table: "paid_items",
+        column: "stored_bytes",
+    }];
+    const UNCHECKED: &[Migration] = &[Migration {
+        name: "0001_paid",
+        sql: "CREATE TABLE paid_items (
+            athanor_id TEXT NOT NULL, stored_bytes INTEGER NOT NULL,
+            PRIMARY KEY (athanor_id)
+        ) STRICT;",
+    }];
+    let domain = DomainSpec {
+        migrations: UNCHECKED,
+        tables: TABLES,
+        row_bytes: BYTES,
+        statements: &[],
+        ..DomainSpec::of::<PaidRows>()
+    };
+    let why = testkit::unfit(&[PEOPLE, domain]).expect("the byte column needs a CHECK");
+    assert!(why.contains("paid_items") && why.contains("CHECK"), "{why}");
+}
+
+#[tokio::test]
+async fn row_bytes_reject_negative_charges_in_all_write_modes() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let payer = ids().0;
+    let allowance = unlimited(&store).allowance(payer).await.unwrap();
+    let rejected = mine(&store, move |rows| {
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, -1), RowQuota::Within(&allowance))
+    })
+    .await;
+    assert_eq!(rejected, Err(StoreError::Internal));
+    let rejected = store
+        .write(Lane::Control, move |tx| {
+            tx.athanor(&testkit::athanor(tx, payer)).run_charged(
+                PAID_NOTE,
+                paid_note(1, 1, -1),
+                RowQuota::Ending,
+            )
+        })
+        .await;
+    assert_eq!(rejected, Err(StoreError::Internal));
+    assert_eq!(stored(&store, &Arc::new(cap), payer).await, 0);
+}
+
+#[tokio::test]
+async fn row_bytes_and_blob_admission_agree_on_abandoned_staging() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let blobs = blobs(&store, CapacityCeiling::At(10));
+    let (staged, charge) = stage(&blobs, athanor_scope(), payer, b"0123456789").await;
+    drop(charge);
+    assert_eq!(stored(&store, &cap, payer).await, 10);
+    assert_eq!(reason(blobs.charge(payer, 1).await), FULL);
+
+    let allowance = Arc::new(blobs.allowance(payer).await.unwrap());
+    let add = || {
+        let allowance = allowance.clone();
+        mine(&store, move |rows| {
+            rows.run_charged(PAID_NOTE, paid_note(1, 1, 10), RowQuota::Within(&allowance))
+        })
+    };
+    assert_eq!(add().await, Err(StoreError::StorageQuota));
+    drop(staged);
+    assert_eq!(stored(&store, &cap, payer).await, 0);
+    assert!(blobs.charge(payer, 10).await.is_ok());
+    add().await.unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 10);
+}
+
+#[tokio::test]
+async fn row_bytes_admit_a_batch_of_256_run_events() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let unlimited = unlimited(&store);
+    for chunk in 0..30 {
+        let allowance = unlimited.allowance(payer).await.unwrap();
+        mine(&store, move |rows| {
+            for event in chunk * 1000..(chunk + 1) * 1000 {
+                rows.run_charged(
+                    PAID_NOTE,
+                    paid_note(event, 1, 100),
+                    RowQuota::Within(&allowance),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+    let add_events = async |first, limit| {
+        let allowance = blobs(&store, CapacityCeiling::At(limit))
+            .allowance(payer)
+            .await
+            .unwrap();
+        store
+            .write_within(
+                Lane::Normal,
+                std::time::Duration::from_millis(250),
+                move |tx| {
+                    let rows = tx.athanor(&testkit::athanor(tx, payer));
+                    for event in first..first + 256 {
+                        rows.run_charged(
+                            PAID_NOTE,
+                            paid_note(event, 1, 100),
+                            RowQuota::Within(&allowance),
+                        )?;
+                    }
+                    Ok(())
+                },
+            )
+            .await
+    };
+    let after = 3_000_000 + 256 * 100;
+    add_events(30_000, after).await.unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, after);
+    assert_eq!(
+        add_events(30_256, after + 255 * 100).await,
+        Err(StoreError::StorageQuota)
+    );
+    assert_eq!(stored(&store, &cap, payer).await, after);
+}
+
+#[tokio::test]
+async fn row_bytes_reuse_bytes_released_in_the_same_transaction() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let blobs = blobs(&store, CapacityCeiling::At(10));
+    let (staged, charge) = stage(&blobs, athanor_scope(), payer, b"blob").await;
+    let allowance = blobs.allowance(payer).await.unwrap();
+    mine(&store, move |rows| {
+        let limit = RowQuota::Within(&allowance);
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, 6), limit)?;
+        drop((staged, charge));
+        rows.run_charged(PAID_NOTE, paid_note(2, 2, 4), RowQuota::Within(&allowance))?;
+        rows.run(DROP_BOOK, [("book", Value::Integer(1))])?;
+        rows.run_charged(PAID_NOTE, paid_note(3, 2, 6), RowQuota::Within(&allowance))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 10);
 }
 
 #[tokio::test]
