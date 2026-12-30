@@ -262,6 +262,18 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
 });
 
+test("the file that keeps how a person's Prism looks says what it is, and is changed in Settings and not deleted", async () => {
+  const file = (name: string) => ({ file: { name, size: 47, revision: 1, written_at: 1 } });
+  const { ground: on, gone } = await ground({ "file.list": { files: { files: [file("notes.md"), file("prism-appearance.json")] } } });
+  const made = await shown(files(on));
+  const [notes, look] = made.classed("row") as [Page, Page];
+  assert.ok(notes.button("Delete this"));
+  assert.throws(() => look.button("Delete this"));
+  assert.match(look.textContent, /Your theme and thread view/);
+  look.button("Change in Settings").click();
+  assert.deepEqual(gone, [{ page: "settings", section: "appearance" }]);
+});
+
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
   const { ground: on, kernel } = await ground(sent);

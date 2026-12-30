@@ -4,6 +4,7 @@
 // A person's own files, under `data/`: what is in a folder, one of them on
 // the screen, and copies offered to someone in a shared thread.
 
+import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
@@ -36,12 +37,14 @@ function folder(ground: Ground, at: string): View {
       if ("folder" in listed) return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: `${at}${listed.folder}/` })), page.act("file.delete", { path: `${at}${listed.folder}/` }, again));
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
+      const isLook = path === APPEARANCE_PATH;
       return row(
         name,
-        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at))),
+        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at)), isLook && el("span", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
-        page.act("file.delete", { path, seen: revision }, again),
+        // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
+        isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
     },
     "This folder is empty.",
