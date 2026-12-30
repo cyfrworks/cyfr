@@ -73,8 +73,11 @@ async fn has_program(home: &Home, made: &Value, key: &str) {
 /// `me` has their Aqua think with the program they call `name`.
 async fn thinks_with(home: &Home, name: &str, key: &str) {
     let with = json!({ "name": "aqua", "brain": { "program": { "name": name } } });
-    let gate = home.sanctum.gate();
-    let call = gate.admit::<CrewSet>(&person(me()), raw(&with, key));
+    let caller = person(me());
+    let call = home
+        .sanctum
+        .gate()
+        .admit::<CrewSet>(&caller, raw(&with, key));
     let set = CrewHandlers::set(&*home.aqua, call.await.unwrap()).await;
     assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })));
 }
