@@ -73,6 +73,8 @@ const NOT_ITS_DEFAULTS: Refusal = Refusal::new(
      of them.",
 );
 
+const NONE_FOUND: &str = "None found, and some settings could not be read";
+
 /// An entry's one version, as it was stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntryView {
@@ -527,10 +529,15 @@ fn of_scroll(held: &Held, runs: &Runs) -> Vec<Fact> {
     ];
     for (label, paths) in [
         ("Hooks", &runs.hooks),
-        ("MCP servers", &runs.servers),
+        ("Files that may bring a server", &runs.servers),
         ("Scripts", &runs.scripts),
     ] {
-        facts.extend(Fact::names(label, paths));
+        // There is none only where all of them were read whole.
+        if paths.is_empty() && !runs.unread.is_empty() {
+            facts.push(Fact::said(label, NONE_FOUND));
+        } else {
+            facts.extend(Fact::names(label, paths));
+        }
     }
     if !runs.unread.is_empty() {
         facts.extend(Fact::names("Settings CYFR cannot read", &runs.unread));
