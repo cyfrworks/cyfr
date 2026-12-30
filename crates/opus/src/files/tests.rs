@@ -565,6 +565,45 @@ async fn whoever_writes_a_file_has_read_what_is_said_of_it() {
     assert_eq!(writes("another", None, None).await, own, "nothing is left");
 }
 
+/// What goes behind a file keeps the bytes there are, and those are from all
+/// that they are from as it is written: also from what somebody had read who
+/// wrote the very same while it waited for room.
+#[tokio::test]
+async fn what_an_append_keeps_is_from_all_that_was_there_as_it_was_written() {
+    let home = home();
+    let (me, read) = (home.sender, elsewhere(9));
+    let at = "data/a.txt";
+    home.puts(me, at, TEN).await;
+    let adds = FileWriteArgs {
+        path: path(at),
+        content: Content::Text(" More.".to_owned()),
+        seen: None,
+        behind: Some(10),
+    };
+    let slow = home.rooms.holds_next();
+    let meanwhile = async {
+        slow.came.await.unwrap();
+        home.puts_from(me, at, TEN, all(&[read])).await;
+        slow.go.send(()).unwrap();
+    };
+    let person = by_device(me);
+    let wrote = home.has_read::<FileWrite>(&person, &adds, handler!(write));
+    let (wrote, ()) = tokio::join!(wrote, meanwhile);
+    assert!(wrote.contains(&read));
+    assert_eq!(home.text(at).await.as_deref(), Some("ten bytes. More."));
+    let args = FileReadArgs {
+        path: path(at),
+        from: None,
+    };
+    let found = home.has_read::<FileRead>(&home.turn(me), &args, handler!(read));
+    assert!(found.await.contains(&read));
+
+    // What is written over it has none of those bytes.
+    home.puts(me, at, b"Another.").await;
+    let found = home.has_read::<FileRead>(&home.turn(me), &args, handler!(read));
+    assert!(!found.await.contains(&read));
+}
+
 /// What a turn writes was written from all it had read by then, and whoever
 /// reads the file has read that too: a file is no way to have it said in a
 /// thread unasked.

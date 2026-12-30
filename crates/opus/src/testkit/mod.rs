@@ -53,7 +53,7 @@ pub async fn writes_from(opus: &Opus, who: PersonId, path: &str, bytes: &[u8], d
     let staged = staged.expect("the bytes are kept");
     let wrote = opus.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(who)));
-        tree::write(&rows, &path, None, staged, &drew_on)
+        tree::write(&rows, &path, tree::Over::All(None), staged, &drew_on)
     });
     assert!(matches!(
         wrote.await,

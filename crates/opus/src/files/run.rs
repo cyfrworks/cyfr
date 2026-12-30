@@ -12,7 +12,7 @@ use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
 
-use super::tree::{self, Held, TAKEN, Wrote};
+use super::tree::{self, Held, Over, TAKEN, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
 use crate::core::storage::Act;
@@ -174,7 +174,7 @@ impl Tree for Kept {
         Box::pin(async move {
             let path = file(path)?;
             let (own, there) = self.finds(by, &path, act).await?;
-            let (whole, seen, had) = if act == Act::Append {
+            let (whole, over) = if act == Act::Append {
                 let whole = match tree::with(&self.blobs, there.as_ref(), &contents).await {
                     // It was written again meanwhile.
                     Err(why) if why.class == Class::NotFound => {
@@ -187,11 +187,9 @@ impl Tree for Kept {
                     Ok(whole) => whole,
                 };
                 by.joins(&whole, contents.len()).await?;
-                let there = there.map(|file| (file.revision, file.drew_on));
-                let (seen, had) = there.unwrap_or_default();
-                (whole, Some(seen), had)
+                (whole, Over::Behind(there.map_or(0, |file| file.revision)))
             } else {
-                (contents, None, ScopeSet::new())
+                (contents, Over::All(None))
             };
             let size = whole.len() as u64;
             let charge = match room.of(size) {
@@ -200,9 +198,7 @@ impl Tree for Kept {
             };
             let staged = tree::stage(&self.blobs, charge, whole).await?;
             let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
-                let mut all = had;
-                all.absorb(drew_on);
-                match tree::write(rows, &path, seen, staged, &all) {
+                match tree::write(rows, &path, over, staged, drew_on) {
                     Ok(Wrote::Written(_) | Wrote::Had(_)) => Ok(()),
                     // What came in its way since is looked at first, as
                     // whatever else is another by now.
