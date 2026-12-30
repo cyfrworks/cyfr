@@ -14,7 +14,7 @@ import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
 import { canonical } from "../src/jcs.ts";
 import { refused } from "../src/wire/rejection.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, LENT, LENT_IN, fakeDocument, hand, opensShare, send, settle, unguarded, until, watchedBy, wired } from "./fakes.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, LENT, LENT_IN, fakeDocument, hand, opensShare, send, settle, unguarded, until, watchedBy, wired, known } from "./fakes.ts";
 import { ME, OTHER_PERSON } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
@@ -217,7 +217,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {} });
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -346,7 +346,7 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [[fixtureId("ent", 1), "Bot", "chat"], [fixtureId("ent", 2), "App token", "chat"], [fixtureId("ent", 3), "App secret", "signing"], [fixtureId("ent", 4), "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: fixtureId("ent", 5), name: "Old secret", kind: "signing", state: "revoked" });
@@ -395,7 +395,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -437,7 +437,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => {});
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {} });
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -511,7 +511,7 @@ function forms_(clock: () => number = unguarded()) {
   const store = new FakeStore();
   /** Where the page was left for. */
   const left: string[] = [];
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, new Guard(clock), () => {});
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, known(new Guard(clock)), { alone() {}, shown() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => send(dialog);
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
@@ -600,7 +600,7 @@ test("the form for a secret takes the application down before it is drawn, whoev
   const { sync } = wired();
   /** Whether the form was open each time the application was taken down. */
   const down: boolean[] = [];
-  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()), () => void down.push(forms.dialog.open));
+  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone: () => void down.push(forms.dialog.open), shown() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
   // The application asks for it.
@@ -632,6 +632,31 @@ test("what became of a change elsewhere is said as one thing, with nothing besid
   // Anything else that was refused is said as not done, with why.
   forms.done(asked, { refusal: { class: "rate_limited", reason: "too_many", message: "Wait a moment.", stage: "room" } });
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["That was not done", "Wait a moment."]);
+});
+
+test("a form sends nothing before the kernel's line says who is signed in, and is closed all the same", async () => {
+  fakeDocument();
+  const { sync } = wired();
+  const guard = new Guard(unguarded());
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, guard, { alone() {}, shown() {} });
+  const dialog = forms.dialog as unknown as FakeElement;
+  const what = (globalThis.document as unknown as FakeDocument).createElement("input");
+  what.value = "word";
+  let sent = 0;
+  const filled = forms.ask("A word", "Say one.", [what as unknown as HTMLElement], async () => (sent++, { ok: {} }));
+  send(dialog);
+  await settle();
+  assert.equal(sent, 0);
+  // Once it says so, the form is sent by the same press.
+  guard.sure(true);
+  send(dialog);
+  await settle();
+  assert.deepEqual([sent, await filled], [1, { state: "done" }]);
+  // And it says so no more: Cancel closes a form whoever is signed in.
+  guard.sure(false);
+  const closed = forms.ask("A word", "Say one.", [what as unknown as HTMLElement], async () => (sent++, { ok: {} }));
+  dialog.querySelectorAll("button").find((made) => made.textContent === "Cancel")?.click();
+  assert.deepEqual([sent, await closed], [1, { state: "closed" }]);
 });
 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {

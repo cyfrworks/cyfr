@@ -12,7 +12,7 @@ import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { GUARD_MS, Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until, SAM, WHOSE } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -31,6 +31,8 @@ afterEach(() => {
 async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean | Json; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
+  // The home says who is signed in whenever it is asked, as a real one does.
+  home.who = SAM;
   const clock = with_.clock ?? new FakeClock();
   /** How many more posts the home is too busy to read. */
   let busy = with_.busy ?? 0;
@@ -117,39 +119,96 @@ function application(kernel: Awaited<ReturnType<typeof document_>>) {
   };
 }
 
-test("every card and form says above it which CYFR asks and who is signed in, in the kernel's own line", async () => {
+test("every card and form says above it which CYFR asks and who is signed in, and nothing is approved before it does", async () => {
   const kernel = await document_();
-  const lines = () => [kernel.system, kernel.form].map((dialog) => dialog.elements[0]);
-  const whose = () => lines().map((line) => [line?.getAttribute("class"), line?.textContent]);
-  const ME = OTHER_PERSON.replace(/.$/, "9");
-  /** Answers the newest call of `op`, of the session that is. */
-  const answers = (op: string, ok: Json, nth = -1) => kernel.home.say({ t: "ret", id: kernel.home.sent.filter((sent) => sent.op === op).at(nth)?.id, ok });
+  // This home answers who is signed in only as the test says.
+  kernel.home.who = undefined;
+  const whose = () => [kernel.system, kernel.form].map((dialog) => [dialog.elements[0]?.getAttribute("id"), dialog.elements[0]?.textContent]);
+  const says = (said: string) => [["card-whose", said], ["form-whose", said]];
+  const asks = () => kernel.home.sent.filter(({ op }) => op === "athanor.get");
+  const answers = (athanor: Json | undefined, nth = -1) => kernel.home.say({ t: "ret", id: asks().at(nth)?.id, ...(athanor ? { ok: { athanor: { ...SAM, ...athanor } } } : { refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } }) });
+  const press = (label: string) => kernel.system.querySelectorAll("button").find((made) => made.textContent === label)?.click();
+  const settled = () => kernel.home.sent.filter(({ op }) => op === "system.settle").map(({ args }) => args.verdict);
   kernel.home.greet("app1");
   application(kernel).send({ t: "host", id: 1, act: "homes" });
   await until(() => kernel.form.open);
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
-  // Until the home has said who is signed in, the line says the CYFR alone. It stands first in the card, and in the form.
-  assert.deepEqual([kernel.system.open, whose()], [true, [["whose", "home.example"], ["whose", "home.example"]]]);
-  answers("athanor.get", { athanor: { person: ME, administrator: false, athanor: "a", state: "live", bytes: 0 } });
-  await settle();
-  // Everyone is read to the end, and the one who is signed in is said by the name their account holds.
-  answers("shared_thread.everyone", { everyone: { more: true, people: [{ person: OTHER_PERSON, name: "bob" }] } });
-  await settle();
-  assert.equal(kernel.home.sent.at(-1)?.args.after, OTHER_PERSON);
-  answers("shared_thread.everyone", { everyone: { more: false, people: [{ person: ME, name: "sam" }] } });
-  await settle();
-  assert.deepEqual(whose(), [["whose", "home.example · sam"], ["whose", "home.example · sam"]]);
+  // The line stands first in the card and in the form, and is part of what each dialog is said to be.
+  assert.deepEqual([kernel.system.getAttribute("aria-describedby"), kernel.form.getAttribute("aria-describedby")], ["card-whose card-sentence", "form-whose"]);
+  // Until the home has said who is signed in, the line says so, with the whole origin, and nothing is approved however long the card stands.
+  assert.deepEqual(whose(), says("https://home.example Reading who is signed in…"));
+  kernel.clock.advance(GUARD_MS * 10);
+  press("Allow once");
+  assert.deepEqual(settled(), []);
 
-  // Another session of the same home: the last one's name is said no more, until the home says who this one is. An account that holds no name is said to hold none.
+  // It was asked as the session began, and again as the form and as the card were shown. Only the newest asking counts.
+  assert.equal(asks().length, 3);
+  answers({ name: "sam" });
+  await settle();
+  answers({ name: "before" }, 0);
+  await settle();
+  assert.deepEqual(whose(), says(WHOSE));
+  // The guard began as the account came to stand there: a press at once is not taken, and one after it is.
+  press("Allow once");
+  kernel.clock.advance(GUARD_MS - 1);
+  press("Allow once");
+  assert.deepEqual(settled(), []);
+  kernel.clock.advance(1);
+  press("Allow once");
+  assert.deepEqual(settled(), ["allow_once"]);
+  kernel.home.say({ t: "ret", id: kernel.home.sent.at(-1)?.id, ok: {} });
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 2, data: { ...line, state: "settled", verdict: "allow_once" } });
+  await settle();
+
+  // The next card is read for anew. The account stands while it is, and as it changes all waits anew.
+  const next = { ...line, card: CARD.replace(/.$/, "1") };
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 3, data: next });
+  kernel.clock.advance(GUARD_MS);
+  assert.deepEqual([asks().length, whose()[0]?.[1]], [4, WHOSE]);
+  // An account that holds no name, or whose name the home has not read, is said by the end of its id alone: two are never said alike.
+  answers({ name: undefined, person: SAM.person.replace(/..$/, "a9") });
+  await settle();
+  assert.equal(whose()[0]?.[1], "https://home.example (…87a9)");
+  press("Allow once");
+  assert.deepEqual(settled(), ["allow_once"]);
+  // Of somebody who has only just come in the home has not read the name yet. That is said, and not that they have none; it is asked again in a while, sooner at first; and the end of the account is enough for a yes.
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 31, data: { ...next, revision: 5 } });
+  answers({ name: undefined, name_read: false });
+  await settle();
+  assert.deepEqual([whose()[0]?.[1], asks().length], ["https://home.example (…87f3), name not known yet", 5]);
+  kernel.clock.advance(1_999);
+  assert.equal(asks().length, 5);
+  kernel.clock.advance(1);
+  assert.equal(asks().length, 6);
+  // Asked again, the home knows it: it stands, and is asked for no more until something is shown.
+  answers({ name: "sam" });
+  await settle();
+  kernel.clock.advance(9_000);
+  assert.deepEqual([whose()[0]?.[1], asks().length], [WHOSE, 6]);
+
+  // Where the home does not say who is signed in, the line says that, with a way to ask again. Nothing is approved; no is said as ever.
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 4, data: { ...next, revision: 2 } });
+  answers(undefined);
+  await settle();
+  const [unsaid] = kernel.system.elements as [FakeElement];
+  assert.deepEqual([unsaid.textContent, unsaid.querySelectorAll("button").map((made) => made.textContent)], ["https://home.example Your CYFR did not say who is signed in. Try again", ["Try again"]]);
+  kernel.clock.advance(GUARD_MS);
+  press("Allow once");
+  assert.deepEqual(settled(), ["allow_once"]);
+  unsaid.querySelectorAll("button")[0]?.click();
+  assert.equal(asks().length, 8);
+  answers({ name: "sam" });
+  await settle();
+  assert.equal(whose()[0]?.[1], WHOSE);
+  kernel.clock.advance(GUARD_MS);
+  press("Deny");
+  assert.deepEqual(settled(), ["allow_once", "deny"]);
+
+  // Another session of the same home: the last one's account is said no more, and nothing is approved until this one's is.
   kernel.home.last.heard.close();
   kernel.clock.advance(250);
   kernel.home.greet("app1", "act_1", OTHER);
-  assert.equal(kernel.system.elements[0]?.textContent, "home.example");
-  answers("athanor.get", { athanor: { person: ME, administrator: false, athanor: "a", state: "live", bytes: 0 } });
-  await settle();
-  answers("shared_thread.everyone", { everyone: { more: false, people: [{ person: ME }] } });
-  await settle();
-  assert.equal(kernel.system.elements[0]?.textContent, "home.example · an account with no name");
+  assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
   kernel.end();
 });
 
@@ -897,7 +956,7 @@ test("the application opens no form over a card, and what the kernel says over o
   for (const op of ["system.settle", "vault.put"]) {
     await settle();
     assert.equal(calledBy(kernel.home).at(-1)?.op, op);
-    kernel.home.say({ t: "ret", id: kernel.home.sent.at(-1)?.id, ok: { stored: { entry: "e", revision: 1 } } });
+    kernel.home.say({ t: "ret", id: calledBy(kernel.home).at(-1)?.id, ok: { stored: { entry: "e", revision: 1 } } });
   }
   await settle();
   assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, kernel.system.shows], ["Stored", 2]);

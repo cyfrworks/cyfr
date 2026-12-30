@@ -4,7 +4,7 @@
 //! What everyone of a home is called: the name their account holds at the
 //! registry, as the home read it there.
 
-use sanctum::ops::{SharedThreadEveryone, SharedThreadHandlers};
+use sanctum::ops::{AthanorGet, AthanorHandlers, SharedThreadEveryone, SharedThreadHandlers};
 use sanctum::testing::{by_device, comes, neighbour, reads_names};
 
 use super::door::{invites, signed};
@@ -33,6 +33,27 @@ impl Home {
                 return all;
             }
         }
+    }
+
+    /// What `caller` is told they are called themselves, with who they are:
+    /// no name at all until the registry has answered of them, and then the
+    /// one their account holds, or that it holds none.
+    async fn own_name(&self, caller: &Caller) -> (Value, Option<Option<String>>) {
+        let first = self.sanctum.clone();
+        let asked = self.sanctum.gate().answer::<AthanorGet>(
+            caller,
+            raw(json!({})),
+            move |call| Box::pin(async move { first.get(call).await }),
+            sanctum::unrepeatable,
+        );
+        let mut who = answer(asked.await);
+        let who = who["athanor"].take();
+        let name = who
+            .get("name")
+            .map(|name| name.as_str().unwrap().to_owned());
+        let read = who["name_read"].as_bool().unwrap();
+        assert!(read || name.is_none(), "a name is one the registry gave");
+        (who["person"].clone(), read.then_some(name))
     }
 
     /// What `caller` is told `person` is called.
@@ -75,7 +96,19 @@ async fn everyone_the_home_lets_in_is_told_by_the_name_their_account_holds() {
     // Nobody is called anything before the registry was asked.
     let unread = listed(vec![(a, None), (nameless, None), (gone, None)]);
     assert_eq!(home.everyone(&me).await, unread);
+    assert_eq!(home.own_name(&me).await, (json!(a), None));
     reads_names(&home.sanctum).await;
+    // Each is told their own name where they are told who they are, and
+    // nobody else's. One that holds none is told so: that is another thing
+    // than not having been asked of yet.
+    assert_eq!(
+        home.own_name(&me).await,
+        (json!(a), Some(Some("alice".into())))
+    );
+    let theirs = home.own_name(&by_device(nameless)).await;
+    assert_eq!(theirs, (json!(nameless), Some(None)));
+    let theirs = home.own_name(&by_device(gone)).await;
+    assert_eq!(theirs, (json!(gone), Some(Some("gone".into()))));
     let read = listed(vec![
         (a, Some("alice")),
         (nameless, None),

@@ -12,7 +12,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
-import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired } from "./fakes.ts";
+import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
@@ -50,7 +50,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
+  const forms = new Forms(calls, () => false, known(new Guard(() => performance.now())), { alone() {}, shown() {} });
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -85,7 +85,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
+  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {

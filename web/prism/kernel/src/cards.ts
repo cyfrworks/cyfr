@@ -105,6 +105,10 @@ export class Guard {
   readonly #pressed = new WeakMap<object, Pressed>();
   /** What a key presses now, as it comes up: the one click that is taken whole. */
   #pressing: HTMLElement | undefined;
+  /** The controls that give something to somebody, or send something: none is pressed before its person can see who is signed in. */
+  readonly #giving = new WeakSet<object>();
+  /** Whether the kernel's line says who is signed in. */
+  #sure = false;
   /** Where Enter is down for a way of writing, as it takes a word of it: what a browser makes of that key there is no press. */
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
@@ -119,6 +123,18 @@ export class Guard {
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
     this.#press = this.#up = undefined;
+  }
+
+  /** Has `control` wait for the line that says who is signed in, as what approves or sends does. */
+  gives<Control extends HTMLElement>(control: Control): Control {
+    this.#giving.add(control);
+    return control;
+  }
+
+  /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
+  sure(is: boolean): void {
+    if (is) this.arm();
+    this.#sure = is;
   }
 
   get holds(): boolean {
@@ -240,6 +256,7 @@ export class Guard {
 
   /** Whether the click that is heard now on `control`, whose press may begin `within`, presses it. */
   #counts(event: Event, control: HTMLElement, free: boolean, within: Node): boolean {
+    if (this.#giving.has(control) && !this.#sure) return false;
     if (this.#pressing === control) return true;
     // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter as it takes a word in a field, which is that field's.
     if (!((event as MouseEvent).detail > 0)) return !(this.#writing && within.contains(this.#writing as Node)) && (free || !this.holds);
@@ -292,14 +309,16 @@ export interface Answers {
   /** Whether a card is open, and how many wait, that one among them. Never what one says. */
   state(open: boolean, waiting: number): void;
   guard: Guard;
+  /** A card is shown, now: who is signed in is read anew for it. */
+  shown(): void;
 }
 
 export class SystemLayer {
-  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-sentence" });
+  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-whose card-sentence" });
   /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
   /** Which CYFR asks, and of which account: the kernel's own line, above whatever a card says. */
-  readonly whose = el("div", { class: "whose" });
+  readonly whose = el("div", { class: "whose", id: "card-whose", role: "status" });
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
@@ -355,6 +374,7 @@ export class SystemLayer {
       this.dialog.showModal();
     }
     this.dialog.replaceChildren(...this.#made);
+    this.#answers.shown();
     this.#answers.guard.arm();
     (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
     const put = () => void (this.dialog.scrollTop = this.#at);
@@ -396,6 +416,8 @@ export class SystemLayer {
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
     const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
+    // What approves waits until its person can see who is signed in. What says no does not.
+    for (const [at, verdict] of offered.entries()) if (!safe(verdict)) this.#answers.guard.gives(buttons[at] as HTMLElement);
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.#made = [

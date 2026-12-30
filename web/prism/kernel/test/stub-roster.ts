@@ -41,7 +41,7 @@ const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", 
 export function reads(op: string, args: Json): Json | undefined {
   switch (op) {
     case "athanor.get":
-      return { athanor: { administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", bytes: 123_456, person: ME, state: "live" } };
+      return { athanor: { administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", bytes: 123_456, person: ME, name: "me", name_read: true, state: "live" } };
     case "door.list":
       if (args.show === "rules") return { rules: { more: false, rules: [{ account: "alice", person: ME, rule: "allow" }, { account: `per_${"5e".repeat(30)}c0de`, rule: "deny" }] } };
       if (args.show === "invitations") return { invitations: { more: false, invitations: [{ invitation: "i1", label: "Sam", expires_at: AT }] } };
