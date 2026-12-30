@@ -849,6 +849,7 @@ async fn a_person_reads_what_came_of_each_call() {
     let args = || a_key("OpenAI", "api_key", KEY, 1);
     let card = asked(home.put(&me, raw(args())).await);
     answer(home.signs(&me, &alice(), card).await);
+    home.seals();
     answer(home.put(&me, with(card, args())).await);
     let again = home.put(&me, with(card, args())).await;
     let again = again.map(drop).unwrap_err().refusal().message.clone();
