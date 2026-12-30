@@ -1082,7 +1082,7 @@ impl Engine {
     ) -> Result<Option<Landed>, Refusal> {
         let (carried, of) = (turn.clone(), open.clone());
         self.commits_step(turn, token, move |engine, tx, turns, row| {
-            let step = of.speaking(&row, carried.fence);
+            let step = Turns::speaking(&of, &row, carried.fence);
             let event = engine.written(tx, turns, &carried, &step, &of.work)?;
             turns.land(row, &of, vec![event])
         })

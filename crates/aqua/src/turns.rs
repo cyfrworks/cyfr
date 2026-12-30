@@ -149,21 +149,6 @@ pub(crate) struct Open {
     pub(crate) since: u64,
 }
 
-impl Open {
-    /// The step that speaks, with everything its turn has drawn on by now.
-    pub(crate) fn speaking(&self, turn: &TurnRow, fence: Generation) -> OpenStep {
-        OpenStep {
-            turn: turn.id,
-            fence,
-            seq: self.seq,
-            person: turn.person,
-            standing: turn.standing,
-            member: turn.member.clone(),
-            read: turn.state.read_scopes.clone(),
-        }
-    }
-}
-
 /// Where a turn is once a step of it has landed.
 pub(crate) enum Landed {
     /// It goes on.
@@ -691,6 +676,19 @@ impl Turns<'_, '_, '_> {
         let committing = committing.ok_or(BEING_STOPPED)?;
         self.tx.after_commit(move || drop(committing));
         Ok(landed)
+    }
+
+    /// The step of `of`'s turn that speaks, with all the turn has drawn on.
+    pub(crate) fn speaking(of: &Open, turn: &TurnRow, fence: Generation) -> OpenStep {
+        OpenStep {
+            turn: turn.id,
+            fence,
+            seq: of.seq,
+            person: turn.person,
+            standing: turn.standing,
+            member: turn.member.clone(),
+            read: turn.state.read_scopes.clone(),
+        }
     }
 
     /// Ends what goes on in `thread` because its person said so, from the chat
