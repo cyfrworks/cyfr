@@ -28,8 +28,8 @@ type Target struct {
 // Current is what the head keeps from .env whatever the kind: the
 // loopback listener's port, where the proxy listener is published when
 // .env has proxy, whether .env states whose forwarded headers the proxy
-// listener trusts, read by a start's rule (TrustErr is a start's
-// refusal of a stated trust no rule reads), and whether the link is on.
+// listener trusts (proxyTrust; TrustErr is its refusal of any other trust
+// .env states), and whether the link is on.
 type Current struct {
 	Port     int
 	Publish  string
@@ -428,50 +428,22 @@ func port(get func(string) string, key string, def int) (int, error) {
 	return 0, settingInvalid(key, text)
 }
 
-// proxyTrust is whether .env states a trust in a proxy's forwarded headers.
+// proxyTrust is whether .env states the one trust in a proxy that CYFR holds
+// to, whatever address it has: it believes the one that calls it about who is
+// calling, CYFR_TRUSTED_PROXY_HOPS=1, and none before that one. Any other is
+// refused, by a start and before a change is written alike.
 func proxyTrust(get func(string) string) (stated bool, err error) {
 	if text := get("CYFR_TRUSTED_PROXY_CIDRS"); text != "" {
-		listed := false
-		for _, e := range strings.Split(text, ",") {
-			if e = strings.TrimSpace(e); e == "" {
-				continue
-			}
-			if !cidr(e) {
-				return false, settingInvalid("CYFR_TRUSTED_PROXY_CIDRS", text)
-			}
-			listed = true
-		}
-		if !listed {
-			return false, settingInvalid("CYFR_TRUSTED_PROXY_CIDRS", text)
-		}
-		return true, nil
+		return false, settingInvalid("CYFR_TRUSTED_PROXY_CIDRS", text)
 	}
-	text := get("CYFR_TRUSTED_PROXY_HOPS")
-	if text == "" {
+	switch text := get("CYFR_TRUSTED_PROXY_HOPS"); text {
+	case "":
 		return false, nil
-	}
-	if n, err := strconv.Atoi(text); err == nil && digits.MatchString(text) && n <= 16 {
+	case "1":
 		return true, nil
+	default:
+		return false, settingInvalid("CYFR_TRUSTED_PROXY_HOPS", text)
 	}
-	return false, settingInvalid("CYFR_TRUSTED_PROXY_HOPS", text)
-}
-
-var prefixDigits = regexp.MustCompile(`^[0-9]{1,3}$`)
-
-func cidr(entry string) bool {
-	addr, prefix, ranged := strings.Cut(entry, "/")
-	if ipLiteral(addr) == nil || strings.Contains(prefix, "/") {
-		return false
-	}
-	if !ranged {
-		return true
-	}
-	limit := 32
-	if strings.Contains(addr, ":") {
-		limit = 128
-	}
-	n, err := strconv.Atoi(prefix)
-	return err == nil && prefixDigits.MatchString(prefix) && n <= limit
 }
 
 // ipLiteral parses an IP literal strictly: dotted quads in full, no zone.

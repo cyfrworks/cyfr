@@ -22,7 +22,7 @@ const AccountsUnchanged = "Accounts and their passkeys do not change: they live 
 // addressChanges is what changes when the address CYFR is reached at
 // changes, as a preview lists it before the change is made.
 var addressChanges = []string{
-	"Every browser and CYFR app signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
+	"Every browser signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
 	"Where you gave out the old address, update it: the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, CLI contexts and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }

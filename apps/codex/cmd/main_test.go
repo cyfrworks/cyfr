@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -74,6 +75,8 @@ func testMachine(system string) machineSeams {
 		dockerHere:     func(context.Context) (bool, error) { return true, nil },
 		installed:      func(string) bool { return false },
 		there:          func(string) bool { return false },
+		programsFolder: func() (string, error) { return testAccountFolder("Programs") },
+		configFolder:   func() (string, error) { return testAccountFolder("Settings") },
 		running:        func() bool { return false },
 		groups:         func(context.Context, string) []string { return nil },
 		portTaken:      func(int) bool { return false },
@@ -89,6 +92,13 @@ func testMachine(system string) machineSeams {
 		applyInput:     func([]string, []byte) error { return refused },
 		forget:         func() {},
 	}
+}
+
+// testAccountFolder is a folder of the test's own account, the one its home
+// names now.
+func testAccountFolder(name string) (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, name), err
 }
 
 // TestMain runs the package's tests under a home of their own: the first run and
@@ -201,6 +211,8 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	os.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	// Nor does a test reach a CYFR of the machine's: CYFR's folder is the
 	// one in that account's folder unless a test names one of its own.
 	os.Unsetenv(folderVar)

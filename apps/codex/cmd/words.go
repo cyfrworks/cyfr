@@ -19,7 +19,7 @@ EACH START writes what CYFR is started with, from .env: its description (data/ho
 
 What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and locus-guard, where reagents, builds and programs run; link while the link is on; and caddy for a domain or tailscale for a tailnet address. The three folders under data/ belong to those programs' own users.
 
-It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With the link for the CYFR app on ('cyfr access link'), it then looks for that link a few seconds and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
+It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With CYFR's link on ('cyfr access link'), it then looks for it a few seconds and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
 
 Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
 
@@ -95,12 +95,12 @@ const (
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation of the CYFR app that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
 `
 )
 
 // linkTakers are who is given a new link.
-const linkTakers = "every installation of the CYFR app that reaches it by its link"
+const linkTakers = "every installation that reaches it by its link"
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer. The key an installation is on the device list

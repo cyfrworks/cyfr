@@ -1,5 +1,5 @@
 {
-  "description": "The directory a CYFR names on its public sign-in page (PrismWeb.LoginLive): the attribute on the page's root, read by the CYFR app before any sign-in starts. Prism renders each of rendered's directories there once; the command line (apps/codex/internal/loginpage) reads each of pages, counting attributes as HTML reads them, not occurrences of the name, and answers the directory, or refuses.",
+  "description": "The account directory a CYFR names on its public sign-in page: the attribute on the page's root, read before any sign-in starts. The page has each of rendered's directories there once. Every reader (crates/prima's device::login, and cyfr's apps/codex/internal/loginpage) reads each of pages, counting attributes as HTML reads them, not occurrences of the name, and answers the directory, or refuses.",
   "path": "/login",
   "attribute": "data-account-directory",
   "rendered": [

@@ -548,7 +548,7 @@ func (e *fakeEngine) derive(t access.Target, joinID string) (access.Derivation, 
 	if env["CYFR_BROWSER"] == access.BrowserProxy {
 		cur.Publish = env["CYFR_PROXY_PUBLISH"]
 	}
-	cur.Trusted = env["CYFR_TRUSTED_PROXY_HOPS"] != "" || env["CYFR_TRUSTED_PROXY_CIDRS"] != ""
+	cur.Trusted = env["CYFR_TRUSTED_PROXY_HOPS"] == "1"
 	cur.Link = env["CYFR_LINK"] == access.LinkOn
 	var join *access.Join
 	if j, ok := e.s.joined[joinID]; ok && t.Browser == access.BrowserTailnet {

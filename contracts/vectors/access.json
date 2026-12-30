@@ -1465,7 +1465,7 @@
       "sentences": [
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -1480,7 +1480,7 @@
       "sentences": [
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -1500,7 +1500,7 @@
         "Who can reach CYFR: your devices on Tailscale, and people you share this machine with",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.tail1a2b3c.ts.net",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -1520,7 +1520,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Certificate email: ops@example.com",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -1540,7 +1540,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: 80 and 443"
       ]
     },
@@ -1558,7 +1558,7 @@
         "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
       ]
@@ -1574,9 +1574,9 @@
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
       "sentences": [
-        "Who can reach CYFR: this computer, and the CYFR app on the devices you approve",
+        "Who can reach CYFR: this computer, and the devices you approve through CYFR's link",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Link for the CYFR app: on",
+        "CYFR's link: on",
         "Ports opened on this machine: none"
       ]
     },
@@ -1596,7 +1596,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: on",
+        "CYFR's link: on",
         "Ports opened on this machine: 80 and 443"
       ]
     }
@@ -1776,13 +1776,13 @@
       }
     },
     {
-      "name": "tailnet, hops",
+      "name": "tailnet, a proxy trusted",
       "env": {
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_TRUSTED_PROXY_HOPS": "2",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
         "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
       },
       "head": {
@@ -2104,7 +2104,7 @@
       }
     },
     {
-      "name": "a malformed CIDR",
+      "name": "addresses trusted",
       "env": {
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
@@ -2120,17 +2120,17 @@
           "key": "CYFR_TRUSTED_PROXY_CIDRS",
           "value": "172.16.234.3/33"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a comma-separated list of IP addresses and CIDRs. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone. Nothing started. Correct it, or remove it to take the default."
       }
     },
     {
-      "name": "hops past 16",
+      "name": "two hops trusted",
       "env": {
         "CYFR_BROWSER": "tailnet",
         "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
         "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
         "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-        "CYFR_TRUSTED_PROXY_HOPS": "17",
+        "CYFR_TRUSTED_PROXY_HOPS": "2",
         "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
       },
       "refusal": {
@@ -2138,9 +2138,9 @@
         "code": "access_setting_invalid",
         "payload": {
           "key": "CYFR_TRUSTED_PROXY_HOPS",
-          "value": "17"
+          "value": "2"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not a whole number of proxy hops from 0 to 16. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `2`, which is not 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing started. Correct it, or remove it to take the default."
       }
     },
     {
@@ -2314,7 +2314,7 @@
       }
     },
     {
-      "name": "proxy, CIDRs",
+      "name": "proxy, addresses trusted",
       "env": {
         "CYFR_BROWSER": "proxy",
         "CYFR_HOST": "cyfr.example.com",
@@ -2323,13 +2323,14 @@
         "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1",
         "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
       },
-      "head": {
-        "browser": "proxy",
-        "host": "cyfr.example.com",
-        "port": 4000,
-        "profiles": [],
-        "public_url": "https://cyfr.example.com",
-        "publish": "127.0.0.1:4001"
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_TRUSTED_PROXY_CIDRS",
+          "value": "172.16.230.1"
+        },
+        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.230.1`, which is not a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone. Nothing started. Correct it, or remove it to take the default."
       }
     },
     {
@@ -2339,7 +2340,7 @@
         "CYFR_HOST": "cyfr.example.com",
         "CYFR_PUBLIC_URL": "https://cyfr.example.com",
         "CYFR_PROXY_PUBLISH": "[::1]:4002",
-        "CYFR_TRUSTED_PROXY_HOPS": "2",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
         "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
       },
       "refusal": {
@@ -2661,7 +2662,7 @@
           "key": "CYFR_TRUSTED_PROXY_HOPS",
           "value": "17"
         },
-        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not a whole number of proxy hops from 0 to 16. Nothing started. Correct it, or remove it to take the default."
+        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing started. Correct it, or remove it to take the default."
       }
     },
     {

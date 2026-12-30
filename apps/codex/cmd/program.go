@@ -270,8 +270,12 @@ func packageOf(path string) (string, error) {
 // platform, for the standalone program at self (its links resolved),
 // writing nothing. A program a package installed (packageOf), or one
 // whose package the records cannot tell, is refused before any download:
-// its package's tool replaces it.
+// its package's tool replaces it. So is one inside the CYFR app (appHolding),
+// which is the app's and which no release replaces.
 func fetchSelf(ctx context.Context, out io.Writer, self, target string, exact bool) ([]byte, error) {
+	if app := appHolding(self); app != "" {
+		return nil, fmt.Errorf("This cyfr, %s, is inside the CYFR app at %s, which cyfr update does not change; nothing was changed. Install cyfr by itself from %s, then run that one's 'cyfr update'", self, app, releasesPage)
+	}
 	switch owner, err := packageOf(self); {
 	case err != nil:
 		return nil, fmt.Errorf("cyfr update could not ask this system's package records whether a package installed %s (%v); nothing was changed", self, err)

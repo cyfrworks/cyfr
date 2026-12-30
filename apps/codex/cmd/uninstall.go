@@ -44,7 +44,7 @@ Where CYFR's folder holds no CYFR, or was never made, it says so and removes thi
 
 CYFR never asks for, reads or keeps a password. When the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with that command as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, ~/.cyfr with this account's device key, and the AppArmor profile .env names, which every CYFR on the machine may share. It leaves the CYFR app with its own data, and a screen service that shows CYFR on this machine's screen, where there are any. It ends by naming each, with how it is removed.
+It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, everything else in ~/.cyfr, and the AppArmor profile .env names, which every CYFR on the machine may share. Where an older release installed the CYFR app or a screen service that shows CYFR on this machine's screen, it leaves them, with the app's data and the keys this computer was let in to accounts and CYFRs by. A cyfr inside that app stays with it. It names each by its own path, with what stops working without it and how it is removed, also where it had nothing to remove or a step failed.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
@@ -85,6 +85,9 @@ type uninstallPlan struct {
 	// that package, or where the package records cannot tell (doubt, why),
 	// and then it stays (packageOf).
 	packaged, owner, doubt string
+	// bundled is the program's path where the CYFR app at app holds it
+	// (appHolding), and then it stays with the app, and so does its link.
+	bundled, app string
 	// self and link are the program and its link onto PATH, which the
 	// uninstall removes; inFolder are those of them the project folder
 	// holds, or holds what they resolve to, which stay.
@@ -95,18 +98,17 @@ type uninstallPlan struct {
 	// "" when there is none or the folder holds it.
 	cache string
 	// own is this program's folder for this account, ~/.cyfr, where it
-	// holds anything besides the cache: it stays, and is named with its
-	// removal. ownsKey is whether it holds this account's device key, with the
-	// CYFR it connects to. "" when there is none or the folder holds it, as one
-	// that resolves into the folder is the folder's.
-	own     string
-	ownsKey bool
+	// holds what is neither the cache nor a key (accountKeys): it stays, and
+	// nothing is said of removing what cyfr cannot name. "" when there is none
+	// or the folder holds it, as one that resolves into the folder is the
+	// folder's.
+	own string
 	// ownGone is that folder where the cache is all it holds, or it holds
 	// nothing: it goes with the cache. ownLink is where it links, where it
 	// is a link, which alone goes. "" otherwise.
 	ownGone, ownLink string
-	// parts are what else of CYFR's this computer holds (installedParts),
-	// which stay, but for one the folder holds.
+	// parts are what else of CYFR's this computer holds (installedParts,
+	// accountKeys), which stay, but for one the folder holds.
 	parts []installedPart
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
@@ -158,7 +160,9 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 		owner, perr := packageOf(self)
 		if removable(self) {
 			// A doubt never removes.
-			switch {
+			switch app := appHolding(self); {
+			case app != "":
+				p.bundled, p.app = self, app
 			case perr != nil:
 				p.packaged, p.doubt = self, perr.Error()
 			case owner != "":
@@ -168,14 +172,16 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 			}
 		}
 		// The link onto PATH goes with what it links, this program.
-		if (!alone || p.self != "") && usrLocalLink != self && samePath(usrLocalLink, self) {
+		if p.bundled == "" && (!alone || p.self != "") && usrLocalLink != self && samePath(usrLocalLink, self) {
 			p.link = removable(usrLocalLink)
 		}
 	}
+	there := func(path string) bool { return machine.there(path) && !resolvesInto(realDir, path) }
+	p.parts = installedParts(machine.system(), there)
 	if own, err := accountFolder(); err == nil && !resolvesInto(realDir, own) {
 		p.readOwn(own)
+		p.parts = append(p.parts, accountKeys(own, there)...)
 	}
-	p.parts = installedParts(machine.system(), func(path string) bool { return machine.there(path) && !resolvesInto(realDir, path) })
 	name := apparmor.ProfileName
 	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
 		name = values[appArmorEnv]
@@ -213,16 +219,19 @@ func (p *uninstallPlan) readOwn(own string) {
 		}
 		return
 	}
-	p.own = own
-	p.ownsKey = slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == "device" || e.Name() == "app" })
+	if slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return filepath.Join(own, e.Name()) != p.cache && e.Name() != "device" && e.Name() != "app"
+	}) {
+		p.own = own
+	}
 }
 
-// ownWords say what this program's folder for this account holds.
-func (p *uninstallPlan) ownWords() string {
-	if p.ownsKey {
-		return "this account's device key, in " + p.own
-	}
-	return "this program's files, in " + p.own
+// ownWords say what of this program's folder for this account stays unnamed.
+func (p *uninstallPlan) ownWords() string { return "whatever else is in " + p.own }
+
+// bundledWords say whose the cyfr inside an app is.
+func (p *uninstallPlan) bundledWords() string {
+	return "this program, " + p.bundled + ", inside the CYFR app at " + p.app + ", which goes with the app"
 }
 
 // ownGoneWords name this program's folder for this account as it goes:
@@ -326,6 +335,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 	case p.cache != "":
 		fmt.Fprintln(out, "  this program's record of the newest release, "+p.cache)
 	}
+	if !p.removes() {
+		return
+	}
 	fmt.Fprintln(out, "It leaves, as they are:")
 	if p.alone {
 		fmt.Fprintf(out, "  a CYFR set up in another folder: %s=<that folder> cyfr uninstall takes it off\n", folderVar)
@@ -347,7 +359,9 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if p.appArmor != "" {
 		fmt.Fprintf(out, "  this machine's AppArmor profile %s, which every CYFR on it may share\n", p.appArmor)
 	}
-	if p.owner != "" {
+	if p.bundled != "" {
+		fmt.Fprintln(out, "  "+p.bundledWords())
+	} else if p.owner != "" {
 		fmt.Fprintf(out, "  this program, %s, which the package %s installed: remove it with the system's package tool ('sudo apt remove %s')\n", p.packaged, p.owner, p.owner)
 	} else if p.packaged != "" {
 		fmt.Fprintf(out, "  this program, %s, since this system's package records could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
@@ -377,6 +391,7 @@ func uninstallAlone(ctx context.Context, dir string, out io.Writer, yes bool) er
 	}
 	if !p.removes() {
 		p.show(out)
+		fmt.Fprint(out, p.left(nil))
 		return nil
 	}
 	return p.carryOut(ctx, out, yes)
@@ -432,12 +447,18 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 		}
 	}
 	if err := r.run(ctx); err != nil {
+		if len(p.parts) > 0 {
+			fmt.Fprint(out, "Of CYFR's, cyfr uninstall leaves these on this computer:\n"+p.partsLeft())
+		}
 		return err
 	}
 	for _, image := range r.keptImages {
 		fmt.Fprintf(out, "The image %s stays: another container uses it.\n", image)
 	}
 	fmt.Fprint(out, p.left(r.volumes))
+	if r.selfHeld {
+		fmt.Fprintf(out, "Windows keeps a program while it runs, so this one, %s, is still there. Once this command has ended, this one removes it:\n    %s\n", p.self, removal(p.self, false))
+	}
 	return nil
 }
 
@@ -472,8 +493,8 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 
 // left names what the uninstall left, each by its path, with the one
 // command that removes it where no package tool or installer does: CYFR's
-// folder, the stack's volumes, this program's folder for this account, what
-// else of CYFR's this computer holds and the AppArmor profile, each of which
+// folder, the stack's volumes, what else of CYFR's this computer holds and
+// the AppArmor profile, each of which
 // holds the person's data or may serve another CYFR, so this command removes
 // none of them itself. In a run through the docker group (groupRunning) the
 // volumes' command is said to need a new login, since this terminal's docker
@@ -481,7 +502,10 @@ func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLoca
 func (p *uninstallPlan) left(volumes []string) string {
 	var b strings.Builder
 	if p.alone {
-		b.WriteString("Done. Left as they were:\n")
+		if p.removes() {
+			b.WriteString("Done. ")
+		}
+		b.WriteString("Left as they were:\n")
 		fmt.Fprintf(&b, "  Docker, and a CYFR set up in another folder than %s\n", p.dir)
 	} else {
 		b.WriteString("CYFR is uninstalled. Left as they were:\n")
@@ -491,15 +515,16 @@ func (p *uninstallPlan) left(volumes []string) string {
 		fmt.Fprintf(&b, "  %s, which resolve into that folder\n", strings.Join(p.inFolder, ", "))
 	}
 	if p.own != "" {
-		fmt.Fprintf(&b, "  %s, which this command removes:\n    %s\n", p.ownWords(), removal(p.own, false))
+		fmt.Fprintln(&b, "  "+p.ownWords())
 	}
-	for _, part := range p.parts {
-		fmt.Fprintf(&b, "  %s, %s\n", part.what, part.removes)
-	}
-	if p.owner != "" {
-		fmt.Fprintf(&b, "  this program, %s, with the package %s\n", p.packaged, p.owner)
-	} else if p.packaged != "" {
-		fmt.Fprintf(&b, "  this program, %s\n", p.packaged)
+	b.WriteString(p.partsLeft())
+	switch {
+	case p.bundled != "":
+		fmt.Fprintln(&b, "  "+p.bundledWords())
+	case p.owner != "":
+		fmt.Fprintf(&b, "  this program, %s, which goes with the package %s:\n    sudo apt remove %s\n", p.packaged, p.owner, p.owner)
+	case p.packaged != "":
+		fmt.Fprintf(&b, "  this program, %s, since this system's package records could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
 	}
 	if len(volumes) > 0 {
 		removes := "which this command removes"
@@ -510,6 +535,16 @@ func (p *uninstallPlan) left(volumes []string) string {
 	}
 	if p.appArmor != "" {
 		fmt.Fprintf(&b, "  this machine's AppArmor profile %s, which every CYFR on it may share and this command removes:\n    %s\n", p.appArmor, appArmorRemoval(p.appArmor))
+	}
+	return b.String()
+}
+
+// partsLeft names what else of CYFR's this computer holds, a part a line,
+// each with its removal. It stands whatever became of the uninstall.
+func (p *uninstallPlan) partsLeft() string {
+	var b strings.Builder
+	for _, part := range p.parts {
+		b.WriteString(part.ending())
 	}
 	return b.String()
 }
@@ -525,6 +560,9 @@ type uninstallRun struct {
 	gone       []string
 	keptImages []string
 	volumes    []string
+	// selfHeld is this program still there because it runs, as Windows
+	// keeps one.
+	selfHeld bool
 }
 
 func (r *uninstallRun) done(what string) {
@@ -645,15 +683,23 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 	return nil
 }
 
+// removeProgram removes the program at path; tests stand in for a system that
+// keeps a program that runs.
+var removeProgram = os.Remove
+
 // program removes this program, its record of the newest release, and its
 // folder for this account where that record is all it held.
 func (r *uninstallRun) program() error {
 	p := r.p
 	if p.self != "" {
-		if err := os.Remove(p.self); err != nil {
+		switch err := removeProgram(p.self); {
+		case err == nil:
+			r.done("this program")
+		case machine.system() == "windows" && errors.Is(err, fs.ErrPermission):
+			r.selfHeld = true
+		default:
 			return r.failed("removing this program "+p.self, err)
 		}
-		r.done("this program")
 	}
 	if p.cache != "" {
 		if err := os.Remove(p.cache); err != nil && !errors.Is(err, fs.ErrNotExist) {

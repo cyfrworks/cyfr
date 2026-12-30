@@ -26,11 +26,11 @@ import (
 var accessLinkCmd = &cobra.Command{
 	Use:         "link <on|off|show|rotate>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
-	Short:       "Turn on or off the link the CYFR app reaches CYFR through, print it, or give it a new one",
-	Long: `The link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. No release ships the CYFR app yet, and a browser does not open the link, so it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
+	Short:       "Turn on or off CYFR's link, the way in through a relay, print it, or give it a new one",
+	Long: `The link is a way in to CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. No browser opens it, and no release ships a program that does: 'cyfr access browser' gives CYFR an address that a browser on another device opens. So it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
 
   on      turns the link on (CYFR_LINK=on in .env): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
-  off     turns it off (CYFR_LINK leaves .env) and stops the link service: the CYFR app no longer reaches this server
+  off     turns it off (CYFR_LINK leaves .env) and stops the link service: nothing reaches this CYFR through its link any more
 ` + linkShowHow + linkRotateHow + `
 on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
 	Example: `  cyfr access link show
@@ -124,8 +124,8 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 }
 
 // linkSwitched is what a change of the link ends on once made, under its
-// lock, after its closing sentence (sayDone): turned off, that the CYFR
-// app no longer reaches this server; turned on, the link once the server
+// lock, after its closing sentence (sayDone): turned off, that nothing
+// reaches this CYFR through it any more; turned on, the link once the server
 // holds it (readyLink), at a terminal with its QR code (sayLink), or how to
 // start a CYFR that is not running.
 func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessChange, bool) {
@@ -136,9 +136,9 @@ func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 		head := c.p.New
 		switch {
 		case !head.Link():
-			fmt.Fprintln(out, "The CYFR app no longer reaches this server through its link.")
+			fmt.Fprintln(out, "Nothing reaches this CYFR through its link any more.")
 		case !stackRuns(ctx, e, endpointService):
-			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.")
+			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
 		default:
 			l, err := readyLink(ctx, e, head, linkWait, out)
 			sayLink(out, l, err)
@@ -157,10 +157,10 @@ func linkChange(ctx context.Context, e stackEngine, value string) (accessChange,
 		return accessChange{}, engineFailure(err)
 	}
 	if head.Link() == (value == access.LinkOn) {
-		return accessChange{}, fmt.Errorf("The link for the CYFR app is %s already. Nothing was changed.", value)
+		return accessChange{}, fmt.Errorf("CYFR's link is %s already. Nothing was changed.", value)
 	}
 	if values, _ := access.ReadEnvValues(".env"); value == access.LinkOn && !link.ValidSecret(values[link.SecretVar]) {
-		return accessChange{}, fmt.Errorf("The link for the CYFR app cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
+		return accessChange{}, fmt.Errorf("CYFR's link cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
 	}
 	target := access.Kept(head, value)
 	p, err := e.Preview(ctx, target, "")
@@ -184,11 +184,11 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 		return engineFailure(err)
 	}
 	if !head.Link() {
-		return errors.New("The link for the CYFR app is off, so the application does not reach this server. `cyfr access link on` turns it on.")
+		return errors.New("CYFR's link is off. `cyfr access link on` turns it on.")
 	}
 	l, err := readyLink(ctx, e, head, 0, io.Discard)
 	if err != nil {
-		return fmt.Errorf("The link for the CYFR app is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
+		return fmt.Errorf("CYFR's link is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
 	sayLink(out, l, nil)
 	return nil
@@ -268,7 +268,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if written != nil {
 			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)
 		}
-		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.\n")
+		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running; `cyfr up` starts it and prints the link.\n")
 		return nil
 	}
 	// The start closes the hold whatever it answers.
@@ -356,7 +356,7 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 			if askTerminal() {
 				stop = " Ctrl-C stops the wait, and"
 			}
-			said = "Waiting up to a minute for the link for the CYFR app;" + stop + " `cyfr access link show` prints the link later."
+			said = "Waiting up to a minute for CYFR's link;" + stop + " `cyfr access link show` prints the link later."
 			fmt.Fprintln(out, said)
 		}
 		select {
@@ -463,21 +463,21 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 	return string(res.Stdout), callFailure(e.Redactor(), res, err)
 }
 
-// sayLink prints the link l, as readyLink answered it with err, for the
-// CYFR app: the sentence that says what to do with it, at a terminal its QR
-// code (askTerminal), which no one scans from anywhere else, then the link on
-// a line of its own. With err it says the link is not ready yet, why, that it
-// connects by itself, where it is printed later and what turns it off.
+// sayLink prints the link l, as readyLink answered it with err: a line that
+// says no browser opens it and what gives an address one does, at a terminal
+// its QR code (askTerminal), which no one scans from anywhere else, then the
+// link on a line of its own. With err it says the link is not ready yet, why,
+// that it connects by itself, where it is printed later and what turns it off.
 func sayLink(out io.Writer, l link.Link, err error) {
 	if err != nil {
-		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
+		fmt.Fprintf(out, "CYFR's link is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
 	}
-	text, take, code := l.String(), "paste the link", ""
+	text, code := l.String(), ""
 	if askTerminal() {
-		if drawn, err := qr.Text(text); err == nil {
-			take, code = "scan this code or paste the link", drawn
-		}
+		// A text no code holds is printed alone.
+		code, _ = qr.Text(text)
 	}
-	fmt.Fprintf(out, "In the CYFR app, under Connect to CYFR Server, %s:\n%s%s\n", take, code, text)
+	fmt.Fprintln(out, "CYFR's link, which no browser opens (`cyfr access browser` gives CYFR an address that one does):")
+	fmt.Fprint(out, code+text+"\n")
 }
