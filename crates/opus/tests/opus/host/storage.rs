@@ -324,50 +324,94 @@ async fn an_outage_after_a_yes_was_used_up_has_failed() {
     assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
 }
 
-/// A file whose bytes are gone from the disk is no store that is busy: what
-/// reads it, an append behind it too, was begun and failed, and is not told
-/// as one to make again. What reads no bytes goes on.
+/// A file whose bytes are gone from the disk, or cannot be read from it, is no
+/// store that is busy: what reads it, an append behind it too, was begun and
+/// failed, and is not told as one to make again. What reads no bytes goes on.
 #[tokio::test]
-async fn what_reads_bytes_that_are_gone_has_failed_and_was_not_refused() {
-    fn gone(folder: &Path) -> usize {
+async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
+    // Does `spoils` to each file below `folder`, and says how many.
+    fn each(folder: &Path, spoils: fn(&Path)) -> usize {
         let items = std::fs::read_dir(folder).unwrap().map(Result::unwrap);
-        let gone = items.map(|item| {
+        let spoilt = items.map(|item| {
             if item.file_type().unwrap().is_dir() {
-                return gone(&item.path());
+                return each(&item.path(), spoils);
             }
-            std::fs::remove_file(item.path()).unwrap();
+            spoils(&item.path());
             1
         });
-        gone.sum()
+        spoilt.sum()
     }
+    const GONE: fn(&Path) = |file| std::fs::remove_file(file).unwrap();
+    // It is there, and no read of it comes to anything.
+    const UNREADABLE: fn(&Path) = |file| {
+        GONE(file);
+        std::fs::create_dir(file).unwrap();
+    };
+    for (spoils, told) in [
+        (GONE, "What was stored could not be read."),
+        (UNREADABLE, "The home could not save that just now."),
+    ] {
+        let folder = Folder::new();
+        let path = "data/one.txt";
+        let (home, mut worker, browser) = live_keeper(&folder).await;
+        let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+        for (ask_no, action) in [(1, "write"), (2, "read")] {
+            let first = match action {
+                "write" => brings(ask_no, action, path, b"one"),
+                _ => act(ask_no, action, path),
+            };
+            let card = asks(&home, run, &mut runner, &first).await;
+            allows(&home, &browser, card, "allow_always").await;
+            runner.call(Callback::Storage, &first).await.ok();
+        }
+        assert!(each(&folder.join("blobs"), spoils) > 0);
+        for reads in [act(3, "read", path), brings(4, "append", path, b"!")] {
+            let (error, fields) = runner.call(Callback::Storage, &reads).await.refused();
+            let message = json!({ "message": told }).to_string();
+            assert_eq!((error.as_str(), fields), ("failed", message), "{reads}");
+        }
+        // An append that was not made is in no doubt.
+        assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+        let whole = brings(5, "write", path, b"two");
+        runner.call(Callback::Storage, &whole).await.ok();
+        let read = runner
+            .call(Callback::Storage, &act(6, "read", path))
+            .await
+            .ok();
+        assert_eq!(read.get("content").unwrap().as_text(), Some("dHdv"));
+    }
+}
+
+/// What was read is handed over once it is written down where it came from.
+/// Where that cannot be, its person's yes is used up all the same: it has
+/// failed, and nothing of it is told.
+#[tokio::test]
+async fn a_read_whose_sources_cannot_be_written_down_has_failed() {
     let folder = Folder::new();
-    let path = "data/one.txt";
-    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let mut worker = Worker::serve();
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let (home, browser) = Home::within(&folder, &worker.runtime, hosts, custody).await;
+    holds_keeper(&home, &ALL).await;
+    let (path, studio) = ("data/one.txt", SharedThreadId::mint(1, [1; 10]));
+    let drew_on = ScopeSet::from_iter([ScopeId::Shared(studio)]);
+    home.papers.has(home.athanor, path, b"theirs", drew_on);
     let (run, mut runner) = begins(&home, &mut worker, &browser).await;
-    for (ask_no, action) in [(1, "write"), (2, "read")] {
-        let first = match action {
-            "write" => brings(ask_no, action, path, b"one"),
-            _ => act(ask_no, action, path),
-        };
-        let card = asks(&home, run, &mut runner, &first).await;
-        allows(&home, &browser, card, "allow_always").await;
-        runner.call(Callback::Storage, &first).await.ok();
-    }
-    assert!(gone(&folder.join("blobs")) > 0);
-    for reads in [act(3, "read", path), brings(4, "append", path, b"!")] {
-        let (error, fields) = runner.call(Callback::Storage, &reads).await.refused();
-        let told = r#"{"message":"What was stored could not be read."}"#;
-        assert_eq!((error.as_str(), fields.as_str()), ("failed", told));
-    }
-    // An append that was not made is in no doubt.
-    assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
-    let whole = brings(5, "write", path, b"two");
-    runner.call(Callback::Storage, &whole).await.ok();
-    let read = runner
-        .call(Callback::Storage, &act(6, "read", path))
-        .await
-        .ok();
-    assert_eq!(read.get("content").unwrap().as_text(), Some("dHdv"));
+    by_hand(
+        &folder,
+        "CREATE TRIGGER outage BEFORE UPDATE OF read_scopes ON opus_runs
+         BEGIN INSERT INTO nowhere VALUES (1); END",
+    );
+    let read = act(1, "read", path);
+    let card = asks(&home, run, &mut runner, &read).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let failed = runner.call(Callback::Storage, &read).await.refused();
+    let told = r#"{"message":"Something went wrong."}"#.to_owned();
+    assert_eq!(failed, ("failed".to_owned(), told));
+    // They are asked anew before it is read again.
+    by_hand(&folder, "DROP TRIGGER outage");
+    let again = runner.call(Callback::Storage, &read).await.refused();
+    assert_eq!(again.0, "spent");
+    asks(&home, run, &mut runner, &act(2, "read", path)).await;
 }
 
 /// Whoever wrote a file had read something: whoever reads it has too, before
