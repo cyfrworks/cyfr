@@ -197,8 +197,10 @@ type updateScenario struct {
 	// by version; a release with none ships the repository's.
 	composes map[string]string
 	// caddyfiles are the Caddyfile each release's scaffold ships, by
-	// version; a release with none ships none.
+	// version: theCaddyfile for a release with none, and none for "".
 	caddyfiles map[string]string
+	// onScaffold runs before the scaffold is written, as the switch begins.
+	onScaffold func()
 }
 
 // The scaffold files the scenarios' release manages: two the project
@@ -214,6 +216,9 @@ var (
 		aGuide:                "# Configuration 0.8.0\n",
 	}
 )
+
+// theCaddyfile is the Caddyfile the scenarios' releases ship and a CYFR of one has.
+const theCaddyfile = "{$CYFR_HOST:localhost} {\n\treverse_proxy unix//run/cyfr-edge/http.sock\n}\n"
 
 // fakeScaffold is the scenarios' scaffold of release v: Write writes
 // newScaffold into the project for real, logging SCAFFOLD WRITE, and File
@@ -232,9 +237,9 @@ func (f fakeScaffold) File(name string) ([]byte, bool) {
 	}
 	if name == "Caddyfile" {
 		if caddy, ok := f.s.caddyfiles[f.v]; ok {
-			return []byte(caddy), true
+			return []byte(caddy), caddy != ""
 		}
-		return nil, false
+		return []byte(theCaddyfile), true
 	}
 	example, ok := f.s.examples[f.v]
 	if name != ".env.example" || !ok {
@@ -255,6 +260,9 @@ func (f fakeScaffold) Check() error { return nil }
 
 func (f fakeScaffold) Write(overwriteManaged bool) error {
 	f.s.logLine("SCAFFOLD WRITE")
+	if f.s.onScaffold != nil {
+		f.s.onScaffold()
+	}
 	for _, file := range newScaffold {
 		if file.name == f.s.scaffoldFail {
 			return errors.New("no space left on device")
@@ -299,6 +307,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	}
 	write(".env", scenarioEnv, 0600)
 	write("docker-compose.yml", string(compose), 0640)
+	write("Caddyfile", theCaddyfile, 0644)
 	// Set apart from the umask, so the switch is seen to keep the mode.
 	if err := os.Chmod("docker-compose.yml", 0640); err != nil {
 		t.Fatal(err)
@@ -666,6 +675,11 @@ func newRestoreScenario(t *testing.T, compose []byte, env map[string]string, pre
 	s.answer("eval.db", databaseAt)
 	if prepare != nil {
 		prepare(s)
+	}
+	// The Caddyfile the scenario starts with is its release's own, which the
+	// update asks nothing about.
+	if data, err := os.ReadFile(filepath.Join(s.project, "Caddyfile")); err == nil {
+		s.caddyfiles = map[string]string{"0.8.0": string(data)}
 	}
 	if out, err := s.run(context.Background()); err != nil {
 		t.Fatalf("update: %v\n%s", err, out)

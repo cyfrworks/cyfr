@@ -130,7 +130,7 @@ func TestABackupHoldsTheTellersFolder(t *testing.T) {
 	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, "snapshot.json"))), &m); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"home", "teller", "homes", "scaffold", ".env", "compose"}; !slices.Equal(m.Parts, want) || m.StorageAdapter != "local" {
+	if want := []string{"home", "teller", "homes", "scaffold", ".env", "compose", "Caddyfile"}; !slices.Equal(m.Parts, want) || m.StorageAdapter != "local" {
 		t.Errorf("the snapshot says it holds %v of a home on %s, want %v on local", m.Parts, m.StorageAdapter, want)
 	}
 	if got := folderOf(t, filepath.Join(dir, "teller")); !maps.Equal(got, tellerFiles) {

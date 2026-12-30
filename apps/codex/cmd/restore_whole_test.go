@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -192,24 +193,63 @@ func TestTheCopyARestoreWorksFromIsPrivateAndGoesWithIt(t *testing.T) {
 }
 
 // A copy that a restore which was killed left goes with the next command that
-// takes the stack's lock, and one a restore still works from stays.
+// takes the stack's lock, and with the next restore before it asks. One that a
+// restore still works from stays, and so does whatever else lies in .cyfr/, by a
+// name like it or by the very name: nothing is made in it to find out.
 func TestAKilledRestoresCopyGoesWithTheNextCommand(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.backupScaffold()
-	left, works := filepath.Join(stagesFolder, stageNames+"left"), filepath.Join(stagesFolder, stageNames+"works")
-	for _, folder := range []string{left, works} {
-		s.edit(filepath.Join(folder, "snapshot", ".env"), "SECRET=1\n")
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	copied := func() *ownCopy {
+		o := &ownCopy{}
+		if _, err := o.take(t.Context(), r.dir, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return o
 	}
-	release, busy, err := access.LockFile(filepath.Join(works, stageLock))
-	if err != nil || busy {
-		t.Fatal(busy, err)
+	const id = "0123456789abcdef"
+	theirs := map[string]string{
+		"restore-notes/notes.txt":                  "mine",
+		"restore-" + id + "/snapshot/.env":         "SECRET=1\n",
+		"restore-" + id[1:] + "f/" + stageMark:     "",
+		"restore-" + id[2:] + "ff/" + stageMark:    strings.Repeat("x", len(stageSays)),
+		"restore-" + id + "0/" + stageMark:         stageSays,
+		"restore-" + id[3:] + "fff":                "a file",
+		"Restore-" + strings.ToUpper(id) + "/kept": "mine",
 	}
-	defer release()
-	if out, err := s.backup(); err != nil {
-		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	for name, content := range theirs {
+		r.edit(filepath.Join(stagesFolder, name), content)
 	}
-	if fileExists(left) || !fileExists(filepath.Join(works, "snapshot", ".env")) {
-		t.Errorf("the one left is there: %t; the one worked from is: %t", fileExists(left), fileExists(works))
+	works := copied()
+	defer works.drop(io.Discard)
+	for command, run := range map[string]func(){
+		"backup": func() {
+			updateNow = func() time.Time { return takenAt.Add(time.Hour) }
+			if out, err := r.backup(); err != nil {
+				t.Fatalf("cyfr backup answered %v\n%s", err, out)
+			}
+		},
+		"a restore that is not gone on with": func() {
+			askedOf(t, true, strings.NewReader("no\n"))
+			if out, err := r.restore(true); err == nil {
+				t.Fatalf("cyfr restore went on:\n%s", out)
+			}
+		},
+	} {
+		left := copied()
+		left.homes.Close()
+		left.release()
+		before := treeOf(t, filepath.Join(r.project, stagesFolder))
+		for at := range before {
+			if strings.HasPrefix(at, filepath.Join(r.project, left.folder)) {
+				delete(before, at)
+			}
+		}
+		run()
+		if fileExists(left.folder) {
+			t.Errorf("%s: the copy a killed restore left is there", command)
+		}
+		if after := treeOf(t, filepath.Join(r.project, stagesFolder)); !maps.Equal(before, after) {
+			t.Errorf("%s: what is no killed restore's changed:\nbefore %v\nafter  %v", command, before, after)
+		}
 	}
 }
 
@@ -333,6 +373,9 @@ func TestARestoreRefusesAFileTheSnapshotHasNot(t *testing.T) {
 	for _, name := range ownerFiles {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				if name == caddyfile {
+					s.lose(name)
+				}
 				if name == "compose.override.yml" {
 					s.edit("docker-compose.override.yml", savedOverride)
 				}

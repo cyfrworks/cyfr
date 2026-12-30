@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 
 	"github.com/cyfr/codex/internal/access"
@@ -27,12 +28,17 @@ import (
 
 const (
 	// stagesFolder is where each restore keeps its copy, in a folder of its own
-	// (stageNames): beside a lock its process holds as long as it lives
-	// (stageLock), by which what a killed one left is told.
+	// (stageName) beside a file that says what the folder is (stageMark,
+	// stageSays), made before the copy and locked by the restore's process as
+	// long as it lives: by the two what a killed restore left is told from
+	// whatever else lies there.
 	stagesFolder = ".cyfr"
 	stageNames   = "restore-"
-	stageLock    = "lock"
+	stageMark    = "restore.lock"
+	stageSays    = "cyfr restore works from the copy of a snapshot beside this file, and cyfr removes the folder once no restore does.\n"
 )
+
+var stageName = regexp.MustCompile(`^` + stageNames + `[0-9a-f]{16}$`)
 
 // ownCopy is the copy of a snapshot that one restore works from: the folder it is
 // in with its lock, whose holder release lets go of it, and the folders made for
@@ -74,11 +80,15 @@ func (o *ownCopy) take(ctx context.Context, dir string, out io.Writer) (*snapsho
 	var id [8]byte
 	rand.Read(id[:])
 	folder := filepath.Join(stagesFolder, stageNames+hex.EncodeToString(id[:]))
-	if err := mkdirPrivate(folder); err != nil {
+	if err := access.MkdirPrivate(folder); err != nil {
 		return nil, fmt.Errorf("the copy the restore works from could not be made (%w)", err)
 	}
 	o.folder = folder
-	release, busy, err := access.LockFile(filepath.Join(folder, stageLock))
+	mark := filepath.Join(folder, stageMark)
+	if err := writeNewFile(mark, []byte(stageSays)); err != nil {
+		return nil, fmt.Errorf("the copy the restore works from could not be marked (%w)", err)
+	}
+	release, busy, err := access.LockFile(mark)
 	if err != nil || busy {
 		return nil, fmt.Errorf("the copy the restore works from could not be locked (%v)", err)
 	}
@@ -142,16 +152,29 @@ func (o *ownCopy) drop(errOut io.Writer) {
 }
 
 // dropLeftStages removes the copies that restores which were killed left in
-// CYFR's folder, the working directory: those whose lock nothing holds.
+// CYFR's folder, the working directory: each a folder of the name a restore gives
+// its own, with the mark a restore makes in it, that no process holds. Nothing is
+// made to find out.
 func dropLeftStages() {
-	left, _ := filepath.Glob(filepath.Join(stagesFolder, stageNames+"*"))
-	for _, folder := range left {
-		release, busy, err := access.LockFile(filepath.Join(folder, stageLock))
+	entries, _ := os.ReadDir(stagesFolder)
+	for _, entry := range entries {
+		if !entry.IsDir() || !stageName.MatchString(entry.Name()) {
+			continue
+		}
+		folder := filepath.Join(stagesFolder, entry.Name())
+		mark := filepath.Join(folder, stageMark)
+		if info, err := os.Lstat(mark); err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(stageSays)) {
+			continue
+		}
+		release, busy, err := access.LockFile(mark)
 		if err != nil || busy {
 			continue
 		}
+		// Read once nothing holds it: on Windows one that is held does not read.
 		release()
-		os.RemoveAll(folder)
+		if says, err := os.ReadFile(mark); err == nil && string(says) == stageSays {
+			os.RemoveAll(folder)
+		}
 	}
 }
 

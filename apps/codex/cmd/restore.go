@@ -97,9 +97,10 @@ type snapshotFiles struct {
 	parts    map[string]bool
 	// roots is the file of certificates its .env names, "" for none,
 	// rootsNamed the value that names it, and rootsPlain whether that is said
-	// as it is (access.SaysRoots).
+	// as it is (access.SaysRoots); rootsHeld are the certificates.
 	roots, rootsNamed string
 	rootsPlain        bool
+	rootsHeld         []byte
 	// region is the relay region the snapshot's link-region holds, 0 for
 	// a snapshot without the part.
 	region int
@@ -377,7 +378,7 @@ func readProjectFile(name string) ([]byte, os.FileMode, error) {
 		return nil, 0, fmt.Errorf("%s is not a file", name)
 	}
 	data, err := root.ReadFile(osName)
-	return data, info.Mode().Perm(), err
+	return data, access.ModeOf(osName, info), err
 }
 
 // refuseOtherBar refuses the restore of snap while .env bars CYFR for another's
@@ -448,17 +449,20 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	// restore stops the stack, and releases it (releaseHold). What was refused
 	// before the question is asked again first, since the folder may have
 	// changed until the lock was held, and certificates that are gone are put
-	// back, without which nothing of the stack is asked.
+	// back, without which nothing of the stack is asked: for as long as the
+	// restore goes on, and taken away again where it is refused.
+	early := &earlyRoots{out: out, errOut: errOut}
 	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func() error {
 		if err := refused(); err != nil {
 			return err
 		}
-		return putMissingRoots(snap, out)
-	})
+		return early.put(snap)
+	}, early.takeBack)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	defer early.takeBack()
 	if err := refuseUnfinished(receipts); err != nil {
 		return err
 	}
@@ -466,7 +470,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err != nil {
 		return engineFailure(err)
 	}
-	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head, toolLog: log}, snap: snap, start: start, force: restoreForce}
+	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head, toolLog: log}, snap: snap, start: start, force: restoreForce, early: early}
 	return r.run()
 }
 
@@ -571,6 +575,8 @@ type restorer struct {
 	// began, empty for none: a restore of it cut short left the bar, and
 	// may have left the SQLite file it wrote in place half written.
 	barredBy string
+	// early is what of the certificates was put back before the stop.
+	early *earlyRoots
 	// made are the folders this restore made as the person, removed again on a
 	// refusal.
 	made []string
@@ -636,7 +642,9 @@ func (r *restorer) run() error {
 	}
 
 	// Putting the parts back and declaring the restore run to their end, so
-	// CYFR is never left half-restored by an interrupt.
+	// CYFR is never left half-restored by an interrupt. Nothing is taken back
+	// from here on.
+	r.early.stay()
 	if err := r.putParts(); err != nil {
 		return fmt.Errorf("Putting the snapshot back failed: %v.\nThe stack is left stopped and is not declared restored, so it stays barred from starting (%s in .env); the files of CYFR's folder are the snapshot's. Fix the cause and run 'cyfr restore %s' again, which puts every part back from the start", r.redactor().Text(err.Error()), restoreBarrier, r.snap.dir)
 	}

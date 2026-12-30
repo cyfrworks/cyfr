@@ -38,6 +38,15 @@ func unlockExclusive(*os.File) {}
 // platform is ReplaceFile, then SyncDir of its directory.
 func ReplaceFile(from, to string) error { return os.Rename(from, to) }
 
+// PlaceFile gives from the name to, where nothing is at it, and is
+// fs.ErrExist where something is.
+func PlaceFile(from, to string) error {
+	if err := os.Link(from, to); err != nil {
+		return err
+	}
+	return os.Remove(from)
+}
+
 // SyncDir makes a rename or a removal in dir durable.
 func SyncDir(dir string) error {
 	d, err := os.Open(dir)
