@@ -20,6 +20,7 @@ arca::domain! {
         opus_attempts: Athanor,
         opus_live: Home,
         opus_trees: Home,
+        opus_kept: Athanor,
         opus_uncertain: Athanor,
         opus_lines: Athanor,
         opus_pins: Athanor,
@@ -61,6 +62,7 @@ arca::domain! {
         opus_file_offers.snapshot held_by holder,
         opus_file_receipts.custody held_by holder,
     }
+    row_bytes { opus_kept.stored_bytes yields yields_bytes }
 }
 
 arca::statements! { OpusTables;
@@ -238,27 +240,50 @@ arca::statements! { OpusTables;
 
     // Every tree there is, for whoever has entered nobody's rows.
     TREE_ROW = query "SELECT t.said FROM opus_trees t WHERE t.root_id = :root_id";
-    ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at);
+    ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at, ended_at);
+    // The first end stands, and how far the home is with it.
+    TREE_ENDS = update opus_trees set "state = 'over', due_at = :due_at, ended_at = :ended_at"
+        where "root_id = :root_id AND state = 'open'";
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
     TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
+    COUNTING = query "SELECT t.counted, t.at_run, t.at_seq FROM opus_trees t WHERE t.root_id = :root_id";
+    COUNTS_ON = update opus_trees set "counted = :counted, at_run = :at_run, at_seq = :at_seq"
+        where "root_id = :root_id";
+    // What is kept of a tree is charged by its one row here.
+    KEPT = query "SELECT count(*) AS n FROM own_opus_kept k WHERE k.root_id = :root_id";
+    ADD_KEPT = insert opus_kept (root_id, stored_bytes, yields_bytes);
+    KEPT_YIELDS = update opus_kept set "yields_bytes = stored_bytes * :yields" where "root_id = :root_id";
+    DROP_KEPT = delete opus_kept where "root_id = :root_id";
     // The next of those the home knows, whether or not anything of theirs is
     // due, and how far their history was looked at where that is due. None of
     // it waits past the latest there is by now but for a clock that was ahead.
     TURNS = query "SELECT a.athanor_id, a.person_id,
             CASE WHEN a.history_at <= :now OR a.history_at > :latest THEN a.history END AS history
         FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
+    // Nobody has its end to read from now on, and it is kept until then.
+    TREE_TOLD = update opus_trees set "state = 'told', due_at = :due_at, kept_until = :kept_until"
+        where "root_id = :root_id";
+    KEPT_UNTIL = query "SELECT coalesce(t.kept_until, 0) AS n FROM opus_trees t WHERE t.root_id = :root_id";
     DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
         WHERE t.athanor_id = :athanor_id AND t.due_at <= :now ORDER BY t.due_at LIMIT 1";
+    // Those that may go before their time and have anything to give back, the
+    // one that ended first before any other: those that were read, and those
+    // that waited long enough for whoever was told of them.
+    GIVES_WAY = query "SELECT t.root_id, t.counted FROM opus_trees t
+        WHERE t.athanor_id = :athanor_id AND t.state IN ('told', 'read')
+            AND (t.state = 'read' OR t.due_at <= :now) AND t.counted > 0
+        ORDER BY t.ended_at, t.root_id LIMIT :most";
     // So many of the times that a clock which was ahead gave.
-    TREES_AHEAD = update opus_trees set "due_at = :due_at" where "rowid IN
+    TREES_AHEAD = update opus_trees set "due_at = :due_at, kept_until = min(kept_until, :kept_until)" where "rowid IN
         (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
     HISTORY_STANDS = update opus_usage_athanors set "history = :history, history_at = 0" where "athanor_id = :athanor_id";
     HISTORY_WAITS = update opus_usage_athanors set "history_at = :history_at" where "athanor_id = :athanor_id";
     TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
     TENDS = query "SELECT count(*) AS n FROM opus_usage_athanors a
         WHERE a.athanor_id = :athanor_id AND a.tended_as = :run_id";
-    HISTORY = query "SELECT r.run_id, r.parent_id, r.ended FROM own_opus_runs r
+    HISTORY = query "SELECT r.run_id, r.parent_id, r.ended, coalesce(r.ended_at, r.started_at) AS ended_at
+        FROM own_opus_runs r
         WHERE r.run_id > :after ORDER BY r.run_id LIMIT :most";
 
     // So many of what one run left of each kind: what is deleted of a tree is
@@ -280,6 +305,7 @@ arca::statements! { OpusTables;
     DROP_ATTEMPTS = delete opus_attempts where "run_id = :run_id AND generation IN
         (SELECT a.generation FROM own_opus_attempts a WHERE a.run_id = :run_id LIMIT :most)";
     RUN_BYTES = query "SELECT coalesce(length(CAST(r.input AS BLOB)), 0)
+            + coalesce(length(CAST(r.changes AS BLOB)), 0)
             + coalesce(length(CAST(r.output AS BLOB)), 0) AS bytes
         FROM own_opus_runs r WHERE r.run_id = :run_id";
     DROP_RUN = delete opus_runs where "run_id = :run_id";
@@ -764,7 +790,8 @@ mod tests {
     /// delivery that came, with the times that were fired and with each day
     /// something runs, and how much of an index finds what is one run's, one
     /// tree's or one card's of it, one row of one trigger's, or some days'.
-    const GROWS: [(&str, usize); 11] = [
+    const GROWS: [(&str, usize); 12] = [
+        ("opus_kept", 2),
         ("opus_runs", 2),
         ("opus_attempts", 2),
         ("opus_uncertain", 2),

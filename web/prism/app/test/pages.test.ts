@@ -338,6 +338,15 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.throws(() => made.button("People"));
 });
 
+test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {
+  for (const [caps, hidden] of [[{ athanor_bytes: 1000 }, false], [{}, true]] as const) {
+    const { ground: on } = await ground({ "settings.get": () => ({ settings: { caps, revision: 1 } }) });
+    const made = await shown(settings(on, "home"));
+    const said = made.classed("quiet").find((line) => line.textContent === "When you keep more than your limit, your oldest finished runs are deleted to make room.") as Page;
+    assert.equal(said.hidden, hidden);
+  }
+});
+
 test("a run says what its person had changed of the reagent's defaults as it began", async () => {
   const [moved, plain] = ["exec_01a09fee-07cc-791f-a598-e7f90608c9e2", "exec_01a09fee-07cc-791f-a598-e7f90608c9e3"];
   const ran = { entry: "r:local.asks:1.0.0", function: "api#go", state: "completed", origin: "interactive", started_at: 1, ended_at: 2 };

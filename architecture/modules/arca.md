@@ -421,6 +421,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 
 - For an insert or update, obtain `blobs.allowance(payer).await` before the write transaction, then call `rows.run_charged(change, params, RowQuota::Within(&allowance))`. The writer checks any increase against the same ceiling as blobs, using the settings as this transaction sees them. It sums the payer's bytes once for the batch and adjusts that temporary total as rows and blobs change. A write over the quota rolls back the transaction with `storage_quota_reached`.
 - For a write that ends work or takes authority away, call `rows.run_charged(change, params, RowQuota::Ending)` on the Control lane. The bytes count even when the payer exceeds the allowance.
+- A second column, `row_bytes { table.stored_bytes yields yields_bytes }`, says how many of a row's bytes give way as their payer needs the room. They count in the displayed total, and take no room from what is charged for. The domain that declared them deletes as many as `StorageAllowance::past` says its payer stores over the ceiling.
 
 ### 4.6 The storage reserve
 
