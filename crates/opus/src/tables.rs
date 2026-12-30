@@ -405,6 +405,7 @@ arca::statements! { OpusTables;
         source_scopes);
     SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
+    FEED_GOES_ON = update opus_feeds set "source_scopes = :source_scopes" where "standing_id = :standing_id";
     KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
         where "standing_id = :standing_id";
     FEED_STARTED = update opus_feeds set "last_at = :last_at, last_run = :last_run"

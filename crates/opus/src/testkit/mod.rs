@@ -86,12 +86,23 @@ pub fn fires(
     schedule: StandingId,
     due_at: u64,
 ) -> Result<(), Refusal> {
+    fires_from(sanctum, tx, schedule, due_at, &ScopeSet::new())
+}
+
+/// The same, of a note that a turn wrote which had read what `drew_on` names.
+pub fn fires_from(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    schedule: StandingId,
+    due_at: u64,
+    drew_on: &ScopeSet,
+) -> Result<(), Refusal> {
     let live = sanctum.standings().hold(tx, schedule)?;
     let rows = tx.athanor(live.grant());
-    match schedules::find(&rows, schedule)?.map(|it| (it.starts, it.drew_on)) {
-        Some((Starts::Thread(note), drew_on)) => {
+    match schedules::find(&rows, schedule)?.map(|it| it.starts) {
+        Some(Starts::Thread(note)) => {
             let by = (schedule, live.revision());
-            schedules::says(&rows, by, due_at, (&note, &drew_on))
+            schedules::says(&rows, by, due_at, (&note, drew_on))
         }
         _ => panic!("{schedule} says nothing"),
     }

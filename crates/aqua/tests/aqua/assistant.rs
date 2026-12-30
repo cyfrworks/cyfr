@@ -1275,3 +1275,24 @@ async fn what_follows_a_build_nobody_watched_is_not_watched_either() {
     // It has ended there: one that is watched goes on, and waits.
     assert_eq!(home.fence(me(), follows).await, None);
 }
+
+/// A note that a turn set which had read elsewhere is said: whoever answers it
+/// has read that too.
+#[tokio::test]
+async fn whoever_answers_a_note_has_read_what_it_was_written_from() {
+    let home = home(Scripted::default().then(ended(&says("Good morning to you."))));
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Good morning").await;
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
+    let (sanctum, from) = (home.sanctum.clone(), ScopeSet::from_iter([studio]));
+    let fired = home.sanctum.store().write(Lane::Normal, move |tx| {
+        opus::testkit::fires_from(&sanctum, tx, schedule, 1, &from)
+    });
+    fired.await.unwrap();
+    hears(&home, "aqua.wake").await;
+    let id = turn(&home, thread).await;
+    let read = read_by(&home, id).await.expect("it goes on");
+    assert!(read.contains(&studio), "{read:?}");
+    home.carry().await;
+}

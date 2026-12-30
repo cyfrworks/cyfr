@@ -12,7 +12,7 @@ use prima::task::BoxFuture;
 use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::ops::system::Verdict;
-use sanctum::testing::{athanor_of, by_device};
+use sanctum::testing::{self, athanor_of, by_device};
 use sanctum::{Caller, Outcome, RawCall};
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -538,17 +538,36 @@ async fn what_a_turn_sets_says_what_it_was_written_from() {
         home.does(&me, "schedule.set", args.clone()).await.unwrap();
         assert_eq!(finds("schedule.list").await, told, "{what}");
     }
-    // All at once, but for what is said.
-    args["title"] = json!("Elsewhere");
-    args["when"] = every_minute();
-    args["starts"]["thread"]["thread"] = json!(ThreadId::mint(1, [3; 10]));
-    home.does(&me, "schedule.set", args.clone()).await.unwrap();
-    assert_eq!(finds("schedule.list").await, told, "the note");
+    // Whatever of it is said anew, and all of it at once.
     args["title"] = json!("All mine");
     args["starts"] = noting();
-    args["when"] = json!({ "cron": { "expression": "0 9 * * *", "zone": 0 } });
+    args["when"] = every_minute();
     home.does(&me, "schedule.set", args).await.unwrap();
-    assert_eq!(finds("schedule.list").await, clean);
+    assert_eq!(finds("schedule.list").await, told, "everything");
+}
+
+/// A turn that has a feed go on that its person had paused began what it does
+/// from then on, though the feed is as it was.
+#[tokio::test]
+async fn a_feed_that_goes_on_is_from_what_the_turn_had_read_that_said_so() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let told = ScopeSet::from_iter([own, studio]);
+    let args = counts("many", 5);
+    let set = home.does(&me, "feed.set", args.clone()).await.unwrap();
+    let id = StandingId::parse(set["set"]["feed"].as_str().unwrap()).unwrap();
+    testing::stop(&home.opus.sanctum, id, false).await;
+    home.turn_reads(home.sender, &told);
+    let card = home.is_asked(&turn, "feed.set", args.clone()).await;
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    assert_eq!(home.does(&turn, "feed.set", args).await.unwrap(), set);
+    let later = home.turn(home.sender);
+    let listed = home.outcome(&later, "feed.list", json!({})).await.unwrap();
+    assert_eq!(listed.read, told);
+    let listed: serde_json::Value = serde_json::from_str(listed.get()).unwrap();
+    assert_eq!(listed["feeds"]["feeds"][0]["state"], "active", "{listed}");
 }
 
 /// A list says whether there is more, which it knows of the next one alone:
