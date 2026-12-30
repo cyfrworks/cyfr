@@ -22,14 +22,16 @@ use crate::ops::{
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
     EntryDeactivateAnswer, EntryFork, EntryForkAnswer, EntryHandlers, EntryInspect,
     EntryInspectAnswer, EntryPublish, EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove,
-    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryDefaults, RegistryDefaultsAnswer,
-    RegistryHandlers, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
-    SourceWriteAnswer, build, entry,
+    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryAdd, RegistryAddAnswer,
+    RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistryInspect,
+    RegistryInspectAnswer, RegistryOffer, RegistryOfferAnswer, RegistrySearch,
+    RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
+    SourceWriteAnswer, build, entry, registry,
 };
-use crate::registry::Published;
+use crate::registry::{Changed, Published, Stands};
 use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
-use crate::sources::{self, SourceWritten, Sources};
+use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -340,9 +342,12 @@ async fn inspect(
             version,
         }),
         Read::File(path, tree) => {
-            let mut files = Sources::files(&core, &tree.files).await?;
-            let bytes = files.remove(&path).ok_or(sources::NO_FILE)?;
-            let (content, next) = content(&bytes, from)?;
+            let wanted = path.clone();
+            let read = core.opens(&tree.files, move |archive| {
+                let bytes = bundle::file(&archive, TREE_BOUNDS, &wanted)?;
+                content(&bytes.ok_or(sources::NO_FILE)?, from)
+            });
+            let (content, next) = read.await?;
             Ok(EntryInspectAnswer::File {
                 content,
                 next,
@@ -354,7 +359,7 @@ async fn inspect(
             let digest = archive.digest.to_string();
             let wanted = path.clone();
             let read = core.opens(&archive, move |archive| {
-                let bytes = bundle::file(archive, SCROLL_BOUNDS, &wanted)?;
+                let bytes = bundle::file(&archive, SCROLL_BOUNDS, &wanted)?;
                 content(&bytes.ok_or(CORRUPT)?, from)
             });
             let (content, next) = read.await?;
@@ -368,11 +373,14 @@ async fn inspect(
         }
         Read::Entry(mut answer, tree) => {
             if let (Some(tree), EntryInspectAnswer::Entry { source, .. }) = (tree, &mut *answer) {
-                let files = Sources::files(&core, &tree.files).await?;
-                let files = files
-                    .iter()
-                    .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
-                let (files, more) = page(files, after.as_deref());
+                let listed = core.opens(&tree.files, move |archive| {
+                    let files = bundle::read(&archive, TREE_BOUNDS)?;
+                    let files = files
+                        .iter()
+                        .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
+                    Ok(page(files, after.as_deref()))
+                });
+                let (files, more) = listed.await?;
                 *source = Some(entry::Source {
                     files,
                     more,
@@ -622,17 +630,78 @@ impl SourceHandlers for Compendium {
     }
 }
 
+impl From<Stands> for registry::Standing {
+    fn from(stands: Stands) -> Self {
+        Self {
+            defaults: stands.defaults,
+            namespaces: stands.own.namespaces,
+            registries: stands.own.registries,
+            revision: stands.at.0,
+        }
+    }
+}
+
 impl RegistryHandlers for Compendium {
+    fn inspect(
+        &self,
+        call: Admitted<RegistryInspect>,
+    ) -> BoxFuture<'_, Result<RegistryInspectAnswer, Refusal>> {
+        Box::pin(async move {
+            let stands = self.registries().inspect(call).await?;
+            Ok(RegistryInspectAnswer::Registries(stands.into()))
+        })
+    }
+
+    fn add(
+        &self,
+        call: Admitted<RegistryAdd>,
+    ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
+        Box::pin(async move {
+            let added = self.registries().add(call).await?;
+            Ok(RegistryAddAnswer::Registries(added.into()))
+        })
+    }
+
+    fn add_repeat(
+        &self,
+        call: Repeat<RegistryAdd>,
+    ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
+        Box::pin(async move {
+            let added = self.registries().added(call).await?;
+            Ok(RegistryAddAnswer::Registries(added.into()))
+        })
+    }
+
+    fn offer(
+        &self,
+        call: Admitted<RegistryOffer>,
+    ) -> BoxFuture<'_, Result<RegistryOfferAnswer, Refusal>> {
+        Box::pin(async move {
+            let offered = self.registries().offer(call).await?;
+            Ok(RegistryOfferAnswer::Defaults(offered))
+        })
+    }
+
+    fn offer_repeat(
+        &self,
+        call: Repeat<RegistryOffer>,
+    ) -> BoxFuture<'_, Result<RegistryOfferAnswer, Refusal>> {
+        Box::pin(async move {
+            let offered = self.registries().offered(call).await?;
+            Ok(RegistryOfferAnswer::Defaults(offered))
+        })
+    }
+
     fn set(
         &self,
         call: Admitted<RegistrySet>,
     ) -> BoxFuture<'_, Result<RegistrySetAnswer, Refusal>> {
         Box::pin(async move {
-            let (own, defaults) = self.registries().set(call).await?;
-            Ok(RegistrySetAnswer::Registries {
-                defaults,
-                namespaces: own.namespaces,
-                registries: own.registries,
+            Ok(match self.registries().set(call).await? {
+                Changed::Done(stands) => RegistrySetAnswer::Registries(stands.into()),
+                Changed::Meanwhile(at) => {
+                    RegistrySetAnswer::Changed(registry::Changed { revision: at.0 })
+                }
             })
         })
     }
@@ -642,8 +711,26 @@ impl RegistryHandlers for Compendium {
         call: Admitted<RegistryDefaults>,
     ) -> BoxFuture<'_, Result<RegistryDefaultsAnswer, Refusal>> {
         Box::pin(async move {
-            let defaults = self.registries().set_defaults(call).await?;
-            Ok(RegistryDefaultsAnswer::Defaults(defaults))
+            Ok(match self.registries().set_defaults(call).await? {
+                Changed::Done(defaults) => RegistryDefaultsAnswer::Defaults(defaults),
+                Changed::Meanwhile(at) => {
+                    RegistryDefaultsAnswer::Changed(registry::Changed { revision: at.0 })
+                }
+            })
+        })
+    }
+
+    fn search(
+        &self,
+        call: Admitted<RegistrySearch>,
+    ) -> BoxFuture<'_, Result<RegistrySearchAnswer, Refusal>> {
+        Box::pin(async move {
+            let found = self.registries().search(call).await?;
+            Ok(RegistrySearchAnswer::Published {
+                entries: found.entries,
+                next: found.next,
+                registry: found.registry,
+            })
         })
     }
 }

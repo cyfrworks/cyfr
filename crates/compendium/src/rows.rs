@@ -7,16 +7,18 @@
 use std::collections::BTreeSet;
 
 use arca::{
-    AthanorTx, BlobRef, Charge, HolderId, HomeTx, Record, Row, RowQuota, ScopedRead, ScopedTx,
-    StagedBlob, StoreError, Value,
+    AthanorTx, BlobRef, HolderId, HomeTx, Record, Row, RowQuota, ScopedRead, ScopedTx,
+    StorageAllowance, StoreError, Value,
 };
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
 
+use crate::Put;
 use crate::activation::{Active, Follows};
 use crate::events::{
     ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, EntryActivated, EntryDeactivated, owe,
 };
+use crate::keep::Keep;
 use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
@@ -25,7 +27,7 @@ use crate::tables::{
     MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY,
     VERSION, VERSIONS,
 };
-use crate::version::{Origin, Provenance, Version, wit_text};
+use crate::version::{Origin, Provenance, Version};
 
 /// What an entry that is another athanor's and one that never was are said
 /// to be, alike.
@@ -366,13 +368,12 @@ pub(crate) fn holder(entry: &EntryRef) -> HolderId {
     HolderId(format!("version:{entry}"))
 }
 
-/// Stores `version`, whose artifact is `staged`, unless it is stored
-/// already.
+/// Stores `version`, whose artifact is `staged` and whose row says what `keep`
+/// has room for, unless it is stored already.
 pub(crate) fn store(
-    rows: &impl ScopedTx,
+    rows: &AthanorTx<'_, '_>,
     version: &Version,
-    (staged, charge): (StagedBlob, Charge),
-    provenance: &Provenance,
+    ((staged, charge), keep): (Put, Keep),
 ) -> Result<(), Refusal> {
     if holds(rows, version)? {
         return Ok(());
@@ -384,7 +385,7 @@ pub(crate) fn store(
     if origin(rows, &entry)?.is_some() {
         rows.run(TOUCH_ENTRY, at)?;
     } else {
-        let from = match provenance {
+        let from = match &keep.provenance {
             Provenance::Forked { from, .. } => Some(from.to_string()),
             _ => None,
         };
@@ -392,22 +393,21 @@ pub(crate) fn store(
             ADD_ENTRY,
             [
                 at[0],
-                ("origin", Value::Text(provenance.origin().word())),
+                ("origin", Value::Text(keep.provenance.origin().word())),
                 ("revision", Value::Integer(1)),
                 ("forked_from", text_or_null(from.as_deref())),
             ],
         )?;
     }
-    let from = serde_json::to_string(provenance).map_err(|_| CORRUPT)?;
-    let functions = version.functions.as_ref().map(prima::json::write);
-    let wit = version.wit.as_ref().map(wit_text);
     let (manifest, artifact) = (
         version.manifest.digest.to_string(),
         version.digest.to_string(),
     );
     let wit_digest = version.wit_digest.map(|it| it.to_string());
-    let scroll = version.scroll.as_deref().map(scroll::text).transpose()?;
-    rows.run(
+    let texts = keep.texts;
+    // The row says them from here on, and the charge does not any more.
+    drop(keep.room);
+    rows.run_charged(
         ADD_VERSION,
         [
             at[0],
@@ -420,13 +420,15 @@ pub(crate) fn store(
                 "artifact_bytes",
                 Value::Integer(number(version.artifact.len() as u64)?),
             ),
-            ("wit", text_or_null(wit.as_deref())),
+            ("wit", text_or_null(texts.wit.as_deref())),
             ("wit_digest", text_or_null(wit_digest.as_deref())),
-            ("functions", text_or_null(functions.as_deref())),
-            ("scroll_files", text_or_null(scroll.as_deref())),
-            ("provenance", Value::Text(&from)),
+            ("functions", text_or_null(texts.functions.as_deref())),
+            ("scroll_files", text_or_null(texts.scroll.as_deref())),
+            ("provenance", Value::Text(&texts.provenance)),
+            ("stored_bytes", Value::Integer(number(keep.bytes)?)),
             ("stored_at", Value::Integer(number(rows.now().0)?)),
         ],
+        RowQuota::Within(&keep.allowance),
     )?;
     rows.publish_blob(staged, holder, charge)?;
     rows.signal(ENTRY_PUBLISHED);
@@ -601,7 +603,7 @@ pub(crate) fn change(
     entry: &EntryRef,
     stood: Option<&Changes>,
     next: Option<&Changes>,
-    quota: RowQuota<'_>,
+    allowance: &StorageAllowance,
 ) -> Result<(), Refusal> {
     let name = entry.unversioned().to_string();
     let at = ("entry", Value::Text(&name));
@@ -629,7 +631,7 @@ pub(crate) fn change(
         } else {
             ADD_CHANGES
         };
-        rows.run_charged(change, row, quota)?;
+        rows.run_charged(change, row, RowQuota::Within(allowance))?;
     }
     Ok(())
 }

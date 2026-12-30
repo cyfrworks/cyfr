@@ -698,10 +698,10 @@ func (t *table) programReportLocked(own *owner, p lb.Program, redact *later) lb.
 
 // endLocked ends s for c, its process released with grace once the lock
 // is let go; a session not yet spawned is refused at its next step, its
-// ask for a place withdrawn. The first cause stands.
-func (t *table) endLocked(s *session, c cause, grace int64, fx *later) {
+// ask for a place withdrawn. It reports whether this was the first cause.
+func (t *table) endLocked(s *session, c cause, grace int64, fx *later) bool {
 	if s.cause != causeNone || s.stage >= stageEnded {
-		return
+		return false
 	}
 	s.cause, s.grace = c, grace
 	close(s.stopped)
@@ -712,6 +712,7 @@ func (t *table) endLocked(s *session, c cause, grace int64, fx *later) {
 	if sp := s.spawn; sp != nil {
 		t.releaseLater(sp, grace, fx)
 	}
+	return true
 }
 
 // releaseLater asks sp's release with grace once the lock is let go, on a
@@ -728,13 +729,20 @@ func (t *table) releaseLater(sp Spawn, grace int64, fx *later) {
 	})
 }
 
-// end is endLocked for a session's own goroutine: its relay lost or not
-// attached.
-func (t *table) end(s *session, c cause, grace int64) {
-	defer fatal("table.end")
+// relayFault ends a session whose relay broke. Its event loop records the
+// reason before it handles the exit or release for that fault.
+func (t *table) relayFault(s *session, stdinTimedOut bool) {
+	defer fatal("table.relayFault")
 	var fx later
+	why := causeRelay
+	if stdinTimedOut {
+		why = causeStdinTimeout
+	}
 	t.mu.Lock()
-	t.endLocked(s, c, grace, &fx)
+	ended := t.endLocked(s, why, 0, &fx)
 	t.mu.Unlock()
+	if ended && stdinTimedOut {
+		t.bufs.stdinTimeout(s.out)
+	}
 	fx.run()
 }

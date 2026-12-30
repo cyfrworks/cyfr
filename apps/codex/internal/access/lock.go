@@ -81,6 +81,26 @@ func (e *Engine) lockProject(command string) (func(), error) {
 	return sync.OnceFunc(e.unlock), nil
 }
 
+// LockFile takes an exclusive lock of the file at path without waiting,
+// as the stack's lock is taken (lockExclusive), and makes no file where
+// there is none: busy while another open file holds it. The
+// lock ends with release or with the process, and no child process
+// inherits it.
+func LockFile(path string) (release func(), busy bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	if busy, err = lockExclusive(f); err != nil || busy {
+		f.Close()
+		return nil, busy, err
+	}
+	return sync.OnceFunc(func() {
+		unlockExclusive(f)
+		f.Close()
+	}), false, nil
+}
+
 // unlock ends the lock's operation: the materialized files it made that
 // no unfinished journal names are removed, the holder record goes, the
 // lock is let go and its descriptor is closed. A docker child still

@@ -1021,6 +1021,10 @@ func fakeACP() int {
 					return 0
 				}
 			case m.Method == "auth/status" && os.Getenv("FAKE_AUTH_STATUS") != "":
+				if os.Getenv("FAKE_AUTH_STATUS") == "hold" {
+					logLine("status")
+					time.Sleep(time.Hour) // sleep-ok: a status probe stopped by the driver
+				}
 				answer(m.ID, json.RawMessage(os.Getenv("FAKE_AUTH_STATUS")))
 			case signedOut && strings.HasPrefix(m.Method, "session/") && m.Method != "session/cancel":
 				failWith(m.ID, -32000, "Authentication required")
@@ -1039,6 +1043,9 @@ func fakeACP() int {
 				cwd, _ := m.Params["cwd"].(string)
 				fakeKeep(home, append(fakeSessions(home), [2]string{state.session, cwd}))
 				logLine("new " + state.session)
+				if wait, err := time.ParseDuration(os.Getenv("FAKE_NEW_TAKES")); err == nil {
+					time.Sleep(wait) // sleep-ok: session creation is deliberately still in flight at close
+				}
 				if os.Getenv("FAKE_ASK_AT_NEW") != "" {
 					write(map[string]any{"jsonrpc": "2.0", "id": "q9", "method": "session/request_permission", "params": map[string]any{"sessionId": state.session,
 						"toolCall": map[string]any{"toolCallId": "call_x", "title": "Set up"}, "options": fakeOptions("")}})

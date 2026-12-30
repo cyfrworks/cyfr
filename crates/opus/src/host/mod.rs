@@ -586,12 +586,23 @@ impl Opus {
     /// meanwhile keeps it as it was sent, which says that nobody knows:
     /// whoever was to be told is gone.
     async fn came(&self, of: &Of, post: UncertainPost, known: rows::Known) {
+        drop(self.written_down(of, post, known).await);
+    }
+
+    /// The same, for what may only be answered once it is written down: it
+    /// is answered as this says where it was not.
+    async fn written_down(
+        &self,
+        of: &Of,
+        post: UncertainPost,
+        known: rows::Known,
+    ) -> Result<(), Answer> {
         let at = of.clone();
         let told = self.step(move |tx| {
             let live = at.live(tx, false)?;
             Ok(rows::posted(&live.rows, at.run, &post, known)?)
         });
-        drop(told.await);
+        told.await
     }
 
     /// Answers one verified call of a runner, within what the keeper waits

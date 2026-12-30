@@ -343,8 +343,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `sanctum.athanor.follow` | Startup detects a newer shipped release for an existing live athanor | `compendium.fill` advances release-following seed entries (exiting `78` if a shipped version's bytes/WIT mutated in place) · `aqua.fill` updates an unmodified soul and rules |
 | `sanctum.athanor.purging` | Erasure of an archived athanor begins | `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` each delete all of their rows in that scope using a `PurgeCap` · `sanctum.purge` waits until all five pass the record, then deletes its own rows and the athanor last |
 | `sanctum.shared_thread.purging` | Erasure of a shared thread with no remaining members begins | `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` do the same for that shared thread, where Compendium keeps nothing · `sanctum.purge` waits until all four pass the record, then deletes its own rows and the thread last |
-| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns |
+| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns · `aqua.next` begins what waited behind one |
 | `sanctum.seat.changed` | A seat in a shared thread is granted or removed | `aqua.seat` ends that person's turns in the thread · `opus.offer` closes open file offers between people who no longer share a thread |
+| `sanctum.person.resumed` | The account of a person who was paused is read again | `aqua.next` begins and takes up what waited of theirs |
 | `sanctum.card.settled` | A card is settled, expires, or is withdrawn | `opus.card` resumes or ends the waiting attempt · `aqua.card` resumes the waiting turn, or starts one for a left card |
 | `compendium.entry.activated` | Another entry version becomes active | `sanctum.entry` withdraws open cards and drops standing answers issued under another digest |
 | `compendium.entry.deactivated` | An entry is switched off and keeps its versions | `sanctum.entry` performs the same cleanup for the digest that was active · `opus.entry` suspends schedules, webhooks, and feeds running it |
@@ -356,7 +357,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `opus.webhook.received` | A webhook bound to a thread receives a delivery | `aqua.wake` posts the note and starts the turn |
 | `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
 | `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
-| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
 **Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
@@ -426,7 +427,7 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 - Any recorded migration whose digest mismatches the current release refuses startup, as does any recorded migration number unknown to this release (preventing an older binary from opening a newer database).
 - Migrations never roll backward; recovering from a faulty release restores the pre-update snapshot taken by `cyfr update`.
 - Migrations contain SQL only. Any schema change requiring decryption, network calls, or runtime exceeding its declared budget indicates a flawed design.
-- Shipped migrations are immutable.
+- Shipped migrations are immutable. Each release archives the digest of every one and the database they make, and `update-proof` holds the tree to the last release's (`tests/update-proof/archived.sh`).
 
 ### 4.8 Opening
 

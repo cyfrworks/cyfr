@@ -21,7 +21,7 @@
     {"standing": "webhook", "operations": [], "streams": [], "effects": [], "home": false},
     {"standing": "feed", "operations": [], "streams": [], "effects": [], "home": false}
   ],
-  "administered": ["athanor.erase", "door", "invitation", "registry.defaults", "settings"],
+  "administered": ["athanor.erase", "door", "invitation", "registry.defaults", "registry.offer", "settings"],
   "refusals": {
     "known": "not_found",
     "shaped": "invalid_argument",
@@ -110,6 +110,10 @@
     ]},
     {"row": "question_always_any", "guards": "Granting a standing approval covering any caller.", "operations": [
       {"name": "system.broaden", "kernel_only": true}
+    ]},
+    {"row": "registry_choice", "guards": "Choosing a registry that was not there before.", "operations": [
+      {"name": "registry.add", "kernel_only": false},
+      {"name": "registry.offer", "kernel_only": false}
     ]},
     {"row": "restore_reenable", "guards": "Re-enabling any authority suspended by a declared restore.", "operations": [
       {"name": "system.reenable", "kernel_only": true}

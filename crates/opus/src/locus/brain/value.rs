@@ -4,6 +4,7 @@
 //! What the ids and the texts of the wire's messages are.
 
 use prima::json::{self, Members, Unreadable, Value};
+use prima::mask::MASK;
 
 use super::{
     MAX_DETAIL_BYTES, MAX_ID_BYTES, MAX_LINE_BYTES, MAX_LINE_VALUES, MAX_QUESTION_BYTES, Unread,
@@ -21,7 +22,7 @@ texts! {
     Id: |text| (1..=MAX_ID_BYTES).contains(&text.len());
 
     /// What one run of a program's own tool does or changed.
-    Detail: |text| text.len() <= MAX_DETAIL_BYTES;
+    Detail: |text| written(text) <= MAX_DETAIL_BYTES;
 
     /// A program's words for its person, in a question.
     Text: |text| text.len() <= MAX_QUESTION_BYTES;
@@ -31,6 +32,12 @@ texts! {
         let is_letter = |byte: u8| byte.is_ascii_alphanumeric() || b" _-".contains(&byte);
         (1..=MAX_PLAN_BYTES).contains(&text.len()) && text.bytes().all(is_letter)
     };
+}
+
+/// How long `text` was at the least as its driver wrote it. A credential in it
+/// is masked on the way here, which makes a short one longer.
+fn written(text: &str) -> usize {
+    text.len() - text.matches(MASK).count() * (MASK.len() - 1)
 }
 
 /// What a driver says its program's version is: the program's word, which

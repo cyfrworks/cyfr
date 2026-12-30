@@ -31,6 +31,7 @@ import {
   type Object3D,
   PlaneGeometry,
   PointLight,
+  type Points,
   type Raycaster,
   Scene,
   SkinnedMesh,
@@ -82,7 +83,8 @@ export interface Bookmark {
 
 export interface Label {
   node: NodeId;
-  at: Vector3;
+  /** Where it stands now: a note held to a part of a model stands where the part is, as it moves. Notes held to one part have this in common, so that it is worked out once for them all. */
+  at(): Vector3;
   says: string;
 }
 
@@ -154,6 +156,43 @@ function solidGeometry(form: Kinds["solid"]["form"], size: Vector3): BufferGeome
   }
 }
 
+/**
+ * What widens a box to a shape of a model as it is drawn now, by the points
+ * it draws: parts of a file may share one list of points, and each draws
+ * those its own order names, or all of them where it has none. A shape that
+ * is skinned or morphed is taken point by point, each where its morphs and
+ * its bones have it. Any other has one box around its points, which goes
+ * where the shape goes.
+ */
+function widening(shape: Mesh | Line | Points): (around: Box3) => void {
+  const { index, morphAttributes } = shape.geometry;
+  const points = shape.geometry.getAttribute("position");
+  const named = new Uint8Array(points.count).fill(index ? 0 : 1);
+  for (const nth of index?.array ?? []) named[nth] = 1;
+  const drawn = Uint32Array.from(named.keys()).filter((nth) => named[nth] === 1);
+  const [at, off] = [new Vector3(), new Vector3()];
+  if (!(shape.userData.part as PartData).shaped) {
+    const box = new Box3();
+    for (const nth of drawn) box.expandByPoint(at.fromBufferAttribute(points, nth));
+    return (around) => {
+      shape.updateMatrixWorld();
+      around.union(box.clone().applyMatrix4(shape.matrixWorld));
+    };
+  }
+  const skinned = shape instanceof SkinnedMesh ? shape : undefined;
+  return (around) => {
+    for (const bone of skinned?.skeleton.bones ?? []) bone.updateWorldMatrix(true, false);
+    shape.updateMatrixWorld();
+    const morphs = (morphAttributes.position ?? []).map((by, nth) => ({ by, much: shape.morphTargetInfluences?.[nth] ?? 0 })).filter(({ much }) => much !== 0);
+    for (const nth of drawn) {
+      at.fromBufferAttribute(points, nth);
+      for (const { by, much } of morphs) at.addScaledVector(off.fromBufferAttribute(by, nth), much);
+      skinned?.applyBoneTransform(nth, at);
+      around.expandByPoint(at.applyMatrix4(shape.matrixWorld));
+    }
+  };
+}
+
 /** Makes a scene of the document ready to draw. */
 export function buildScene(input: SceneInput): BuiltScene {
   const made: { dispose(): void }[] = [];
@@ -177,6 +216,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const worn = new Set<Texture>();
   const bookmarks: Bookmark[] = [];
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
+  /** The parts of each model that is drawn, by their place in its file. */
+  const parts = new Map<NodeId, readonly (Object3D | undefined)[]>();
   const drawn = new Group();
   scene.add(drawn);
 
@@ -319,17 +360,43 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
         // What a movement moves is not at rest, and neither is anything below it.
         for (const track of clip.tracks) instance.root.getObjectByProperty("uuid", track.name.slice(0, track.name.indexOf(".")))?.traverse((object) => void (object.userData.moving = true));
       }
+      parts.set(view.node, instance.nodes);
       within.add(owner);
       objects.set(view.node, owner);
     }
   }
   scene.updateMatrixWorld(true);
 
-  /** Where a hold is in the scene: its point in its node's own space, or the node's middle. */
-  const held = (hold: Hold | undefined): Vector3 | undefined => {
+  const plays = mixers.length > 0 || avatars.length > 0;
+  const middles = new Map<Object3D, () => Vector3>();
+  /**
+   * The middle of a part of a model, which is its own shapes and none of the
+   * parts under it, or its own place where they draw nothing. Where something
+   * plays it is worked out anew each time it is asked for.
+   */
+  const middleOf = (part: Object3D): (() => Vector3) => {
+    let middle = middles.get(part);
+    if (!middle) {
+      const shapes = (part.children.filter((shape) => shape.userData.part) as (Mesh | Line | Points)[]).map(widening);
+      const now = () => {
+        part.updateWorldMatrix(true, false);
+        const around = new Box3();
+        for (const widen of shapes) widen(around);
+        return around.isEmpty() ? new Vector3().setFromMatrixPosition(part.matrixWorld) : around.getCenter(new Vector3());
+      };
+      const first = now();
+      middles.set(part, (middle = plays ? now : () => first));
+    }
+    return middle;
+  };
+  /** Where a hold is in the scene: its point in its node's own space, or the middle of the part of the model it names, or the node's middle. */
+  const held = (hold: Hold | undefined): (() => Vector3) | undefined => {
     const object = hold ? objects.get(hold.node) : undefined;
     if (!hold || !object || object === scene) return undefined;
-    return hold.point ? object.localToWorld(metres(hold.point)) : new Box3().setFromObject(object).getCenter(new Vector3());
+    const part = hold.point || hold.node_index === undefined ? undefined : parts.get(hold.node)?.[hold.node_index];
+    if (part) return middleOf(part);
+    const at = hold.point ? object.localToWorld(metres(hold.point)) : new Box3().setFromObject(object).getCenter(new Vector3());
+    return () => at;
   };
   const labels: Label[] = [];
   const stroke = new LineBasicMaterial({ color: new Color(colour("accent", "accent")) });
@@ -339,7 +406,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     const measure = propsOf(view, "measure");
     const annotation = propsOf(view, "annotation");
     if (measure) {
-      const [from, to] = [held(measure.from), held(measure.to)];
+      const [from, to] = [held(measure.from)?.(), held(measure.to)?.()];
       if (!from || !to) continue;
       // Along one axis of the scene, it runs as far as its other end reaches along that axis.
       const along = measure.along ?? "straight";
@@ -350,7 +417,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
       drawn.add(new Line(line, stroke));
       const unit = said.unit ?? "m";
       const length = (view.length ?? Math.round(from.distanceTo(end) * METRE)) / UNITS[unit];
-      labels.push({ node: view.node, at: from.clone().lerp(end, 0.5), says: `${Number(length.toFixed(3))} ${unit === "inch" ? "in" : unit}` });
+      const middle = from.clone().lerp(end, 0.5);
+      labels.push({ node: view.node, at: () => middle, says: `${Number(length.toFixed(3))} ${unit === "inch" ? "in" : unit}` });
     } else if (annotation) {
       const at = held(annotation.about);
       if (at) labels.push({ node: view.node, at, says: `${annotation.resolved ? "✓ " : ""}${annotation.text ?? ""}` });
