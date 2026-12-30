@@ -6,7 +6,7 @@
 // here, and here alone.
 
 import type { Guard } from "./cards.ts";
-import { button, el } from "./dom.ts";
+import { el } from "./dom.ts";
 
 export class Bar {
   readonly element = el("aside", { "aria-label": "Your CYFR asks", "aria-live": "polite", hidden: "" });
@@ -38,8 +38,8 @@ export class Bar {
       done(yes);
     };
     this.#guard.arm();
-    act.addEventListener("click", (event) => (this.#guard.holds ? event.preventDefault() : end(true)));
-    this.element.replaceChildren(el("p", {}, ...question), button("Cancel", () => end(false)), act);
+    this.#guard.on(act, () => end(true));
+    this.element.replaceChildren(el("p", {}, ...question), this.#guard.button("Cancel", () => end(false), {}, true), act);
     this.element.hidden = false;
     return () => end(false);
   }

@@ -867,6 +867,38 @@ test("what was written before the first word of a day, in no thread yet, is ther
   assert.equal(composer(at).stands()[0], "half a thought");
 });
 
+test("whoever leaves a thread has nothing they wrote there from then on, though no list ever said who sits where, and what they wrote elsewhere stays", async () => {
+  const answers: Record<string, unknown> = { "shared_thread.list": undefined, "shared_thread.people": { people: { people: [ME], more: false } }, "shared_thread.remove": { unseated: { thread: SHARED, person: ME, open: false } }, pick: { picked: [{ name: "private.txt", media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer }] } };
+  const at = await opened(1200, answers);
+  const { type, aside, stands, open } = composer(at);
+  const list = at.body.classed("threads")[0] as Page;
+  const begins = async (title: string) => {
+    (list.tagged("select")[0] as Page).value = "shared";
+    (list.tagged("input")[0] as Page).value = title;
+    await at.press("New thread", list);
+  };
+  const other = SHARED.replace("8798", "8790");
+  answers["shared_thread.create"] = { created: { thread: other } };
+  await begins("Orchard");
+  type("stays here");
+  answers["shared_thread.create"] = { created: { thread: SHARED } };
+  await begins("Garden");
+  type("while seated");
+  aside(true);
+  await at.press("Attach files");
+  const manage = at.body.classed("manage")[0] as Page;
+  await at.press("Leave", manage);
+  await at.press("Leave: press again", manage);
+  assert.deepEqual([at.heading(), at.draft()], ["Today", held([other, "stays here"])]);
+  // Let in again, as the first list there is says.
+  answers["shared_thread.list"] = { threads: { threads: [garden, { ...garden, thread: other, title: "Orchard" }], more: false } };
+  await at.press("Try again", list);
+  await open("Garden");
+  assert.deepEqual([stands(), (at.body.classed("composer")[0] as Page).classed("chosen")[0]?.textContent], [["", false], ""]);
+  await open("Orchard");
+  assert.equal(stands()[0], "stays here");
+});
+
 test("whoever sits in a thread no more, wherever they left it, has nothing they wrote there, also once they are let in again", async () => {
   const answers = inGarden();
   const at = await opened(1200, answers);

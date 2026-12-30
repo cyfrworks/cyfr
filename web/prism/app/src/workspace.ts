@@ -164,6 +164,8 @@ export function workspace(transport: Transport): void {
         },
         changed({ gone }) {
           if (!gone || !named) return void threads.read();
+          // Nothing of it is kept from then on, whether or not a list ever said who sits there.
+          drafts.keeps((thread) => thread !== named);
           threads.left(named);
           leaves(named);
         },
