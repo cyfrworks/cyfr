@@ -101,6 +101,9 @@ export class FakeStore {
   removeItem = (key: string) => void this.held.delete(key);
 }
 
+/** Whether the tab keeps a call for `card`, to make again once the card is signed. */
+export const keeps = (store: FakeStore, card: string): boolean => Object.hasOwn(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), card);
+
 /** Lets every promise that is ready run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 

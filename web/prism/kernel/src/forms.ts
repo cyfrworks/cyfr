@@ -63,6 +63,19 @@ const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
+/** What an answer says became of what was signed for, by the answer's own name. */
+const BECAME: Record<string, string> = {
+  created: "It is there now.",
+  updated: "It was changed.",
+  removed: "It was removed.",
+  promoted: "They are an administrator now.",
+  readmitted: "It was let back in.",
+  broadened: "It is allowed for any reagent now.",
+  reenabled: "It is in use again.",
+  shared: "Who it is shared with was changed.",
+  erasing: "Erasing has begun.",
+};
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
@@ -267,7 +280,7 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed: what it gave where it gives something to pass on, and otherwise that what its card was called (`signed`) is done. */
+  /** Says what became of a call that was made again once its card was signed: what it gave where it gives something to pass on, and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
@@ -289,7 +302,8 @@ export class Forms {
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
-    const [title, what] = said[asked?.op ?? ""] ?? ["Done", signed];
+    const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
+    const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word, token } = given;
     const posts = word

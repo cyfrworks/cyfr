@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, SESSION, settle } from "./fakes.ts";
+import { type FakeElement, type Json, SESSION, keeps, settle } from "./fakes.ts";
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { says, told, sent } = bridged();
@@ -215,9 +215,8 @@ test("an application's call that waits for a card is kept, and made again with t
   await settle();
   // The bridge keeps the request open while the trusted card waits.
   assert.deepEqual(told, []);
-  const { since, ...kept } = JSON.parse(store.getItem("cyfr.waiting") ?? "{}")[CARD];
-  assert.deepEqual([kept, typeof since], [{ op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION }, "number"]);
-  assert.equal(confirmations.holds(CARD), true);
+  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION } });
+  assert.equal(keeps(store, CARD), true);
 
   // A settled card on the trusted stream repeats the call under the same key.
   const signed = confirmations.heard({ card: CARD, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
@@ -253,14 +252,14 @@ test("a confirmation of the retired application cannot repeat its call", async (
   const card = "card_01a09fee-045b-770b-b745-a62792bb8798";
   const refusal = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card };
   for (const arrived of [true, false]) {
-    const { bridge, says, sent, answer, told, confirmations } = bridged();
+    const { bridge, says, sent, answer, told, confirmations, store } = bridged();
     confirmations.hearing();
     says({ t: "op", id: 1, op: "pairing.remove", args: { device: "key-1" }, idem: "k1" });
     if (arrived) await answer({ refusal });
-    assert.equal(confirmations.holds(card), arrived);
+    assert.equal(keeps(store, card), arrived);
     bridge.over();
     if (!arrived) await answer({ refusal });
-    assert.equal(confirmations.holds(card), false);
+    assert.equal(keeps(store, card), false);
     await confirmations.heard({ card, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
     assert.deepEqual(sent().map(({ idem }) => idem), ["k1"]);
     assert.deepEqual(told.map((message) => (message as Json).refusal.reason), ["uncertain"]);

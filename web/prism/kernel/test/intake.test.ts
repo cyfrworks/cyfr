@@ -359,11 +359,15 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That was not done");
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
 
-  // What gives nothing to pass on is said done by what its card was called, and nothing is said of a call no card named.
-  forms.done({ op: "program.add", args: {}, idem: "k" }, { ok: { added: {} } }, "Add this program");
-  assert.deepEqual(dialog.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2), ["Done", "Add this program"]);
-  forms.end();
-  forms.done({ op: "program.add", args: {}, idem: "k" }, { ok: { added: {} } });
+  // What gives nothing to pass on is said as its answer calls it, under what its card was called. Erasing that has begun is not said to be done.
+  for (const [op, answer, title, became] of [["program.create", "created", "Add this program", "It is there now."], ["athanor.erase", "erasing", "Erase this athanor", "Erasing has begun."]] as const) {
+    forms.done({ op, args: {}, idem: "k" }, { ok: { [answer]: {} } }, title);
+    assert.deepEqual(dialog.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2), [title, became]);
+    forms.end();
+  }
+  // Nothing is said of an answer there is no word for, or of a call no card named.
+  forms.done({ op: "program.create", args: {}, idem: "k" }, { ok: { made: {} } }, "Add this program");
+  forms.done({ op: "program.create", args: {}, idem: "k" }, { ok: { created: {} } });
   assert.equal(dialog.open, false);
 
   // A pairing whose answer was lost is not sent again: its person may start another.
