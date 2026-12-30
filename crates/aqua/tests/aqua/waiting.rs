@@ -101,6 +101,38 @@ async fn a_schedule_that_fires_ends_no_turn_that_waits_and_is_answered_after_it(
 }
 
 #[tokio::test]
+async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
+    let script = Scripted::default()
+        .then(keeps_a_note())
+        .then(ended(&says("Kept.")))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let (thread, _) = waits_at(&home, card(5)).await;
+    let note = format!("Scheduled pending: {}", "花".repeat(3_980));
+    let schedule = schedule(&home, thread, &note).await;
+    for n in 1..=22 {
+        fires(&home, schedule, thread, n).await;
+    }
+    assert!(home.begun().is_none());
+    keeps(&home);
+    settles(&home, card(5), true).await;
+    home.carry().await;
+
+    let requests = home.asked_for(prima::model::CHAT);
+    assert_eq!(requests.len(), 4);
+    assert_eq!(
+        requests[2]
+            .to_string()
+            .matches("Scheduled pending:")
+            .count(),
+        21
+    );
+    assert!(requests[3].to_string().contains("Scheduled pending:"));
+}
+
+#[tokio::test]
 async fn a_build_that_ends_ends_no_turn_that_waits_and_not_the_one_that_ordered_it() {
     let script = Scripted::default()
         .then(keeps_a_note())

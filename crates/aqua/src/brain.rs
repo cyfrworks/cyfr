@@ -791,6 +791,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn model_requests_fit_after_a_window_of_replies_without_their_trigger() {
+        let (who, model) = aqua();
+        let mut asked = request(&["New question".to_owned()], ToolList::default());
+        let replies = (0..39).map(|_| Message::Aqua {
+            body: "a".repeat(30_000),
+            calls: Vec::new(),
+        });
+        asked.transcript.0.splice(..0, replies);
+        let run = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        let input = json::write(run.input.value());
+        assert!(input.contains("New question"));
+        assert!(!input.contains(&"a".repeat(30_000)));
+    }
+
     /// `asked`, whose turn then looked at a picture.
     fn looks(mut asked: BrainRequest) -> BrainRequest {
         let call = CallId("c1".to_owned());
