@@ -33,6 +33,7 @@ import re
 import secrets
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -168,6 +169,13 @@ def pool_header(service, home, key, ts, body):
     return f"v1 kind=pool home={home} ts={ts} body={body_hash} mac={mac}"
 
 
+# Takes whatever certificate a role shows: it is signed by its Locus's own key,
+# which no authority has. Whose it is, the image's health probe says.
+ANYBODY = ssl.create_default_context()
+ANYBODY.check_hostname = False
+ANYBODY.verify_mode = ssl.CERT_NONE
+
+
 def pool_ask(base, service, home, after=0, signer=None):
     """Asks `service` at `base` as the Home `home` for its role's report after the rev `after`, signed with the home's
     pool key at `signer`, the service itself by default: (HTTP status, the decoded answer)."""
@@ -176,7 +184,7 @@ def pool_ask(base, service, home, after=0, signer=None):
     request = urllib.request.Request(base + POOL_WIRE["route"], data=body, method="POST",
                                      headers={"content-type": "application/json", POOL_WIRE["auth_header"]: header})
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30, context=ANYBODY) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode(errors="replace")

@@ -37,6 +37,9 @@ const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const WHERE = "Or a note in this thread of yours";
 const SHARED = THREAD.replace("thr_", "sth_");
 
+/** This page's person as their home says who they are. */
+const athanor = (administrator: boolean): Json => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } });
+
 /** What a page stands on, over the stub's roster and `answers`. */
 async function ground(with_: Record<string, unknown> = {}) {
   page();
@@ -354,14 +357,89 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));
   assert.ok((await shown(settings(on, "home"))).button("People"));
   const people = await shown(settings(on, "people"));
-  assert.ok(people.tagged("h2").some((heading) => heading.textContent === "People here"));
-  // Each is called what every other page calls them, with the account that is let in or removed beside it.
-  const rows = people.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("account")[0]?.textContent]);
-  assert.deepEqual(rows.slice(0, 2), [["You", "alice"], ["@bob", "bob"]]);
-  (on.people.me as Json).administrator = false;
-  const made = await shown(settings(on, "home"));
+  // Each is called what every other page calls them, and nobody by an id. A rule for somebody who is here is said by how they stand; what is left is of accounts nobody has come in by.
+  const parts = people.classed("part").filter(({ hidden }) => !hidden).map((held) => [held.tagged("h2")[0]?.textContent, held.classed("row").map((row) => row.tagged("strong")[0]?.textContent)]);
+  assert.deepEqual(parts, [["Everyone", ["You", "@bob"]], ["Invitations", ["Sam"]], ["Not here yet", ["Someone (…c0de)"]]]);
+  assert.doesNotMatch(people.textContent, /per_|usr_/);
+  assert.equal(((await shown(settings(on, "home"))).button("People") as Page).hidden, false);
+  const { ground: member } = await ground({ "athanor.get": athanor(false) });
+  const made = await shown(settings(member, "home"));
   assert.throws(() => made.button("Change settings"));
-  assert.throws(() => made.button("People"));
+  assert.equal(made.button("People").hidden, true);
+});
+
+test("nobody is told that there is nothing here on a page that has something, whoever they were as the page was opened", async () => {
+  let administrator = true;
+  // What a home says to whoever does not administer it, of what only an administrator reads.
+  const { ground: on, kernel } = await ground({
+    "athanor.get": () => athanor(administrator),
+    "settings.get": () => (administrator ? reads("settings.get", {}) : refusal("not_offered_here", "There is nothing here.", "not_found")),
+  });
+  const shows = async () => {
+    kernel.calls.length = 0;
+    const made = await shown(settings(on, "home"));
+    return [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean), kernel.calls.some(([op]) => op === "settings.get")];
+  };
+  const [administers, stands] = [[["Your standing", "Limits", "Decisions"], false, [], true], [["Your standing", "Decisions"], true, [], false]];
+  assert.deepEqual(await shows(), administers);
+  // Another session of theirs, or another administrator, changed what they may do: the same Prism goes on.
+  administrator = false;
+  assert.deepEqual(await shows(), stands);
+  administrator = true;
+  assert.deepEqual(await shows(), administers);
+});
+
+test("what is an administrator's is shown on the home's own word alone, and goes where it does not say or refuses", async () => {
+  type Says = "administers" | "stands" | "nothing" | "refuses";
+  let says: Says = "administers";
+  const nowhere = refusal("not_found", "There is nothing here.", "not_found");
+  const { ground: on, kernel } = await ground({
+    "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says !== "stands")),
+    "settings.get": () => (says === "administers" ? reads("settings.get", {}) : nowhere),
+  });
+  const parts = (made: Page) => [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)];
+  const again = async (made: Page) => {
+    made.button("Try again").click();
+    for (let turn = 0; turn < 4; turn++) await settle();
+    return parts(made);
+  };
+  const [administers, stands] = [[["Your standing", "Limits", "Decisions"], false, []], [["Your standing", "Decisions"], true, []]];
+  // Its person administered this CYFR as Prism opened. The home does not say now.
+  says = "nothing";
+  const made = await shown(settings(on, "home"));
+  assert.deepEqual(parts(made), [["Decisions"], true, ["Try again in a moment."]]);
+  assert.equal(kernel.calls.some(([op]) => op === "settings.get"), false);
+  says = "administers";
+  // The way to People is there again with the limits, on the settings that were open.
+  assert.deepEqual(await again(made), administers);
+  says = "nothing";
+  const later = await shown(settings(on, "home"));
+  says = "stands";
+  assert.deepEqual(await again(later), stands);
+  // It says that they do, and refuses all the same: it is asked once more, and then only as they ask.
+  says = "refuses";
+  kernel.calls.length = 0;
+  const refused = await shown(settings(on, "home"));
+  assert.deepEqual(parts(refused), [["Decisions"], true, ["Your CYFR did not say what you may see here."]]);
+  assert.deepEqual(kernel.calls.filter(([op]) => op !== "decision.list").map(([op]) => op), ["athanor.get", "settings.get", "athanor.get", "settings.get"]);
+  says = "administers";
+  assert.deepEqual(await again(refused), administers);
+});
+
+test("the registries everybody uses are changed by whoever the home says administers it, and by nobody it does not say that of", async () => {
+  let says: (() => unknown) = () => athanor(true);
+  const { ground: on } = await ground({ "athanor.get": () => says() });
+  const offers = async () => (await shown(settings(on, "registries"))).tagged("summary").some(({ textContent }) => textContent === words("registry.offer").title);
+  assert.equal(await offers(), true);
+  says = () => refusal("busy", "Try again in a moment.");
+  assert.equal(await offers(), false);
+});
+
+test("limits that cannot be read say so where they stand, and not over the page", async () => {
+  const { ground: on } = await ground({ "settings.get": refusal("busy", "Try again in a moment.") });
+  const made = await shown(settings(on, "home"));
+  const limits = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Limits") as Page;
+  assert.deepEqual([limits, made].map((held) => held.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)), [["Try again in a moment."], ["Try again in a moment."]]);
 });
 
 test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {
@@ -401,18 +479,192 @@ test("an entry says which of the changed defaults its version does not use", asy
   assert.doesNotMatch(await said(), /in use/);
 });
 
-test("whoever is let in may be made an administrator or removed, and what someone left is erased while it is there", async () => {
+test("whoever is let in may be made an administrator or removed, whoever is not is let back in, and what they left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
   const known = [["live", true], ["archived", false], ["purging", false], ["erased", false], ["erased", true]] as const;
-  const people = known.map(([state, admitted]) => ({ account: `${state}-${admitted}@example.com`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: OTHER_PERSON, state }));
+  const people = known.map(([state, admitted], nth) => ({ account: `${state}-${admitted}`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: fixtureId("usr", nth), name: `${state}-${admitted}`, state }));
   const { ground: on } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
   const made = await shown(settings(on, "people"));
-  const offered = people.map(({ account }) => {
-    const row = made.classed("row").find(({ textContent }) => textContent.includes(account)) as Page;
-    return [row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)];
-  });
+  const offered = made.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)]);
   const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
-  assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [erase]], [["Purging"], []], [["Erased"], []], [["Erased"], [promote, deny]]]);
+  assert.deepEqual(offered, [
+    ["@live-true", [], [promote, deny]],
+    ["@archived-false", ["Removed"], ["Let back in", erase]],
+    ["@purging-false", ["Removed", "Being erased"], []],
+    ["@erased-false", ["Removed", "Erased"], ["Let back in"]],
+    ["@erased-true", ["Not signed in yet"], [promote, deny]],
+  ]);
+  assert.equal(made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet")?.hidden, true);
+});
+
+/** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
+async function withBob() {
+  let isIn = true;
+  const account = "bob";
+  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived" });
+  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, name: "alice", state: "live" };
+  const made = await ground({
+    "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
+    "door.deny": () => ((isIn = false), { denied: { account, person: OTHER_PERSON } }),
+    "door.allow": () => ((isIn = true), { allowed: { account, person: OTHER_PERSON } }),
+    // A home names nobody to everyone whom it lets in no more.
+    "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, ...(isIn ? [{ person: OTHER_PERSON, name: "bob" }] : [])] } }),
+  });
+  return { ...made, asked: (op: string) => made.kernel.calls.filter(([called]) => called === op).length };
+}
+
+test("whoever was removed is let back in where they stand, by the name they had, and by no single press", async () => {
+  const { ground: on, asked } = await withBob();
+  const made = await shown(settings(on, "people"));
+  const row = () => made.classed("row")[1] as Page;
+  const stands = () => [row().tagged("strong")[0]?.textContent, row().classed("pill").map(({ textContent }) => textContent), row().tagged("button").map(({ textContent }) => textContent)];
+  const { title: remove } = words("door.deny");
+  const isIn = ["@bob", [], [words("door.promote").title, remove]];
+  assert.deepEqual(stands(), isIn);
+  await twice(row(), remove);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  // The page says how he stands by now, and nobody chooses him any more.
+  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in", words("athanor.erase").title]]);
+  assert.deepEqual((await on.people.others())(), []);
+  row().button("Let back in").click();
+  await settle();
+  assert.equal(asked("door.allow"), 0);
+  row().button("Let back in: press again").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.deepEqual([asked("door.allow"), stands()], [1, isIn]);
+  assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
+  // There is no other way in on the page than an invitation.
+  assert.equal(made.tagged("details").length, 0);
+});
+
+test("whoever a name is not enough for is told by the end of their account, as on the card, and an administrator's names stay on the page", async () => {
+  const [gone, here, nameless] = [fixtureId("usr", 1), fixtureId("usr", 2), fixtureId("usr", 3)];
+  // Their accounts end otherwise than their ids here: the card for a change to them says the account, and no id is on it.
+  const of = (person: string, end: string, name?: string) => ({ account: `per_${"0".repeat(60)}${end}`, administrator: person === ME, admitted: person !== gone, bytes: 1, person, ...(name ? { name } : {}), state: person === gone ? "archived" : "live" });
+  const pages = [[of(gone, "beef", "bob"), of(nameless, "8690")], [of(here, "cafe", "bob"), of(ME, "f00d", "alice")]];
+  let isRead = false;
+  const { ground: on } = await ground({
+    "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: { more: !after, people: pages[after ? 1 : 0] } }),
+    "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, { person: here, name: isRead ? "bob" : "carol" }] } }),
+  });
+  const made = await shown(settings(on, "people"));
+  const names = () => made.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
+  assert.deepEqual(names(), ["@bob", "Someone (…8690)"]);
+  // Whoever is read after says who the first is not.
+  made.button("More").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual(names(), ["@bob (…beef)", "Someone (…8690)", "@bob (…cafe)", "You"]);
+  // Nobody else is told what whoever is out was called, and this page's person is told it here alone.
+  isRead = true;
+  await on.people.refresh(true);
+  assert.match(on.people.name(gone), /^Someone /);
+  assert.equal(on.people.name(here), "@bob");
+});
+
+test("names that were being read as somebody was removed do not bring them back to be chosen", async () => {
+  const { ground: on, kernel } = await withBob();
+  const everyone = kernel.answers["shared_thread.everyone"] as () => Json;
+  const made = await shown(settings(on, "people"));
+  // The home answers this one of before, and only later.
+  const before = everyone();
+  let answers = () => {};
+  kernel.answers["shared_thread.everyone"] = () => new Promise((resolve) => (answers = () => resolve(before)));
+  void on.people.refresh();
+  await settle();
+  kernel.answers["shared_thread.everyone"] = everyone;
+  await twice(made.classed("row")[1] as Page, words("door.deny").title);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  answers();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual((await on.people.others())(), []);
+});
+
+test("after any change the whole page is read again, one of an invitation too", async () => {
+  const { ground: on, kernel } = await ground({ "invitation.revoke": { revoked: { invitation: "i1" } } });
+  const made = await shown(settings(on, "people"));
+  kernel.calls.length = 0;
+  await twice(made, words("invitation.revoke").title);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual(kernel.calls.map(([op, { show }]) => show ?? op), ["invitation.revoke", "athanor.get", "people", "rules", "invitations", "shared_thread.everyone"]);
+});
+
+test("whoever administers a CYFR no more, by another's hand, is shown how they stand and not the people", async () => {
+  let administrator = true;
+  const { ground: on, kernel, gone } = await ground({ "athanor.get": () => athanor(administrator), "door.promote": { promoted: { account: "bob", person: OTHER_PERSON } } });
+  const made = await shown(settings(on, "people"));
+  administrator = false;
+  kernel.calls.length = 0;
+  made.button(words("door.promote").title).click();
+  for (let turn = 0; turn < 4; turn++) await settle();
+  assert.deepEqual([gone, kernel.calls.map(([op]) => op)], [[{ page: "settings", section: "home" }], ["door.promote", "athanor.get"]]);
+  // Nor is a page that is opened then read at all.
+  gone.length = kernel.calls.length = 0;
+  await shown(settings(on, "people"));
+  assert.deepEqual([gone, kernel.calls.map(([op]) => op)], [[{ page: "settings", section: "home" }], ["athanor.get"]]);
+});
+
+test("whoever takes their own administration away is shown how they stand, and no page that is not theirs any more", async () => {
+  let administrator = true;
+  const { ground: on, gone } = await ground({
+    "athanor.get": () => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } }),
+    "door.demote": () => ((administrator = false), { demoted: { account: "alice", person: ME } }),
+  });
+  const made = await shown(settings(on, "people"));
+  await twice(made.classed("row")[0] as Page, words("door.demote").title);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([on.people.me?.administrator, gone], [false, [{ page: "settings", section: "home" }]]);
+});
+
+test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
+  let says: "administers" | "stands" | "nothing" = "administers";
+  const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
+  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
+  const { ground: on, gone } = await ground({
+    "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
+    "door.list": ({ show }: Json) => (says !== "administers" ? nowhere() : { [show]: show === "people" ? first : { more: false, [show]: [] } }),
+    "door.allow": () => (says === "administers" ? { allowed: { account: removed.account } } : nowhere()),
+  });
+  const names = (made: Page) => made.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
+  const troubles = (made: Page) => made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
+  // An action is refused, as is a further piece of the list: each is by whoever administers it no more.
+  for (const does of [async (made: Page) => twice(made.classed("row")[1] as Page, "Let back in"), async (made: Page) => made.button("More").click()]) {
+    says = "administers";
+    gone.length = 0;
+    const made = await shown(settings(on, "people"));
+    assert.deepEqual(names(made), ["You", "@rook"]);
+    says = "stands";
+    await does(made);
+    for (let turn = 0; turn < 4; turn++) await settle();
+    assert.deepEqual([names(made), troubles(made), gone], [[], [], [{ page: "settings", section: "home" }]]);
+  }
+  // The home does not say who it is, as the page is opened or after a refusal: it asks again as they ask it to.
+  says = "administers";
+  const made = await shown(settings(on, "people"));
+  says = "nothing";
+  await twice(made.classed("row")[1] as Page, "Let back in");
+  for (let turn = 0; turn < 4; turn++) await settle();
+  assert.deepEqual([names(made), troubles(made)], [[], ["Try again in a moment."]]);
+  assert.deepEqual(names(await shown(settings(on, "people"))), []);
+  says = "administers";
+  made.button("Try again").click();
+  for (let turn = 0; turn < 4; turn++) await settle();
+  assert.deepEqual([names(made), troubles(made)], [["You", "@rook"], []]);
+});
+
+test("rules for accounts nobody has come in by are found behind those of people who are here", async () => {
+  const pages: Json[] = [
+    { more: true, rules: [{ account: "a1", person: ME, rule: "allow" }, { account: "a2", person: OTHER_PERSON, rule: "deny" }] },
+    { more: false, rules: [{ account: "per_0000beef", rule: "allow" }, { account: "per_0010beef", rule: "deny" }] },
+  ];
+  const { ground: on, kernel } = await ground({ "door.list": ({ show, after }: Json) => (show === "rules" ? { rules: pages[after ? 1 : 0] } : reads("door.list", { show })), "door.deny": { denied: { account: "per_0000beef" } } });
+  const made = await shown(settings(on, "people"));
+  const outside = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet") as Page;
+  assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)May come inKeep out", "Someone (…10beef)Kept outLet in"]]);
+  assert.deepEqual(kernel.calls.filter(([, { show }]) => show === "rules").map(([, { after }]) => after), [undefined, "a2"]);
+  // Let in or kept out, it is asked once more first.
+  await twice(outside, "Keep out");
+  assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
 
 test("a decision that stands for many says how many more there were, and until when", async () => {
@@ -2265,29 +2517,163 @@ async function changesCrew(one: ReturnType<typeof whole>, values: Json) {
   return { sent: kernel.asked("crew.set"), trouble: open.classed("trouble")[0]?.textContent, labels };
 }
 
-test("whoever is asked by one version of a reagent is shown that a later one is here, and goes by it only where their person says so", async () => {
-  const member = (reagent: string) => ({ name: "ada", brain: { model: { reagent, model: "gpt-5.2" } }, retired: false, revision: 3, shipped: false, text: "You count.", tools: [] });
-  const inspected = (reagent: string) => whole("ada", 3, { text: "You count.", brain: member(reagent).brain });
-  const crew = async (reagent: string, held: string[], active?: string) => {
-    const versions = held.map((version) => ({ version, digest: "sha256:0", origin: "seed", stored_at: 1 }));
-    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member(reagent)] } }, "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "ada" ? inspected(reagent) : whole(name, 1, {}, { text: "Be kind." }) } }), "crew.set": { set: { revision: 4 } }, "entry.inspect": { entry: { entry: "r:local.openai", ...(active && { active }), versions } } });
-    return { made: await shown(settings(on, "aqua")), kernel };
+const PINNED = "r:local.openai:2.0.3";
+const digestOf = (version: string) => `sha256:${version.replaceAll(".", "").padStart(64, "0")}`;
+const thinksBy = (reagent: string) => ({ model: { reagent, model: "gpt-5.2" } });
+/** The crew's page with `one` in it, and `held` the versions of its reagent, the latest first. What `there` has may be changed while it is open. */
+async function crewOf(one: Json, held: string[] = ["2.1.0", "2.0.3"], active: string | undefined = "2.1.0") {
+  const there = { one, active, held: undefined as Promise<void> | undefined, answer: { set: { revision: 9 } } as Json };
+  const versions = held.map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 }));
+  const { ground: on, kernel } = await ground({
+    "crew.list": () => ({ crew: { members: [{ ...CAME, text: "", ...there.one, shipped: false }] } }),
+    "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === one.name ? there.one : whole(name, 1, {}, { text: "Be kind." }) } }),
+    "crew.set": () => there.answer,
+    "entry.inspect": async () => {
+      await there.held;
+      return { entry: { entry: "r:local.openai", ...(there.active && { active: there.active }), versions } };
+    },
+  });
+  const made = await shown(settings(on, "aqua"));
+  /** Has every reading of the reagent wait until what this returns is called. */
+  const holds = () => {
+    let goes = () => {};
+    there.held = new Promise((resolve) => void (goes = resolve));
+    return async () => {
+      goes();
+      there.held = undefined;
+      for (let turn = 0; turn < 5; turn++) await settle();
+    };
   };
-  const { made, kernel } = await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"], "2.1.0");
-  assert.match(made.textContent, /ada thinks by version 2\.0\.3 of r:local\.openai, and by no other\. Version 2\.1\.0 is here\./);
-  assert.match(made.textContent, /To have them go by the version in use \(2\.1\.0\), press Change and take the version out of the reagent: r:local\.openai\./);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  return { there, made, kernel, press, holds };
+}
+const [USE, GO] = ["Use the version in use", "Go by the version in use"];
+
+test("whoever is asked by one version of a reagent goes by the one in use once their person saw what changes, and keeps all else as it was chosen", async () => {
+  const aqua = { ...CAME, text: "You are Aqua." };
+  for (const [one, rest] of [
+    // What nobody chose is left out, and stays chosen by nobody.
+    [whole("ada", 3, { text: "You count." }), { text: "You count." }],
+    [whole("ada", 3, { text: "You count.", tools: [], retired: true }), { text: "You count.", tools: [], retired: true }],
+    [whole("aqua", 3, {}, aqua), { release: 1 }],
+    [whole("aqua", 3, { text: "Mine.", tools: ["file.read"] }, aqua), { text: "Mine.", tools: ["file.read"] }],
+  ] as [Json, Json][]) {
+    const { made, kernel, press } = await crewOf({ ...one, brain: thinksBy(PINNED) });
+    assert.match(made.textContent, new RegExp(`${one.name} thinks by version 2\\.0\\.3 of r:local\\.openai, and by no other\\. Version 2\\.1\\.0 is here\\.`));
+    await press(USE);
+    assert.match(made.textContent, /Thinks with nowgpt-5\.2, by r:local\.openai:2\.0\.3Thengpt-5\.2, by r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
+    assert.match(made.textContent, /All else of them stays as it is\./);
+    assert.deepEqual(kernel.asked("crew.set"), []);
+    await press(GO);
+    assert.deepEqual(kernel.asked("crew.set"), [{ name: one.name, seen: 3, ...rest, brain: thinksBy("r:local.openai"), in_use: digestOf("2.1.0") }]);
+  }
+});
+
+test("going by the version in use can be left, and is not done to what was changed since it was shown", async () => {
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
+  const { made, kernel, press, there } = await crewOf(ada);
+  await press(USE);
+  await press("Leave it");
+  assert.match(made.textContent, /Version 2\.1\.0 is here\./);
+  assert.throws(() => made.button(GO));
+  // Someone whose row is not as they are by now is read again, and is offered nothing before that.
+  there.one = { ...ada, revision: 4, text: "You count twice.", brain: { model: { reagent: PINNED, model: "gpt-5.2-mini" } } };
+  await press(USE);
+  assert.throws(() => made.button(GO));
+  assert.match(made.textContent, /ada or what they think by was changed since this was shown, and nothing was done\./);
+  // What else was changed is sent as it is now.
+  there.one = { ...there.one, revision: 5, text: "You count thrice." };
+  await press(USE);
+  assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, by/);
+  there.answer = { changed: { revision: 6 } };
+  await press(GO);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } }, in_use: digestOf("2.1.0") }]);
+  assert.match(made.textContent, /ada or the version in use was changed since this was shown, and nothing was done\./);
+  // Someone who names no version by now has nothing to go over to, and neither has one whose reagent was switched off.
+  for (const now of [{ one: { ...ada, brain: thinksBy("r:local.openai") } }, { active: undefined }]) {
+    const { made, kernel, press, there: held } = await crewOf(ada);
+    Object.assign(held, now);
+    await press(USE);
+    assert.match(made.textContent, /was changed since this was shown, and nothing was done\./);
+    assert.throws(() => made.button(GO));
+    assert.throws(() => made.button(USE));
+    assert.deepEqual(kernel.asked("crew.set"), []);
+  }
+});
+
+test("the preview takes the focus only of whoever is still where they pressed, and never puts it on what saves", async () => {
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
+  for (const isElsewhere of [false, true]) {
+    const { made, press, holds } = await crewOf(ada);
+    const [change, lets] = [made.button("Change"), holds()];
+    await press(USE);
+    if (isElsewhere) change.focus();
+    await lets();
+    assert.equal(document.activeElement, isElsewhere ? change : made.button("Leave it"));
+    assert.ok(made.button(GO));
+    const says = made.tagged("div").find((one) => one.getAttribute("role") === "group" && one.getAttribute("aria-label")?.startsWith("What changes for ada"));
+    assert.match(says?.getAttribute("aria-label") ?? "", /Thinks with now: gpt-5\.2, by r:local\.openai:2\.0\.3\. Then: gpt-5\.2, by r:local\.openai, at the version in use: 2\.1\.0 now/);
+  }
+});
+
+test("nothing is sent of a preview once it was left, nor twice, and whoever changed meanwhile is shown as they are", async () => {
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
+  const { there, made, kernel, press, holds } = await crewOf(ada);
+  await press(USE);
+  const [go, leave, lets] = [made.button(GO), made.button("Leave it"), holds()];
+  leave.click();
+  // At once, and while the page reads anew.
+  assert.throws(() => made.button(GO));
+  go.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  go.click();
+  await lets();
+  go.click();
+  await settle();
   assert.deepEqual(kernel.asked("crew.set"), []);
-  // What they may use was chosen by nobody, and is not sent as if it was.
-  made.button("Change").click();
-  for (let turn = 0; turn < 3; turn++) await settle();
-  await fill(made, "Change ada", { "For a model: the reagent that asks it": "r:local.openai" });
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 3, text: "You count.", brain: { model: { model: "gpt-5.2", reagent: "r:local.openai" } } }]);
-  // Nothing is told to do that would not think, and nothing is said where there is no later one or none is named.
-  const off = (await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"])).made;
-  assert.match(off.textContent, /Version 2\.1\.0 is here/);
-  assert.doesNotMatch(off.textContent, /the version in use/);
-  for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], ["r:local.openai:2.0.3", ["2.1.0"]]] as const)
-    assert.doesNotMatch((await crew(reagent, [...held], "2.1.0")).made.textContent, /is here/);
+  assert.ok(made.button(USE));
+
+  await press(USE);
+  there.one = { ...ada, revision: 4, brain: { model: { reagent: "r:local.openrouter:2.1.0", model: "m-1" } } };
+  await press("Leave it");
+  assert.match(made.textContent, /m-1, by r:local\.openrouter:2\.1\.0/);
+  assert.doesNotMatch(made.textContent, /r:local\.openai:2\.0\.3/);
+
+  const twice = await crewOf(ada);
+  await twice.press(USE);
+  const once = twice.made.button(GO);
+  once.click();
+  once.click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(twice.kernel.asked("crew.set").length, 1);
+});
+
+test("a later version is told of only where one is, and is gone over to only where a later one is in use", async () => {
+  const ada = (reagent: string) => whole("ada", 3, { text: "You count.", brain: thinksBy(reagent) });
+  for (const active of [undefined, "2.0.3"]) {
+    const { there, made } = await crewOf(ada(PINNED), ["2.1.0", "2.0.3"], "2.1.0");
+    Object.assign(there, { active });
+    made.button(USE).click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    assert.match(made.textContent, /Version 2\.1\.0 is here\. Choose it under Entries first to have them go by it\./);
+    assert.throws(() => made.button(USE));
+  }
+  // An earlier one that is in use is none to go over to, as the page is read or by the time it is pressed.
+  const back = await crewOf(ada("r:local.openai:2.0.3"), ["2.1.0", "2.0.3", "2.0.2"], "2.0.2");
+  assert.match(back.made.textContent, /Choose it under Entries first/);
+  assert.throws(() => back.made.button(USE));
+  const moved = await crewOf(ada("r:local.openai:2.0.3"), ["2.1.0", "2.0.3", "2.0.2"], "2.1.0");
+  Object.assign(moved.there, { active: "2.0.2" });
+  await moved.press(USE);
+  assert.throws(() => moved.made.button(GO));
+  for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], [PINNED, ["2.1.0"]]] as [string, string[]][]) {
+    const { made } = await crewOf(ada(reagent), held);
+    assert.doesNotMatch(made.textContent, /is here/);
+    assert.throws(() => made.button(USE));
+  }
 });
 
 test("what nobody chose of one of the crew is shown as CYFR comes with it, and is chosen by no other change", async () => {

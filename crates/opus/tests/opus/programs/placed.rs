@@ -405,25 +405,49 @@ async fn a_node_that_knows_the_home_by_it_no_more_is_asked_again() {
 
 /// What runs on such a node begins nothing that would ask for the place, and its
 /// lease is refused. It is asked for all the same, so whoever comes next finds it.
+/// Whoever asks about the program first, its person reads that what ran it started
+/// again: nothing made room.
 #[tokio::test(start_paused = true)]
 async fn a_place_in_use_is_asked_for_again_by_itself() {
-    let group = Group::new().await;
-    let home = group.home();
-    home.opus.start();
-    let _speaks = home.runs("opus.programs");
-    let _places = home.runs("opus.places");
-    home.creates(&shell()).await.unwrap();
-    let lost = home.opens("shell").await.unwrap();
-    group.state().nodes[ONE].0.has(usual(), [7; 32]);
-    tokio::time::sleep(Duration::from_secs(40)).await;
-    assert_eq!(group.named(), [None, Some(ONE.to_owned())]);
-    // What the node ran by the other secret it runs no more. Nothing made room.
-    let why = "What runs your programs started again.".to_owned();
-    assert_eq!(home.stands().await, ("ended".to_owned(), Some(why)));
-    let no = home.types("shell", lost, "typed").await.unwrap_err();
-    assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
-    home.opens("shell").await.unwrap();
-    assert_eq!(group.released(), []);
+    for how in ["left alone", "watched", "typed into"] {
+        // As the secret changes at one moment of the leases and at another.
+        for after in [0, 1_700, 3_400] {
+            let group = Group::new().await;
+            let home = group.home();
+            home.opus.start();
+            let _speaks = home.runs("opus.programs");
+            let _places = home.runs("opus.places");
+            home.creates(&shell()).await.unwrap();
+            let lost = home.opens("shell").await.unwrap();
+            let mut shown = home.watches("shell", lost, None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            group.state().nodes[ONE].0.has(usual(), [7; 32]);
+            let goes_on = async {
+                match how {
+                    "watched" => while !shows(&mut shown).await.starts_with("ended") {},
+                    "typed into" => loop {
+                        // What is refused meanwhile is typed again.
+                        drop(home.types("shell", lost, "typed").await);
+                        tokio::time::sleep(Duration::from_millis(700)).await;
+                    },
+                    _ => {}
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                () = goes_on => {}
+                () = tokio::time::sleep(Duration::from_secs(40)) => {}
+            }
+            assert_eq!(group.named(), [None, Some(ONE.to_owned())], "{how}");
+            let why = "What runs your programs started again.".to_owned();
+            let ended = ("ended".to_owned(), Some(why));
+            assert_eq!(home.stands().await, ended, "{how}, after {after}");
+            let no = home.types("shell", lost, "typed").await.unwrap_err();
+            assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+            home.opens("shell").await.unwrap();
+            assert_eq!(group.released(), []);
+        }
+    }
 }
 
 /// What a node says of its service holds for that alone. One that calls its start

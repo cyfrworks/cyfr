@@ -48,7 +48,7 @@ func playKeeper(t *testing.T, role string, keeper net.Conn, size int, folder loc
 			switch req.Type {
 			case protocol.TypePool:
 				reply = protocol.NewPoolReply(req.ID, req.Pool, size, size, 0)
-			case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch:
+			case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch, protocol.TypeCertify:
 				reply, _ = protocol.HomesReply(folder, id, role, req)
 			default:
 				continue
@@ -64,7 +64,7 @@ func playKeeper(t *testing.T, role string, keeper net.Conn, size int, folder loc
 // The runtime role asks the keeper for its runner pool and its identity, and
 // once answered is there for the homes the keeper knows: one that dials it is
 // welcomed under the service's id and a boot of its own, and its status is
-// answered with its runners counted. stream-check finds it there, and says
+// answered with its runners counted. role-check finds it there, and says
 // why it does not where it is another Locus's, or nobody is.
 func TestTheRuntimeRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 	keeper, theirs, name := channelPair(t)
@@ -79,8 +79,8 @@ func TestTheRuntimeRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 		t.Fatalf("the status is %+v; the role's standard error: %s", status, role.stderr.String())
 	}
 	var said bytes.Buffer
-	if code := streamCheck([]string{address}, string(folder), &said); code != 0 || said.Len() != 0 {
-		t.Fatalf("the stream's check ended %d: %s", code, said.String())
+	if code := check([]string{"runtime", address}, string(folder), &said); code != 0 || said.Len() != 0 {
+		t.Fatalf("the role's check ended %d: %s", code, said.String())
 	}
 	another := locushomes.Folder(t.TempDir())
 	if _, err := another.Identity(); err != nil {
@@ -91,15 +91,17 @@ func TestTheRuntimeRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 		folder string
 		code   int
 	}{
-		"another Locus's homes": {[]string{address}, string(another), 1},
-		"no Locus's homes":      {[]string{address}, t.TempDir(), 1},
-		"nobody there":          {[]string{"127.0.0.1:1"}, string(folder), 1},
-		"no address":            {[]string{"locus:4200"}, string(folder), ExitUsage},
+		"another Locus's homes": {[]string{"runtime", address}, string(another), 1},
+		"no Locus's homes":      {[]string{"runtime", address}, t.TempDir(), 1},
+		"another role's":        {[]string{"builds", address}, string(folder), 1},
+		"nobody there":          {[]string{"runtime", "127.0.0.1:1"}, string(folder), 1},
+		"no address":            {[]string{"runtime", "locus:4200"}, string(folder), ExitUsage},
+		"no role":               {[]string{"stand-in", address}, string(folder), ExitUsage},
 		"nothing":               {nil, string(folder), ExitUsage},
 	} {
 		said.Reset()
-		if code := streamCheck(c.args, c.folder, &said); code != c.code || said.Len() == 0 {
-			t.Errorf("%s: the stream's check ended %d: %s", why, code, said.String())
+		if code := check(c.args, c.folder, &said); code != c.code || said.Len() == 0 {
+			t.Errorf("%s: the role's check ended %d: %s", why, code, said.String())
 		}
 	}
 }

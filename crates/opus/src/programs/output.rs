@@ -147,7 +147,7 @@ impl Pulls {
         let Ok(named) = named else {
             return Err(self.live.over().cloned());
         };
-        let locus = self.opus.loci.programs_now(self.live.athanor);
+        let locus = self.opus.programs_of(self.live.athanor).await;
         let locus = locus.map_err(|_| None)?;
         let undone = |undone| match undone {
             Undone::Lost => None,

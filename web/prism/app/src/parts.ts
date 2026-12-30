@@ -230,6 +230,8 @@ export class Page implements View {
   #lost = false;
   readonly element: HTMLElement;
   readonly ground: Ground;
+  /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
+  refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
   readonly #body = el("div", { class: "body" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -277,13 +279,13 @@ export class Page implements View {
     try {
       return await run();
     } catch (error) {
-      say(failure(error, otherwise));
+      if (!(error instanceof Refused && this.refused?.(error))) say(failure(error, otherwise));
       return undefined;
     }
   }
 
-  /** A button that does `op`, and then what follows from what it answered. */
-  act<Name extends Operation>(op: Name, args: Args<Name>, then: (done: Done<Name>) => unknown = () => {}, label = words(op).title): HTMLButtonElement {
+  /** A button that does `op`, and then what follows from what it answered. What ends something asks once more first, and so does what `asks`. */
+  act<Name extends Operation>(op: Name, args: Args<Name>, then: (done: Done<Name>) => unknown = () => {}, label = words(op).title, asks = ENDS.test(op)): HTMLButtonElement {
     const run = async () => {
       made.disabled = true;
       const answer = await this.does(() => this.ground.kernel.call(op, args));
@@ -293,7 +295,7 @@ export class Page implements View {
       else then(answer as Done<Name>);
     };
     const { sentence } = words(op);
-    const made = ENDS.test(op) ? sure(label, run, undefined, sentence ? () => this.feedback(sentence) : undefined) : button(label, run);
+    const made = asks ? sure(label, run, undefined, sentence ? () => this.feedback(sentence) : undefined) : button(label, run);
     return made;
   }
 
@@ -560,6 +562,7 @@ export class Page implements View {
         more.hidden = from === undefined;
       } catch (error) {
         if (mine !== reading) return;
+        if (error instanceof Refused && this.refused?.(error)) return;
         failed = next;
         if (asked) asks = undefined;
         retry.hidden = false;

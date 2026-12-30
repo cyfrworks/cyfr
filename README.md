@@ -280,7 +280,7 @@ An administrator invites someone from **Security**, in the bar at the top: **Inv
 - It opens at the address you were at when you made it. Make it at an address the other person can reach, not at `localhost`.
 - **Settings → People** lists the invitations nobody has used, and takes one back. When whoever gave it stops being an administrator, or CYFR is restored from a snapshot, it opens nothing.
 
-The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, or removes them. Removing someone signs them out everywhere, takes them out of every shared thread and stops their schedules and shares. What they kept stays sealed, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread and stops their schedules and shares. What they kept stays sealed, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
 
 ## Running it
 

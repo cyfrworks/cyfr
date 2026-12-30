@@ -290,15 +290,20 @@ async fn the_door_lets_in_whom_a_rule_allows_and_nobody_a_rule_denies() {
     let code = Secret::new(code);
     let by_code = people.join(signed(&home, &bob()).await, &code);
     assert_eq!(refused(by_code.await), not_admitted());
-    let rules = json!([her_own(), { "account": bob_account, "rule": "deny" }]);
+    let rules = json!([her_own(&admin), { "account": bob_account, "rule": "deny" }]);
     assert_eq!(door(&home, &admin, "rules").await, rules);
 
     // One that allows it lets it in when it next signs in.
     let allowed = answer(call!(home, &admin, DoorAllow, DoorHandlers::allow, named()));
     assert_eq!(allowed, json!({ "allowed": { "account": bob_account } }));
-    let rules = json!([her_own(), { "account": bob_account, "rule": "allow" }]);
+    let rules = json!([her_own(&admin), { "account": bob_account, "rule": "allow" }]);
     assert_eq!(door(&home, &admin, "rules").await, rules);
-    assert!(people.sign_in(signed(&home, &bob()).await).await.is_ok());
+    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
+    // Once somebody came in by it, it says who.
+    let him = person_of(&caller_of(&home, opened).await);
+    let its = json!({ "account": bob_account, "person": him, "rule": "allow" });
+    let rules = json!([her_own(&admin), its]);
+    assert_eq!(door(&home, &admin, "rules").await, rules);
 
     // What is no account is no rule.
     let nobody = raw(json!({ "account": "bob" }));
@@ -756,13 +761,13 @@ async fn whoever_does_not_administer_the_home_finds_nothing_of_it() {
     }
     // Nothing was raised for any of it, and nothing changed.
     assert!(home.waiting(&member).await.is_empty());
-    assert_eq!(door(&home, &admin, "rules").await, json!([her_own()]));
+    assert_eq!(door(&home, &admin, "rules").await, json!([her_own(&admin)]));
     assert_eq!(door(&home, &admin, "invitations").await, json!([]));
 }
 
 /// The rule by which whoever set the home up is let in.
-fn her_own() -> Value {
-    json!({ "account": alice().identifier, "rule": "allow" })
+fn her_own(her: &Caller) -> Value {
+    json!({ "account": alice().identifier, "person": person_of(her), "rule": "allow" })
 }
 
 /// The home's settings, as `admin` reads them.

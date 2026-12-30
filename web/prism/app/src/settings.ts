@@ -18,6 +18,7 @@ import { people } from "./settings/people.ts";
 import { registries } from "./settings/registries.ts";
 import { shares } from "./settings/shares.ts";
 import { usage } from "./settings/usage.ts";
+import { Viewer } from "./settings/viewer.ts";
 
 const AREAS: Record<Section, [title: string, subtitle: string]> = {
   appearance: ["Appearance", "Only you see these choices. Everyone else keeps their own."],
@@ -30,17 +31,18 @@ const AREAS: Record<Section, [title: string, subtitle: string]> = {
   registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces."],
   usage: ["Usage", "Memory use over the last 30 days, measured in GB hours."],
   people: ["People", "Manage access to this CYFR and review outstanding invitations."],
-  home: ["This CYFR", "Review your standing, shared limits, and decisions made on your behalf."],
+  home: ["This CYFR", "How you stand here, and what was decided on your behalf."],
 };
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
   ["Tools", ["aqua", "servers", "registries"]],
-  ["CYFR", ["usage", "people", "home"]],
+  // Whoever sees People sees it last: nothing stands beneath that moves as the home says that they may.
+  ["CYFR", ["usage", "home", "people"]],
 ];
 
-/** What each section shows, and what ends with it. */
-const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)> = {
+/** What each section shows, and what ends with it. Its person is the `viewer`, as the home says by now: what they may do can change while Prism is open. */
+const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => void | (() => void)> = {
   appearance,
   credentials,
   shares,
@@ -57,6 +59,7 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)
 export function settings(ground: Ground, section: Section): View {
   const [title, subtitle] = AREAS[section];
   const page = new Page(ground, title, subtitle);
+  const viewer = new Viewer(ground.people);
   const sections = el(
     "nav",
     { class: "sections", id: "settings-sections", "aria-label": "Settings sections" },
@@ -65,9 +68,14 @@ export function settings(ground: Ground, section: Section): View {
         "div",
         { class: "section-group" },
         el("p", { class: "settings-group-name" }, label),
-        ...areas
-          .filter((name) => name !== "people" || ground.people.me?.administrator)
-          .map((name) => button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined })),
+        ...areas.map((name) => {
+          const goes = button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined });
+          if (name !== "people") return goes;
+          // It is there for as long as the page beside it goes by an administrator, and not before the home has said so.
+          goes.hidden = true;
+          viewer.heeds((me) => void (goes.hidden = !me?.administrator));
+          return goes;
+        }),
       ),
     ),
   );
@@ -87,6 +95,6 @@ export function settings(ground: Ground, section: Section): View {
     expand(false);
     toggle.focus();
   });
-  const end = SHOWS[section](ground, page);
+  const end = SHOWS[section](ground, page, viewer);
   return { element: el("div", { class: "settings" }, navigation, page.element), reach: (live, restarted) => page.reach(live, restarted), ...(end ? { end } : {}) };
 }

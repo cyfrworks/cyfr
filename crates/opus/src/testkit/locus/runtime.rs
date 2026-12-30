@@ -16,6 +16,7 @@ use prima::mac::Unverified;
 use prima::task::BoxFuture;
 use sanctum::testing::recipient::Locus as Signs;
 use tokio::io::{AsyncWriteExt, DuplexStream};
+use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
@@ -24,7 +25,7 @@ use super::worker::{BOOT, SERVICE};
 use crate::Opus;
 use crate::locus::stream::{self, Asked, Line};
 use crate::locus::{LocusClient, host, now_ms, random};
-use crate::ports::{DialedLocus, LocusDial, NoLocus};
+use crate::ports::{DialedLocus, LocusDial, LocusRole, NoLocus, RoleBytes};
 use crate::testkit::Spawns;
 
 /// How much of what one end says is on its way at once.
@@ -322,16 +323,16 @@ async fn answered(home: HomeId, answers: Answers, asked: Asked) {
 }
 
 impl LocusDial for Runtime {
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>> {
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>> {
         Box::pin(async {
-            let exporter = random().map_err(|_| "no entropy".to_owned())?;
+            let exporter = random().map_err(|_| NoLocus::Unreached("no entropy".to_owned()))?;
             self.waiting.send_modify(|(waiting, _)| *waiting += 1);
             let _ = self.waiting.subscribe().wait_for(|(_, holds)| !holds).await;
             self.waiting.send_modify(|(waiting, _)| *waiting -= 1);
             let (here, there) = tokio::io::duplex(ON_ITS_WAY);
             let mut state = self.state();
             if state.is_down {
-                return Err("nobody is there".to_owned());
+                return Err(NoLocus::Unreached("nobody is there".to_owned()));
             }
             let serves = self.clone().serves(there, exporter);
             state.streams.push(spawn(async move {
@@ -344,6 +345,19 @@ impl LocusDial for Runtime {
                 to: Box::new(to),
                 exporter,
             })
+        })
+    }
+
+    /// A role that a test plays listens on this machine alone, and proves nothing.
+    fn reaches<'a>(
+        &'a self,
+        _role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
+        Box::pin(async move {
+            let stream = TcpStream::connect(at).await;
+            let stream = stream.map_err(|why| NoLocus::Unreached(why.to_string()))?;
+            Ok(Box::new(stream) as RoleBytes)
         })
     }
 
