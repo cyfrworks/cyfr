@@ -13,14 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/shell"
 	"github.com/spf13/cobra"
 )
 
@@ -36,17 +34,17 @@ var uninstallCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take CYFR off this machine, with this program. It stops CYFR as cyfr down does and removes nothing else from your folder.
 
-cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It closes the CYFR app this account runs, stops the stack as cyfr down does, then removes:
+cyfr uninstall shows what it removes and what it leaves, then asks once (--yes answers; with no terminal and no --yes it removes nothing; answered no, it removes nothing and exits 0). It stops the stack as cyfr down does, then removes:
 - the stack's networks, the tailnet join's among them, and the images its compose file names (one another container still uses stays, and is said);
-- this machine's screen service, when 'cyfr access screen on' installed it, giving the screen back to its login prompt, the CYFR app (the package cyfr-desktop), wherever the system's package records hold it and this program is not the app's own, and the link to this program in /usr/local/bin, each as root through sudo;
-- this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A Homebrew install is left to 'brew uninstall --cask cyfr', and a cyfr a package of the system's installed, the CYFR app's among them, to the system's package tool.
+- the link to this program in /usr/local/bin, as root through sudo;
+- this program, by the path it runs from, and its record of the newest release in ~/.cyfr, with ~/.cyfr itself where that record is all it holds. A cyfr a package of the system's installed is left to the system's package tool.
 The program or its link stays when CYFR's folder holds it, or holds what it resolves to.
 
-Where CYFR's folder holds no CYFR, or was never made, it says so and removes this program and its link in /usr/local/bin alone. The CYFR app, the screen service, ~/.cyfr and any stack stay then, as a CYFR set up in another folder may use them: that one is taken off, with all of the above, by CYFR_FOLDER naming its folder.
+Where CYFR's folder holds no CYFR, or was never made, it says so and removes this program and its link in /usr/local/bin alone. ~/.cyfr and any stack stay then, as a CYFR set up in another folder may use them: that one is taken off, with all of the above, by CYFR_FOLDER naming its folder.
 
-CYFR never asks for, reads or keeps a password. When the screen service, the app or the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with those commands as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
+CYFR never asks for, reads or keeps a password. When the link is to go, an account outside the sudo and admin groups is refused before anything is shown or asked, with that command as one sudo line for whoever administers the machine. Otherwise, after the question and before the stack stops, CYFR says whose password sudo will ask for, when it will ask, and sudo asks in its own prompt; a refused password changes nothing, and so does a sudo that needs a password with no terminal to ask at.
 
-It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, ~/.cyfr with this account's device key, the CYFR app's own data folder, and the AppArmor profile .env names, which every CYFR on the machine may share. It ends by naming each by its path, with the command that removes it.
+It leaves every file in CYFR's folder as cyfr down leaves it (` + folderKeeps + `), the stack's volumes, ~/.cyfr with this account's device key, and the AppArmor profile .env names, which every CYFR on the machine may share. It leaves the CYFR app with its own data, and a screen service that shows CYFR on this machine's screen, where there are any. It ends by naming each, with how it is removed.
 
 Each step is said as it is done; when one fails, the command says what is already gone and what is still here.`,
 	Example: "  cyfr uninstall\n  cyfr uninstall --yes",
@@ -71,13 +69,8 @@ Each step is said as it is done; when one fails, the command says what is alread
 	},
 }
 
-// usrLocalLink is the link install.sh makes onto PATH, and screenInstalled
-// whether `cyfr access screen on` installed the screen service; tests stand in
-// for both.
-var (
-	usrLocalLink    = "/usr/local/bin/cyfr"
-	screenInstalled = func() bool { return fileExists(screenUnit) }
-)
+// usrLocalLink is the link install.sh makes onto PATH; tests stand in for it.
+var usrLocalLink = "/usr/local/bin/cyfr"
 
 // uninstallPlan is what cyfr uninstall removes and leaves, read before
 // anything is removed.
@@ -88,25 +81,10 @@ type uninstallPlan struct {
 	alone   bool
 	project string
 	images  []string
-	screen  bool
-	cask    bool
-	// app is whether the CYFR app's package goes: dpkg holds it, and the
-	// package records say this program is none of a package's, so the
-	// removal never takes this program with it.
-	app bool
 	// packaged is the program's path where a package installed it, owner
 	// that package, or where the package records cannot tell (doubt, why),
 	// and then it stays (packageOf).
 	packaged, owner, doubt string
-	// bundle is the installed app's bundle on macOS, which the uninstall
-	// removes whole once the app is closed, the cyfr it carries with it;
-	// a cask's is Homebrew's. msi is whether Windows Installer installed
-	// the app, which the uninstall names the removal of. bundled is this
-	// program where it is the cyfr inside an app (appBundleOf), which
-	// goes only with its app, never alone: removed alone, it breaks the
-	// app's signature.
-	bundle, bundled string
-	msi             bool
 	// self and link are the program and its link onto PATH, which the
 	// uninstall removes; inFolder are those of them the project folder
 	// holds, or holds what they resolve to, which stay.
@@ -127,11 +105,9 @@ type uninstallPlan struct {
 	// nothing: it goes with the cache. ownLink is where it links, where it
 	// is a link, which alone goes. "" otherwise.
 	ownGone, ownLink string
-	// appData is the folder the CYFR app's engine keeps for this account,
-	// with the key that this account's device keys are encrypted under on
-	// macOS and Windows through the system's own store: it stays. ""
-	// when there is none or the folder holds it.
-	appData string
+	// parts are what else of CYFR's this computer holds (installedParts),
+	// which stay, but for one the folder holds.
+	parts []installedPart
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
 	// the machine may share it, so it stays. "" when there is none.
@@ -153,7 +129,7 @@ func readUninstallPlan() (*uninstallPlan, error) {
 
 // readUninstallPlanOf is readUninstallPlan for CYFR's folder dir, which with
 // alone holds no CYFR, and may not be there. Of what is installed then, this
-// program and its link go where neither is a package's, a cask's or the app's.
+// program and its link go where neither is a package's.
 func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 	realDir, err := filepath.EvalSymlinks(dir)
 	if alone && errors.Is(err, fs.ErrNotExist) {
@@ -162,7 +138,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &uninstallPlan{dir: dir, alone: alone, project: access.ProjectName(dir), screen: !alone && screenInstalled(), cask: caskInstalled()}
+	p := &uninstallPlan{dir: dir, alone: alone, project: access.ProjectName(dir)}
 	// removable is the one rule every removal passes: what the project
 	// folder holds, or holds the target of, stays, and is named.
 	removable := func(path string) bool {
@@ -178,63 +154,28 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 			break
 		}
 	}
-	if !p.cask {
-		if self, err := selfExecutable(); err == nil {
-			// Run through the app's own link onto PATH, which macOS names
-			// this program by, this program is the app's cyfr, and the
-			// link is the link to it.
-			if self == usrLocalLink && isInstalledAppCyfr(self) {
-				if carried, err := appCyfr(); err == nil {
-					self = carried
-				}
-			}
-			owner, perr := packageOf(self)
-			real, rerr := filepath.EvalSymlinks(self)
-			inApp := rerr == nil && (appBundleOf(real) != "" || isInstalledAppCyfr(self))
-			if removable(self) {
-				// A doubt never removes.
-				switch {
-				case perr != nil:
-					p.packaged, p.doubt = self, perr.Error()
-				case owner != "":
-					p.packaged, p.owner = self, owner
-				case inApp:
-					p.bundled = self
-				default:
-					p.self = self
-				}
-			}
-			// A program that is a package's, or may be, never removes the
-			// app's package, which may be its own: that is the system's
-			// package tool's to do, as this program is.
-			p.app = !alone && perr == nil && owner == "" && machine.installed(appPackage)
-			carried, cerr := appCyfr()
+	if self, err := selfExecutable(); err == nil {
+		owner, perr := packageOf(self)
+		if removable(self) {
+			// A doubt never removes.
 			switch {
-			case alone || cerr != nil || !machine.appPresent():
-			case runtime.GOOS == "darwin":
-				if bundle := appBundleOf(carried); bundle != "" && removable(bundle) {
-					p.bundle = bundle
-				}
-			case runtime.GOOS == "windows":
-				p.msi = true
+			case perr != nil:
+				p.packaged, p.doubt = self, perr.Error()
+			case owner != "":
+				p.packaged, p.owner = self, owner
+			default:
+				p.self = self
 			}
-			// The link onto PATH goes with what it links: this program, or
-			// the app's own cyfr where the app goes.
-			if target, lerr := filepath.EvalSymlinks(usrLocalLink); rerr == nil && lerr == nil && usrLocalLink != self &&
-				(!alone || p.self != "") && (target == real || (p.bundle != "" && samePath(target, carried))) {
-				p.link = removable(usrLocalLink)
-			}
+		}
+		// The link onto PATH goes with what it links, this program.
+		if (!alone || p.self != "") && usrLocalLink != self && samePath(usrLocalLink, self) {
+			p.link = removable(usrLocalLink)
 		}
 	}
 	if own, err := accountFolder(); err == nil && !resolvesInto(realDir, own) {
 		p.readOwn(own)
 	}
-	// The engine's own place for an app of this name (app.getPath userData).
-	if configs, err := os.UserConfigDir(); err == nil {
-		if data := filepath.Join(configs, "CYFR"); !resolvesInto(realDir, data) {
-			p.appData = data
-		}
-	}
+	p.parts = installedParts(machine.system(), func(path string) bool { return machine.there(path) && !resolvesInto(realDir, path) })
 	name := apparmor.ProfileName
 	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
 		name = values[appArmorEnv]
@@ -273,14 +214,7 @@ func (p *uninstallPlan) readOwn(own string) {
 		return
 	}
 	p.own = own
-	for _, keys := range []func() (string, error){shell.DeviceFolder, shell.AppFolder} {
-		if folder, err := keys(); err == nil {
-			if _, err := os.Lstat(folder); err == nil {
-				p.ownsKey = true
-				break
-			}
-		}
-	}
+	p.ownsKey = slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == "device" || e.Name() == "app" })
 }
 
 // ownWords say what this program's folder for this account holds.
@@ -375,19 +309,6 @@ func (p *uninstallPlan) show(out io.Writer) {
 		}
 		fmt.Fprintln(out, stack)
 	}
-	if p.screen {
-		fmt.Fprintln(out, "  this machine's screen service, which gives the screen back to its login prompt")
-	}
-	if p.app {
-		fmt.Fprintln(out, "  the CYFR app, the package "+appPackage)
-	}
-	if p.bundle != "" {
-		if p.bundled != "" && appBundleOf(p.bundled) == p.bundle {
-			fmt.Fprintf(out, "  the CYFR app, %s, once it is closed, and this program inside it\n", p.bundle)
-		} else {
-			fmt.Fprintf(out, "  the CYFR app, %s, once it is closed\n", p.bundle)
-		}
-	}
 	if p.self != "" {
 		program := "  this program, " + p.self
 		if p.link {
@@ -396,8 +317,6 @@ func (p *uninstallPlan) show(out io.Writer) {
 		fmt.Fprintln(out, program)
 	} else if p.packaged != "" && p.link {
 		fmt.Fprintln(out, "  this program's link "+usrLocalLink)
-	} else if p.bundle != "" && p.link {
-		fmt.Fprintln(out, "  the CYFR app's link "+usrLocalLink)
 	}
 	switch {
 	case p.ownGone != "" && p.cache != "":
@@ -409,7 +328,7 @@ func (p *uninstallPlan) show(out io.Writer) {
 	}
 	fmt.Fprintln(out, "It leaves, as they are:")
 	if p.alone {
-		fmt.Fprintf(out, "  a CYFR set up in another folder, the CYFR app and this machine's screen service: %s=<that folder> cyfr uninstall takes them off\n", folderVar)
+		fmt.Fprintf(out, "  a CYFR set up in another folder: %s=<that folder> cyfr uninstall takes it off\n", folderVar)
 	} else {
 		fmt.Fprintf(out, "  every file in %s, CYFR's data among them, as cyfr down leaves it\n", p.dir)
 	}
@@ -422,19 +341,11 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if p.own != "" {
 		fmt.Fprintln(out, "  "+p.ownWords())
 	}
-	if p.appData != "" {
-		fmt.Fprintln(out, "  the CYFR app's own data, in "+p.appData)
+	for _, part := range p.parts {
+		fmt.Fprintln(out, "  "+part.what)
 	}
 	if p.appArmor != "" {
 		fmt.Fprintf(out, "  this machine's AppArmor profile %s, which every CYFR on it may share\n", p.appArmor)
-	}
-	if p.cask {
-		fmt.Fprintln(out, "  this program, which Homebrew installed: remove it with 'brew uninstall --cask cyfr'")
-	}
-	if p.msi {
-		fmt.Fprintln(out, "  the CYFR app, which Windows Installer installed, and the cyfr inside it: remove CYFR in Windows' Settings, Apps, Installed apps")
-	} else if p.bundled != "" && p.bundle == "" {
-		fmt.Fprintf(out, "  this program, %s, inside the CYFR app at %s, which goes with the app alone\n", p.bundled, appBundleOf(p.bundled))
 	}
 	if p.owner != "" {
 		fmt.Fprintf(out, "  this program, %s, which the package %s installed: remove it with the system's package tool ('sudo apt remove %s')\n", p.packaged, p.owner, p.owner)
@@ -547,40 +458,31 @@ func stackVolumes(ctx context.Context, project string) ([]string, error) {
 	return strings.Fields(string(res.Stdout)), err
 }
 
-// rootCommands are the uninstall's commands as root, in the order it runs
-// them: the screen service's, the app's, then the link's removal.
+// rootCommands are the uninstall's commands as root: the link's removal,
+// where it goes.
 func (p *uninstallPlan) rootCommands() []string {
-	var commands []string
-	if p.screen {
-		commands = append(commands, screenOffCommands...)
-	}
-	if p.app {
-		commands = append(commands, appRemoval)
-	}
 	if p.link {
-		commands = append(commands, linkRemoval())
+		return []string{linkRemoval()}
 	}
-	return commands
+	return nil
 }
-
-// appRemoval is the root command that removes the CYFR app's package.
-const appRemoval = "apt-get remove -y " + appPackage
 
 // linkRemoval is the root command that removes the link onto PATH.
 func linkRemoval() string { return shellQuote([]string{"rm", "-f", "--", usrLocalLink}) }
 
 // left names what the uninstall left, each by its path, with the one
 // command that removes it where no package tool or installer does: CYFR's
-// folder, the stack's volumes, this program's folder for this account, the
-// CYFR app's own and the AppArmor profile, each of which holds the person's data or may serve
-// another CYFR, so this command removes none of them itself. In a run
-// through the docker group (groupRunning) the volumes' command is said to
-// need a new login, since this terminal's docker is refused until then.
+// folder, the stack's volumes, this program's folder for this account, what
+// else of CYFR's this computer holds and the AppArmor profile, each of which
+// holds the person's data or may serve another CYFR, so this command removes
+// none of them itself. In a run through the docker group (groupRunning) the
+// volumes' command is said to need a new login, since this terminal's docker
+// is refused until then.
 func (p *uninstallPlan) left(volumes []string) string {
 	var b strings.Builder
 	if p.alone {
 		b.WriteString("Done. Left as they were:\n")
-		fmt.Fprintf(&b, "  Docker, the CYFR app, this machine's screen service, and a CYFR set up in another folder than %s\n", p.dir)
+		fmt.Fprintf(&b, "  Docker, and a CYFR set up in another folder than %s\n", p.dir)
 	} else {
 		b.WriteString("CYFR is uninstalled. Left as they were:\n")
 		fmt.Fprintf(&b, "  every file in %s, CYFR's data among them, which this command removes:\n    %s\n", p.dir, folderRemoval(p.dir))
@@ -591,13 +493,8 @@ func (p *uninstallPlan) left(volumes []string) string {
 	if p.own != "" {
 		fmt.Fprintf(&b, "  %s, which this command removes:\n    %s\n", p.ownWords(), removal(p.own, false))
 	}
-	if p.appData != "" {
-		fmt.Fprintf(&b, "  the CYFR app's own data, in %s, which this command removes:\n    %s\n", p.appData, removal(p.appData, false))
-	}
-	if p.msi {
-		b.WriteString("  the CYFR app and the cyfr inside it, which Windows Installer removes: CYFR in Windows' Settings, Apps, Installed apps\n")
-	} else if p.bundled != "" && p.bundle == "" {
-		fmt.Fprintf(&b, "  this program, %s, inside the CYFR app at %s\n", p.bundled, appBundleOf(p.bundled))
+	for _, part := range p.parts {
+		fmt.Fprintf(&b, "  %s, %s\n", part.what, part.removes)
 	}
 	if p.owner != "" {
 		fmt.Fprintf(&b, "  this program, %s, with the package %s\n", p.packaged, p.owner)
@@ -652,24 +549,14 @@ func (r *uninstallRun) failed(step string, err error) error {
 	return errors.New(b.String())
 }
 
-// run closes the CYFR app this account runs, before anything stops or goes,
-// then removes, in order: the stack's containers, stopped as cyfr down
-// stops them, under the lock it keeps; the screen service, the app's
-// package and the link onto PATH as root; on macOS the app's bundle; the
-// networks and images; and the program. The plan holds nothing the project
-// folder holds or holds the target of. A plan of this program alone goes its
-// own way (alone).
+// run removes, in order: the stack's containers, stopped as cyfr down stops
+// them, under the lock it keeps; the link onto PATH as root; the networks and
+// images; and the program. The plan holds nothing the project folder holds or
+// holds the target of. A plan of this program alone goes its own way (alone).
 func (r *uninstallRun) run(ctx context.Context) error {
 	p := r.p
 	if p.alone {
 		return r.alone()
-	}
-	// An app left open writes its folder again once that is removed, however
-	// the app itself goes.
-	if ran, err := quitApp(); err != nil {
-		return fmt.Errorf("cyfr uninstall stopped: the CYFR app did not close (%w). Nothing was stopped or removed. Close the app, then run 'cyfr uninstall' again.", err)
-	} else if ran {
-		fmt.Fprintln(r.out, "Closed the CYFR app.")
 	}
 	e, unlock, _, err := stopStack(ctx, "uninstall", r.out)
 	if err != nil {
@@ -677,28 +564,8 @@ func (r *uninstallRun) run(ctx context.Context) error {
 	}
 	defer unlock()
 	r.done("the stack's containers")
-	if p.screen {
-		for _, c := range screenOffCommands {
-			if err := machine.apply(r.out, []string{c}); err != nil {
-				return r.failed("giving the screen back ("+c+")", err)
-			}
-		}
-		r.done("the screen service")
-	}
-	if p.app {
-		if err := machine.apply(r.out, []string{appRemoval}); err != nil {
-			return r.failed("removing the CYFR app ("+appRemoval+")", err)
-		}
-		r.done("the CYFR app")
-	}
 	if err := r.link(); err != nil {
 		return err
-	}
-	if p.bundle != "" {
-		if err := os.RemoveAll(p.bundle); err != nil {
-			return r.failed("removing the CYFR app "+p.bundle, err)
-		}
-		r.done("the CYFR app")
 	}
 	if err := r.stack(ctx, e); err != nil {
 		return err
@@ -706,8 +573,8 @@ func (r *uninstallRun) run(ctx context.Context) error {
 	return r.program()
 }
 
-// alone removes this program and its link onto PATH, and nothing else: no app
-// is closed, and Docker is asked nothing.
+// alone removes this program and its link onto PATH, and nothing else: Docker
+// is asked nothing.
 func (r *uninstallRun) alone() error {
 	if err := r.link(); err != nil {
 		return err

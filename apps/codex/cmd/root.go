@@ -133,11 +133,6 @@ var errQuestionInterrupted = errors.New("Interrupted; nothing was written.")
 // lock released, rather than die with them; it answers the status the
 // process exits with (Run).
 func Main() int {
-	// The app's update service is read before the command line: root runs
-	// none of cyfr's commands.
-	if status, ok := appUpdateService(os.Args); ok {
-		return status
-	}
 	// A second run through the docker group takes its command from the
 	// environment (takeGroupRun), and no command started inherits it.
 	args, continued, err := takeGroupRun(os.Args[1:])

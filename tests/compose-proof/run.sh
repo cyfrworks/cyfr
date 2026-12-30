@@ -346,7 +346,7 @@ vectors, code, path = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
 given = dict(a.split("=", 1) for a in sys.argv[4:])
 text = re.sub(r"\s+", " ", open(path, errors="replace").read())
 templates = [v["template"] for r in vectors["refusals"] if r["code"] == code for v in r["variants"]]
-templates += [v["refusal"]["sentence"] for v in vectors["boot"] if "refusal" in v and v["refusal"]["code"] == code]
+templates += [v["refusal"]["sentence"] for v in vectors["heads"] if "refusal" in v and v["refusal"]["code"] == code]
 for template in templates:
     template = re.sub(r"\s+", " ", template)
     pattern, slots = "", []
@@ -396,10 +396,10 @@ expected() {
   printf '%s\n' "$value"
 }
 
-boot_sentence() {
+head_sentence() {
   python3 -I -c '
 import json, sys
-for v in json.load(open(sys.argv[1]))["boot"]:
+for v in json.load(open(sys.argv[1]))["heads"]:
     if v["name"] == sys.argv[2]:
         print(v["refusal"]["sentence"]); break
 else:
@@ -1480,8 +1480,8 @@ modes_case() {
 
   env_set CYFR_HOST cyfr.example.com
   refused_before_start "none with another host" access_none_mismatch key=CYFR_HOST value=cyfr.example.com
-  sentence_text="$(expected "boot sentence 'none with a host'" boot_sentence 'none with a host')" || exit 1
-  grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the boot's own"
+  sentence_text="$(expected "sentence of the head 'none with a host'" head_sentence 'none with a host')" || exit 1
+  grep -qF -- "$sentence_text" "$WORK/refused-up.log" || fail "cyfr up's sentence is not the refused head's own"
   env_set CYFR_HOST localhost
 
   env_set CYFR_CRYPTO_KEYRING '{"primary":"k1","keys":{"k1":"deadbeef"}}'

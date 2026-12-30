@@ -239,7 +239,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
-| `link` | `cyfr-link-control/v1` | `link.json`, `link_code.json` |
+| `link` | `cyfr-link-control/v1` | `link.json` |
 | `mcp` | Message shapes and error codes | `mcp_wire.json` |
 | `entry` | `EntryRef`, version ordering, and path safety | `entry_refs.json` |
 | `form` | JSON representation of a reagent's typed functions | `json_form.json` |

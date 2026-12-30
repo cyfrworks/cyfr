@@ -45,7 +45,7 @@ const (
 
 	tellerSocket = "/run/cyfr/teller.sock"
 	edgeSocket   = "/run/cyfr-edge/http.sock"
-	linkSocket   = DefaultSocket
+	linkSocket   = "/run/cyfr-link/endpoint.sock"
 	prismFolder  = "/usr/share/cyfr/prism"
 	seedFolder   = "/usr/share/cyfr/seed"
 )
@@ -71,21 +71,8 @@ const (
 
 // homeLabel is the label that says which home cyfrd's container was made for:
 // every one of this machine's is at an address of the same form, so that the
-// address does not tell one from another (PublishedBy).
+// address does not tell one from another.
 const homeLabel = "run.cyfr.home"
-
-// publishedHome is what more is read of a published container: the home it was
-// made for.
-const publishedHome = `,"home":{{json (index .Config.Labels "` + homeLabel + `")}}`
-
-// HomeNamed is the home .env's values name, by its id.
-func HomeNamed(values map[string]string) (string, error) {
-	id := strings.TrimSpace(values[InstanceVar])
-	if id == "" {
-		return "", fmt.Errorf("its .env names no CYFR (%s)", InstanceVar)
-	}
-	return id, nil
-}
 
 // digestLabel is the label by which compose makes a container again whose
 // file (a description, a policy) is not the one it was started with.
@@ -222,18 +209,18 @@ func published(h Head) ([]Listener, error) {
 // So a network a compose file adds to that would be let in as this machine
 // is. A cyfrd in the host's network is refused too: nothing is published
 // there, and it is on no network of the stack's.
-func checkPublished(c config, b Boot) error {
+func checkPublished(c config, h Head) error {
 	cyfrd := c.Services[CyfrService]
 	if cyfrd.NetworkMode != "" {
 		return fmt.Errorf("access: the stack's %s service runs in another network than its own (network_mode: %s), where nothing holds it to where it is published. Nothing started. Remove network_mode from it", CyfrService, cyfrd.NetworkMode)
 	}
-	want, err := published(b.Head)
+	want, err := published(h)
 	if err != nil {
 		return err
 	}
 	for _, p := range cyfrd.Ports {
 		at := slices.IndexFunc(want, func(l Listener) bool {
-			return p.Target == b.Head.Port && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
+			return p.Target == h.Port && cmp.Or(p.Protocol, "tcp") == "tcp" && p.HostIP == l.Address && p.Published == strconv.Itoa(l.Port)
 		})
 		if at < 0 {
 			return fmt.Errorf("access: the stack's configuration publishes %s's port %s, and it is published on this machine's own loopback alone, where cyfr publishes it. Nothing started. Remove that publication from the compose file that adds it", CyfrService, p)

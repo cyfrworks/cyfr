@@ -59,8 +59,7 @@ func (e *Engine) readState() (envState, error) {
 	if st.headErr == nil && st.head.Browser == BrowserProxy {
 		st.cur.Publish = st.head.Publish
 	}
-	trust, err := proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
-	st.cur.Trusted, st.cur.TrustErr = trust.Kind != "", err
+	st.cur.Trusted, st.cur.TrustErr = proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
 	// A switch of the browser address keeps the link as .env holds it.
 	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"]) == LinkOn
 	switch port := strings.TrimSpace(values["CYFR_PORT"]); {
@@ -95,18 +94,19 @@ func headOf(values map[string]string, retired ...string) (Head, error) {
 	if err := checkSettings(values, retired); err != nil {
 		return Head{}, err
 	}
-	return bootEnvHead(values)
+	return linkedHead(values)
 }
 
-func bootEnvHead(values map[string]string) (Head, error) {
-	b, err := ResolveBoot(BootInput{File: values, Process: values, Release: true})
+// linkedHead is ReadHead with the tunnel key the head's link is named by.
+func linkedHead(values map[string]string) (Head, error) {
+	h, err := ReadHead(values)
 	if err != nil {
 		return Head{}, err
 	}
 	if _, err := linkOf(values[link.PublicVar]); err != nil {
 		return Head{}, err
 	}
-	return b.Head, nil
+	return h, nil
 }
 
 func (e *Engine) envHead() (Head, error) {
@@ -352,8 +352,8 @@ func (e *Engine) machine(ctx context.Context) (*Join, error) {
 func switchDigest(r SwitchRequest) string {
 	return requestDigest(map[string]any{
 		"op": "switch", "browser": r.Target.Browser, "domain": r.Target.Domain, "acme_email": r.Target.ACMEEmail, "publish": r.Target.Publish,
-		"proxy_hops": r.Target.Hops, "proxy_cidrs": r.Target.CIDRs,
-		"join_id": r.JoinID, "old_digest": r.OldDigest, "new_digest": r.NewDigest,
+		"proxy_hops": r.Target.Hops,
+		"join_id":    r.JoinID, "old_digest": r.OldDigest, "new_digest": r.NewDigest,
 	})
 }
 

@@ -26,7 +26,6 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/repotest"
-	"github.com/cyfr/codex/internal/version"
 )
 
 // Each answer to the first run's question of another way in runs the
@@ -70,23 +69,6 @@ func TestEachAnswerOfTheFirstRunStartsItsWayIn(t *testing.T) {
 				t.Errorf("the lock is still held, by %s", holder)
 			}
 		})
-	}
-}
-
-// The screen's answer runs cyfr access screen on.
-func TestTheFirstRunPutsCYFROnTheScreenChosen(t *testing.T) {
-	m := standInMachine(t)
-	m.reachable = true
-	machine.monitor = func() bool { return true }
-	s := newFirstRunScenario(t)
-	// The app of this cyfr's release is there, so nothing is downloaded.
-	m.app = version.Version
-	out, err := firstUp(t, true, "5")
-	if err != nil {
-		t.Fatalf("cyfr up: %v\n%s", err, out)
-	}
-	if len(m.applied) != 1 || !slices.Contains(m.applied[0], "systemctl enable cyfr-screen") || len(s.engine.switches) != 0 {
-		t.Errorf("applied %q and switched %+v, want the screen's commands alone\n%s", m.applied, s.engine.switches, out)
 	}
 }
 
@@ -388,10 +370,10 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 		}, home + " brings CYFR's sign-in page, and the live connection its pages need does not come through ("},
 		{"it cannot reach CYFR", func(t *testing.T) {
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
-		}, home + " does not bring CYFR's sign-in page (unreachable (the sign-in page at " + home + " answered HTTP 502))."},
+		}, home + " does not bring CYFR's sign-in page (the sign-in page at " + home + " answered HTTP 502)."},
 		{"another site", func(t *testing.T) {
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("Welcome to nginx!")) }))
-		}, home + " does not bring CYFR's sign-in page (the sign-in page at " + home + " names no directory the app can use (missing))."},
+		}, home + " does not bring CYFR's sign-in page (the sign-in page at " + home + " names no directory of accounts (missing))."},
 		{"a certificate for another name", func(t *testing.T) {
 			personsProxy(t, http.NotFoundHandler())
 			proxyClient.Transport.(*http.Transport).TLSClientConfig.ServerName = "elsewhere.test"

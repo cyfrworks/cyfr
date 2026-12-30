@@ -297,13 +297,13 @@ func TestAuthKeyFingerprintIsTheTrimmedKeys(t *testing.T) {
 	}
 }
 
-// A switch refuses a stated trust every start would refuse, by the boot's
+// A switch refuses a stated trust every start would refuse, by the start's
 // own refusal and with the stack stopped, before .env is written: each
-// boot vector the trust's rule refuses (contracts/vectors/access.json) is
+// .env among the vectors the trust's rule refuses (contracts/vectors/access.json) is
 // the input, to every kind with a proxy listener.
 func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 	var cases int
-	for _, v := range readVectors(t).Boot {
+	for _, v := range readVectors(t).Heads {
 		key := ""
 		if v.Refusal != nil && v.Refusal.Code == "access_setting_invalid" {
 			key = v.Refusal.Payload["key"]
@@ -319,7 +319,7 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 		} {
 			h := newHome(t)
 			old := h.head().Digest()
-			before := h.env() + key + "=" + v.Input.Process[key] + "\n"
+			before := h.env() + key + "=" + v.Env[key] + "\n"
 			writeFile(t, filepath.Join(h.dir, ".env"), []byte(before))
 			if _, err := h.e.Preview(bg, target, ""); refusalCode(err) != "access_setting_invalid" {
 				t.Errorf("%s: the preview to %s answered %v", v.Name, target.Browser, err)
@@ -329,7 +329,7 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 			// The refusal names the setting; its value is redacted as every
 			// .env value an engine refusal carries.
 			if !errors.As(err, &r) || r.Code != "access_setting_invalid" || r.Payload["key"] != key || rc.Outcome == "ok" {
-				t.Errorf("%s: the switch to %s answered %+v, %v; want the boot's refusal of %s", v.Name, target.Browser, rc, err, key)
+				t.Errorf("%s: the switch to %s answered %+v, %v; want the start's refusal of %s", v.Name, target.Browser, rc, err, key)
 			}
 			if h.env() != before {
 				t.Errorf("%s: the refused switch to %s wrote .env:\n%s", v.Name, target.Browser, h.env())
@@ -337,7 +337,7 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 		}
 	}
 	if cases == 0 {
-		t.Fatal("the access vectors hold no trust the boot refuses")
+		t.Fatal("the access vectors hold no trust a start refuses")
 	}
 }
 

@@ -312,7 +312,7 @@ A release runs only on a database that its own version of the database's layout 
 cyfr uninstall
 ```
 
-It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. The last lines name each, with the command that removes it.
+It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. A CYFR app on this computer stays too, with its data and keys, and so does a `cyfr-screen` service. The last lines name each, and how to remove it.
 
 ## Hosting many CYFRs
 

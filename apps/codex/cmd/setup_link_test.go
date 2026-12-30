@@ -90,20 +90,18 @@ func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
 	}
 }
 
-// The first `cyfr up` says how the first person is set up: on this machine's
-// screen when the cyfr-screen service runs, after a reboot when it is enabled
-// and not running, otherwise through the setup link, from a phone or laptop
-// with Tailscale on for a tailnet address. A link at no browser address is said
+// The first `cyfr up` says how the first person is set up: through the
+// setup link, from a phone or laptop with Tailscale on for a tailnet address. A link at no browser address is said
 // as it opens on this computer, and over SSH with what brings that address to
 // the person's own. Any later start says the start and Prism's addresses alone.
 func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
 	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
 	for _, c := range []struct {
-		name, env                string
-		enabled, active, display bool
-		later, remote            bool
-		after                    string
+		name, env     string
+		display       bool
+		later, remote bool
+		after         string
 		// opens is whether the setup link is said as it opens on this computer.
 		opens bool
 	}{
@@ -113,9 +111,7 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		{name: "local with a display", env: local, display: true, opens: true},
 		{name: "local with no display", env: local, opens: true},
 		{name: "local over SSH", env: local, remote: true, opens: true},
-		{name: "a screen to reboot into", env: local, enabled: true, after: "Now run sudo reboot. This screen opens setup at power-on.\n", opens: true},
-		{name: "a screen that runs", env: local, enabled: true, active: true, after: "Setup is on this screen (Ctrl+Alt+F1).\n", opens: true},
-		{name: "a later start", env: scenarioEnv, later: true, enabled: true},
+		{name: "a later start", env: scenarioEnv, later: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -125,9 +121,8 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			}
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
 			stubLauncher(t, c.display, nil)
-			savedScreen, savedRemote := machine.screenService, machine.remote
-			t.Cleanup(func() { machine.screenService, machine.remote = savedScreen, savedRemote })
-			machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
+			savedRemote := machine.remote
+			t.Cleanup(func() { machine.remote = savedRemote })
 			machine.remote = func() bool { return c.remote }
 			overSSH(t)
 			head, err := (&fakeEngine{s: s.engine, dir: s.project}).Head()

@@ -47,7 +47,6 @@
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "tests/slice-proof"],
       "identity": ["crates/prima", "crates/sanctum"],
-      "invitation_qr": [],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],
       "registry_wire": ["crates/compendium"],
@@ -55,9 +54,7 @@
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
       "access": ["scripts/ci"],
-      "desktop-process": [],
       "link": ["crates/emissary", "crates/prima"],
-      "link_code": [],
       "release_manifest": ["scripts/release", "web/prism/kernel"],
       "restore_barrier": ["crates/cyfrd"]
     }},

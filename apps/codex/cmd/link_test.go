@@ -16,7 +16,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
-	"github.com/cyfr/codex/internal/setup"
+	"github.com/cyfr/codex/internal/qr"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -52,7 +52,7 @@ func linkText(l link.Link) string { return linkMarker + l.String() + "\n" }
 // the QR code of the text, then the text.
 func linkSaid(t *testing.T, line, text string) string {
 	t.Helper()
-	code, err := setup.QRText(text)
+	code, err := qr.Text(text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,9 +159,6 @@ func TestUpPrintsTheLink(t *testing.T) {
 	s := linkScenario(t, "")
 	askTerminal = func() bool { return true }
 	stubLauncher(t, true, nil)
-	saved := machine.screenService
-	t.Cleanup(func() { machine.screenService = saved })
-	machine.screenService = func() (bool, bool, error) { return false, false, nil }
 	l := serverLink(t)
 	s.answer("rpc.out", "booting\n"+linkText(l))
 	s.fresh()
@@ -604,11 +601,15 @@ func TestARotateIsOfTheLinkAlone(t *testing.T) {
 	s := linkScenario(t, "")
 	private := func() string {
 		t.Helper()
-		_, _, address, err := access.ReadProjectAlone(s.project)
+		e, err := openEngine(s.project)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return address
+		words, err := e.Words()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return words.Private
 	}
 	before := private()
 	if err := runLink(t.Context(), "rotate", true, "", &strings.Builder{}); err != nil {

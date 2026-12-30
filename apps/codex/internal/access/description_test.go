@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -374,7 +373,7 @@ func TestNoOtherPublicationStands(t *testing.T) {
 	if err := yaml.Unmarshal([]byte("services:\n  cyfrd:\n    network_mode: host\n"), &c); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkPublished(c, Boot{Head: Head{Browser: BrowserNone, Port: 4000}}); err == nil || !strings.Contains(err.Error(), "network_mode: host") {
+	if err := checkPublished(c, Head{Browser: BrowserNone, Port: 4000}); err == nil || !strings.Contains(err.Error(), "network_mode: host") {
 		t.Errorf("a cyfrd in the host's network answered %v", err)
 	}
 }
@@ -831,8 +830,8 @@ func TestNoAddressTrustsNoProxy(t *testing.T) {
 	}
 }
 
-// A home's container says which home it was made for, and a published one is
-// told by it: every home of this machine's is at an address of the same form.
+// A home's container says which home it was made for: every home of this
+// machine's is at an address of the same form.
 func TestAContainerSaysWhichHomeItIsOf(t *testing.T) {
 	h := newHome(t)
 	if _, err := h.e.ComposeArgs(bg, h.head(), "ps"); err != nil {
@@ -848,19 +847,6 @@ func TestAContainerSaysWhichHomeItIsOf(t *testing.T) {
 	}
 	if got := c.Services["cyfrd"].Labels[homeLabel]; got != testInstance {
 		t.Errorf("cyfrd's container says it is of %v, want %s", got, testInstance)
-	}
-	if id, err := HomeNamed(map[string]string{InstanceVar: " " + testInstance + " "}); err != nil || id != testInstance {
-		t.Errorf(".env names the home %q, %v", id, err)
-	}
-	if _, err := HomeNamed(map[string]string{}); err == nil {
-		t.Error("an .env that names no home names one")
-	}
-	served := &answering{answers: map[string]string{"ps": "c1\n", "inspect": `{"id":"c1","running":true,"started":"t1","dir":` + strconv.Quote(h.dir) + `,"ports":{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"}]},"home":"` + testInstance + `"}`}}
-	if got, ok, err := PublishedBy(bg, served, h.dir, "cyfrd", 4000); err != nil || !ok || got.Home != testInstance {
-		t.Errorf("Docker's word is %+v, %v, %v", got, ok, err)
-	}
-	if !strings.Contains(strings.Join(served.calls[1], " "), `(index .Config.Labels "`+homeLabel+`")`) {
-		t.Errorf("Docker was not asked for it: %v", served.calls[1])
 	}
 }
 
