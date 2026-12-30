@@ -225,7 +225,7 @@ impl Fact {
 
     /// The same of one that is shown whole or not at all. None where it is too
     /// long for that.
-    pub fn whole(label: &str, text: &str) -> Option<Vec<Self>> {
+    pub fn in_full(label: &str, text: &str) -> Option<Vec<Self>> {
         let (facts, more) = Self::cut(label, text);
         (more == 0).then_some(facts)
     }

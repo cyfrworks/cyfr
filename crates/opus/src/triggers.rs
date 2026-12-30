@@ -628,7 +628,7 @@ pub(crate) fn shown_whole(
         Reason::new("proposal_too_long"),
         "This is too long to be shown whole to the person who is asked about it. They can set it themselves.",
     );
-    match Fact::whole(label, text) {
+    match Fact::in_full(label, text) {
         Some(facts) => Ok(facts),
         None if is_by_a_turn => Err(TOO_LONG),
         None => Ok(Vec::new()),
