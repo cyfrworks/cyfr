@@ -379,6 +379,42 @@ func TestAPageFromAnEarlierStayOfTheHomeIsNoWordOfThisOne(t *testing.T) {
 	}
 }
 
+// The node that hands a home over is ended once the other has taken where the home keeps
+// something, and before that one has claimed the home. It signs the home over again, and the
+// list stays the other's to change. What the other wrote of an earlier stay is not taken for
+// that.
+func TestTheNodeThatHandsAHomeOverLeavesTheListToTheOneThatTookIt(t *testing.T) {
+	t.Parallel()
+	in, all := nodes(t, 2)
+	a, b := all[0], all[1]
+	b.has(1, nil)
+	must(t, b.Adds(t.Context(), home, one))
+	b.goes(a, 1)
+	a.goes(b, 2)
+	old := bytes.Clone(in.Get(at))
+	b.goes(a, 3)
+	must(t, a.rows.Inherit(home, a.self(), []string{one, two}))
+	must(t, a.Adds(t.Context(), home))
+	a.has(4, offers(b))
+	in.Put(at, old)
+	must(t, a.Passes(t.Context(), home, b.self(), 4))
+	must(t, b.Takes(t.Context(), home, a.self(), 4, true))
+	if got := b.at(); !slices.Equal(got, []string{one, two}) {
+		t.Errorf("it knows of %v", got)
+	}
+	taken := bytes.Clone(in.Get(at))
+	must(t, a.Passes(t.Context(), home, b.self(), 4))
+	if !bytes.Equal(in.Get(at), taken) {
+		t.Error("it is another once it is signed over again")
+	}
+	b.has(5, nil)
+	must(t, b.Adds(t.Context(), home, three))
+	must(t, b.Drops(t.Context(), home, one))
+	if got := b.signed(); !slices.Equal(got, []identity.Handover{a.over(b, 4)}) {
+		t.Errorf("it is signed over by %+v", got)
+	}
+}
+
 // Of a home that is no more nothing is written, whoever had it.
 func TestNothingIsSignedOfAHomeThatIsNoMore(t *testing.T) {
 	t.Parallel()

@@ -402,6 +402,41 @@ func TestAHomeDoesNotComeByAnOlderWordOfWhereItKeepsSomething(t *testing.T) {
 	}
 }
 
+// The node that a home leaves is started again as the other has all of it and has yet to claim
+// it, as where the home does not open there at once. It signs the home over once more, and the
+// home is placed on new nodes and removed as any other.
+func TestAHomeThatCameIsPlacedWhateverWasStartedAgain(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	one, two := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	if err := a.rows.Inherit(home, a.key.ID(), []string{one}); err != nil {
+		t.Fatal(err)
+	}
+	was := a.is(host)
+	var says atomic.Int64
+	free := holds(bucket, func(method, key string, text []byte) bool {
+		if puts(handedOff)(method, key, text) {
+			says.Add(1) // Which comes after the home is signed over.
+		}
+		return method == http.MethodPut && strings.HasSuffix(key, "/claim") && bytes.Contains(text, []byte(`"owner":"`+b.key.ID()))
+	})
+	id := begins(t, a, b, home, false)
+	b.comes(id, store.TransferHandedOff)
+	taken := bytes.Clone(bucket.Get("group/places/" + home))
+	a.stops()
+	before := says.Load()
+	a.starts()
+	eventually(t, "it is signed over again", func() bool { return says.Load() > before }, a)
+	if !bytes.Equal(bucket.Get("group/places/"+home), taken) {
+		t.Error("the first wrote what the other had taken")
+	}
+	free()
+	arrives(t, bucket, a, b, home, id, was)
+	if err := errors.Join(b.book.Adds(t.Context(), home, two), b.book.Drops(t.Context(), home, one)); err != nil {
+		t.Errorf("where it keeps something is not to be changed: %v", err)
+	}
+}
+
 // A home comes back to where it was, and whoever has the storage's key puts back what that node
 // wrote there itself in the home's first stay. That is no more taken for the last word than
 // anybody else's is, and what the node wrote for this move is, also where it ended before it

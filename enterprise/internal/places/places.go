@@ -342,7 +342,9 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 // to by its claim: by an offer, or as that one took it over. It is there once this is nil,
 // whichever of the two writes first, whoever has the home by then, and whatever is there
 // that is no page. The list is this node's to say only for as long as the other has not
-// taken it. Of a home that is no more nothing is signed.
+// taken it, which it may have before the claim names it: then the handover alone is added,
+// also where this node was ended in between and does it again. Of a home that is no more
+// nothing is signed.
 func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error {
 	signed, err := b.Key.HandsOver(home, to, opening)
 	if err != nil {
@@ -357,7 +359,16 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 		if mine && claim.OfferedTo != to {
 			return nil, errors.New("the home is this node's by its claim, and is signed over to nobody")
 		}
-		own := mine || p == nil || p.signer() == b.self()
+		own := p == nil || p.signer() == b.self()
+		if mine && !own {
+			// Nobody but the one that it is offered to has written it since, or what stands there
+			// was put back.
+			said, err := b.lists(p, to)
+			if err != nil && !errors.Is(err, ErrNoPage) {
+				return nil, err
+			}
+			own = err != nil || said.Came != came{b.self(), opening}
+		}
 		if p == nil {
 			p = &page{Home: home}
 		}
