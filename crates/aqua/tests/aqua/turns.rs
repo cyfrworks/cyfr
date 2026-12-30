@@ -1986,8 +1986,9 @@ async fn a_reader_who_missed_more_than_is_sent_again_is_told_so() {
 }
 
 /// A chat reads what was said and done from it alone. However much else its
-/// person says in the same thread, it missed nothing by that; more of its own
-/// than is read at once it did.
+/// person says in the same thread, it missed nothing by that, and nor did it by
+/// much of its own that is there to be read. It did where some of that is further
+/// back than whoever comes anew is told, and goes on from where they do.
 #[tokio::test]
 async fn a_chat_misses_nothing_by_what_is_said_elsewhere() {
     let home = home(Scripted::default());
@@ -2004,16 +2005,27 @@ async fn a_chat_misses_nothing_by_what_is_said_elsewhere() {
     let whole = home.events(&chat, thread, None).await.unwrap();
     let its = waiting(&mut { whole }).await;
     assert!(!its.is_empty());
+    let last = Some(Seq(its.last().unwrap().0));
+    let after = async |after| home.events(&chat, thread, after).await;
     says(&person(me()), 1, 510).await;
-    let from = async |who: &Caller| home.events(who, thread, Some(Seq(1))).await;
-    assert_eq!(waiting(&mut from(&chat).await.unwrap()).await, its);
-    let missed = from(&person(me())).await.map(drop);
+    assert!(waiting(&mut after(last).await.unwrap()).await.is_empty());
+    let missed = home.events(&person(me()), thread, last).await.map(drop);
     assert_eq!(missed.unwrap_err().class, Class::Stale);
 
     says(&chat, 511, 100).await;
+    let anew = waiting(&mut after(None).await.unwrap()).await;
+    assert!(anew.len() >= 100 && anew[0].0 > 510);
+    assert_eq!(waiting(&mut after(last).await.unwrap()).await, anew);
+
     says(&person(me()), 611, 510).await;
-    let missed = from(&chat).await.map(drop);
+    let missed = after(last).await.map(drop);
     assert_eq!(missed.unwrap_err().class, Class::Stale);
+    let mut fresh = after(None).await.unwrap();
+    assert!(waiting(&mut fresh).await.is_empty());
+    let through = fresh.from().unwrap();
+    assert!(through > Seq(anew.last().unwrap().0));
+    let mut resumed = after(Some(through)).await.unwrap();
+    assert!(waiting(&mut resumed).await.is_empty());
 }
 
 #[tokio::test]

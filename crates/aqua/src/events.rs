@@ -56,8 +56,9 @@ struct Events {
 }
 
 /// The events of `grant`'s thread from after `after`, or from as far back as
-/// the stream goes. A chat is told only what was said and done from it: where
-/// all of that is one page, it missed nothing, however much else happened here.
+/// the stream goes. Whoever comes back missed something only where the first they
+/// would be told is further back than that. A chat is told what was said and done
+/// from it alone, and misses nothing by all else that happened here.
 pub(crate) async fn open(
     store: Store,
     grant: Grant<ThreadEvents>,
@@ -77,21 +78,22 @@ pub(crate) async fn open(
         match after {
             None => Ok(Seq(first)),
             Some(after) if after.0 >= first => Ok(after),
-            Some(after) if held.standing().is_some() => {
-                let its = page(&rows, &held, after)?.len() as u64;
-                if its < PAGE { Ok(after) } else { Err(GAP) }
+            Some(after) => {
+                let next = page(&rows, &held, after)?.into_iter().next();
+                let is_missed = next.is_some_and(|event| event.seq.0 <= first);
+                if is_missed { Err(GAP) } else { Ok(after) }
             }
-            Some(_) => Err(GAP),
         }
     });
     let after = after.await?;
-    Ok(Source::new(Events {
+    let events = Events {
         store,
         grant,
         after,
         read: VecDeque::new(),
         head,
-    }))
+    };
+    Ok(Source::new(events).after(after))
 }
 
 impl Items<Event<ThreadEvent>> for Events {

@@ -569,7 +569,7 @@ impl Handlers for Roster {
                         grant,
                         after: after as usize,
                     };
-                    let items = Source::new(reading).into_json();
+                    let items = Source::new(reading).after(Seq(after)).into_json();
                     Ok(Subscription::new(Events::DECL, items, ends))
                 }
                 _ => Err(opens_none(gate, asked).await),

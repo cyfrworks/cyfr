@@ -237,10 +237,20 @@ impl Round {
                         }
                     }
                 }
-                Read::Gap if std::mem::take(&mut is_noticed) => Some(()),
-                Read::Gap => {
-                    last.seq.0 += 1;
-                    self.owes_notice(&voice, last).await
+                // It goes on from the end of what it missed, which is kept with
+                // what it is told of that: the next opening finds no gap there.
+                Read::Gap(through) => {
+                    last = Told {
+                        thread,
+                        seq: through,
+                    };
+                    if std::mem::take(&mut is_noticed) {
+                        let said = What::Item(last);
+                        self.chat.settles(&voice, said, None, None).await;
+                        Some(())
+                    } else {
+                        self.owes_notice(&voice, last).await
+                    }
                 }
             };
             if goes_on.is_none() {
@@ -581,8 +591,8 @@ enum Again {
 enum Read {
     Item(Event<Arc<RawValue>>),
     /// More has happened since than is sent again: what comes next is from as
-    /// far back as it goes.
-    Gap,
+    /// far back as it goes, which is after this place.
+    Gap(Seq),
 }
 
 /// A stream as it was opened from its place.
@@ -598,7 +608,7 @@ struct Reading {
     caller: Caller,
     name: &'static str,
     subject: Option<Arc<RawValue>>,
-    /// The last item that was read.
+    /// The last item that was read, or the place it goes on after.
     after: Option<Seq>,
     opened: Option<Subscription>,
     over: Token,
@@ -613,7 +623,7 @@ impl Reading {
     /// The next item in order. None once the chat is over or its right has
     /// ended: nothing is handed out after.
     async fn next(&mut self) -> Option<Read> {
-        let mut wait = Duration::ZERO;
+        let (mut wait, mut is_gap) = (Duration::ZERO, false);
         loop {
             if self.opened.is_none() {
                 tokio::select! {
@@ -621,10 +631,17 @@ impl Reading {
                     () = sleep(wait) => {}
                 }
                 match self.opens().await? {
-                    Opened::At(opened) => self.opened = Some(opened),
+                    Opened::At(opened) => {
+                        let from = opened.items.from();
+                        self.opened = Some(opened);
+                        if let Some(from) = from.filter(|_| std::mem::take(&mut is_gap)) {
+                            self.after = Some(from);
+                            return Some(Read::Gap(from));
+                        }
+                    }
                     Opened::Gap => {
-                        self.after = None;
-                        return Some(Read::Gap);
+                        (self.after, is_gap, wait) = (None, true, Duration::ZERO);
+                        continue;
                     }
                 }
             }
