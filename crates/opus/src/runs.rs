@@ -99,6 +99,11 @@ pub(crate) const MEMORY_RAN_OUT: Refusal = Refusal::new(
     Reason::new("memory_ran_out"),
     "Memory ran out while this ran. Try again when less is running.",
 );
+pub(crate) const MEMORY_LIMIT_MET: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("memory_limit_met"),
+    "This ran out of memory. It may need more than a run is given, or too much ran at once.",
+);
 pub(crate) const INPUT_TOO_LARGE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_too_large"),

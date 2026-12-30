@@ -772,7 +772,7 @@ async fn a_run_whose_runner_is_gone_says_why_its_service_says_it_is() {
         (r#""refusal":"memory_unavailable","#, "locus_refused"),
         (r#""memory":"cap","#, "run_memory_exceeded"),
         (r#""memory":"machine","#, "memory_ran_out"),
-        (r#""memory":"either","#, "memory_ran_out"),
+        (r#""memory":"either","#, "memory_limit_met"),
     ] {
         let (home, mut worker) = home(vec![], FakeCustody::default()).await;
         let (run, _, runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;

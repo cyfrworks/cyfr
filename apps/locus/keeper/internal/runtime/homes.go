@@ -19,6 +19,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
 const (
@@ -79,10 +80,12 @@ type home struct {
 	// turn is whose turn it is to decide what of it is here: one hello, or
 	// one end of its opening, at a time.
 	turn chan struct{}
-	// last is the last opening whose hello was taken, which no earlier one
-	// comes back after: nil for none, and again once the home is known here
-	// no more, or by another key.
+	// last is the last opening whose hello was taken, welcomed since or not, and
+	// by the key it was held to: no earlier one by that key comes back after it.
+	// It is nil for none, and again once the home is known here by that key no
+	// more.
 	last *locusstream.Opening
+	by   macenvelope.Key
 	// opening is what of it is here, or was last, and ended closes once
 	// nothing of one that has ended is left.
 	opening *Opening
@@ -250,15 +253,18 @@ func (h *Homes) take(raw net.Conn, from string) {
 		refuse(locusstream.UnknownVersion)
 		return
 	}
+	unjudged := func(err error) {
+		if h.news(hello.Home, "not judged") {
+			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
+		}
+	}
 	known, err := h.keys.Of(ctx, hello.Home)
 	switch {
 	case errors.Is(err, homekeys.ErrUnknown):
 		refuse(locusstream.UnknownHome)
 		return
 	case err != nil:
-		if h.news(hello.Home, "not judged") {
-			h.log.Error("the hello of %s was not judged: %v", hello.Home, err)
-		}
+		unjudged(err)
 		return
 	case !hello.IsOf(known.Key, exporter):
 		refuse(locusstream.BadMAC)
@@ -267,6 +273,9 @@ func (h *Homes) take(raw net.Conn, from string) {
 	greeted()
 	o, why, err := h.welcomed(ctx, hello, known)
 	switch {
+	case err != nil && ctx.Err() == nil:
+		unjudged(err)
+		return
 	case err != nil:
 		if h.news(hello.Home, "not in time") {
 			h.log.Warn("%s, opening %d, was not welcomed in time: what its opening before runs is still ending", hello.Home, hello.Generation)
@@ -281,9 +290,9 @@ func (h *Homes) take(raw net.Conn, from string) {
 }
 
 // welcomed is the opening a hello that verified is of, or why the hello is
-// not taken, or ctx's error where what was before it had not ended by then.
-// Everything of an earlier opening ends first. known is what the hello was held
-// to.
+// not taken, or an error where that cannot be said: ctx's where what was
+// before it had not ended by then. Everything of an earlier opening ends first.
+// known is what the hello was held to.
 func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known homekeys.Known) (*Opening, locusstream.Unwelcome, error) {
 	h.mu.Lock()
 	it := h.homes[hello.Home]
@@ -298,29 +307,23 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
-	if o := it.opening; o != nil && !o.worker.Equal(known.Key) {
+	if it.last != nil && !it.by.Equal(known.Key) {
 		// The home is not who had its id before: no opening of theirs, here or
-		// over, says anything of this one's. The key said last is the one it has.
-		now, err := h.keys.Of(ctx, hello.Home)
-		switch {
-		case errors.Is(err, homekeys.ErrUnknown):
-			return nil, locusstream.UnknownHome, nil
-		case err != nil:
-			return nil, "", err
-		case !now.Key.Equal(known.Key):
-			return nil, locusstream.BadMAC, nil
+		// over, says anything of this one's.
+		if _, why, err := h.still(ctx, hello.Home, known); why != "" || err != nil {
+			return nil, why, err
 		}
-		if !o.Ended() {
+		if o := it.opening; o != nil && !o.Ended() {
 			h.endOpening(it, homekeys.Another)
 		}
-		known, it.last = now, nil
+		it.last = nil
 	}
 	next := locusstream.Opening{Generation: hello.Generation, Activation: hello.Activation}
 	fenced := locusstream.Fence(it.last, next)
 	if fenced.Refused != "" {
 		return nil, fenced.Refused, nil
 	}
-	it.last = &next
+	it.last, it.by = &next, known.Key
 	if o := it.opening; o != nil && !o.Ended() {
 		switch {
 		case fenced.TakesOver:
@@ -338,6 +341,14 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 			return nil, "", ctx.Err()
 		}
 	}
+	// The home may have been given another key while this waited.
+	known, why, err := h.still(ctx, hello.Home, known)
+	if why != "" {
+		it.last = nil
+	}
+	if why != "" || err != nil {
+		return nil, why, err
+	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports, o.signs = it.reports, h.locus.Sign
 	h.service.begins(o)
@@ -346,6 +357,22 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	go h.knows(it, o, known)
 	h.log.Info("%s is here, opening %d", o.Home, o.Of.Generation)
 	return o, "", nil
+}
+
+// still is what home is known by now, where that is the key known says, or why a
+// hello that was held to it is not taken: the key the keeper said last is the one
+// a home has.
+func (h *Homes) still(ctx context.Context, home string, known homekeys.Known) (homekeys.Known, locusstream.Unwelcome, error) {
+	now, err := h.keys.Of(ctx, home)
+	switch {
+	case errors.Is(err, homekeys.ErrUnknown):
+		return homekeys.Known{}, locusstream.UnknownHome, nil
+	case err != nil:
+		return homekeys.Known{}, "", err
+	case !now.Key.Equal(known.Key):
+		return homekeys.Known{}, locusstream.BadMAC, nil
+	}
+	return now, "", nil
 }
 
 // answers has the service answer one question of o's home. A handler holds

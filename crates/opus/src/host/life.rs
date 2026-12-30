@@ -24,8 +24,8 @@ use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, now_ms, read_attempt_id};
 use crate::rows::{CloseAnswer, Known};
 use crate::runs::{
-    Ending, LEASE_MS, MEMORY_RAN_OUT, REFUSED_BY_LOCUS, RUN_EVENTS, RUN_TOO_LARGE, RUNNER_EXITED,
-    RunEnd, UncertainPost, settle, settle_anywhere,
+    Ending, LEASE_MS, MEMORY_LIMIT_MET, MEMORY_RAN_OUT, REFUSED_BY_LOCUS, RUN_EVENTS,
+    RUN_TOO_LARGE, RUNNER_EXITED, RunEnd, UncertainPost, settle, settle_anywhere,
 };
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
@@ -355,7 +355,8 @@ fn why_gone(exited: &RunnerExited) -> Refusal {
     match (exited.refusal, exited.memory) {
         (Some(_), _) => REFUSED_BY_LOCUS,
         (None, Some(MemoryEnd::Cap)) => RUN_TOO_LARGE,
-        (None, Some(MemoryEnd::Machine | MemoryEnd::Either)) => MEMORY_RAN_OUT,
+        (None, Some(MemoryEnd::Machine)) => MEMORY_RAN_OUT,
+        (None, Some(MemoryEnd::Either)) => MEMORY_LIMIT_MET,
         (None, None) => RUNNER_EXITED,
     }
 }

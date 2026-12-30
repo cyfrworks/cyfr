@@ -534,9 +534,7 @@ func TestAHomeByAnotherSecretBeginsAnewInAnyGeneration(t *testing.T) {
 			if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
 				t.Fatalf("an earlier opening of the same home was refused %q", why)
 			}
-			restored := runtimetest.Start(t)
-			restored.Home, restored.Generation = r.host.Home, 3
-			restored.Known(r.folder)
+			restored := r.restored(r.host, 3)
 			_, s := r.dials(restored)
 			if status, _ := askOver(t, s, "status", []byte(`{"v":5,"op":"status","args":{}}`)); status != 200 {
 				t.Fatalf("the restored home was answered %d", status)
@@ -546,6 +544,58 @@ func TestAHomeByAnotherSecretBeginsAnewInAnyGeneration(t *testing.T) {
 			}
 		})
 	}
+}
+
+// restored is a home that has host's id, a secret of its own and an earlier
+// opening, and is the one known here from now on.
+func (r *serviceRig) restored(host *runtimetest.Host, generation uint64) *runtimetest.Host {
+	r.t.Helper()
+	it := runtimetest.Start(r.t)
+	it.Home, it.Generation = host.Home, generation
+	it.Known(r.folder)
+	return it
+}
+
+// A home that comes back with another secret while what ran under the one before
+// is still ending is not welcomed in time, and no earlier opening of its own comes
+// in for that.
+func TestAHomeByAnotherSecretIsHeldToItsLastOpeningThoughItCameTooSoon(t *testing.T) {
+	r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }())
+	h := r.running(r.attempt(reagent(t, "echo.wasm")))
+	r.keeper.set(func(k *poolKeeper) { k.unheld[h.ID()] = true })
+	restored := r.restored(r.host, 5)
+	if _, _, err := restored.Dial(r.address, r.loci, restored.Key(testService)); err == nil || errors.As(err, new(stream.Refused)) {
+		t.Fatalf("beside what ran under the secret before, its hello came to %v", err)
+	}
+	earlier := runtimetest.Start(t)
+	earlier.Home, earlier.Secret, earlier.Generation = restored.Home, restored.Secret, 3
+	if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
+		t.Fatalf("an earlier opening of the restored home was refused %q", why)
+	}
+	r.keeper.retire(h.ID())
+	r.dials(restored)
+}
+
+// A home whose secret is replaced while its hello waits for what was there before
+// is not welcomed by the secret it had.
+func TestAHomeWhoseSecretIsReplacedAsItWaitsIsNotWelcomed(t *testing.T) {
+	r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }())
+	h := r.running(r.attempt(reagent(t, "echo.wasm")))
+	r.keeper.set(func(k *poolKeeper) { k.unheld[h.ID()] = true })
+	superseded := r.restored(r.host, 5)
+	came := make(chan error, 1)
+	go func() {
+		_, _, err := superseded.Dial(r.address, r.loci, superseded.Key(testService))
+		came <- err
+	}()
+	<-r.stream.Over() // its hello was taken, and waits
+	last := r.restored(r.host, 2)
+	r.keeper.retire(h.ID())
+	var refused stream.Refused
+	if err := <-came; !errors.As(err, &refused) || refused.Why != locusstream.BadMAC {
+		t.Fatalf("the hello by the secret it had came to %v", err)
+	}
+	r.dials(last)
 }
 
 // silent are the kinds of question the keeper does not answer from now on, by
