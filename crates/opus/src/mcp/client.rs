@@ -10,7 +10,7 @@ use prima::json::{self, Members, Value, object};
 use prima::{Class, Reason, Refusal};
 use tokio::time::Instant;
 
-use super::message::{self, Fault, INVALID_PARAMS, METHOD_NOT_FOUND, Revision};
+use super::message::{self, Fault, INVALID_PARAMS, METHOD_NOT_FOUND, NO_ANSWER, Revision};
 use super::{Greeting, Sent, Transport, Unanswered, marks};
 use crate::core::tools::cut;
 
@@ -26,11 +26,6 @@ const MAX_CONTENT_BYTES: usize = 128 * 1024;
 /// it.
 const SESSION_CHARS: std::ops::RangeInclusive<usize> = 8..=1_024;
 
-pub(super) const NO_ANSWER: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_answer_unknown"),
-    "The server answered something CYFR does not read.",
-);
 const NOT_SPOKEN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_spoken"),

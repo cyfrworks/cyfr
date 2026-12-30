@@ -5,7 +5,10 @@
 //! that say of it what it says itself (`mcp_wire.json`).
 
 use prima::b64;
-use prima::json::{self, Members, Value, object};
+use prima::json::{self, Members, Unreadable, Value, object};
+use prima::{Class, Reason, Refusal};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
 /// The revision CYFR speaks, and the one it greets a server by that speaks
 /// no newer.
@@ -26,6 +29,18 @@ pub(crate) const ARGUMENT_HEADER: &str = "mcp-param-";
 /// How a value begins and ends that no header can carry as it is.
 const ENCODED: &str = "=?base64?";
 const ENCODED_END: &str = "?=";
+
+pub(crate) const NO_ANSWER: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("tool_server_answer_unknown"),
+    "The server answered something CYFR does not read.",
+);
+/// It answered in more bytes, more values or more depth.
+pub(crate) const TOO_LONG: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("tool_server_answer_too_long"),
+    "The server answered more than CYFR reads.",
+);
 
 /// The most values of a message a server sends.
 pub(crate) const MAX_VALUES: usize = 1 << 18;
@@ -74,6 +89,8 @@ impl Fault {
 pub(crate) enum Message {
     /// What came of the request of this number.
     Answer(u64, Result<Value, Fault>),
+    /// It is answered, by what is not read, and why that is not.
+    Unread(u64, Unreadable),
     /// Anything else it may say: a request of its own, a notification, or an
     /// answer under no number a request of ours has.
     Other,
@@ -169,7 +186,11 @@ pub(crate) fn as_header(value: &str) -> String {
 /// this protocol, and says what came of a request or why nothing did, never
 /// both.
 pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
-    let Ok(Value::Object(mut members)) = json::read_within(bytes, MAX_VALUES) else {
+    let said = match json::read_within(bytes, MAX_VALUES) {
+        Ok(said) => said,
+        Err(why) => return answered(bytes).map(|id| Message::Unread(id, why)),
+    };
+    let Value::Object(mut members) = said else {
         return None;
     };
     if members.get("jsonrpc").and_then(Value::as_text) != Some("2.0") {
@@ -195,6 +216,34 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
         Some(id) => Message::Answer(id, came),
         None => Message::Other,
     })
+}
+
+/// Why an answer that is not read for `why` is not passed on.
+pub(crate) fn unread(why: Unreadable) -> Refusal {
+    match why {
+        Unreadable::TooMany | Unreadable::TooDeep => TOO_LONG,
+        Unreadable::NotUtf8
+        | Unreadable::Syntax(_)
+        | Unreadable::Number
+        | Unreadable::Duplicate => NO_ANSWER,
+    }
+}
+
+/// The number of the request that `bytes` answer, though they are not read:
+/// all else in them is passed over, and none of it held.
+fn answered(bytes: &[u8]) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct About<'b> {
+        #[serde(borrow)]
+        jsonrpc: &'b RawValue,
+        #[serde(borrow)]
+        id: &'b RawValue,
+        #[serde(borrow)]
+        method: Option<&'b RawValue>,
+    }
+    let about: About<'_> = serde_json::from_slice(bytes).ok()?;
+    let is_answer = about.jsonrpc.get() == r#""2.0""# && about.method.is_none();
+    is_answer.then(|| about.id.get().parse().ok())?
 }
 
 /// The code of an error, or one no server means anything by.

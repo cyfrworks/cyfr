@@ -391,7 +391,7 @@ impl Mind {
     /// is held is over.
     async fn holds(&mut self, opus: &Opus, said: Option<BrainSaid>) {
         if !said.is_none_or(|said| self.said.keeps(said)) {
-            self.breaks(opus, Over::driver("too_large")).await;
+            self.breaks(opus, Over::TOO_LARGE).await;
         }
     }
 

@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Document, Members, Unreadable, Value};
 use prima::task::BoxFuture;
 use prima::testkit::{text, vectors};
 use prima::{Class, Reason, Refusal};
@@ -192,6 +192,35 @@ fn what_is_no_one_answer_is_none() {
             Some(Message::Other),
             "{bytes}"
         );
+    }
+    // What is not read still tells whose answer it is, wherever that stands.
+    let many = format!("[{}]", vec!["0"; message::MAX_VALUES].join(","));
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    for (what, why, says) in [
+        (&*many, Unreadable::TooMany, message::TOO_LONG),
+        (&*deep, Unreadable::TooDeep, message::TOO_LONG),
+        ("1e999", Unreadable::Number, message::NO_ANSWER),
+        (
+            r#"{"a":1,"a":2}"#,
+            Unreadable::Duplicate,
+            message::NO_ANSWER,
+        ),
+    ] {
+        let read = |text: String| message::read(text.as_bytes());
+        for answer in [
+            format!(r#"{{"jsonrpc":"2.0","id":7,"result":{what}}}"#),
+            format!(r#"{{"result":{what},"id":7,"jsonrpc":"2.0"}}"#),
+        ] {
+            assert_eq!(read(answer), Some(Message::Unread(7, why)));
+        }
+        assert_eq!(message::unread(why), says);
+        for other in [
+            format!(r#"{{"jsonrpc":"2.0","id":7,"method":"m","params":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":"7","result":{what}}}"#),
+            format!(r#"{{"id":7,"result":{what}}}"#),
+        ] {
+            assert_eq!(read(other), None, "{why}");
+        }
     }
     let oddly = r#"{"jsonrpc":"2.0","id":1,"error":{"code":"x"}}"#;
     let Some(Message::Answer(1, Err(fault))) = message::read(oddly.as_bytes()) else {
@@ -788,6 +817,16 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
                     pieces: std::iter::repeat_with(mib).take(9).collect(),
                     ..response(200, JSON, "")
                 })
+            }),
+            "tool_server_answer_too_long",
+        ),
+        // And one of more values than are read, in few bytes.
+        (
+            Box::new(|asked| {
+                let id = asked.body["id"].clone();
+                let much = vec!["0"; message::MAX_VALUES].join(",");
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{much}]}}"#);
+                Ok(response(200, JSON, &answer))
             }),
             "tool_server_answer_too_long",
         ),

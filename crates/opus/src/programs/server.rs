@@ -45,7 +45,7 @@ use crate::core::session::Over;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Undone;
 use crate::mcp::client;
-use crate::mcp::message::{self, Fault, METHOD_NOT_FOUND, Message};
+use crate::mcp::message::{self, Fault, METHOD_NOT_FOUND, Message, NO_ANSWER, TOO_LONG, unread};
 use crate::mcp::{Greeting, Heard, Sent, Transport, Unanswered};
 use crate::ops::program::Way;
 
@@ -78,11 +78,6 @@ const STARTING: Refusal = Refusal::new(
     Reason::new("tool_server_program_starting"),
     "The program is still starting. Try again in a moment.",
 );
-const UNREADABLE: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_answer_too_large"),
-    "The program answered more than CYFR reads.",
-);
 const NOT_ONE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tool_server_program_not_found"),
@@ -90,6 +85,15 @@ const NOT_ONE: Refusal = Refusal::new(
 );
 
 type Answer = Result<Value, Fault>;
+
+/// Why a process that ended as `over` says did not answer what it was asked.
+fn unanswered(over: &Over) -> Refusal {
+    if *over == Over::TOO_LARGE {
+        TOO_LONG
+    } else {
+        STOPPED
+    }
+}
 
 /// Whoever waits for the answer to one request.
 struct Waiter {
@@ -262,20 +266,20 @@ impl Talk {
     /// Passes `line` on to whoever waits for it. Answers what the program is
     /// to be told where it asks for something itself.
     fn hears(&self, line: &[u8]) -> Option<String> {
-        match message::read(line)? {
-            Message::Answer(id, answer) => {
-                let waiter = lock(&self.uses).waits.remove(&id)?;
-                let answer = if line.len() > waiter.most {
-                    Err(UNREADABLE)
-                } else {
-                    Ok(answer)
-                };
-                // Whoever stopped waiting meanwhile hears nothing.
-                drop(waiter.answer.send(answer));
-                None
-            }
-            Message::Other => turned_down(line),
-        }
+        let (id, answer) = match message::read(line)? {
+            Message::Answer(id, answer) => (id, Ok(answer)),
+            Message::Unread(id, why) => (id, Err(unread(why))),
+            Message::Other => return turned_down(line),
+        };
+        let waiter = lock(&self.uses).waits.remove(&id)?;
+        let is_long = line.len() > waiter.most;
+        // Whoever stopped waiting meanwhile hears nothing.
+        drop(
+            waiter
+                .answer
+                .send(if is_long { Err(TOO_LONG) } else { answer }),
+        );
+        None
     }
 }
 
@@ -469,10 +473,14 @@ impl Opus {
             let greeted = loop {
                 match written.line().await {
                     Line::Said(line) => {
-                        if let Some(Message::Answer(of, answer)) = message::read(&line)
-                            && of == id
-                        {
-                            break answer.map_err(Unstarted::Fault)?;
+                        match message::read(&line) {
+                            Some(Message::Answer(of, answer)) if of == id => {
+                                break answer.map_err(Unstarted::Fault)?;
+                            }
+                            Some(Message::Unread(of, why)) if of == id => {
+                                return Err(Unstarted::Refused(unread(why)));
+                            }
+                            _ => {}
                         }
                         // It may ask for something of its own first.
                         if let Some(own) = turned_down(&line) {
@@ -480,8 +488,9 @@ impl Opus {
                         }
                     }
                     Line::Over(ended) => {
+                        let why = unanswered(&ended);
                         self.ends(&live, ended.while_asked()).await;
-                        return Err(Unstarted::Refused(STOPPED));
+                        return Err(Unstarted::Refused(why));
                     }
                 }
             };
@@ -507,6 +516,7 @@ impl Opus {
         };
         let ended = match &why {
             Unstarted::Fault(_) => Over::UNREADY,
+            Unstarted::Refused(why) if [TOO_LONG, NO_ANSWER].contains(why) => Over::UNREADY,
             Unstarted::Refused(why) if *why == SILENT => Over::SILENT,
             _ => Over::UNREACHED,
         };
@@ -752,7 +762,8 @@ impl AsServer {
         let mut waits = talk.waits(asks.id, most).ok_or(Unanswered::Forgotten)?;
         self.says(talk, asks, is_out).await?;
         // The process is over where nobody is there to pass it on.
-        let heard = (&mut waits.answer).await.unwrap_or(Err(STOPPED));
+        let over = || talk.live.over().map_or(STOPPED, unanswered);
+        let heard = (&mut waits.answer).await.unwrap_or_else(|_| Err(over()));
         heard.map_err(Unanswered::Lost)
     }
 

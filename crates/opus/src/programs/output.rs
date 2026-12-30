@@ -263,7 +263,7 @@ impl Written {
             let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
             // Masked, a line may be longer than it was.
             if ends.map_or(self.begun.len(), |at| self.looked + at) > 2 * MAX_LINE_BYTES {
-                return self.breaks(Over::driver("too_large"));
+                return self.breaks(Over::TOO_LARGE);
             }
             if let Some(at) = ends {
                 let rest = self.begun.split_off(self.looked + at + 1);
