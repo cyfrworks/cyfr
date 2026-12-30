@@ -28,8 +28,11 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	if !slices.Equal(added, want) {
 		t.Errorf("a new .env was given %v, want %v", added, want)
 	}
-	if strings.Count(got, "\n") != strings.Count(readShippedTemplate(t), "\n") {
-		t.Errorf("keys were appended to the shipped template instead of set on its lines:\n%s", got)
+	// The one line that goes is the link's, which is off until somebody turns
+	// it on.
+	template := strings.Replace(readShippedTemplate(t), "\nCYFR_LINK=\n", "\n", 1)
+	if strings.Count(got, "\n") != strings.Count(template, "\n") || strings.Contains(got, "\nCYFR_LINK=") {
+		t.Errorf("keys were appended to the shipped template instead of set on its lines, or the link is on:\n%s", got)
 	}
 	again, _ := newEnvFromTemplate(t)
 	values, others := envValuesOf(got), envValuesOf(again)

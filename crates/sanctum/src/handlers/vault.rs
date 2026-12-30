@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use arca::Lane;
-use prima::confirm::Unconfirmable;
+use prima::confirm::{Detail, Unconfirmable};
 use prima::dest::Destination;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
@@ -286,7 +286,7 @@ pub(crate) fn shown_too(
     Ok(vec![Also {
         name: BINDING,
         label: "Bound as",
-        value: digest.to_string(),
+        value: Detail::Text(digest.to_string()),
     }])
 }
 

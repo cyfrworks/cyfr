@@ -820,6 +820,13 @@ summary::-webkit-details-marker { display: none; }
 .form-panel label { display: grid; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
 .form-panel label:has(input[type="checkbox"]) { grid-template-columns: auto 1fr; align-items: center; gap: var(--space-2); }
 .form-panel label:has(input[type="checkbox"]) input { grid-column: 1; grid-row: 1; }
+.form-panel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.form-panel legend { margin-block-end: var(--space-1); padding: 0; color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.named, .named-rows { display: grid; gap: var(--space-2); justify-items: start; }
+.named { margin-block-start: var(--space-2); }
+.named-rows { width: 100%; }
+.named-row { display: flex; gap: var(--space-2); width: 100%; }
+.named-row input { flex: 1; min-width: 0; }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
 .new-thread { margin-block: var(--space-2) 0; }
 .new-thread > summary { width: 100%; background: var(--surface-raised); }
@@ -845,6 +852,8 @@ summary::-webkit-details-marker { display: none; }
 .log { max-height: 24rem; }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
+/* A page's head stands over what is brought into view. */
+.file-preview { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
 .file-preview img { display: block; border: 1px solid var(--border-default); }
 .file-preview pre { max-height: 24rem; }
 .back-link { justify-self: start; font-size: 13px; color: var(--ink-secondary); }

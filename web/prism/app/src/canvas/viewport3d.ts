@@ -23,7 +23,7 @@ import type { BlockBytes } from "./ktx2.ts";
 import type { Laid } from "./laid3d.ts";
 import { type Hit, pickOf } from "./pick.ts";
 import { assetInterrupted } from "./port.ts";
-import { type CanvasFit, Ledger, budgetOf, pixelRatio, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
+import { type CanvasFit, Ledger, budgetOf, drawLimit, pixelRatio, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
@@ -704,10 +704,10 @@ export class Viewports {
       geometry: plus(fit.declared_bytes, ...used.map((file) => Math.max(file.geometry_bytes, file.upload_bytes))),
       texture: plus(...blobs.map((blob) => shown.models.get(blob)?.model.texture_bytes ?? files.get(blob)?.texture_upload_bytes ?? 0), ...[...shown.textures, ...pictures].map(([id, { charge }]) => times(charge, uploads(id)))),
       // Every use of a file counts, and so does what the scene draws without one.
-      triangles: plus(fit.triangles, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.triangles ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.triangles ?? 0)))),
+      drawn: plus(fit.drawn, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.drawn ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.drawn ?? 0)))),
     }));
     if ("refused" in sum) return refuse(sum.refused);
-    if (sum.ok.triangles > budget.scene_triangles) return refuse(`It has ${sum.ok.triangles.toLocaleString("en")} triangles, and this screen draws ${budget.scene_triangles.toLocaleString("en")}.`);
+    if (sum.ok.drawn > budget.scene_drawn) return refuse(drawLimit(budget.scene_drawn, "scene"));
     if (sum.ok.geometry > budget.scene_geometry_bytes) return refuse("Its shapes take more memory than this screen gives one scene.");
     if (sum.ok.texture > budget.scene_texture_bytes) return refuse("Its pictures take more memory than this screen gives one scene.");
 
