@@ -256,7 +256,7 @@ async fn narrowed(
 /// says, and no credential.
 const CREDENTIALS: [(&str, &[&str]); 7] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
-    ("registry.add", &["credential"]),
+    ("registry.add", &["entry"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),
     ("vault.revoke", &["entry"]),

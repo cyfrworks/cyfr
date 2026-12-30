@@ -30,11 +30,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
 
-use crate::asking::Asking;
+use crate::asking::{Asking, Holder};
 use crate::chat::Gateway;
 use crate::io::{self, Arriving, Io, Taking, Unread, Whole};
 use crate::link::Through;
-use crate::places::Stranger;
+use crate::places::{Held, Stranger};
 use crate::routes::{self, Admission, Door, Found, Route, Verb};
 use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Reached};
 use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
@@ -43,7 +43,10 @@ use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
 /// platform posts spans (`emissary.md` §4.11).
 const MAX_CALL_BYTES: usize = 1024 * 1024;
 /// How long a body may take to come.
-const BODY_WITHIN: Duration = Duration::from_secs(30);
+pub(crate) const BODY_WITHIN: Duration = Duration::from_secs(30);
+/// The same of a call that may only take authority away, where its caller has
+/// all the ordinary places they may: it has one of the few beside those.
+const TAKES_AWAY_WITHIN: Duration = Duration::from_secs(3);
 
 pub(crate) type Answer = Response<Whole>;
 
@@ -185,7 +188,7 @@ fn refused(why: &GateRejection) -> Answer {
 pub(crate) async fn body_of(
     request: Request<Arriving>,
     named: &str,
-    most: usize,
+    (most, within): (usize, Duration),
 ) -> Result<Vec<u8>, Refusal> {
     // A form some other page posts can say any other type than this.
     let typed = site::only(request.headers(), &CONTENT_TYPE).ok().flatten();
@@ -193,17 +196,20 @@ pub(crate) async fn body_of(
     if !typed.is_some_and(|typed| typed.eq_ignore_ascii_case(named)) {
         return Err(NOT_JSON);
     }
-    whole(request, most).await
+    whole(request, (most, within)).await
 }
 
 /// The whole of `request`'s body, as JSON text.
 pub(crate) async fn body(request: Request<Arriving>, most: usize) -> Result<Vec<u8>, Refusal> {
-    body_of(request, JSON, most).await
+    body_of(request, JSON, (most, BODY_WITHIN)).await
 }
 
 /// The whole of `request`'s body, whatever it says it is.
-async fn whole(request: Request<Arriving>, most: usize) -> Result<Vec<u8>, Refusal> {
-    match timeout(BODY_WITHIN, io::read(request.into_body(), most)).await {
+async fn whole(
+    request: Request<Arriving>,
+    (most, within): (usize, Duration),
+) -> Result<Vec<u8>, Refusal> {
+    match timeout(within, io::read(request.into_body(), most)).await {
         Ok(Ok(body)) => Ok(body),
         Ok(Err(Unread::TooLarge)) => Err(TOO_LARGE),
         Ok(Err(Unread::Cut)) => Err(NOT_JSON),
@@ -348,12 +354,25 @@ async fn route<C: AsyncConn>(
         Admission::Door(Door::Call) => {
             let asking = Asking::of(arrived, &reached, headers)?;
             let caller = asking.caller(&home.sanctum).await?;
-            // Its body has yet to come.
-            let _stranger = match &caller {
-                Caller::Anonymous(_) => Some(arrived.stranger(home)?),
-                Caller::Person(_) | Caller::Standing(_) | Caller::Run(_) | Caller::Turn(_) => None,
+            let name = rest.first().and_then(|name| OpName::parse(name));
+            let name = name.ok_or(kernel::NOT_OFFERED)?;
+            // Its body has yet to come, and its answer to be taken.
+            let (place, takes_away) = match Holder::of(&caller) {
+                None => {
+                    let stranger: Held = Box::new(arrived.stranger(home)?);
+                    (stranger, false)
+                }
+                Some(holder) => match home.holders.call(&holder) {
+                    Some(place) => (place, false),
+                    None if home.may_take_away(&name) => {
+                        let beside = home.holders.takes_away(&holder);
+                        (beside.ok_or(kernel::BUSY)?, true)
+                    }
+                    None => return Err(kernel::BUSY.into()),
+                },
             };
-            return call(home, &asking, &caller, &rest, request).await;
+            let answered = call(home, &asking, &caller, (name, takes_away), request).await?;
+            return Ok(answered.map(|body| body.keeping(Some(place))));
         }
         Admission::Door(Door::Sync) => {
             let asking = Asking::of(arrived, &reached, headers)?;
@@ -402,7 +421,7 @@ async fn route<C: AsyncConn>(
                 peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
                 joining: through.is_some_and(|through| through.joining),
-                stranger,
+                place: stranger.map(|stranger| Box::new(stranger) as Held),
             };
             return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
                 device::carry(home, socket, early, at)
@@ -429,7 +448,7 @@ async fn route<C: AsyncConn>(
         (AdmissionEntry::ChatSignature, Verb::Post) => {
             home.sanctum.delivered_from(arrived.client)?;
             let given = chat.is_signed(&rest, headers)?;
-            let body = whole(request, MAX_CALL_BYTES).await?;
+            let body = whole(request, (MAX_CALL_BYTES, BODY_WITHIN)).await?;
             chat.is_posted(&rest, &given, body).await?;
             Ok(said(&Nothing {}))
         }
@@ -499,7 +518,7 @@ async fn hook(
         Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
     };
     let headers: Vec<_> = request.headers().iter().filter_map(read).collect();
-    let body = whole(request, MAX_CALL_BYTES).await?;
+    let body = whole(request, (MAX_CALL_BYTES, BODY_WITHIN)).await?;
     if std::str::from_utf8(&body).is_err() {
         return Err(NOT_TEXT.into());
     }
@@ -572,16 +591,14 @@ pub(crate) fn object<'b, T: Deserialize<'b>>(body: &'b [u8]) -> Result<T, Refusa
 }
 
 /// One operation: its arguments are the body, and what goes beside them its
-/// headers.
+/// headers. One with a place that `takes_away` has to do that, and no more.
 async fn call(
     home: &Home,
     asking: &Asking,
     caller: &Caller,
-    rest: &[&str],
+    (name, takes_away): (OpName, bool),
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
-    let name = rest.first().and_then(|name| OpName::parse(name));
-    let name = name.ok_or(kernel::NOT_OFFERED)?;
     let beside = |header: &HeaderName| {
         let value = site::only(request.headers(), header);
         value.map(|value| value.map(str::to_owned))
@@ -598,18 +615,28 @@ async fn call(
     let confirmation = beside(&CONFIRMATION).map_err(|()| NOT_JSON)?;
     let confirmation = confirmation.map(|card| CardId::parse(&card));
     let confirmation = confirmation.transpose().map_err(|_| NOT_JSON)?;
-    let body = body(request, MAX_CALL_BYTES).await?;
+    let within = match takes_away {
+        true => TAKES_AWAY_WITHIN,
+        false => BODY_WITHIN,
+    };
+    let body = body_of(request, JSON, (MAX_CALL_BYTES, within)).await?;
     let args: Box<RawValue> = object(&body)?;
     let call = RawCall {
         idem,
         confirmation,
         ..RawCall::new(args.into())
     };
-    let signs_out = name == SessionEnd::NAME;
-    let answered = home.sanctum.gate().dispatch(caller, name, call).await?;
+    let gate = home.sanctum.gate();
+    if takes_away && !gate.only_takes_away(caller, &name, &call).await {
+        return Err(kernel::BUSY.into());
+    }
+    let ends_one = name == SessionEnd::NAME;
+    let answered = gate.dispatch(caller, name, call).await?;
     let answer = Box::<str>::from(answered.answer);
     let mut answer = json(StatusCode::OK, String::from(answer));
-    // The session is over: the page that held its cookie keeps it no more.
+    // Where it was the page's own that ended, it keeps its cookie no more.
+    let is_over = |session: &sanctum::Session| session.revoked().is_cancelled();
+    let signs_out = ends_one && caller.session().is_some_and(is_over);
     if let Some(page) = asking.page().filter(|_| signs_out) {
         answer.headers_mut().insert(SET_COOKIE, site::forgets(page));
     }

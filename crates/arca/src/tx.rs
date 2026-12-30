@@ -405,7 +405,45 @@ impl<'x> WriteTx<'x> {
         self.told.borrow_mut().push(Box::new(tell));
     }
 
-    /// Whether it changed any row so far.
+    /// Does `work` as a part of this that stands or falls by itself: where it
+    /// fails, what it wrote, owed and asked for is undone, and all that was
+    /// done before stays to be committed. One may be done inside another. What
+    /// it holds in memory is its own to let go of.
+    ///
+    /// Nothing is saved of a transaction that has ended meanwhile, as for its
+    /// time: it does not commit, whatever its caller makes of the failure.
+    pub fn apart<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let had = [
+            self.told.borrow().len(),
+            self.raised.borrow().len(),
+            self.lasts.borrow().len(),
+            self.claimed.borrow().len(),
+        ];
+        let reduced = self.reduced.get();
+        self.engine.apart("SAVEPOINT apart")?;
+        let done = work();
+        if done.is_err() {
+            // One that fails here has broken the transaction, which says so.
+            if self.engine.apart("ROLLBACK TO apart").is_ok() {
+                let [told, raised, lasts, claimed] = had;
+                self.told.borrow_mut().truncate(told);
+                self.raised.borrow_mut().truncate(raised);
+                self.lasts.borrow_mut().truncate(lasts);
+                self.claimed.borrow_mut().truncate(claimed);
+                self.reduced.set(reduced);
+            }
+            let _: Result<(), StoreError> = self.engine.apart("RELEASE apart");
+            return done;
+        }
+        self.engine.apart("RELEASE apart")?;
+        done
+    }
+
+    /// Whether it changed any row so far, of which something may be undone
+    /// (`apart`).
     pub fn has_changed(&self) -> bool {
         self.engine.has_changed()
     }

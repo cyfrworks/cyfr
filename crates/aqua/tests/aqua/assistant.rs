@@ -1049,6 +1049,61 @@ async fn a_call_is_not_made_again_once_nobody_knows_whether_it_was() {
     }
 }
 
+/// Her Aqua offered a file to somebody in a shared thread, and the home was
+/// closed before it heard so. The one that opens asks again. She may have left
+/// that thread by then, and the Gate says no more than that there is none:
+/// what became of her own offer is not known, and that is what she and her brain
+/// are told. The first time a call is refused, nothing was done.
+#[tokio::test]
+async fn a_call_from_before_is_not_said_to_be_refused_where_its_person_left_since() {
+    const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
+    for (away, leaves, is_first) in [
+        (KEPT, true, false),
+        (KEPT, false, false),
+        (1, true, false),
+        (0, true, true),
+    ] {
+        let on = format!("{away} {leaves} {is_first}");
+        let there = people().thread;
+        let offer = json!({
+            "thread": there, "to": people().seated[1], "files": ["data/page.txt"],
+        });
+        let script = Scripted::default()
+            .then(ended(&calls("file-offer", &offer.to_string())))
+            .then(ended(&says("Done.")));
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            ..Parts::default()
+        };
+        let home = home_with(script, parts, None);
+        testing::resident(&home.sanctum, me()).await;
+        let thread = home.say("k1", "Offer the page").await;
+        if !is_first {
+            home.before_the_answer(Box::new(|| Box::pin(std::future::pending())));
+            let mut carried = home.carried().unwrap();
+            assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+            assert_eq!(home.calls_made().len(), 1);
+            drop(carried);
+            clock.advance_ms(away);
+            aqua::testkit::recovers(&home.aqua).await;
+        }
+        if leaves {
+            home.rights.unseat(me(), there);
+        }
+        home.carry().await;
+        clock.set_back_ms(away);
+        let told = prima::json::write(&home.runs.started().last().unwrap().input);
+        let is_unsure = told.contains("not known whether this happened");
+        assert_eq!(is_unsure, !is_first, "{on}: {told}");
+        let said = home.read(me(), thread).await;
+        let notices = said
+            .iter()
+            .filter(|(_, it)| it.contains("not known whether"));
+        assert_eq!(notices.count(), usize::from(!is_first), "{on}: {said:?}");
+    }
+}
+
 /// Her model may have been asked before the home closed. Once nobody can say,
 /// it is not asked again, and she is told so.
 #[tokio::test]

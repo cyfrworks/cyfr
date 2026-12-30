@@ -24,12 +24,15 @@ export class FakeKernel {
   comes: Json = { state: "done" };
   picked: PickedFile[] = [];
   readonly picks: { accept: string[]; many: boolean }[] = [];
+  /** What calls the last pick off. */
+  picking: AbortSignal | undefined;
   draft(text: string): boolean {
     this.hosted.push(["draft", text]);
     return true;
   }
-  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
+  async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
     this.picks.push(arg);
+    this.picking = called;
     return this.picked;
   }
 

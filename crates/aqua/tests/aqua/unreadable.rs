@@ -18,13 +18,15 @@ use opus::RunState;
 use opus::testkit::Scripted;
 use prima::task::Exit;
 use prima::{Actor, Catalog, EntryRef, RunId, ThreadId, ThreadRef};
+use sanctum::Caller;
+use sanctum::authority::StandingKind;
 use sanctum::testing::{self, Parts, athanor_of, person};
 use serde_json::json;
 
 use super::assistant::{admitted, fires, hears, owes, schedule, workspace};
 use super::pressed::{acts, controls, draws};
 use super::seed::{Place, Release};
-use super::turns::{Home, ended, home, in_a_word, me, says, turn, until_it_waits};
+use super::turns::{Home, ended, home, in_a_word, me, says, turn, until_it_waits, waiting};
 
 fn opens(place: &Place) -> (Home, LeaseKeeper) {
     let parts = Parts {
@@ -136,77 +138,205 @@ async fn nobody_answers_for_one_who(breaks: &str, mends: &str) {
     assert_eq!(answers(&home, thread, 2).await, None);
 }
 
+/// How Ada comes not to read: her revision is not there, or the home cannot
+/// make out what is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Breaks {
+    Gone,
+    Garbled,
+}
+
+const UNBEGUN: &str = "aqua: This is not answered yet:";
+
 /// Ada answers, and is asked more behind that. By then she does not read. Her
-/// answer stands, what was asked behind it is kept and her person is told, and
-/// it is answered once, when she reads again.
+/// answer stands, what was asked behind it is kept and whoever asked is told,
+/// and it is answered once, when she reads again.
 #[tokio::test]
 async fn one_who_does_not_read_undoes_no_answer_from_before() {
-    let script = Scripted::default()
-        .then(Ok(RunState::Running))
-        .then(ended(&says("Six.")));
-    let home = home(script);
-    testing::resident(&home.sanctum, me()).await;
-    let thread = with_ada(&home).await;
-    let asks = async |key: &str, body: &str| {
-        let says = json!({ "body": body, "thread": thread });
-        home.send(&person(me()), key, says).await.unwrap();
-    };
-    asks("k1", "2+2?").await;
-    let mut carried = home.carried().unwrap();
-    assert_eq!(until_it_waits(&mut carried).await, None);
-    asks("k2", "3+3?").await;
-    is_at(&home, "ada", 100).await;
-    home.answers(0, &says("Four.")).await;
-    assert_eq!(carried.await, Exit::Done);
-    hears(&home, "aqua.next").await;
-    assert!(home.begun().is_none());
-    let read = async || {
-        let read = home.read(me(), thread).await.into_iter();
-        read.map(|(_, said)| said).collect::<Vec<_>>()
-    };
-    let by_then = read().await;
-    let told = |said: &&String| said.contains("could not be read");
-    assert_eq!(by_then.iter().filter(told).count(), 1, "{by_then:?}");
-    let but_that: Vec<_> = by_then.iter().filter(|it| !told(it)).collect();
-    let expected = ["person: 2+2?", "person: 3+3?", "aqua: Four.", "Answered"];
-    assert_eq!(but_that, expected);
+    for how in [Breaks::Gone, Breaks::Garbled] {
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Six.")));
+        let home = home(script);
+        testing::resident(&home.sanctum, me()).await;
+        let thread = with_ada(&home).await;
+        let asks = async |key: &str, body: &str| {
+            let says = json!({ "body": body, "thread": thread });
+            home.send(&person(me()), key, says).await.unwrap();
+        };
+        asks("k1", "2+2?").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        asks("k2", "3+3?").await;
+        breaks(&home, how).await;
+        home.answers(0, &says("Four.")).await;
+        assert_eq!(carried.await, Exit::Done);
+        hears(&home, "aqua.next").await;
+        assert!(home.begun().is_none());
+        let by_then = said(&home, &person(me()), thread).await;
+        let told = |said: &&String| said.starts_with(UNBEGUN);
+        assert_eq!(
+            by_then.iter().filter(told).count(),
+            1,
+            "{how:?}: {by_then:?}"
+        );
+        let but_that: Vec<_> = by_then.iter().filter(|it| !told(it)).collect();
+        let expected = ["person: 2+2?", "person: 3+3?", "aqua: Four.", "Answered"];
+        assert_eq!(but_that, expected, "{how:?}");
 
-    is_at(&home, "ada", 1).await;
-    sets(&home, json!({ "name": "bob", "text": "You are Bob." })).await;
-    home.carry().await;
-    let after = read().await;
-    assert_eq!(after[by_then.len()..], ["aqua: Six.", "Answered"]);
-    assert_eq!(home.runs.started().len(), 2);
+        mended(&home).await;
+        home.carry().await;
+        let after = said(&home, &person(me()), thread).await;
+        assert_eq!(
+            after[by_then.len()..],
+            ["aqua: Six.", "Answered"],
+            "{how:?}"
+        );
+        assert_eq!(home.runs.started().len(), 2);
+    }
 }
 
 /// What waits in Ada's thread and in another begins as their person's account
-/// is read again. That she does not read keeps the other from nothing.
+/// is read again. That she does not read keeps the other from nothing, and
+/// whoever asked her is told, though no turn was ever in her thread.
 #[tokio::test]
 async fn one_who_does_not_read_keeps_no_other_thread_from_beginning() {
-    let script = Scripted::default()
-        .then(ended(&says("Hello.")))
-        .then(ended(&says("Watered.")));
-    let home = home(script);
-    testing::resident(&home.sanctum, me()).await;
-    let (hers, other) = (with_ada(&home).await, workspace(&home).await);
-    let says_hi = json!({ "body": "Hi", "thread": hers });
-    home.send(&person(me()), "k1", says_hi).await.unwrap();
-    home.carry().await;
-    testing::pauses(&home.sanctum, me()).await;
-    let schedule = schedule(&home, other, "Water the plants").await;
-    for (nth, thread) in [(1, hers), (2, other)] {
-        fires(&home, schedule, thread, nth).await;
-    }
-    assert!(home.begun().is_none());
-    is_at(&home, "ada", 100).await;
+    for how in [Breaks::Gone, Breaks::Garbled] {
+        let script = Scripted::default()
+            .then(ended(&says("Watered.")))
+            .then(ended(&says("Hello.")));
+        let home = home(script);
+        testing::resident(&home.sanctum, me()).await;
+        let (hers, other) = (with_ada(&home).await, workspace(&home).await);
+        let schedule = schedule(&home, other, "Water the plants").await;
+        testing::pauses(&home.sanctum, me()).await;
+        for (nth, thread) in [(1, hers), (2, other)] {
+            fires(&home, schedule, thread, nth).await;
+        }
+        assert!(home.begun().is_none());
+        breaks(&home, how).await;
 
-    testing::resumes(&home.sanctum, me()).await;
-    hears(&home, "aqua.next").await;
+        testing::resumes(&home.sanctum, me()).await;
+        hears(&home, "aqua.next").await;
+        home.carry().await;
+        let read = async |thread| said(&home, &person(me()), thread).await;
+        assert_eq!(read(other).await.last().unwrap(), "Answered", "{how:?}");
+        let told = read(hers).await;
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[1].starts_with(UNBEGUN), "{told:?}");
+        assert_eq!(home.runs.started().len(), 1);
+
+        mended(&home).await;
+        home.carry().await;
+        assert_eq!(read(hers).await[2..], ["aqua: Hello.", "Answered"]);
+    }
+}
+
+/// The first that is ever said in Ada's thread is what a schedule says, and
+/// she does not read. It is said and kept, once, and answered once she does.
+#[tokio::test]
+async fn what_is_first_said_to_one_who_does_not_read_is_kept() {
+    let home = home(Scripted::default().then(ended(&says("Good morning to you."))));
+    testing::resident(&home.sanctum, me()).await;
+    let thread = with_ada(&home).await;
+    let schedule = schedule(&home, thread, "Good morning").await;
+    breaks(&home, Breaks::Gone).await;
+    fires(&home, schedule, thread, 1).await;
+    assert!(home.begun().is_none());
+    let read = async || said(&home, &person(me()), thread).await;
+    let told = read().await;
+    assert_eq!(
+        (told.len(), &*told[0]),
+        (2, "home: Good morning"),
+        "{told:?}"
+    );
+    assert!(told[1].starts_with(UNBEGUN), "{told:?}");
+    mended(&home).await;
     home.carry().await;
-    let last = async |thread: ThreadId| home.read(me(), thread).await.pop().unwrap().1;
-    assert_eq!(last(other).await, "Answered");
-    assert!(last(hers).await.contains("could not be read"));
-    assert_eq!(home.runs.started().len(), 2);
+    assert_eq!(
+        read().await[2..],
+        ["aqua: Good morning to you.", "Answered"]
+    );
+}
+
+/// Her page and a chat of hers ask in one thread, one behind the other. That the
+/// second cannot begin is told where that was asked, and the first has its
+/// answer and nothing more.
+#[tokio::test]
+async fn that_nothing_begins_is_told_where_it_was_asked() {
+    for chat_waits in [true, false] {
+        let home = home(Scripted::default().then(Ok(RunState::Running)));
+        testing::resident(&home.sanctum, me()).await;
+        let made = testing::Made {
+            number: 1,
+            kind: StandingKind::Channel,
+            by_token: true,
+            suspended: None,
+            revoked: false,
+        };
+        let bot = prima::EntryId::mint(1, [1; 10]);
+        let chat = testing::stands(&home.sanctum, me(), bot, made).await;
+        let (page, chat) = (person(me()), testing::channel(chat, me()));
+        let thread = home.say("k0", "Morning").await;
+        let (first, second) = if chat_waits {
+            (&page, &chat)
+        } else {
+            (&chat, &page)
+        };
+        // The one is answered, and the other waits behind it.
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        home.stop(me(), thread).await.unwrap();
+        assert_eq!(carried.await, Exit::Done);
+        home.send(first, "k1", json!({ "body": "One" }))
+            .await
+            .unwrap();
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        home.send(second, "k2", json!({ "body": "Two" }))
+            .await
+            .unwrap();
+        garbles(&home, "aqua").await;
+        home.answers(1, &says("The first.")).await;
+        assert_eq!(carried.await, Exit::Done);
+        let in_the_chat = said(&home, &chat, thread).await;
+        let is_told = in_the_chat.iter().any(|it| it.starts_with(UNBEGUN));
+        assert_eq!(is_told, chat_waits, "{in_the_chat:?}");
+        let answered = in_the_chat.contains(&"aqua: The first.".to_owned());
+        assert_eq!(answered, !chat_waits, "{in_the_chat:?}");
+        let all = said(&home, &page, thread).await;
+        let told = all.iter().filter(|it| it.starts_with(UNBEGUN));
+        assert_eq!(told.count(), 1, "{all:?}");
+    }
+}
+
+/// Has Ada not read.
+async fn breaks(home: &Home, how: Breaks) {
+    match how {
+        Breaks::Gone => is_at(home, "ada", 100).await,
+        Breaks::Garbled => garbles(home, "ada").await,
+    }
+}
+
+/// Ada reads again, and `me` changes something of their crew.
+async fn mended(home: &Home) {
+    is_at(home, "ada", 1).await;
+    sets(home, json!({ "name": "bob", "text": "You are Bob." })).await;
+}
+
+async fn garbles(home: &Home, name: &'static str) {
+    let written = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        aqua::testkit::crew_is_garbled(&rows, name)
+    });
+    written.await.unwrap();
+}
+
+/// All that `caller` reads in `thread`, in a word each.
+async fn said(home: &Home, caller: &Caller, thread: ThreadId) -> Vec<String> {
+    let mut events = home.events(caller, thread, None).await.unwrap();
+    let read = waiting(&mut events).await.into_iter();
+    read.map(|(_, said)| said).collect()
 }
 
 /// A thread is listed with whether the one it is with answers there now.

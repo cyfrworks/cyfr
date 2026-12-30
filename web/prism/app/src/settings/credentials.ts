@@ -6,7 +6,24 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import { type Ground, type Page, asks, part, row, several } from "../parts.ts";
+import type { EntryKind } from "../gen/vault.ts";
+import { type Choice, type Ground, Missing, type Page, asks, part, row, several } from "../parts.ts";
+
+const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
+const PATHS = "Where on those servers it may go. /v1 is /v1 itself and all under it, such as /v1/chat, and not /v10. With none named it may go anywhere on them, so the last one cannot be taken away here.";
+
+/** The credentials of `kind` to choose among, by what they are called: those that are used. */
+export async function credentialChoices({ kernel }: Ground, kind: EntryKind): Promise<Choice[]> {
+  const found: Choice[] = [];
+  for (let after: string | undefined, more = true; more; more = after !== undefined) {
+    const answer = await kernel.call("vault.list", after ? { after } : {});
+    if (!("entries" in answer)) break;
+    const { entries, more: isMore } = answer.entries;
+    found.push(...entries.filter((one) => one.kind === kind && one.state === "live").map(({ entry, name }): Choice => [entry, name]));
+    after = isMore ? entries.at(-1)?.entry : undefined;
+  }
+  return found;
+}
 
 /** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
 const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
@@ -36,9 +53,10 @@ export function credentials(ground: Ground, page: Page): void {
     const { name, kind, provider, destination, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") } as const] : [])],
+      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", about: HOSTS, value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", about: PATHS, optional: true, value: destination.paths.join(", ") } as const] : [])],
       (filled) => {
         const narrowed = destination && { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
+        if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay: with none named it could go anywhere on those servers.");
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
         return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === undefined || filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }) };
       },

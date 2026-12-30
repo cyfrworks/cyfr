@@ -15,7 +15,7 @@ pub mod registry {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub credential: Option<::prima::EntryId>,
+        pub entry: Option<::prima::EntryId>,
     }
     ::prima::object_only!(RegistryAddArgs);
     impl ::std::fmt::Debug for RegistryAddArgs {
@@ -26,8 +26,8 @@ pub mod registry {
     impl ::prima::op::Bounded for RegistryAddArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("address", &self.address, 8, 280)?;
-            if let Some(value) = &self.credential {
-                ::prima::op::check_written("credential", value, 40, 40)?;
+            if let Some(value) = &self.entry {
+                ::prima::op::check_written("entry", value, 40, 40)?;
             }
             Ok(())
         }
@@ -64,7 +64,7 @@ pub mod registry {
                 arg: "address",
                 kind: "registry",
             }),
-            labels: &[("address", "Address"), ("credential", "Credential")],
+            labels: &[("address", "Address"), ("entry", "Credential")],
             summary: "Use another registry.",
             args_schema: None,
             title: "Use a registry",

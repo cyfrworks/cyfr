@@ -33,7 +33,7 @@ const STANDING: Record<Home["state"], string> = {
   live: "Live",
   lost: "Out of reach",
   locked: "Locked",
-  mismatch: "Home mismatch",
+  mismatch: "Not compatible",
   signed_out: "Signed out",
 };
 
@@ -148,6 +148,7 @@ export function workspace(transport: Transport): void {
         ...(fresh && { fresh }),
         ...(title === undefined ? {} : { title }),
         known: () => void threads.read(),
+        stale: () => named !== undefined && void threads.look(named).catch(() => {}),
         changed(change) {
           if (!named) return;
           threads.change(named, change);

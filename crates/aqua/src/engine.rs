@@ -39,12 +39,15 @@ use opus::{
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::model::Tool;
+use prima::op::Replay;
 use prima::task::{Exit, Token};
 use prima::{
     Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
     SharedThreadId, Stage, ThreadRef,
 };
-use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
+use sanctum::{
+    Answered, Caller, Clearance, IDEMPOTENCY_RETENTION_MS, RawCall, Repeat, Said, Sanctum, asking,
+};
 use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -71,6 +74,9 @@ const NO_SUCH_TOOL: Refusal = Refusal::new(
     Reason::new("tool_not_found"),
     "There is no such tool.",
 );
+/// What the Gate says of a call that may have been made and of which no row
+/// says what came of it.
+const LOST: Refusal = Repeat::<RunStart>::unanswerable();
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
@@ -1078,6 +1084,18 @@ impl Engine {
         }
     }
 
+    /// Whether `why`, which refused the call of `open`, leaves what came of the
+    /// same call unknown: it may have been made before the turn was last taken
+    /// up, or too long ago for its key to say, and the Gate refused whoever asks
+    /// now before it looked at that. They may have left the thread it reached,
+    /// and are told of their own turn's call and of nothing that is there.
+    fn says_nothing_of_the_first(&self, open: &Open, why: &Refusal) -> bool {
+        let age = self.store().now().0.saturating_sub(open.at.0);
+        let was_made = open.at.0 < open.since || age >= IDEMPOTENCY_RETENTION_MS;
+        // From `Once` on it looked.
+        was_made && !matches!(why.stage, Stage::Once | Stage::Recorded | Stage::Handler)
+    }
+
     /// Makes a call as the step `open`, by its name. One that starts a run
     /// is answered by the run's end.
     ///
@@ -1094,9 +1112,15 @@ impl Engine {
     ) -> Result<Option<Came>, Refusal> {
         let starts = name == RunStart::NAME;
         let key = open.idem.clone();
+        let decl = self.sanctum.gate().catalog().operation(&name);
+        let is_keyed = decl.is_some_and(|decl| decl.replay == Replay::Keyed);
         let answer = match self.asks(turn, open, name, raw, key, token).await? {
             None => return Ok(None),
-            Some(Err(why)) => return Ok(Some(Came::Refused(why))),
+            Some(Err(why)) => {
+                let is_lost = is_keyed && self.says_nothing_of_the_first(open, &why);
+                let why = if is_lost { LOST } else { why };
+                return Ok(Some(Came::Refused(why)));
+            }
             Some(Ok(answered)) => answered,
         };
         if !starts {
@@ -1410,7 +1434,7 @@ fn is_being_made(why: &Refusal) -> bool {
 }
 
 /// Whether the same thing may well be done a little later.
-fn may_pass(why: &Refusal) -> bool {
+pub(crate) fn may_pass(why: &Refusal) -> bool {
     matches!(why.class, Class::Unavailable | Class::Timeout)
 }
 

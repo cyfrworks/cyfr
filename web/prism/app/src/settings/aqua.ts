@@ -91,14 +91,14 @@ export function aqua(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const look = async (name: string): Promise<Whole> => (await kernel.call("crew.inspect", { name })).crew.crew;
   /** Whoever is called `name` now, for the form that would write over them, told apart from `was` where that was opened on them. */
-  const there = async (name: string, was?: Whole, looked: (now: Whole) => void = () => {}): Promise<There> => {
+  const there = async (name: string, was?: Whole): Promise<There> => {
     const now = await look(name);
-    looked(now);
     const before = new Map(was && told(was));
     const others = told(now).filter(([label, value]) => before.get(label) !== value);
     if (was && now.release.revision !== was.release.revision) others.push(["The words CYFR comes with", now.release.text ?? ""]);
     return {
       revision: now.revision,
+      is: now,
       now: {
         says: was ? `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.` : `There is already someone called ${name} in your crew. Nothing was saved, and what you filled in is still here.`,
         shown: [el("p", { class: "quiet" }, others.length > 0 ? `${name} as it is now${was ? ", where that is another" : ""}:` : `${name} reads as it did when you opened this.`), facts(Object.fromEntries(others))],
@@ -107,18 +107,23 @@ export function aqua(ground: Ground, page: Page): void {
     };
   };
   const changing = el("div", { class: "setting-detail" });
+  /** Which was asked for last: one that is read later than that opens nothing. */
+  let opening = 0;
   /** Everything there is to do with `name`, opened on what it is now. `again` reads what shows it. */
   const change = async (name: string, again: () => unknown) => {
+    const mine = ++opening;
     const one = await page.does(() => look(name), "That could not be read.");
-    if (!one) return;
+    if (!one || mine !== opening) return;
     const { revision, release, brain } = one;
+    const { labels } = words("crew.set");
     const isMember = name !== RULES;
     const text = one.text ?? release.text ?? "";
     const tools = (one.tools ?? release.tools ?? []).join(", ");
-    const done = () => (changing.replaceChildren(), again());
-    /** What it was found to be since, where a form was shown that. */
-    let since: Whole | undefined;
-    const labels = words("crew.set").labels;
+    const done = () => {
+      // Another may be open there by now, with what was typed in it.
+      if (form.isConnected) changing.replaceChildren();
+      again();
+    };
     const form = page.form(
       "crew.set",
       [
@@ -127,41 +132,53 @@ export function aqua(ground: Ground, page: Page): void {
         // The person's Aqua itself stays.
         ...(isMember && name !== SOUL ? [{ name: "retired", kind: "check" as const, value: one.retired }] : []),
       ],
-      (filled, over) => {
-        const now = over === undefined ? one : (since ?? one);
+      // What its person left as they found it is as it is `now`, which they were shown, and what they changed is as they have it.
+      (filled, over = revision, now: Whole = one) => {
+        const typed = isMember && filled.tools !== null ? several(filled.tools) : undefined;
+        const words = filled.text === (one.text ?? null) ? now.text : (filled.text ?? undefined);
+        const uses = typed?.join() === one.tools?.join() ? now.tools : typed;
+        const chose = isMember ? chosen(filled, brain).brain : undefined;
+        const isLeft = (chose && thinksWhole(chose)) === (brain && thinksWhole(brain));
+        const thinks = isLeft ? now.brain : chosen(filled, brain, now.brain).brain;
+        const retired = (filled.retired ?? false) === one.retired ? now.retired : filled.retired;
         return {
           name,
-          seen: over ?? revision,
-          ...(filled.text === null ? { release: now.release.revision } : { text: filled.text }),
-          ...(isMember ? chosen(filled, brain, now.brain) : {}),
-          ...(isMember && filled.tools !== null ? { tools: several(filled.tools) } : {}),
-          ...(filled.retired ? { retired: true } : {}),
+          seen: over,
+          ...(words === undefined ? { release: now.release.revision } : { text: words }),
+          ...(thinks ? { brain: thinks } : {}),
+          ...(uses ? { tools: uses } : {}),
+          ...(retired ? { retired } : {}),
         };
       },
       done,
       `Change ${name}`,
       name === SOUL || name === RULES ? COMES[name] : COMES.member,
-      { of: () => name, over: { there: () => there(name, one, (now) => void (since = now)) } },
+      { of: () => name, over: { there: () => there(name, one) } },
     );
     form.setAttribute("open", "");
-    // What CYFR has for it stands beside what its person chose, with the way back.
-    const isChosen = one.text !== undefined || one.tools !== undefined || brain !== undefined;
-    /** Has the words that are shown here, and what is `kept` beside them. Where others came since, those are shown and nothing is done. */
-    const take = async (kept: { tools?: string[]; brain?: Brain }) => {
-      const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept }));
-      if (answer && "changed" in answer) {
-        await change(name, again);
-        page.say(`${name} or the words CYFR comes with changed since you opened this, and nothing was done. This is how both are now.`);
-      } else if (answer) done();
+    /** What CYFR has for it, beside what its person chose as `now` has it, with the way back. */
+    const ships = (now: Whole): Node[] => {
+      const { revision, release, text, tools, brain } = now;
+      if (release.text === undefined || (text === undefined && tools === undefined && brain === undefined)) return [];
+      /** Has the words that are shown here, and what is `kept` beside them. Where others came since, those are shown in their place and nothing is done. What is typed meanwhile, here or in another form, stays. */
+      const take = async (kept: { tools?: string[]; brain?: Brain }) => {
+        const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept }));
+        if (!answer) return;
+        if (!("changed" in answer)) return done();
+        const since = await page.does(() => look(name), "What it is now could not be read.");
+        if (since && shown.isConnected) shown.replaceWith(...ships(since));
+        if (since) page.say(`${name} or the words CYFR comes with changed since this was shown, and nothing was done.`);
+      };
+      const shown = el("section", { class: "ships" },
+        ...(text === undefined ? [] : [el("h3", {}, now.offered ? "A release has brought new words" : "The words CYFR comes with"), el("pre", {}, release.text)]),
+        el("div", { class: "acts" },
+          text !== undefined && button("Take these words", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) })),
+          (tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({})),
+        ),
+      );
+      return [shown];
     };
-    const comes = release.text !== undefined && isChosen && el("section", { class: "ships" },
-      ...(one.text === undefined ? [] : [el("h3", {}, one.offered ? "A release has brought new words" : "The words CYFR comes with"), el("pre", {}, release.text)]),
-      el("div", { class: "acts" },
-        one.text !== undefined && button("Take these words", () => take({ ...(one.tools ? { tools: one.tools } : {}), ...(brain ? { brain } : {}) })),
-        (one.tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({})),
-      ),
-    );
-    changing.replaceChildren(form, ...(comes ? [comes] : []));
+    changing.replaceChildren(form, ...ships(one));
   };
   const crew = page.list(
     async (after) => {

@@ -114,6 +114,7 @@ impl<'x> WriteTx<'x> {
     pub fn before_commit(&self, name: &'static str, f: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static);
                                                                     // the last step of the transaction, once under a name (§4.2)
     pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
+    pub fn apart<T, E: From<StoreError>>(&self, work: impl FnOnce() -> Result<T, E>) -> Result<T, E>;   // a part that is undone alone where it fails
 }
 impl<'x> ReadTx<'x> {                            // the same doors, for reading
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
@@ -281,6 +282,8 @@ One dedicated OS thread owns the sole SQLite write connection and executes closu
 
 **The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
 
+**A part by itself.** `WriteTx::apart` does its closure within a savepoint. Where that fails, its rows, records, signals and hooks are undone and everything before them stays to be committed; one may be done inside another. It saves nothing of a transaction that SQLite has ended or whose time is up.
+
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
 **Readers.** A small pool of read-only connections serves `ReadTx` snapshots. Any read observing a lost lease returns `NotOwner`: a home that no longer owns its database file refuses to serve from it.
@@ -427,7 +430,7 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 - Any recorded migration whose digest mismatches the current release refuses startup, as does any recorded migration number unknown to this release (preventing an older binary from opening a newer database).
 - Migrations never roll backward; recovering from a faulty release restores the pre-update snapshot taken by `cyfr update`.
 - Migrations contain SQL only. Any schema change requiring decryption, network calls, or runtime exceeding its declared budget indicates a flawed design.
-- Shipped migrations are immutable.
+- Shipped migrations are immutable. Each release archives the digest of every one and the database they make, and `update-proof` holds the tree to the last release's (`tests/update-proof/archived.sh`).
 
 ### 4.8 Opening
 

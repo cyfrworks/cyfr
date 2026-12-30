@@ -8,7 +8,7 @@ import { Pictures, fromBase64, joined, textOf } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import { preview } from "./files.ts";
 import type { Build } from "./gen/build.ts";
-import type { EntryInspectAnswer } from "./gen/entry.ts";
+import type { EntryInspectAnswer, Origin } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Page, type There, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 import { published } from "./published.ts";
@@ -17,6 +17,8 @@ import { there, whole } from "./there.ts";
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
+/** Where a version of an entry came from. */
+const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
 /** How a build stands, in a sentence that goes on or ends. */
 const BUILDS: Record<Build["state"], string> = { queued: "The build is waiting for its turn", running: "The build is under way", built: "It is built", refused: "It could not be built" };
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
@@ -32,15 +34,15 @@ const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).j
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Entries", "Find reagents, tinctures and scrolls and choose the versions you use.");
+  const page = new Page(ground, "Entries", "Find reagents and scrolls and choose the versions you use.");
   const text = el("input", { type: "search", placeholder: "Find an entry", "aria-label": "Find an entry" });
-  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["tincture", "Tinctures"], ["reagent", "Reagents"], ["scroll", "Scrolls"]].map(([value, label]) => el("option", { value }, label)));
+  const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["reagent", "Reagents"], ["scroll", "Scrolls"]].map(([value, label]) => el("option", { value }, label)));
   const found = page.list(
     async (after) => {
       const { entries } = await kernel.call("entry.search", {
         ...(after ? { after } : {}),
         ...(text.value.trim() ? { text: text.value.trim() } : {}),
-        ...(kind.value ? { kind: kind.value as "tincture" | "reagent" | "scroll" } : {}),
+        ...(kind.value ? { kind: kind.value as "reagent" | "scroll" } : {}),
       });
       return { items: entries.entries, next: entries.more ? entries.entries.at(-1)?.entry : undefined };
     },
@@ -50,7 +52,7 @@ export function entries(ground: Ground): View {
         el("span", { class: "metadata" },
           pill(isScroll(entry) ? "Scroll" : isTincture(entry) ? "Tincture" : "Reagent"),
           el("span", { class: "numeric" }, active ?? "No active version"),
-          el("span", {}, origin),
+          el("span", {}, CAME[origin]),
           description && el("span", { class: "metadata-detail" }, description),
         ),
         button("Details", () => go({ page: "entries", entry })),
@@ -76,7 +78,7 @@ export function entries(ground: Ground): View {
       "div",
       { class: "page-columns" },
       el("div", {},
-        part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+        part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions that your Aqua and your programs read."), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
         published(page, () => found.again()),
       ),
       part("Toolchains", toolchains.element),
@@ -113,7 +115,7 @@ export function entry(ground: Ground, named: string): View {
       version,
       el("span", { class: "metadata" },
         version === active && pill("In use"),
-        el("span", {}, origin),
+        el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
@@ -123,7 +125,7 @@ export function entry(ground: Ground, named: string): View {
     const parts = [
       part(
         "Active version",
-        facts({ version: active ?? "—", newer: offered, follows, origin }),
+        facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
         offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
       ),
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),

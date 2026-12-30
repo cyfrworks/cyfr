@@ -127,6 +127,10 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
   assert.equal(status.getAttribute("title"), "Live · Home");
   home("lost");
+  // It may be of the very same version: what does not fit is said, and no version.
+  home("mismatch");
+  assert.equal(status.textContent, "Not compatible");
+  home("lost");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. What you see is as it was."]);
   home("live");
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 1]);
@@ -218,6 +222,47 @@ test("an acknowledgement clears the sent draft after the composer was closed", a
   assert.equal(openedHere.draft(), "");
   const reopened = await opened(1200, {}, openedHere.draft());
   assert.equal(reopened.body.classed("composer")[0]?.tagged("textarea")[0]?.value, "");
+});
+
+test("the thread that is opened is read anew wherever in the list it is, and what was loaded stays", async () => {
+  const name = (nth: number) => THREAD.replace("8798", nth.toString(16).padStart(4, "0"));
+  let retired = false;
+  /** Sixty threads, the newest first, and Scout's near the end: past what one answer holds. */
+  const all = () => Array.from({ length: 60 }, (_, at) => 0x9fff - at).map((nth) => ({ id: name(nth), kind: nth === 0x9fff - 55 ? "crew" : "workspace", ...(nth === 0x9fff - 55 ? { member: "Scout", ...(retired ? { retired } : {}) } : {}), title: nth === 0x9fff - 55 ? "Finds" : `Work ${nth}`, archived: false, at: 1 }));
+  const kernel = new FakeKernel({
+    "thread.list": ({ before, archived }: Json) => {
+      const found = archived ? [] : all().filter(({ id }) => before === undefined || id < before);
+      return { threads: { threads: found.slice(0, 50), ...(found.length > 50 ? { next: found[49]?.id } : {}) } };
+    },
+    "shared_thread.list": { threads: { threads: [], more: false } },
+  });
+  page();
+  let changes = 0;
+  const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => void changes++);
+  await threads.read();
+  await threads.read(true);
+  const finds = name(0x9fff - 55);
+  const listed = () => all().filter(({ id }) => threads.listed(id)).length;
+  assert.deepEqual([listed(), threads.listed(finds)?.retired], [60, undefined]);
+  const opens = async () => {
+    threads.show({ page: "thread", thread: finds });
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return [threads.listed(finds)?.retired, listed()];
+  };
+  retired = true;
+  assert.deepEqual(await opens(), [true, 60]);
+  threads.show({ page: "settings", section: "aqua" });
+  retired = false;
+  assert.deepEqual(await opens(), [undefined, 60]);
+  assert.ok(changes >= 4);
+
+  // Opened by its address, before anything of so long ago was loaded.
+  const fresh = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
+  await fresh.read();
+  retired = true;
+  fresh.show({ page: "thread", thread: finds });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([fresh.listed(finds)?.member, fresh.listed(finds)?.retired], ["Scout", true]);
 });
 
 test("an earlier acknowledgement preserves the draft written in a newer composer", async () => {
