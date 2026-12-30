@@ -68,8 +68,8 @@ owner: sanctum
 
 operations:
   share.create:                   # the submit of a host page of Prism
-    summary: Let someone else use something of yours.
-    # one credential or entry; to one person, a shared thread's people, or everyone here
+    summary: Let someone else use a credential of yours.
+    # one credential; to one person, a shared thread's people, or everyone here
     effect: write                 # read | write | execute | destructive | external
     planes: [external]            # external | run | turn
     caller: person                # anonymous | person | channel | any

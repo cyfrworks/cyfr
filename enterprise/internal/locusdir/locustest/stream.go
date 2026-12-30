@@ -47,7 +47,7 @@ func Welcomes(id string, told control.Locus) error {
 		return err
 	}
 	state := connection.ConnectionState()
-	exported, err := state.ExportKeyingMaterial("EXPORTER-cyfr-locus/5", nil, 32)
+	exported, err := state.ExportKeyingMaterial("EXPORTER-cyfr-locus/6", nil, 32)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func Welcomes(id string, told control.Locus) error {
 	const activation, generation = "00000000-0000-7000-8000-000000000000", 1
 	worker := mac(root, "cyfr-locus/v1/runtime\n"+told.Service)
 	hello, err := json.Marshal(map[string]any{"hello": map[string]any{
-		"v": 5, "home": id, "activation": activation, "generation": generation,
+		"v": 6, "home": id, "activation": activation, "generation": generation,
 		"mac": base64.RawURLEncoding.EncodeToString(mac(worker, fmt.Sprintf("cyfr-locus/v1/runtime/hello\n%s\n%s\n%d\n%x", id, activation, generation, exported))),
 	}})
 	if err != nil {
@@ -130,7 +130,7 @@ func dials(address string, loci map[string]locus) (*tls.Conn, error) {
 	return nil, err
 }
 
-const protocol = "cyfr-locus/5"
+const protocol = "cyfr-locus/6"
 
 func mac(key []byte, of string) []byte {
 	by := hmac.New(sha256.New, key)

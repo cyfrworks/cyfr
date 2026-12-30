@@ -339,6 +339,7 @@ pub async fn starts(
             entry: &entry,
             function,
             input: &object([]),
+            drew_on: &ScopeSet::new(),
             key: None,
         };
         of.begin(&tx.athanor(&grant), new)

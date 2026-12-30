@@ -44,6 +44,9 @@ fn admitted(
         id,
         entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
         manifest: Digest::of(b"it"),
+        artifact: Digest::of(b"its bytes"),
+        most_output: 1,
+        changes: None,
         function: "api#fetch",
         input: &json::read(b"{}").unwrap(),
         origin: Origin::Interactive,
@@ -175,6 +178,7 @@ impl Kept {
                 entry: &EntryRef::parse("r:local.http").unwrap(),
                 function: "api#fetch",
                 input: &json::read(b"{}").unwrap(),
+                drew_on: &ScopeSet::new(),
                 key: None,
             };
             Ok(opus.begin(rows, new)?.id)
@@ -255,6 +259,7 @@ impl Kept {
         let bytes = [
             ("event", "opus_run_events"),
             ("input", "opus_runs"),
+            ("changes", "opus_runs"),
             ("output", "opus_runs"),
         ];
         let bytes = bytes.map(|(column, table)| {
@@ -812,12 +817,17 @@ async fn a_run_that_was_read_of_late_does_not_give_way() {
 }
 
 /// Whoever reads a run again and again has it stay for no longer than an hour
-/// from the first time, whichever of its tree they read, also where it is their
-/// time that is up and no room that is needed.
+/// from the first time, however far apart the readings are and also where one
+/// begins as the last is over, with a sweep every 30 seconds between them. It is
+/// so where room is needed and where its own time is up.
 #[tokio::test]
 async fn a_run_is_not_kept_by_reading_it_again_and_again() {
-    let every = 9 * 60 * 1_000;
-    for is_past in [true, false] {
+    let (sweeps, minute) = (30 * 1_000, 60 * 1_000);
+    for (every, is_past) in [9 * minute, LATELY_MS, LATELY_MS + 1, 59 * minute]
+        .into_iter()
+        .flat_map(|every| [(every, true), (every, false)])
+    {
+        let how = format!("every {every} ms, over their limit: {is_past}");
         let mut full = Full::new([], 1).await;
         let root = full.runs[0];
         if is_past {
@@ -825,18 +835,53 @@ async fn a_run_is_not_kept_by_reading_it_again_and_again() {
         } else {
             full.kept.clock.advance_ms(KEPT_MS - LATELY_MS - 1);
         }
-        let mut read_for = 0;
+        let begun = full.kept.clock.now().0;
+        let (mut reads_at, mut sweeps_at) = (begun, begun + sweeps / 2);
         while full.stages() != ["gone"] {
-            assert!(read_for <= HELD_MS + every, "{is_past}");
+            let next = reads_at.min(sweeps_at);
+            assert!(next <= begun + HELD_MS + sweeps, "{how}");
+            full.kept.clock.advance_ms(next - full.kept.clock.now().0);
+            if next == reads_at {
+                full.kept.home.opus.lately.reads(root, next);
+                reads_at += every;
+            } else {
+                full.kept.looks().await;
+                sweeps_at += sweeps;
+            }
+        }
+        // For as long as no sweep came between two readings, and no longer.
+        let held = full.kept.clock.now().0 - begun;
+        let least = if every < LATELY_MS + sweeps {
+            HELD_MS
+        } else {
+            LATELY_MS
+        };
+        assert!((least..=least + sweeps).contains(&held), "{how}: {held}");
+    }
+}
+
+/// Once nobody has read it for an hour the next who does has as long as anyone.
+#[tokio::test]
+async fn a_run_that_was_read_long_ago_is_held_for_its_next_reader() {
+    let mut full = Full::new([], 1).await;
+    let root = full.runs[0];
+    for left in [1, 0] {
+        full.kept.home.opus.lately = Arc::default();
+        let read = |full: &Full| {
             let now = full.kept.clock.now().0;
             full.kept.home.opus.lately.reads(root, now);
-            full.kept.looks().await;
-            full.kept.clock.advance_ms(every);
-            full.kept.looks().await;
-            read_for += every;
-        }
-        assert!(read_for >= HELD_MS, "{is_past}: {read_for}");
+        };
+        read(&full);
+        full.kept.clock.advance_ms(HELD_MS - left);
+        read(&full);
+        let now = full.kept.clock.now().0;
+        let until = full.kept.home.opus.lately.until(root, now);
+        let expected = if left == 0 { LATELY_MS } else { 1 };
+        assert_eq!(until, Some(now + expected));
     }
+    full.may(0);
+    full.kept.looks().await;
+    assert_eq!(full.stages(), ["told"]);
 }
 
 /// A home that opens as a run's time is up does not know who was reading it,
@@ -887,18 +932,21 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
     kept.ends(going).await;
     kept.heard().await;
     let (athanor, now) = (kept.home.athanor(), kept.clock.now().0);
-    let migration = crate::DOMAIN.migrations[8];
-    assert_eq!(migration.name, "0009_kept_runs");
-    let (list, _) = migration.sql.split_once("-- `history` is").unwrap();
+    let named = |name: &str| {
+        let mut all = crate::DOMAIN.migrations.iter();
+        let of = all.find(|it| it.name.split_once('_').unwrap().1 == name);
+        of.unwrap().sql
+    };
+    let (list, _) = named("kept_runs").split_once("-- `history` is").unwrap();
     let before = [
         "DROP TABLE opus_trees; DROP TABLE opus_kept;".to_owned(),
         list.to_owned(),
-        "DELETE FROM migrations WHERE domain = 'opus_' AND number > 9".to_owned(),
         format!(
             "INSERT INTO opus_trees (root_id, athanor_id, said, state, due_at) VALUES
              ('{read}', '{athanor}', 0, 'read', {now}), ('{going}', '{athanor}', 0, 'going', 0),
              ('{open}', '{athanor}', 0, 'open', NULL)"
         ),
+        named("charged_runs").to_owned(),
     ];
     let kept = kept.off_for(0, &before).await;
     let ended = "SELECT 1 FROM opus_trees t JOIN opus_runs r ON r.run_id = t.root_id
@@ -1036,7 +1084,7 @@ async fn what_was_kept_before_is_charged_once_the_home_is_open() {
         kept.events(large, 900, 100),
         kept.events(below, 60, 60_000),
         format!(
-            "UPDATE opus_runs SET output = '\"{}\"' WHERE run_id = '{below}'",
+            "UPDATE opus_runs SET output = '\"{}\"', changes = '{{\"at\":1}}' WHERE run_id = '{below}'",
             "x".repeat(1_500_000)
         ),
         "DELETE FROM opus_trees".to_owned(),

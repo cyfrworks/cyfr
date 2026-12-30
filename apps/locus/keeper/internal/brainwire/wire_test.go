@@ -88,10 +88,11 @@ type wireVectors struct {
 		} `json:"cases"`
 	} `json:"uuid"`
 	Read []struct {
-		Name  string         `json:"name"`
-		From  string         `json:"from"`
-		Line  string         `json:"line"`
-		Reads map[string]any `json:"reads"`
+		Name   string         `json:"name"`
+		From   string         `json:"from"`
+		Line   string         `json:"line"`
+		Masked bool           `json:"masked"`
+		Reads  map[string]any `json:"reads"`
 	} `json:"read"`
 	Refuse []struct {
 		Name      string `json:"name"`
@@ -216,7 +217,8 @@ func TestWhateverARefusalSaysIsWrittenWithinItsBound(t *testing.T) {
 }
 
 // A program can be given a credential, and what it says is masked before its
-// holder reads it. What was within its bound as it was written is read still.
+// holder reads it. What was within its bound as it was written is so still by
+// the holder's count, which takes each mask as one byte.
 func TestWhatIsMaskedOnItsWayIsWithinItsBoundStill(t *testing.T) {
 	for _, secret := range []string{"demo1234", "demo-demo-demo-1234"} {
 		words := strings.Repeat(secret+" ", 8)
@@ -228,18 +230,22 @@ func TestWhatIsMaskedOnItsWayIsWithinItsBoundStill(t *testing.T) {
 		var out bytes.Buffer
 		c := NewConn("test", &out, io.Discard)
 		failed := NewEvent("error").Set("type", "provider_error").Set("message", sentence)
-		if err := errors.Join(c.Refuse("r", sentence), c.Emit(failed)); err != nil {
+		text := sentence + strings.Repeat("x", MaxQuestionBytes-MaxDetailBytes)
+		asked := NewEvent("question").Set("question", "q").Set("kind", "choice").Set("text", text).Set("decline", true).
+			Set("options", []map[string]string{{"id": "a", "label": "Yes", "is": "allow_once"}})
+		if err := errors.Join(c.Refuse("r", sentence), c.Emit(failed), c.Emit(asked)); err != nil {
 			t.Fatal(err)
 		}
 		lines, killed := locusbackends.NewLines([]string{secret}).Write(out.Bytes())
-		if killed || len(lines) != 2 {
+		if killed || len(lines) != 3 {
 			t.Fatalf("%d lines, killed %v", len(lines), killed)
 		}
 		for _, line := range lines {
-			if strings.Contains(line, secret) || strings.Count(line, maskMarker) != 8 {
+			if strings.Contains(line, secret) || strings.Count(line, "[REDACTED]") != 8 {
 				t.Errorf("%.80q is not masked", line)
 			}
-			if _, _, err := ReadLine([]byte(line), Events); err != nil {
+			counted := strings.ReplaceAll(line, "[REDACTED]", "*")
+			if _, _, err := ReadLine([]byte(counted), Events); err != nil {
 				t.Errorf("%.80q: %v", line, err)
 			}
 		}
@@ -326,6 +332,13 @@ func TestTheVectorsLinesReadAsTheySay(t *testing.T) {
 	v := loadWireVectors(t)
 	of := map[string]map[string]Spec{"holder": Commands, "driver": Events}
 	for _, c := range v.Read {
+		if c.Masked {
+			// Its holder's to read. A driver holds what it writes to every byte.
+			if _, _, err := ReadLine([]byte(c.Line), of[c.From]); !errors.Is(err, ErrUnreadable) {
+				t.Fatalf("%s is no line of a driver's: %v", c.Name, err)
+			}
+			continue
+		}
 		_, members, err := ReadLine([]byte(c.Line), of[c.From])
 		if err != nil {
 			t.Fatalf("%s: %v", c.Name, err)

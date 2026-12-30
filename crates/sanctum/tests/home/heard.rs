@@ -158,7 +158,11 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
         let card = asked_card(home.checks(line).await);
         assert_eq!(hears(&home, &ear).await, []);
         answer(home.says(&me, card, verdict).await);
-        let settled = Word::Settled(CardSettled { card, allowed });
+        let settled = Word::Settled(CardSettled {
+            card,
+            allowed,
+            gone: false,
+        });
         assert_eq!(hears(&home, &ear).await, [(athanor, settled)], "{verdict}");
     }
     let withdrawn = asked_card(home.checks(http(run, person, 4, "gone")).await);
@@ -176,10 +180,45 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
     // Whoever looks at the cards ends the one whose time is up.
     assert!(home.waiting(&me).await.is_empty());
     let ended = [withdrawn, expired].map(|card| {
-        let allowed = false;
-        (athanor, Word::Settled(CardSettled { card, allowed }))
+        let (allowed, gone) = (false, false);
+        (
+            athanor,
+            Word::Settled(CardSettled {
+                card,
+                allowed,
+                gone,
+            }),
+        )
     });
     assert_eq!(hears(&home, &ear).await, ended);
+
+    // One whose credential ended was answered by nobody: whoever asked asks
+    // again.
+    home.stores(&me, a_key("Key", "api_key", BOT, 1)).await;
+    drop(hears(&home, &ear).await);
+    let of_key = Line {
+        kind: LineKind::Credential {
+            need: "Key".to_owned(),
+            destination: serde_json::from_value(
+                a_key("Key", "api_key", BOT, 1)["destination"].take(),
+            )
+            .unwrap(),
+            to: To {
+                method: Method::Post,
+                host: "api.example.com".to_owned(),
+                path: "/v1".to_owned(),
+            },
+        },
+        ..http(run, person, 5, "a reagent")
+    };
+    let card = asked_card(home.checks(of_key).await);
+    answer(home.revoke(&me, BOT).await);
+    let settled = Word::Settled(CardSettled {
+        card,
+        allowed: false,
+        gone: true,
+    });
+    assert_eq!(hears(&home, &ear).await, [(athanor, settled)]);
 }
 
 /// Where a record of `scope` lets its consumer work now.

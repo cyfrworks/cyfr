@@ -35,8 +35,13 @@ mod follow;
 mod gate;
 mod grants;
 mod handlers;
+mod instead;
 mod link;
 mod live;
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an answer is made once and written out, and never kept in number"
+)]
 #[path = "gen.rs"]
 pub mod ops;
 pub mod outward;
@@ -112,7 +117,7 @@ pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
-pub use shares::{SHARE_USED_UP, SharedUse, Shares};
+pub use shares::SHARE_USED_UP;
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 pub use vault::{VAULT, Vault, VaultEntry};
@@ -375,10 +380,6 @@ impl Sanctum {
 
     pub fn shared_threads(&self) -> SharedThreads {
         SharedThreads::new(self.core.clone())
-    }
-
-    pub fn shares(&self) -> Shares {
-        Shares::new(self.core.clone())
     }
 
     pub fn standings(&self) -> Standings {

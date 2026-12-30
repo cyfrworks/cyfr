@@ -498,7 +498,7 @@ func (h *Homes) stream(conn *tls.Conn, o *Opening) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
-	s := stream.New(conn, stream.Options{Own: locusstream.Locus, Heard: o.hears, Serve: func(a *stream.Asked) { h.answers(o, a) }, Context: o.ctx})
+	s := stream.New(conn, stream.Options{Own: locusstream.Locus, Heard: o.hears, Lends: o.lends, Serve: func(a *stream.Asked) { h.answers(o, a) }, Context: o.ctx})
 	o.attach(s)
 	if o.Ended() {
 		// It ended as it was attached, and what ended it may not have seen

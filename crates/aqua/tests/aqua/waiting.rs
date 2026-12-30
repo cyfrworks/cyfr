@@ -965,11 +965,12 @@ mod of_the_homes_own {
     }
 
     /// Such a turn waits as her account is closed and read again. Her no to its
-    /// card then, or a card that is withdrawn, is no new asking: the turn from
-    /// before ends, and her model is not asked again.
+    /// card then, a card that is withdrawn, or one whose credential is no more
+    /// is no new asking: the turn from before ends, and her model is not asked
+    /// again.
     #[tokio::test]
     async fn a_card_that_ends_without_a_yes_takes_up_nothing_from_before_a_closing() {
-        for is_withdrawn in [false, true] {
+        for ends in ["denied", "withdrawn", "gone"] {
             let script = Scripted::default()
                 .then(writes_a_file("notes/list.md"))
                 .then(ended(&says("Then not.")));
@@ -986,7 +987,11 @@ mod of_the_homes_own {
             let person = me.person().unwrap();
             testing::resumes(&home.sanctum, person).await;
             let (me, _) = signs_in(&home, &alice()).await;
-            if is_withdrawn {
+            if ends == "gone" {
+                let (card, _) = card_of(&home.sanctum, &me).await.expect("it waits");
+                testing::credential_gone(&home.sanctum, person, card).await;
+                hears(&home, "aqua.card").await;
+            } else if ends == "withdrawn" {
                 let sanctum = home.sanctum.clone();
                 let withdrawn = home.sanctum.store().write(Lane::Control, move |tx| {
                     let asker = Actor::Turn { id, person };
@@ -999,10 +1004,12 @@ mod of_the_homes_own {
             }
             hears(&home, "aqua.next").await;
             home.carry().await;
-            let on = format!("withdrawn: {is_withdrawn}");
-            assert!(card_of(&home.sanctum, &me).await.is_none(), "{on}");
-            assert_eq!(last(&home, &me, thread).await, "Stopped", "{on}");
-            assert_eq!(home.runs.started().len(), 1, "{on}");
+            assert_eq!(last(&home, &me, thread).await, "Stopped", "{ends}");
+            assert_eq!(home.runs.started().len(), 1, "{ends}");
+            // The one whose credential is no more is only told of, and its card
+            // stands as it did.
+            let waits = card_of(&home.sanctum, &me).await.is_some();
+            assert_eq!(waits, ends == "gone", "{ends}");
         }
     }
 
