@@ -212,10 +212,10 @@ export function aqua(ground: Ground, page: Page): void {
     if (!("entry" in answer)) return undefined;
     // The latest is first. One that is here no more is told of when it is asked.
     const { active, versions } = answer.entry;
-    const at = (which: string | undefined) => versions.findIndex((it) => it.version === which);
-    const [own, used] = [at(version), at(active)];
+    const at = (which: string) => versions.findIndex((it) => it.version === which);
+    const [own, used] = [at(version), versions.find((it) => it.version === active)];
     if (own < 1) return undefined;
-    return { reagent, version, latest: versions[0]?.version, active, goes: used >= 0 && used < own ? { model: { ...brain.model, reagent } } : undefined };
+    return { reagent, version, latest: versions[0]?.version, active, goes: used && at(used.version) < own ? { brain: { model: { ...brain.model, reagent } }, in_use: used.digest } : undefined };
   };
   /** Says of a member who names one version of a reagent that a later one is here, and has them go by the one in use, whichever that comes to be, once their person was shown what changes. */
   const later = ({ name, brain }: Member, again: () => unknown): Node => {
@@ -260,10 +260,10 @@ export function aqua(ground: Ground, page: Page): void {
         isOpen = false;
         // The rest is as its person chose it, and what nobody chose is left out.
         const answer = await page.does(() =>
-          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), brain: goes }),
+          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), ...goes }),
         );
         if (!answer) return void (isOpen = true);
-        if ("changed" in answer) page.say(`${name} was changed elsewhere since this was shown, and nothing was done.`);
+        if ("changed" in answer) page.say(`${name} or the version in use was changed since this was shown, and nothing was done.`);
         else page.feedback(`${name} goes by the version in use from your next message on.`);
         again();
       };
@@ -278,7 +278,7 @@ export function aqua(ground: Ground, page: Page): void {
         // What was pressed is gone. Whoever went elsewhere since stays there.
         if (document.activeElement === document.body) use?.focus();
       };
-      const [now, then] = [thinksWith(brain), `${thinksWith(goes)}, at the version in use: ${active} now, and whichever you choose later`];
+      const [now, then] = [thinksWith(brain), `${thinksWith(goes.brain)}, at the version in use: ${active} now, and whichever you choose later`];
       // The one that changes nothing is first at hand: a key that is held presses again.
       const leave = button("Leave it", leaves);
       at.replaceChildren(

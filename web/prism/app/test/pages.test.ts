@@ -1903,11 +1903,12 @@ async function changesCrew(one: ReturnType<typeof whole>, values: Json) {
 }
 
 const PINNED = "r:local.openai:2.0.3";
+const digestOf = (version: string) => `sha256:${version.replaceAll(".", "").padStart(64, "0")}`;
 const thinksBy = (reagent: string) => ({ model: { reagent, model: "gpt-5.2" } });
 /** The crew's page with `one` in it, and `held` the versions of its reagent, the latest first. What `there` has may be changed while it is open. */
 async function crewOf(one: Json, held: string[] = ["2.1.0", "2.0.3"], active: string | undefined = "2.1.0") {
   const there = { one, active, held: undefined as Promise<void> | undefined, answer: { set: { revision: 9 } } as Json };
-  const versions = held.map((version) => ({ version, digest: "sha256:0", origin: "seed", stored_at: 1 }));
+  const versions = held.map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 }));
   const { ground: on, kernel } = await ground({
     "crew.list": () => ({ crew: { members: [{ ...CAME, text: "", ...there.one, shipped: false }] } }),
     "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === one.name ? there.one : whole(name, 1, {}, { text: "Be kind." }) } }),
@@ -1952,7 +1953,7 @@ test("whoever is asked by one version of a reagent goes by the one in use once t
     assert.match(made.textContent, /All else of them stays as it is\./);
     assert.deepEqual(kernel.asked("crew.set"), []);
     await press(GO);
-    assert.deepEqual(kernel.asked("crew.set"), [{ name: one.name, seen: 3, ...rest, brain: thinksBy("r:local.openai") }]);
+    assert.deepEqual(kernel.asked("crew.set"), [{ name: one.name, seen: 3, ...rest, brain: thinksBy("r:local.openai"), in_use: digestOf("2.1.0") }]);
   }
 });
 
@@ -1974,8 +1975,8 @@ test("going by the version in use can be left, and is not done to what was chang
   assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, by/);
   there.answer = { changed: { revision: 6 } };
   await press(GO);
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } } }]);
-  assert.match(made.textContent, /ada was changed elsewhere since this was shown, and nothing was done\./);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } }, in_use: digestOf("2.1.0") }]);
+  assert.match(made.textContent, /ada or the version in use was changed since this was shown, and nothing was done\./);
   // Someone who names no version by now has nothing to go over to, and neither has one whose reagent was switched off.
   for (const now of [{ one: { ...ada, brain: thinksBy("r:local.openai") } }, { active: undefined }]) {
     const { made, kernel, press, there: held } = await crewOf(ada);
