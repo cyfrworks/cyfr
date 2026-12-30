@@ -19,8 +19,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -287,53 +289,56 @@ func TestServiceDrop(t *testing.T) {
 	}
 }
 
-// A peer that holds as many connections as one may has its next closed, and
-// has it again once it lets one go. Another peer is served all the while.
-func TestAPeerHasSoManyConnections(t *testing.T) {
+// What the endpoint takes of the service is shared out by the number it says,
+// and leaves the control channel a place whatever that is.
+func TestConnectionsAreSharedOut(t *testing.T) {
 	t.Parallel()
-	r := start(t, nil)
+	for most, want := range map[int][2]int{512: {448, 64}, 256: {224, 32}, 16: {14, 4}, 8: {7, 4}, 4: {3, 2}, 2: {1, 1}, 1: {0, 1}} {
+		if all, each := shares(most); all != want[0] || each != want[1] {
+			t.Errorf("of %d, peers have %d and one %d, want %v", most, all, each, want)
+		}
+	}
+	for most := 4; most <= connsMax; most++ {
+		if all, each := shares(most); each < 1 || each >= all || all >= most {
+			t.Fatalf("of %d, peers have %d and one %d", most, all, each)
+		}
+	}
+}
+
+// At an endpoint that takes eight connections, a peer that has as many as one
+// may has its next closed and another is served. Once the two have all that
+// peers may, a request is answered that there is no more, and the control
+// channel opens all the same. What ends makes room again.
+func TestPeersLeaveRoomAtTheEndpoint(t *testing.T) {
+	t.Parallel()
+	r := startWith(t, realClock{}, func(r *rig) { r.ep.takes(8) })
 	crowds, other := r.client(t, key.NodePrivate{}), r.client(t, key.NodePrivate{})
 	r.ep.list(crowds.PublicKey(), other.PublicKey())
 	r.admitted(t, crowds)
 	r.admitted(t, other)
-	var held []net.Conn
-	for range peerConns {
-		held = append(held, r.dial(t, crowds))
+	holds := func(c *tailcat.Client) net.Conn {
+		conn := r.dial(t, c)
+		fmt.Fprintf(conn, "GET /held HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
+		return conn
 	}
-	waitUntil(t, "the peer to have every connection it may", func() bool {
-		r.svc.mu.Lock()
-		defer r.svc.mu.Unlock()
-		return len(r.svc.conns[crowds.PublicKey()]) == peerConns
-	})
+	reached := func(n int) {
+		t.Helper()
+		r.ep.await(t, fmt.Sprintf("%d requests at the endpoint", n), func() bool { return len(r.ep.requests) == n })
+	}
+	first := holds(crowds)
+	for range 3 {
+		holds(crowds)
+	}
+	reached(4)
 	if r.served(crowds) {
 		t.Error("a peer was served on more connections than it may have")
 	}
-	if !r.served(other) {
-		t.Error("another peer was not served")
+	for range 3 {
+		holds(other)
 	}
-	held[0].Close()
-	waitUntil(t, "the peer to be served again", func() bool { return r.served(crowds) })
-}
-
-// While peers' requests have every connection to the endpoint they may, the
-// next is answered that there is none, the control channel opens all the same,
-// and a request is forwarded again once one of them ends.
-func TestPeersLeaveTheControlChannelItsPlace(t *testing.T) {
-	t.Parallel()
-	r := start(t, nil)
-	c := r.client(t, key.NodePrivate{})
-	r.ep.list(c.PublicKey())
-	r.admitted(t, c)
-	last, err := r.svc.dialForPeer(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { last.Close() })
-	for range homeConns - 1 {
-		r.svc.home <- struct{}{}
-	}
+	reached(7)
 	status := func() int {
-		resp, err := httpVia(c).Get("http://" + r.host() + "/served")
+		resp, err := httpVia(other).Get("http://" + r.host() + "/one-more")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,13 +351,25 @@ func TestPeersLeaveTheControlChannelItsPlace(t *testing.T) {
 	r.ep.closeControl()
 	r.ep.await(t, "the control channel to open again", func() bool { return len(r.ep.opens) == 2 })
 	waitUntil(t, "the service to hold the channel open", func() bool { return r.svc.channel() != nil })
-	last.Close()
-	last.Close()
-	if got := status(); got != http.StatusOK {
-		t.Errorf("a request with a connection to the endpoint free was answered %d", got)
+	first.Close()
+	waitUntil(t, "a request to be forwarded again", func() bool { return status() == http.StatusOK })
+	if n := r.ep.turnedAway.Load(); n != 0 {
+		t.Errorf("the endpoint turned %d connections away", n)
 	}
-	if n := len(r.svc.home); n != homeConns {
-		t.Errorf("%d connections to the endpoint are counted, want %d", n, homeConns)
+}
+
+// A control channel that does not say how many connections there are is none.
+func TestAnEndpointSaysHowManyConnectionsItTakes(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil)
+	for _, said := range []string{"", "0", "-1", "08", "65537", "many"} {
+		r.ep.mu.Lock()
+		r.ep.says = said
+		r.ep.mu.Unlock()
+		if c, err := r.svc.openControl(); err == nil {
+			c.close()
+			t.Errorf("the control channel opened on %q", said)
+		}
 	}
 }
 
@@ -726,7 +743,7 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 		t.Fatal(err)
 	}
 	hs := &http.Server{Handler: r.ep, ErrorLog: log.New(io.Discard, "", 0)}
-	go hs.Serve(ln)
+	go hs.Serve(&takes{Listener: ln, ep: r.ep})
 	t.Cleanup(func() { hs.Close(); r.ep.closeControl() })
 
 	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort)}, nil))
@@ -889,9 +906,16 @@ func relay(t *testing.T) *tailcfg.DERPMap {
 // request with the peer headers it carried.
 type endpoint struct {
 	secret string
+	// turnedAway is how many connections came past what the endpoint takes.
+	turnedAway atomic.Int64
 
-	mu       sync.Mutex
-	changed  chan struct{}
+	mu      sync.Mutex
+	changed chan struct{}
+	// says is how many connections the endpoint says it takes, and most how
+	// many it does.
+	says     string
+	most     int
+	open     int
 	listed   map[string]bool
 	refuse   bool
 	ctl      *websocket.Conn
@@ -916,7 +940,59 @@ type endpointSeen struct {
 type forwarded struct{ host, path string }
 
 func newEndpoint(secret string) *endpoint {
-	return &endpoint{secret: secret, changed: make(chan struct{}), listed: map[string]bool{}}
+	ep := &endpoint{secret: secret, changed: make(chan struct{}), listed: map[string]bool{}}
+	ep.takes(512)
+	return ep
+}
+
+// takes has the endpoint take most connections at once, and say so.
+func (e *endpoint) takes(most int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.says, e.most = strconv.Itoa(most), most
+}
+
+// takes is the endpoint's listener: it closes a connection past as many as
+// the endpoint takes, as the home's does.
+type takes struct {
+	net.Listener
+	ep *endpoint
+}
+
+func (l *takes) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		l.ep.mu.Lock()
+		full := l.ep.open >= l.ep.most
+		if !full {
+			l.ep.open++
+		}
+		l.ep.mu.Unlock()
+		if full {
+			l.ep.turnedAway.Add(1)
+			c.Close()
+			continue
+		}
+		leave := sync.OnceFunc(func() {
+			l.ep.mu.Lock()
+			l.ep.open--
+			l.ep.mu.Unlock()
+		})
+		return &taken{Conn: c, leave: leave}, nil
+	}
+}
+
+type taken struct {
+	net.Conn
+	leave func()
+}
+
+func (c *taken) Close() error {
+	defer c.leave()
+	return c.Conn.Close()
 }
 
 func (e *endpoint) changeLocked() {
@@ -1024,18 +1100,25 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ws.Close(websocket.StatusNormalClosure, "")
 		return
 	}
+	if r.URL.Path == "/held" {
+		<-r.Context().Done()
+		return
+	}
 	io.WriteString(w, peers)
 }
 
 func (e *endpoint) control(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	e.opens = append(e.opens, r.Header.Clone())
-	refuse := e.refuse
+	refuse, says := e.refuse, e.says
 	e.changeLocked()
 	e.mu.Unlock()
 	if refuse || r.Header.Get(SecretHeader) != e.secret || len(r.Header.Values(PeerHeader)) != 0 {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
+	}
+	if says != "" {
+		w.Header().Set(ConnectionsHeader, says)
 	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ControlProtocol}})
 	if err != nil {

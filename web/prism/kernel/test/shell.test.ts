@@ -25,10 +25,12 @@ afterEach(() => {
 });
 
 /** The kernel document opened at `page` over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; pages?: string } = {}) {
+async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; pages?: string; clock?: FakeClock; busy?: number } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
-  const clock = new FakeClock();
+  const clock = with_.clock ?? new FakeClock();
+  /** How many more posts the home is too busy to read. */
+  let busy = with_.busy ?? 0;
   const store = with_.store ?? new FakeStore();
   const left: string[] = [];
   const copied: string[] = [];
@@ -60,7 +62,8 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
     post: async (path, body, { headers = {} } = {}) => {
       posts.push([path, body, headers]);
       shown.push([address, [...store.held.values()]]);
-      return { ok: !with_.refuses, json: async () => ({ request: "cmVxdWVzdA" }) };
+      const status = busy-- > 0 ? 429 : with_.refuses ? 403 : 200;
+      return { ok: status === 200, status, json: async () => ({ request: "cmVxdWVzdA" }) };
     },
     room: 1_000_000,
     arrived: () => void arrivals++,
@@ -380,6 +383,77 @@ test("a word is gone from the tab before its door hears it, and one that is refu
     await settle();
     assert.deepEqual([closed.left, [...store.held], closed.status.textContent], [[], [], "This link was not accepted."]);
   }
+});
+
+/** Moves `clock` past `times` waits of a page whose home is busy. */
+async function waits(clock: FakeClock, times: number) {
+  for (let nth = 0; nth < times; nth++) {
+    await settle();
+    clock.advance(3_000);
+  }
+  await settle();
+}
+
+test("a home that is busy is handed a link again until it reads it, and one that stays busy leaves the link as good as it was", async () => {
+  for (const { page, door, word, name, says } of links) {
+    const handoff = JSON.stringify({ kind: page.slice(1), [name]: word });
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", handoff);
+    const clock = new FakeClock();
+    const opening = document_({ store, page: "/login", fragment: "c2lnbmVk", clock, busy: 2 });
+    await waits(clock, 2);
+    const kernel = await opening;
+    const handed = [door, JSON.stringify({ signed: "c2lnbmVk", [name]: word }), {}];
+    assert.deepEqual([kernel.posts, kernel.home.sockets.length, kernel.status.textContent], [[handed, handed, handed], 1, ""]);
+    kernel.end();
+
+    store.setItem("cyfr.handoff", handoff);
+    const staying = document_({ store, page: "/login", fragment: "c2lnbmVk", clock, busy: 10 });
+    await waits(clock, 9);
+    const stayed = await staying;
+    assert.deepEqual([stayed.posts.length, stayed.home.sockets.length], [10, 0]);
+    assert.deepEqual([stayed.signIn.textContent, stayed.signIn.hidden, stayed.status.textContent], [says, false, "Your CYFR is busy. Try again in a moment."]);
+    // Pressed, it asks the link's own door, and leaves with the link's word.
+    stayed.signIn.click();
+    await settle();
+    assert.deepEqual([stayed.posts.at(-1), stayed.left.length, store.getItem("cyfr.handoff")], [[door, "{}", {}], 1, handoff]);
+  }
+});
+
+test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
+  const kernel = await document_({ busy: 1 });
+  kernel.home.last.heard.open();
+  kernel.home.say({ t: "revoke", reason: "no_session" });
+  const { textContent: stood } = kernel.status;
+  kernel.signIn.click();
+  await settle();
+  assert.deepEqual([kernel.status.textContent, kernel.left], ["Your CYFR is busy. Trying again…", []]);
+  kernel.clock.advance(3_000);
+  await settle();
+  assert.deepEqual([kernel.status.textContent, kernel.left], [stood, ["https://accounts.example/account/sign#cmVxdWVzdA"]]);
+});
+
+test("an application that loads and says nothing is loaded again, and one that spoke is left alone", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const [first] = kernel.stage.elements;
+  // While it is still on its way, however long that is, it is waited for.
+  kernel.clock.advance(4_000);
+  assert.equal(kernel.stage.elements[0], first);
+  first?.dispatch("load");
+  kernel.clock.advance(3_000);
+  assert.notEqual(kernel.stage.elements[0], first);
+  assert.deepEqual([kernel.frames(), kernel.status.textContent], [[["iframe", "/_app/app1/index.html"]], "Your CYFR is busy. Trying again…"]);
+  // The next is given longer.
+  const [second] = kernel.stage.elements;
+  const app = application(kernel);
+  kernel.clock.advance(3_000);
+  assert.equal(kernel.stage.elements[0], second);
+  app.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 1 });
+  await until(() => kernel.status.textContent === "");
+  kernel.clock.advance(3_000);
+  assert.equal(kernel.stage.elements[0], second);
+  kernel.end();
 });
 
 test("a link whose word is none opens nothing, and the page is as it ever is", async () => {

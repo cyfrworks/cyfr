@@ -450,3 +450,57 @@ fn a_connection_that_became_a_websocket_keeps_its_place() {
         assert_eq!(started.ended().0, code("drained"));
     }
 }
+
+/// A home that takes few connections has them shared out as one that takes
+/// many: everyone here comes by the one that hosts it. A client whose sockets
+/// say nothing leaves room for the next, and all who have proven nothing for
+/// whoever is let in.
+#[test]
+fn a_home_that_takes_few_connections_leaves_room_for_the_next_client() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let limits = json!({ "connections": 8 });
+    let more = json!({ "status_fd": 5, "limits": limits });
+    let started = Started::open(&place, &place.describes(port(), &more));
+    let asks = |client: &str, path: &str, more: &str| {
+        let mut stream = UnixStream::connect(place.at("run/http.sock")).unwrap();
+        stream.set_read_timeout(Some(WITHIN)).unwrap();
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nhost: home.example\r\nx-forwarded-proto: https\r\n\
+             x-forwarded-for: {client}\r\n{more}\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut head = [0; 12];
+        stream.read_exact(&mut head).unwrap();
+        let status = String::from_utf8(head[9..].to_vec()).unwrap();
+        (status, stream)
+    };
+    let opens = |client: &str| {
+        let upgrade = "connection: upgrade\r\nupgrade: websocket\r\n\
+             sec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+        asks(client, "/device/websocket", upgrade)
+    };
+    let mut held = Vec::new();
+    for (client, status) in [
+        ("192.0.2.1", "101"),
+        ("192.0.2.1", "101"),
+        ("192.0.2.1", "429"),
+        ("192.0.2.2", "101"),
+        ("192.0.2.2", "101"),
+        ("192.0.2.3", "429"),
+    ] {
+        let (said, socket) = opens(client);
+        assert_eq!(said, status, "{client}");
+        if status == "101" {
+            held.push(socket);
+        }
+    }
+    // Whatever needs no place is answered.
+    for client in ["192.0.2.1", "192.0.2.3"] {
+        let (said, _) = asks(client, "/api/health", "");
+        assert_eq!(said, "200", "{client}");
+    }
+    drop(held);
+    started.tells(Signal::TERM);
+    assert_eq!(started.ended().0, code("drained"));
+}

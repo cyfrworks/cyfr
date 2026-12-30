@@ -48,6 +48,8 @@ type vectors struct {
 		Protocol     string `json:"protocol"`
 		SecretHeader string `json:"secret_header"`
 		PeerHeader   string `json:"peer_header"`
+
+		ConnectionsHeader string `json:"connections_header"`
 	} `json:"control"`
 	Messages []struct {
 		Why     string          `json:"why"`

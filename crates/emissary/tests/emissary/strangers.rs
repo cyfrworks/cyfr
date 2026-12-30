@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use prima::Ingress;
-use sanctum::testing::{Account, alice};
+use sanctum::testing::{Account, FakeCustody, alice};
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::time::{Instant, sleep, timeout};
@@ -17,8 +17,11 @@ use crate::support::{Ask, House, Kernel, Reply, THREAD, WITHIN, peer};
 
 const PROXY: Ingress = Ingress::HomeSocket;
 const ORIGIN: &str = "https://home.example";
-/// The most one client holds before it has proven anything.
+/// The most one client holds before it has proven anything, of a listener
+/// that takes 512 connections of one peer.
 const MOST: usize = 32;
+/// A file of the application that is longer than a connection holds of it.
+const STAGE: &str = "/_app/a1b2c3d4e5f60718/stage.js";
 
 const CROWDS: &str = "203.0.113.9";
 const ELSEWHERE: &str = "203.0.113.10";
@@ -94,13 +97,18 @@ impl House {
 
     /// That whoever is where `CROWDS` is finds every way in taken but by what
     /// proves who they are, that nobody else does, and that a call by
-    /// `cookie` is answered from anywhere.
+    /// `cookie` is answered from anywhere. What a page begins with is there
+    /// for everyone: a page that did not begin could not try again.
     async fn is_crowded_there_alone(&self, cookie: &str) {
         for ask in [sync(), sync().header("cookie", cookie), device()] {
             is_crowded(&self.opens_from(CROWDS, ask).await.err().unwrap());
         }
-        for ask in [asks_to_sign_in(), stops(), Ask::get("/")] {
+        for ask in [asks_to_sign_in(), stops(), Ask::get(STAGE)] {
             is_crowded(&self.asks(PROXY, from(CROWDS, ask)).await);
+        }
+        for path in ["/", "/invite", "/_k/0123456789abcdef.js"] {
+            let page = self.asks(PROXY, from(CROWDS, Ask::get(path))).await;
+            assert_eq!(page.status, 200, "{path}: {page:?}");
         }
         for client in [CROWDS, ELSEWHERE] {
             let stops = stops().header("cookie", cookie);
@@ -110,7 +118,7 @@ impl House {
         for ask in [sync(), device()] {
             assert!(self.opens_from(ELSEWHERE, ask).await.is_ok());
         }
-        for ask in [asks_to_sign_in(), Ask::get("/")] {
+        for ask in [asks_to_sign_in(), Ask::get(STAGE)] {
             let answered = self.asks(PROXY, from(ELSEWHERE, ask)).await;
             assert_eq!(answered.status, 200, "{answered:?}");
         }
@@ -184,10 +192,9 @@ async fn bodies_that_do_not_come_crowd_out_nobody_but_their_own_client() {
 #[tokio::test]
 async fn answers_that_are_not_read_crowd_out_nobody_but_their_own_client() {
     let (house, cookie) = home().await;
-    let stage = || Ask::get("/_app/a1b2c3d4e5f60718/stage.js");
     let mut held = Vec::new();
     for _ in 0..MOST {
-        held.push(house.begins(CROWDS, stage()).await);
+        held.push(house.begins(CROWDS, Ask::get(STAGE)).await);
     }
     settles(&house).await;
     house.is_crowded_there_alone(&cookie).await;
@@ -202,10 +209,64 @@ async fn answers_that_are_not_read_crowd_out_nobody_but_their_own_client() {
 /// Waits until whoever is at `CROWDS` finds no place more.
 async fn settles(house: &House) {
     let until = Instant::now() + WITHIN;
-    while house.asks(PROXY, from(CROWDS, Ask::get("/"))).await.status == 200 {
+    while house
+        .asks(PROXY, from(CROWDS, asks_to_sign_in()))
+        .await
+        .status
+        == 200
+    {
         assert!(Instant::now() < until, "there is always a place more");
         sleep(Duration::from_millis(2)).await;
     }
+}
+
+/// Nobody at an address has to read what others there left lying: the home
+/// gives up an answer of which nothing was taken for a minute. One that is
+/// taken slowly goes on.
+#[tokio::test(start_paused = true)]
+async fn an_answer_nobody_takes_is_given_up_and_one_taken_slowly_is_not() {
+    let (house, _) = home().await;
+    let mut held = Vec::new();
+    for _ in 0..MOST {
+        held.push(house.begins(CROWDS, Ask::get(STAGE)).await);
+    }
+    settles(&house).await;
+    let mut slow = held.pop().unwrap();
+    let mut read = 0;
+    let mut piece = vec![0; 4 * 1024];
+    for _ in 0..4 {
+        sleep(Duration::from_secs(40)).await;
+        slow.read_exact(&mut piece).await.unwrap();
+        read += piece.len();
+    }
+    // Every other one is over by now, though none of them has closed.
+    let mut again = Vec::new();
+    for _ in 1..MOST {
+        again.push(house.opens_from(CROWDS, device()).await.unwrap());
+    }
+    is_crowded(&house.opens_from(CROWDS, device()).await.err().unwrap());
+    let mut rest = vec![0; 1024 * 1024 - read];
+    slow.read_exact(&mut rest).await.unwrap();
+}
+
+/// Of a request that is refused the rest is waited for, so that whoever
+/// writes it can read why. Past a few of those the home waits for none.
+#[tokio::test(start_paused = true)]
+async fn what_is_left_of_a_refused_request_is_waited_for_by_so_many_alone() {
+    let house = House::taking(8, FakeCustody::default(), Vec::new());
+    let mut held = Vec::new();
+    for client in [CROWDS, CROWDS, ELSEWHERE, ELSEWHERE] {
+        held.push(house.opens_from(client, device()).await.unwrap());
+    }
+    // One more client finds none of what this home has for strangers.
+    let another = "203.0.113.11";
+    let ask = || house.begins(another, asks_to_sign_in());
+    let (mut first, mut second) = (ask().await, ask().await);
+    let began = Instant::now();
+    is_crowded(&Reply::next(&mut second).await);
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    is_crowded(&Reply::next(&mut first).await);
+    assert_eq!(began.elapsed().as_secs(), 1);
 }
 
 #[tokio::test]

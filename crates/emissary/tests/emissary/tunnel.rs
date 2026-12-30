@@ -9,12 +9,14 @@ use prima::device::wire::Close;
 use prima::link::{FromEndpoint, FromService, Path, PeerKey};
 use prima::testkit::{text, vectors};
 use prima::{AdmissionEntry, Ingress};
-use sanctum::testing::{alice, carol};
+use sanctum::testing::{FakeCustody, alice, carol};
 use serde_json::json;
 
 use ::emissary::routes::{Admission, ROUTES};
 
-use crate::support::{Ask, Heard, House, Kernel, LINK_SECRET, LINKED, peer};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+use crate::support::{Ask, Heard, House, Kernel, LINK_SECRET, LINKED, Reply, peer};
 
 const AT_LINK: &str = "http://h-xeypbemm44chehc5.localhost:4000";
 
@@ -74,11 +76,28 @@ async fn the_link_service_opens_its_channel_by_the_links_secret_and_as_no_peer()
     let route = route.expect("the control channel is a route");
     assert_eq!(route.listener(), Some(Ingress::Tunnel));
     assert_eq!(route.admission, Admission::Entry(AdmissionEntry::LinkAdmit));
-    let opened = Kernel::opens(&house, Ingress::Tunnel, control()).await;
-    assert_eq!(
-        opened.unwrap().protocol.as_deref(),
-        Some(text(&named["protocol"]))
-    );
+    let opened = Kernel::opens(&house, Ingress::Tunnel, control())
+        .await
+        .unwrap();
+    assert_eq!(opened.protocol.as_deref(), Some(text(&named["protocol"])));
+    // It is told how many connections there are for all it passes on.
+    let says = |house: &House| {
+        let mut stream = house.connects(Ingress::Tunnel);
+        async move {
+            let head = format!("{}\r\n", control().head());
+            stream.write_all(head.as_bytes()).await.unwrap();
+            let mut answer = Vec::new();
+            while !answer.ends_with(b"\r\n\r\n") {
+                answer.push(stream.read_u8().await.unwrap());
+            }
+            let answer = Reply::read(&answer);
+            let named = text(&vectors("link").section("control")["connections_header"]).to_owned();
+            answer.header(&named).map(str::to_owned)
+        }
+    };
+    assert_eq!(says(&house).await.as_deref(), Some("512"));
+    let few = House::taking(8, FakeCustody::default(), Vec::new());
+    assert_eq!(says(&few).await.as_deref(), Some("8"));
 
     let key = peer(1).to_string();
     for ask in [

@@ -55,15 +55,17 @@ const (
 	PeersEvery    = 30 * time.Second
 )
 
-// The service's bounds on connections. The endpoint takes 512 at once from
-// the service as from any one peer of a listener of its. A peer holds at most
-// peerConns of the tunnel port's, and all peers' requests together at most
-// homeConns of the endpoint's, so that however many peers there are the
-// control channel always finds a place.
-const (
-	peerConns = 64
-	homeConns = 448
-)
+// shares is how the connections the endpoint takes of the service at once are
+// shared out, most being how many it said that is. All peers' requests
+// together have all but an eighth of them, and one at least is left, so that
+// however many peers there are the control channel finds a place. One peer has
+// at most each, an eighth, or up to four where that is no more than half.
+func shares(most int) (all, each int) {
+	return most - max(1, most/8), max(1, most/8, min(most, 8)/2)
+}
+
+// connsMax is the most connections an endpoint may say it takes.
+const connsMax = 65536
 
 const (
 	// answerWithin bounds the wait for the endpoint's answer to an admit;
@@ -178,7 +180,6 @@ type Service struct {
 	wg     sync.WaitGroup
 	failed chan error
 	nudge  chan struct{}
-	home   chan struct{} // a place for each connection peers' requests have at the endpoint
 
 	mu      sync.Mutex
 	ctl     *control // nil while the channel is down
@@ -186,6 +187,11 @@ type Service struct {
 	grace   stopper
 	poll    stopper // the next look at the peers
 	conns   map[key.NodePublic]map[*peerConn]struct{}
+	// most is how many connections the endpoint takes of the service, as it
+	// said when the channel last opened, and forwards how many of them peers'
+	// requests have. No peer is admitted before the first.
+	most     int
+	forwards int
 	// admitted is the keys allow said yes to and nothing dropped since,
 	// and the one gate: a connection is served only while its key is
 	// here, and a key the tailcat server holds that
@@ -239,7 +245,6 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		clock:  cmp.Or[clock](cfg.clock, realClock{}),
 		failed: make(chan error, 1),
 		nudge:  make(chan struct{}, 1),
-		home:   make(chan struct{}, homeConns),
 		conns:  map[key.NodePublic]map[*peerConn]struct{}{},
 
 		admitted: map[key.NodePublic]bool{},
@@ -475,7 +480,7 @@ func (s *Service) keepControl() {
 		}
 		wait, quiet = time.Second, false
 		s.mu.Lock()
-		s.ctl = c
+		s.ctl, s.most = c, c.most
 		if s.grace != nil {
 			s.grace.Stop()
 			s.grace = nil
@@ -524,7 +529,12 @@ func (s *Service) openControl() (*control, error) {
 		ws.CloseNow()
 		return nil, errors.New("the endpoint does not speak " + ControlProtocol)
 	}
-	c := &control{s: s, ws: ws, waiting: map[key.NodePublic]chan bool{}, done: make(chan struct{})}
+	most, err := strconv.Atoi(resp.Header.Get(ConnectionsHeader))
+	if err != nil || most < 1 || most > connsMax || strconv.Itoa(most) != resp.Header.Get(ConnectionsHeader) {
+		ws.CloseNow()
+		return nil, errors.New("the endpoint does not say how many connections it takes")
+	}
+	c := &control{s: s, ws: ws, most: most, waiting: map[key.NodePublic]chan bool{}, done: make(chan struct{})}
 	if err := c.send(ctx, linkMessage{Type: "link", Text: s.link}); err != nil {
 		ws.CloseNow()
 		return nil, errors.New("the link could not be sent")
@@ -666,15 +676,24 @@ func (s *Service) dialHome(ctx context.Context) (*net.UnixConn, error) {
 // they may.
 var errHomeFull = errors.New("peers have every connection to the endpoint they may")
 
-// dialForPeer is dialHome for a peer's request: one of homeConns until it is
-// closed, and refused at once while there is none.
+// dialForPeer is dialHome for a peer's request: one of those peers share until
+// it is closed, and refused at once while there is none.
 func (s *Service) dialForPeer(ctx context.Context) (*homeConn, error) {
-	select {
-	case s.home <- struct{}{}:
-	default:
+	s.mu.Lock()
+	all, _ := shares(s.most)
+	full := s.forwards >= all
+	if !full {
+		s.forwards++
+	}
+	s.mu.Unlock()
+	if full {
 		return nil, errHomeFull
 	}
-	leave := sync.OnceFunc(func() { <-s.home })
+	leave := sync.OnceFunc(func() {
+		s.mu.Lock()
+		s.forwards--
+		s.mu.Unlock()
+	})
 	c, err := s.dialHome(ctx)
 	if err != nil {
 		leave()
@@ -786,7 +805,7 @@ func linkOrDots(segs []string) bool {
 }
 
 // peerListener is the tunnel port's listener: it accepts only connections
-// whose peer is admitted and has fewer than peerConns, and tracks each by its
+// whose peer is admitted and has fewer than its share, and tracks each by its
 // peer, in the same critical section, so a drop closes every connection it let
 // through.
 type peerListener struct {
@@ -814,7 +833,7 @@ func (l *peerListener) Accept() (net.Conn, error) {
 			c.Close()
 			continue
 		}
-		if len(l.s.conns[k]) >= peerConns {
+		if _, each := shares(l.s.most); len(l.s.conns[k]) >= each {
 			l.s.mu.Unlock()
 			c.Close()
 			continue
@@ -870,6 +889,7 @@ func (c *peerConn) Close() error {
 type control struct {
 	s       *Service
 	ws      *websocket.Conn
+	most    int // how many connections the endpoint takes of the service
 	mu      sync.Mutex
 	waiting map[key.NodePublic]chan bool
 	done    chan struct{}

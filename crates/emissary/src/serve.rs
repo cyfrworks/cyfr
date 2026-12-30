@@ -32,7 +32,7 @@ use tokio::time::timeout;
 
 use crate::asking::Asking;
 use crate::chat::Gateway;
-use crate::io::{self, Arriving, Io, Unread, Whole};
+use crate::io::{self, Arriving, Io, Taking, Unread, Whole};
 use crate::link::Through;
 use crate::places::Stranger;
 use crate::routes::{self, Admission, Door, Found, Route, Verb};
@@ -91,6 +91,7 @@ pub(crate) const fn surface(class: Class, reason: &'static str, message: &'stati
 
 const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+const LINK_CONNECTIONS: HeaderName = HeaderName::from_static(prima::link::CONNECTIONS_HEADER);
 const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const CONFIRMATION: HeaderName = HeaderName::from_static("cyfr-confirmation");
 
@@ -283,7 +284,7 @@ pub(crate) async fn request<C: AsyncConn>(
     }
     home.counts
         .count(admitted, answered.status(), began.elapsed());
-    left.comes().await;
+    left.comes(|| home.strangers.lets_go(ingress)).await;
     Ok(answered)
 }
 
@@ -359,6 +360,10 @@ async fn route<C: AsyncConn>(
         // Each is answered by its head alone, which is where the link service
         // proves itself.
         AdmissionEntry::Health | AdmissionEntry::Telemetry | AdmissionEntry::LinkAdmit => None,
+        // A page has a place for the files it is long in taking, and for none
+        // it begins with: refused one of those, it could not say so.
+        AdmissionEntry::ShellAssets => shell_stranger(home, arrived, &rest)?,
+        AdmissionEntry::OAuthCallback if route.verb == Verb::Get => None,
         _ => Some(arrived.stranger(home)?),
     };
     let answered = match (entry, route.verb) {
@@ -396,7 +401,12 @@ async fn route<C: AsyncConn>(
         (AdmissionEntry::LinkAdmit, _) => {
             let agreed = link::agreed(home, headers)?;
             let agreed = Some((agreed, prima::link::PROTOCOL));
-            upgraded::<C, _, _>(home, request, agreed, link::carry)
+            let mut opened = upgraded::<C, _, _>(home, request, agreed, link::carry)?;
+            // The service passes on no more of its peers' than leaves a
+            // place for this channel.
+            let taken = HeaderValue::from(home.site.of_a_peer);
+            opened.headers_mut().insert(LINK_CONNECTIONS, taken);
+            Ok(opened)
         }
         (AdmissionEntry::WebhookSignature, _) => hook(home, arrived, &rest, request).await,
         (AdmissionEntry::ChatSignature, Verb::Get) => {
@@ -487,6 +497,26 @@ async fn hook(
     match received {
         Received::New | Received::Already => Ok(said(&Nothing {})),
     }
+}
+
+/// The most of an answer that whatever is at the other end of a connection
+/// takes at once, whether or not anybody reads it.
+const TAKEN_AT_ONCE: usize = 64 * 1024;
+
+/// The place of whoever asks for the file of the application that `rest`
+/// names, if it is one a connection may be long in taking.
+fn shell_stranger(
+    home: &Home,
+    arrived: Arrived,
+    rest: &[&str],
+) -> Result<Option<Stranger>, Refusal> {
+    let [hash, below] = rest else {
+        return Ok(None);
+    };
+    let file = home.site.shell.as_ref();
+    let file = file.and_then(|shell| shell.app_file(hash, below));
+    let is_long = file.is_some_and(|file| file.bytes.len() > TAKEN_AT_ONCE);
+    is_long.then(|| arrived.stranger(home)).transpose()
 }
 
 /// The screen's own files: the same bytes to whoever asks.
@@ -608,8 +638,9 @@ where
         let Ok(upgraded) = upgraded.await else {
             return;
         };
-        if let Ok(parts) = upgraded.downcast::<Io<C>>() {
-            carries(held, parts.io.0, parts.read_buf).await;
+        // A socket holds whoever is there to its own time.
+        if let Ok(parts) = upgraded.downcast::<Io<Taking<C>>>() {
+            carries(held, parts.io.0.connection, parts.read_buf).await;
         }
         drop(one);
     };

@@ -144,6 +144,7 @@ impl Emissary {
         site: Site,
         release: Release,
     ) -> Self {
+        let strangers = places::Strangers::of(site.of_a_peer);
         let home = Arc::new(Home {
             release,
             sanctum,
@@ -153,7 +154,7 @@ impl Emissary {
             closing: Token::new(),
             open: watch::Sender::new(0),
             sockets: Mutex::default(),
-            strangers: places::Strangers::default(),
+            strangers,
             counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
@@ -174,7 +175,7 @@ impl Emissary {
             .timer(io::Clock)
             .header_read_timeout(HEAD_WITHIN)
             .max_buf_size(MAX_HEAD_BYTES)
-            .serve_connection(io::Io(accepted.into_connection()), answers)
+            .serve_connection(io::Io(io::Taking::of(accepted.into_connection())), answers)
             .with_upgrades();
         let mut connection = pin!(connection);
         // How a connection ends is for whoever was at the other end of it.

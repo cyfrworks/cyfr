@@ -8,9 +8,9 @@
 //! end. Behind a proxy that is the proxy for everyone, so what asks over a
 //! connection and has proven nothing is counted here once more, by where the
 //! proxy says it is: from a request's head until its answer is taken, and a
-//! socket until it says who it is. What one of them holds, and what all of
-//! them do, is below what a listener gives one peer, and whoever has proven
-//! who they are finds the rest free.
+//! socket until it says who it is. How many of these there may be follows
+//! from how many connections the listener takes of one peer, whatever number
+//! its administrator gave it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,11 +19,6 @@ use prima::{Ingress, Refusal};
 use sanctum::Client;
 
 use crate::kernel::BUSY;
-
-/// The most places one client that has proven nothing holds at once, and the
-/// most all of those do that came by one listener (`emissary.md` §4.11).
-pub(crate) const MAX_OF_A_STRANGER: usize = 32;
-const MAX_OF_STRANGERS: usize = 256;
 
 /// Places that are taken one at a time, each by somebody.
 pub struct Places<W> {
@@ -82,40 +77,93 @@ impl<W: Ord> Drop for Place<W> {
     }
 }
 
-/// The place of one that has proven nothing, by the network it is in.
-pub(crate) type Stranger = Place<String>;
-
-/// Whoever has proven nothing, each listener's counted apart: those who
-/// crowd one keep nobody from another.
-pub(crate) struct Strangers {
-    loopback: Arc<Places<String>>,
-    proxy: Arc<Places<String>>,
-    tunnel: Arc<Places<String>>,
-    home_socket: Arc<Places<String>>,
+/// How the connections a listener takes of one peer are shared out among
+/// whoever is behind it (`emissary.md` §4.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shares {
+    /// Half are the most that all who have proven nothing hold. Whoever has
+    /// finds the rest free.
+    of_strangers: usize,
+    /// An eighth of those are the most one of them holds. Of a listener that
+    /// takes few it is up to half of them, so that there are always two who
+    /// come in.
+    of_a_stranger: usize,
+    /// And an eighth are the most that wait for the rest of what was refused.
+    let_go: usize,
 }
 
-impl Default for Strangers {
-    fn default() -> Self {
-        let places = || Places::new(MAX_OF_A_STRANGER, MAX_OF_STRANGERS);
+impl Shares {
+    const fn of(peer: usize) -> Self {
+        const fn at_least(least: usize, count: usize) -> usize {
+            if count < least { least } else { count }
+        }
+        let of_strangers = at_least(1, peer / 2);
+        let few = if of_strangers < 8 {
+            of_strangers / 2
+        } else {
+            4
+        };
         Self {
-            loopback: places(),
-            proxy: places(),
-            tunnel: places(),
-            home_socket: places(),
+            of_strangers,
+            of_a_stranger: at_least(at_least(1, few), of_strangers / 8),
+            let_go: peer / 8,
         }
     }
 }
 
+/// The place of one that has proven nothing, by the network it is in.
+pub(crate) type Stranger = Place<String>;
+
+struct Listener {
+    strangers: Arc<Places<String>>,
+    let_go: Arc<Places<()>>,
+}
+
+/// Whoever has proven nothing, each listener's counted apart: those who
+/// crowd one keep nobody from another.
+pub(crate) struct Strangers {
+    loopback: Listener,
+    proxy: Listener,
+    tunnel: Listener,
+    home_socket: Listener,
+}
+
 impl Strangers {
-    /// A place for `client`, which came by `ingress`, until it is dropped.
-    pub(crate) fn one(&self, ingress: Ingress, client: Client) -> Result<Stranger, Refusal> {
-        let places = match ingress {
+    /// Those of a home whose every listener takes `of_a_peer` connections of
+    /// one peer.
+    pub(crate) fn of(of_a_peer: usize) -> Self {
+        let shares = Shares::of(of_a_peer);
+        let listener = || Listener {
+            strangers: Places::new(shares.of_a_stranger, shares.of_strangers),
+            let_go: Places::new(shares.let_go, shares.let_go),
+        };
+        Self {
+            loopback: listener(),
+            proxy: listener(),
+            tunnel: listener(),
+            home_socket: listener(),
+        }
+    }
+
+    const fn at(&self, ingress: Ingress) -> &Listener {
+        match ingress {
             Ingress::Loopback => &self.loopback,
             Ingress::Proxy => &self.proxy,
             Ingress::Tunnel => &self.tunnel,
             Ingress::HomeSocket => &self.home_socket,
-        };
+        }
+    }
+
+    /// A place for `client`, which came by `ingress`, until it is dropped.
+    pub(crate) fn one(&self, ingress: Ingress, client: Client) -> Result<Stranger, Refusal> {
+        let places = &self.at(ingress).strangers;
         places.one(client.network()).ok_or(BUSY)
+    }
+
+    /// Room to wait for what is left of a request that was answered by its
+    /// head, or none while enough do.
+    pub(crate) fn lets_go(&self, ingress: Ingress) -> Option<Place<()>> {
+        self.at(ingress).let_go.one(())
     }
 }
 
@@ -142,19 +190,46 @@ mod tests {
     }
 
     #[test]
+    fn a_listener_is_shared_out_by_what_it_takes_of_one_peer() {
+        let shares = |peer| {
+            let Shares {
+                of_strangers,
+                of_a_stranger,
+                let_go,
+            } = Shares::of(peer);
+            (of_strangers, of_a_stranger, let_go)
+        };
+        assert_eq!(shares(512), (256, 32, 64));
+        assert_eq!(shares(256), (128, 16, 32));
+        assert_eq!(shares(8), (4, 2, 1));
+        assert_eq!(shares(4), (2, 1, 0));
+        // From there on one leaves room for another, and all of them for
+        // whoever has proven who they are.
+        for peer in 4..=65_536 {
+            let (all, one, let_go) = shares(peer);
+            assert!(0 < one && one < all && all + let_go < peer, "{peer}");
+        }
+        // There is nothing to share out of less, and somebody gets in.
+        for peer in 1..4 {
+            assert_eq!(shares(peer), (1, 1, 0));
+        }
+    }
+
+    #[test]
     fn strangers_that_crowd_one_listener_keep_nobody_from_another() {
-        let strangers = Strangers::default();
+        let strangers = Strangers::of(8);
         let at = |nth: usize| Client::Address(format!("192.0.2.{nth}").parse().unwrap());
         let mut held = Vec::new();
-        for nth in 0..MAX_OF_STRANGERS / MAX_OF_A_STRANGER {
-            for _ in 0..MAX_OF_A_STRANGER {
-                held.push(strangers.one(Ingress::Proxy, at(nth)).unwrap());
-            }
-            assert!(strangers.one(Ingress::Proxy, at(nth)).is_err());
+        for nth in [1, 1, 2, 2] {
+            held.push(strangers.one(Ingress::Proxy, at(nth)).unwrap());
         }
-        assert!(strangers.one(Ingress::Proxy, at(250)).is_err());
-        assert!(strangers.one(Ingress::Tunnel, at(250)).is_ok());
+        assert!(strangers.one(Ingress::Proxy, at(3)).is_err());
+        assert!(strangers.one(Ingress::Tunnel, at(3)).is_ok());
         held.pop();
-        assert!(strangers.one(Ingress::Proxy, at(250)).is_ok());
+        assert!(strangers.one(Ingress::Proxy, at(1)).is_err());
+        assert!(strangers.one(Ingress::Proxy, at(3)).is_ok());
+        let room = strangers.lets_go(Ingress::Proxy);
+        assert!(room.is_some() && strangers.lets_go(Ingress::Proxy).is_none());
+        assert!(strangers.lets_go(Ingress::Tunnel).is_some());
     }
 }
