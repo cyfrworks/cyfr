@@ -100,7 +100,7 @@ func signedOver(tx *sql.Tx, home string, shown [][]byte) (map[string]identity.Ha
 		var failed error
 		one, err := identity.ReadHandover(text, func(from string) (key ed25519.PublicKey, is bool) {
 			var public []byte
-			err := tx.QueryRow("SELECT public_key FROM nodes WHERE id = ?", from).Scan(&public)
+			err := tx.QueryRow("SELECT public_key FROM nodes WHERE id = ? AND held = 0", from).Scan(&public)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				failed = err
 			}

@@ -32,6 +32,9 @@ type Node struct {
 	// Dials is where this node's operator says that its cyfr-hostd is asked, a host
 	// and a port, or empty where they did not. It is nothing that the node says.
 	Dials string
+	// Held is one that was trusted by a hostd.db that was put back, and is not before this
+	// node's operator says so again (Trusts).
+	Held bool
 
 	// Address is the host at which homes of other nodes dial its Locus.
 	Address string
@@ -56,6 +59,16 @@ type Node struct {
 // there: whoever it is, the operator of this node has not said that it is trusted.
 var ErrUntrusted = errors.New("this node does not trust it: `cyfr-hostd node trust` has it do so")
 
+// ErrHeld is ErrUntrusted, of a node that was trusted by a hostd.db that was put back.
+var ErrHeld error = heldNode{}
+
+type heldNode struct{}
+
+func (heldNode) Error() string {
+	return "hostd.db was put back, and whether this node trusts it still is for its operator to say: `cyfr-hostd node unbar` has every such node be trusted again, and `cyfr-hostd node untrust` this one be no more"
+}
+func (heldNode) Is(err error) bool { return err == ErrUntrusted }
+
 // ErrMoves is of a node that a home is on its way to or from.
 var ErrMoves = errors.New("a home is on its way to it or from it: `cyfr-hostd transfer list` says which")
 
@@ -64,7 +77,7 @@ const said = "address, kvm, capacity_bytes, available_bytes, cpu_capacity, activ
 
 // Nodes are all there are, by their ids.
 func (s *Store) Nodes() ([]Node, error) {
-	rows, err := s.db.Query("SELECT id, public_key, dials, " + said + " FROM nodes ORDER BY id")
+	rows, err := s.db.Query("SELECT id, public_key, dials, held, " + said + " FROM nodes ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +86,7 @@ func (s *Store) Nodes() ([]Node, error) {
 	for rows.Next() {
 		var n Node
 		var public []byte
-		if err := rows.Scan(&n.ID, &public, &n.Dials, &n.Address, &n.KVM, &n.Capacity, &n.Available, &n.Processors, &n.Active, &n.Reserved, &n.Hibernated, &n.HibernatedBytes, &n.KeptDisks, &n.DiskFree, &n.State, &n.Epoch, &n.At); err != nil {
+		if err := rows.Scan(&n.ID, &public, &n.Dials, &n.Held, &n.Address, &n.KVM, &n.Capacity, &n.Available, &n.Processors, &n.Active, &n.Reserved, &n.Hibernated, &n.HibernatedBytes, &n.KeptDisks, &n.DiskFree, &n.State, &n.Epoch, &n.At); err != nil {
 			return nil, err
 		}
 		n.Public = public
@@ -95,14 +108,14 @@ func (n Node) is() error {
 
 // Trust writes down that the node of that id is known by the key, which is its
 // own. It has said nothing of itself by that. One that is trusted already is as
-// it was.
+// it was, and one that was held is trusted again.
 func (s *Store) Trust(id string, public ed25519.PublicKey) error {
 	if err := (Node{ID: id, Public: public}).is(); err != nil {
 		return err
 	}
 	return s.write(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO nodes (id, public_key, address, kvm, capacity_bytes, available_bytes, cpu_capacity, active_vms, reserved_bytes, hibernated_vms, disk_free_bytes, state, report_epoch, reported_at)
-			VALUES (?, ?, '', 0, 0, 0, 0, 0, 0, 0, 0, ?, 0, 0) ON CONFLICT (id) DO NOTHING`, id, []byte(public), NodeOffline)
+			VALUES (?, ?, '', 0, 0, 0, 0, 0, 0, 0, 0, ?, 0, 0) ON CONFLICT (id) DO UPDATE SET held = 0 WHERE public_key = excluded.public_key`, id, []byte(public), NodeOffline)
 		if err != nil {
 			return err
 		}
@@ -122,9 +135,13 @@ func (s *Store) Dial(id, at string) error {
 // Trusted is the key that the node of that id is known by, or ErrUntrusted.
 func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 	var public []byte
-	err := s.db.QueryRow("SELECT public_key FROM nodes WHERE id = ?", id).Scan(&public)
+	var held bool
+	err := s.db.QueryRow("SELECT public_key, held FROM nodes WHERE id = ?", id).Scan(&public, &held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUntrusted
+	}
+	if err == nil && held {
+		return nil, ErrHeld
 	}
 	if err == nil {
 		err = Node{ID: id, Public: public}.is()

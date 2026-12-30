@@ -42,8 +42,10 @@ type Rows interface {
 	// Replicate is of a home that is kept in object storage as well, or not.
 	Replicate(id string, is bool) error
 	Release(id string) error
-	// Restoring is whether a home is held yet of rows that were put back.
+	// Restoring is whether anything is held yet of rows that were put back, and Waives has a
+	// home be waited for no more.
 	Restoring() (bool, error)
+	Waives(id string) error
 	// Delete is of a home that is removed, which none is that is in a transfer or
 	// that a node stands by for, and may be asked again. Remove takes the row of one
 	// away of which nothing else is left.

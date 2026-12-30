@@ -374,6 +374,9 @@ func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error
 // Declared is a home whose restore was declared, and the restore's id.
 type Declared struct{ Home, Restore string }
 
+// ErrNoneHeld is of a restore that no home waits for.
+var ErrNoneHeld = errors.New("no home is held for a restore, and none was declared")
+
 // Unbar declares the restore of each home that is barred, by its own word, and has it be
 // opened again; and of each that is held and on its way to another node, which is on it
 // still, and opens here by its restore if it stays. Without an id it is every one there is,
@@ -395,7 +398,7 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			return !held
 		})
 		if there > 0 && len(all) == 0 {
-			return nil, skipped, errors.New("no home is held for a restore, and none was declared")
+			return nil, skipped, ErrNoneHeld
 		}
 	}
 	for _, home := range all {

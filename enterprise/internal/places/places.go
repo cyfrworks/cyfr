@@ -367,7 +367,7 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			if err != nil && !errors.Is(err, ErrNoPage) {
 				return nil, err
 			}
-			own = err != nil || said.Came != came{b.self(), opening}
+			own = err != nil || said.Came.From != b.self() || said.Came.Opening < opening
 		}
 		if p == nil {
 			p = &page{Home: home}
@@ -381,6 +381,14 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			if err := b.signs(p, listed{Nodes: nodes, Opening: opening}); err != nil {
 				return nil, err
 			}
+		}
+		// What it signed after a later opening stands: this one is less than that where its
+		// hostd.db was put back since.
+		if slices.ContainsFunc(p.Handovers, func(text []byte) bool {
+			is, err := identity.Says(text)
+			return err == nil && is.From == b.self() && is.Opening > opening
+		}) {
+			return p, nil
 		}
 		b.drops(p)
 		p.Handovers = append(p.Handovers, signed)

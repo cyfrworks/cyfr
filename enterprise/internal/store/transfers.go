@@ -113,8 +113,11 @@ func moveTransfer(tx *sql.Tx, t Transfer) error {
 // isTrusted fails unless the node is trusted, by that key: a transfer begins with
 // one that is, or not at all, and Untrust waits for its end from then on.
 func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
+	if err := isNode(tx, id); err != nil {
+		return err
+	}
 	var is bool
-	err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND public_key = ?)", id, []byte(public)).Scan(&is)
+	err := tx.QueryRow("SELECT public_key = ? FROM nodes WHERE id = ?", []byte(public), id).Scan(&is)
 	if err == nil && !is {
 		err = ErrUntrusted
 	}

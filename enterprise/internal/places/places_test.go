@@ -415,6 +415,25 @@ func TestTheNodeThatHandsAHomeOverLeavesTheListToTheOneThatTookIt(t *testing.T) 
 	}
 }
 
+// The hostd.db of the node that lost a home was put back since, and knows of fewer openings of
+// it than there were. What the node signed after the last of them stands: whoever heard of that
+// one takes nothing less.
+func TestNothingLessIsSignedInThePlaceOfTheLastHandover(t *testing.T) {
+	t.Parallel()
+	in, all := nodes(t, 2)
+	a, b := all[0], all[1]
+	a.has(7, nil)
+	must(t, a.Adds(t.Context(), home, one))
+	b.has(8, nil)
+	must(t, b.Takes(t.Context(), home, a.self(), 7, false))
+	must(t, a.Passes(t.Context(), home, b.self(), 7))
+	was := bytes.Clone(in.Get(at))
+	must(t, a.Passes(t.Context(), home, b.self(), 5))
+	if got := b.signed(); !bytes.Equal(in.Get(at), was) || !slices.Equal(got, []identity.Handover{a.over(b, 7)}) {
+		t.Errorf("it is signed over by %+v", got)
+	}
+}
+
 // Of a home that is no more nothing is written, whoever had it.
 func TestNothingIsSignedOfAHomeThatIsNoMore(t *testing.T) {
 	t.Parallel()

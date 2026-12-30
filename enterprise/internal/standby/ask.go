@@ -329,6 +329,40 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 	return nil
 }
 
+// Clears is Clear on a node where no standby goes on, since hostd.db was put back and homes are
+// held yet: one whose files are lost can be declared no more, and is not removed while a node
+// stands by for it. Whose the home is by now is the claim's to say, as ever: where the other
+// node took it over since the backup it is signed over to that one, and the standby is over by
+// that.
+func Clears(ctx context.Context, config Config, home string) error {
+	e := still(config)
+	defer e.end()
+	rows, err := e.Rows.Standbys()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(rows, func(row store.Stand) bool { return row.Home == home && !row.State.Finished() && e.own(row) })
+	if i < 0 {
+		return ErrNone
+	}
+	t := of(rows[i])
+	e.under[t.ID] = t
+	if t.Primary != e.self {
+		return e.Clear(ctx, home)
+	}
+	stop := context.AfterFunc(ctx, e.end)
+	defer stop()
+	next := rows[i]
+	next.State = store.StandbyClearing
+	if err := e.is(t, next); err != nil {
+		return err
+	}
+	if err := e.once(t); err != nil {
+		return fmt.Errorf("it is written down, and done once this is typed again: %w", err)
+	}
+	return nil
+}
+
 // TakeOver has the home be this node's, which stands by for it, and answers once it
 // is open here. Where not all that has to be so for it is, nothing is done.
 func (e *Standbys) TakeOver(ctx context.Context, home string) error {

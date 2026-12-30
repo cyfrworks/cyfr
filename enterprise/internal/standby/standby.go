@@ -175,18 +175,7 @@ type under struct {
 // Start has every standby that is not over go on, and this node be asked for
 // others, until Stop.
 func Start(config Config) (*Standbys, error) {
-	e := &Standbys{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}}
-	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Log: e.Log}
-	if e.Looks == 0 {
-		e.Looks = looksEach
-	}
-	if e.Silent == 0 {
-		e.Silent = SilentFor
-	}
-	if e.Now == nil {
-		e.Now = time.Now
-	}
-	e.ctx, e.end = context.WithCancel(context.Background())
+	e := still(config)
 	rows, err := e.Rows.Standbys()
 	if err != nil {
 		return nil, err
@@ -202,6 +191,23 @@ func Start(config Config) (*Standbys, error) {
 	}
 	e.work.Go(e.listens)
 	return e, nil
+}
+
+// still is a node of which no standby goes on yet.
+func still(config Config) *Standbys {
+	e := &Standbys{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}}
+	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Log: e.Log}
+	if e.Looks == 0 {
+		e.Looks = looksEach
+	}
+	if e.Silent == 0 {
+		e.Silent = SilentFor
+	}
+	if e.Now == nil {
+		e.Now = time.Now
+	}
+	e.ctx, e.end = context.WithCancel(context.Background())
+	return e
 }
 
 // own is whether this node is one of the two, by the state that the row is in too.
@@ -222,10 +228,14 @@ func (e *Standbys) Stop() {
 	e.work.Wait()
 }
 
+func of(row store.Stand) *under {
+	return &under{Stand: row, at: make(chan struct{}, 1), stirred: make(chan struct{}, 1), unsure: make(chan struct{}, 1), over: make(chan struct{}), told: map[string]said{}}
+}
+
 // goes has the standby go on until it is over, or the node stops. On a node that
 // has begun to stop it goes on once the next one starts.
 func (e *Standbys) goes(row store.Stand) {
-	t := &under{Stand: row, at: make(chan struct{}, 1), stirred: make(chan struct{}, 1), unsure: make(chan struct{}, 1), over: make(chan struct{}), told: map[string]said{}}
+	t := of(row)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ctx.Err() != nil {
