@@ -593,6 +593,14 @@ fn of_operations() -> Vec<Planted> {
              turn_approval: once_only",
         ),
         (
+            "signed for, and open to a run",
+            vec![
+                op("planes", json!(["external", "run"])),
+                op("fresh", fresh.clone()),
+            ],
+            "what is signed for is not open to a run: nobody would be asked",
+        ),
+        (
             "a keyed read",
             vec![op("effect", json!("read"))],
             "a read is asked again as it is: replay: keyed is for what does something",
@@ -691,6 +699,45 @@ fn of_operations() -> Vec<Planted> {
             "a label for no member",
             vec![op("words/labels/title.other", json!("Other"))],
             "words label an argument there is none of",
+        ),
+        (
+            "whether an argument came that there is none of",
+            vec![op(
+                "words/whether",
+                json!({ "titled": { "of": "other", "label": "Whether" } }),
+            )],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
+        ),
+        (
+            "whether an argument came that is shown itself",
+            vec![op(
+                "words/whether",
+                json!({ "titled": { "of": "title", "label": "Whether" } }),
+            )],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
+        ),
+        (
+            "whether an argument came that always does",
+            vec![op(
+                "words/whether",
+                json!({ "threaded": { "of": "thread", "label": "Whether" } }),
+            )],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
+        ),
+        (
+            "whether an argument came, under an argument's name",
+            vec![
+                op("words/labels", json!({})),
+                op(
+                    "words/whether",
+                    json!({ "title": { "of": "title", "label": "Whether" } }),
+                ),
+            ],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
         ),
         (
             "a label for a member alone",

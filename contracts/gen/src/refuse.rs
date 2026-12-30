@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 39] = [
+const OF_OPERATIONS: [Rule<Operation>; 41] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -234,6 +234,11 @@ const OF_OPERATIONS: [Rule<Operation>; 39] = [
          turn_approval: once_only",
         |_, op| op.fresh.is_some() && is_on_turns(op) && !is_once_only(op),
     ),
+    // A run cannot sign either, and has nobody who is asked in its place.
+    (
+        "what is signed for is not open to a run: nobody would be asked",
+        |_, op| op.fresh.is_some() && op.planes.iter().any(|plane| plane == "run"),
+    ),
     // A key is its caller's own, and what it stands for is a row of theirs
     // (`Keyed`): the owner answers a repeat from it. A read leaves no such
     // row, and nobody has none to leave it in.
@@ -304,6 +309,20 @@ const OF_OPERATIONS: [Rule<Operation>; 39] = [
             let labels = &op.words.labels;
             let mut whole = labels.keys().filter_map(|name| name.split_once('.'));
             whole.any(|(argument, _)| !labels.contains_key(argument))
+        },
+    ),
+    // A card says an argument itself or whether it came, and never both. What
+    // is said whether it came may be left out, is shown to nobody, and is said
+    // under a name that is no argument's.
+    (
+        "words say whether an argument came that is none, that may not be left out or that has \
+         a label, or say it under an argument's name",
+        |_, op| {
+            op.words.whether.iter().any(|(name, (of, _))| {
+                let is_optional = op.args.field(of).is_some_and(|field| !field.required);
+                let is_taken = op.args.field(name).is_some();
+                !is_optional || is_taken || op.words.labels.contains_key(of)
+            })
         },
     ),
     (

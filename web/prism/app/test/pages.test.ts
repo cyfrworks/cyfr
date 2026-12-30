@@ -5745,7 +5745,7 @@ test("a version of one's own is published by a second press at its button, to th
   let refuses: Json | undefined;
   const { ground: on, kernel } = await ground({
     "entry.inspect": ({ entry: named, release: looks }: Json) => (looks ? { release: { entry: named, registry: at, digest: release, to_sign: toSign } } : { entry: { entry: named.split(":").slice(0, 2).join(":"), active: "1.0.0", versions: [{ version: "1.0.0", digest: stored, origin: "built", stored_at: 1 }, { version: "0.9.0", digest: stored, origin: "pulled", stored_at: 1 }] } }),
-    "entry.publish": (args: Json) => refuses ?? { published: { entry: args.entry, registry: at, digest: args.digest } },
+    "entry.publish": (args: Json) => refuses ?? { published: { entry: args.entry, registry: at, digest: args.digest, signed: args.signature !== undefined } },
   });
   // What is called local is offered no publishing, and says how it comes to be publishable. A namespace that only begins so is one as any other.
   const local = await shown(entry(on, "r:local.weather"));
@@ -5768,8 +5768,8 @@ test("a version of one's own is published by a second press at its button, to th
   assert.deepEqual([looked(), sent()], [[{ entry: "r:alice.weather:1.0.0", release: {} }], []]);
   assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
   await press();
-  assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest, signed: false }]);
-  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}.`));
+  assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest }]);
+  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}, unsigned.`));
 
   // Held to a key here: the first press says how its digest is signed, and takes the signature for the next.
   toSign = true;
@@ -5808,7 +5808,7 @@ test("a version of one's own is published by a second press at its button, to th
   await press();
   assert.match(note(), /as sha256:c{64}, unsigned\. /);
   await press();
-  assert.deepEqual(sent().at(-1), { entry: "r:alice.weather:1.0.0", registry: at, digest: later, signed: false });
+  assert.deepEqual(sent().at(-1), { entry: "r:alice.weather:1.0.0", registry: at, digest: later });
 
   // Signed and sent: the digest and the signature that were shown.
   toSign = true;
@@ -5816,8 +5816,8 @@ test("a version of one's own is published by a second press at its button, to th
   (field() as Page).value = bundle;
   await press();
   await press();
-  assert.deepEqual(sent().at(-1), { entry: "r:alice.weather:1.0.0", registry: at, digest: later, signed: true, signature: bundle });
-  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${later}, signed.`));
+  assert.deepEqual(sent().at(-1), { entry: "r:alice.weather:1.0.0", registry: at, digest: later, signature: bundle });
+  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${later}, with its signature beside it.`));
   // A key that is not sent to publish, no key at all, and what a registry said or did not say of a release are said with what to do.
   toSign = false;
   // It is signed for on the kernel's card: the page says so, and nothing of it is said to be public.
@@ -5831,6 +5831,10 @@ test("a version of one's own is published by a second press at its button, to th
     ["signature_not_published", "its signature is not beside it yet. Publish it again to finish."],
     ["release_not_taken", "The registry took this version down"],
     ["signature_unknown", "whether that is beside it is not known. Publish it again to make sure."],
+    // The same call again, of which the home cannot say what the first came to: never that it was done.
+    ["call_in_progress", "Your CYFR is still publishing this. Look whether the registry has this version in a minute, before you publish it again."],
+    ["answer_lost", "Whether this was published is not known. Look whether the registry has this version before you publish it again."],
+    ["done_elsewhere", "Another window sent this, and what became of it is said there. Look whether the registry has this version before you publish it again."],
   ] as const) {
     refuses = refusal(reason, "The home's own words.");
     await press();

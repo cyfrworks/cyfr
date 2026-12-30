@@ -1277,7 +1277,8 @@
             "published": {
               "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "entry": "t:local.weather-lookup:0.5.0",
-              "registry": "aaaaaaaa"
+              "registry": "aaaaaaaa",
+              "signed": false
             }
           },
           "most": {
@@ -1289,7 +1290,8 @@
                   "a",
                   280
                 ]
-              }
+              },
+              "signed": true
             }
           }
         }
@@ -1299,8 +1301,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "accepted",
           "why": "well formed"
@@ -1320,8 +1321,7 @@
                 "a",
                 65536
               ]
-            },
-            "signed": true
+            }
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -1331,7 +1331,6 @@
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
             "registry": "aaaaaaaa",
-            "signed": false,
             "x_unknown": 1
           },
           "expect": "refused",
@@ -1352,8 +1351,7 @@
                 "a",
                 65536
               ]
-            },
-            true
+            }
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -1361,8 +1359,7 @@
         {
           "args": {
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "digest left out"
@@ -1371,8 +1368,7 @@
           "args": {
             "digest": null,
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "digest null"
@@ -1381,8 +1377,7 @@
           "args": {
             "digest": "",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "digest empty"
@@ -1391,8 +1386,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "digest one character past its most"
@@ -1401,8 +1395,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "accepted",
           "why": "digest at its most"
@@ -1411,8 +1404,7 @@
           "args": {
             "digest": 1,
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "digest a number"
@@ -1420,8 +1412,7 @@
         {
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry left out"
@@ -1430,8 +1421,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": null,
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry null"
@@ -1440,8 +1430,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry empty"
@@ -1450,8 +1439,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry one character past its most"
@@ -1460,8 +1448,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry its example drawn out past its most"
@@ -1470,8 +1457,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "x",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry of another kind"
@@ -1480,8 +1466,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": 1,
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "refused",
           "why": "entry a number"
@@ -1489,8 +1474,7 @@
         {
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "entry": "t:local.weather-lookup:0.5.0",
-            "signed": false
+            "entry": "t:local.weather-lookup:0.5.0"
           },
           "expect": "refused",
           "why": "registry left out"
@@ -1499,8 +1483,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": null,
-            "signed": false
+            "registry": null
           },
           "expect": "refused",
           "why": "registry null"
@@ -1509,8 +1492,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "",
-            "signed": false
+            "registry": ""
           },
           "expect": "refused",
           "why": "registry empty"
@@ -1524,8 +1506,7 @@
                 "a",
                 281
               ]
-            },
-            "signed": false
+            }
           },
           "expect": "refused",
           "why": "registry one character past its most"
@@ -1539,8 +1520,7 @@
                 "a",
                 280
               ]
-            },
-            "signed": false
+            }
           },
           "expect": "accepted",
           "why": "registry at its most"
@@ -1549,8 +1529,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": 1,
-            "signed": false
+            "registry": 1
           },
           "expect": "refused",
           "why": "registry a number"
@@ -1559,8 +1538,7 @@
           "args": {
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": false
+            "registry": "aaaaaaaa"
           },
           "expect": "accepted",
           "why": "signature left out"
@@ -1570,8 +1548,7 @@
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
             "registry": "aaaaaaaa",
-            "signature": null,
-            "signed": false
+            "signature": null
           },
           "expect": "refused",
           "why": "signature null"
@@ -1581,8 +1558,7 @@
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
             "registry": "aaaaaaaa",
-            "signature": "",
-            "signed": false
+            "signature": ""
           },
           "expect": "refused",
           "why": "signature empty"
@@ -1597,8 +1573,7 @@
                 "a",
                 65537
               ]
-            },
-            "signed": false
+            }
           },
           "expect": "refused",
           "why": "signature one character past its most"
@@ -1613,8 +1588,7 @@
                 "a",
                 65536
               ]
-            },
-            "signed": false
+            }
           },
           "expect": "accepted",
           "why": "signature at its most"
@@ -1624,40 +1598,10 @@
             "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "entry": "t:local.weather-lookup:0.5.0",
             "registry": "aaaaaaaa",
-            "signature": 1,
-            "signed": false
+            "signature": 1
           },
           "expect": "refused",
           "why": "signature a number"
-        },
-        {
-          "args": {
-            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa"
-          },
-          "expect": "refused",
-          "why": "signed left out"
-        },
-        {
-          "args": {
-            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": null
-          },
-          "expect": "refused",
-          "why": "signed null"
-        },
-        {
-          "args": {
-            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "entry": "t:local.weather-lookup:0.5.0",
-            "registry": "aaaaaaaa",
-            "signed": "true"
-          },
-          "expect": "refused",
-          "why": "signed a text"
         }
       ],
       "refuses": [

@@ -344,7 +344,15 @@ impl Turned {
             "entry.deactivate" => answer!(EntryDeactivate, EntryHandlers::deactivate),
             "entry.fork" => answer!(EntryFork, EntryHandlers::fork),
             "entry.inspect" => answer!(EntryInspect, EntryHandlers::inspect),
-            "entry.publish" => answer!(EntryPublish, EntryHandlers::publish),
+            "entry.publish" => {
+                let repeats = |call| -> prima::task::BoxFuture<'static, _> {
+                    Box::pin(async move { EntryHandlers::publish_repeat(&*again, call).await })
+                };
+                let does = |call| -> prima::task::BoxFuture<'static, _> {
+                    Box::pin(async move { EntryHandlers::publish(&*first, call).await })
+                };
+                gate.answer::<EntryPublish>(who, raw, does, repeats).await
+            }
             "entry.pull" => answer!(EntryPull, EntryHandlers::pull),
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
             "registry.add" => answer!(RegistryAdd, RegistryHandlers::add),
@@ -548,7 +556,7 @@ impl Turned {
         let looks = json!({ "entry": named, "release": {} });
         let shown = self.goes("entry.inspect", &looks).await;
         let (digest, registry) = (&shown["release"]["digest"], &shown["release"]["registry"]);
-        json!({ "entry": named, "registry": registry, "digest": digest, "signed": false })
+        json!({ "entry": named, "registry": registry, "digest": digest })
     }
 }
 
@@ -2477,7 +2485,6 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
                 "entry": "r:alice.sky:1.0.0",
                 "registry": AT,
                 "digest": format!("sha256:{}", "0".repeat(64)),
-                "signed": false,
             }),
             "release_changed",
         ),
@@ -3202,8 +3209,7 @@ async fn a_turn_publishes_a_signed_release_under_the_key_its_namespace_is_held_t
     let digest = shown["release"]["digest"].as_str().unwrap().to_owned();
     assert_eq!(shown["release"]["to_sign"], true);
     let call = |signature: Option<String>| {
-        let signed = signature.is_some();
-        let mut call = json!({ "entry": "r:alice.sky:1.0.0", "registry": AT, "digest": digest, "signed": signed });
+        let mut call = json!({ "entry": "r:alice.sky:1.0.0", "registry": AT, "digest": digest });
         if let Some(signature) = signature {
             call["signature"] = signature.into();
         }
@@ -3243,7 +3249,6 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     // where the namespace is held to a key that it can be checked by: with
     // none, nobody is even asked.
     let mut signed = publishes.clone();
-    signed["signed"] = true.into();
     signed["signature"] =
         r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"another"}}"#.into();
     assert_eq!(
@@ -3263,6 +3268,21 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     assert_eq!(sent[0], "Head /v2/alice/r/sky/manifests/1.0.0");
     assert_eq!(home.state(card).await, "spent");
     home.asked("entry.publish", &publishes).await;
+    // A turn's call again under its key is not told that it is public: its
+    // person may have been asked instead, and which it was is kept nowhere.
+    let under = |key: &str| {
+        home.calls_under(
+            &home.turn,
+            "entry.publish",
+            publishes.clone(),
+            key.to_owned(),
+        )
+    };
+    assert!(under("kept").await.unwrap()["asked"]["card"].is_string());
+    assert_eq!(
+        under("kept").await.unwrap_err().reason.as_str(),
+        "answer_lost"
+    );
 
     // What takes the release's place meanwhile is not what they allowed.
     let next = home.asked("entry.publish", &publishes).await;

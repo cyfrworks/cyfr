@@ -53,6 +53,7 @@ pub mod note {
             recorded: true,
             resource: None,
             labels: &[("body", "Note")],
+            whether: &[],
             as_written: &[],
             summary: "Keep a note, for you and your Aqua to come back to.",
             args_schema: Some(
@@ -136,6 +137,7 @@ pub mod note {
             recorded: false,
             resource: None,
             labels: &[("before", "Before")],
+            whether: &[],
             as_written: &[],
             summary: "Your notes, the newest first.",
             args_schema: Some(
@@ -204,6 +206,7 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            whether: &[],
             as_written: &[],
             summary: "Throw a note away.",
             args_schema: None,

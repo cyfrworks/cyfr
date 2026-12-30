@@ -34,6 +34,10 @@ const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built her
 const UNPUBLISHED: Record<string, string> = {
   destination_mismatch: "The credential chosen for this registry is not sent to publish. Store a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings, under Registries.",
   registry_credential_missing: "Publishing needs a publishing key. Make one at the registry, store it under Credentials as a registry login that is a publishing key, and choose it in Settings, under Registries.",
+  // The same call again, where the first is still at work or its answer was kept nowhere: what became of it is the registry's to say.
+  answer_lost: "Whether this was published is not known. Look whether the registry has this version before you publish it again.",
+  call_in_progress: "Your CYFR is still publishing this. Look whether the registry has this version in a minute, before you publish it again.",
+  done_elsewhere: "Another window sent this, and what became of it is said there. Look whether the registry has this version before you publish it again.",
   signature_missing: "Paste the signature first: this namespace is held to a key here.",
   signature_refused: "This signature is not by the key the namespace is held to, or not of this digest. Sign the digest shown here with that key.",
 };
@@ -254,11 +258,11 @@ export function entry(ground: Ground, named: string): View {
     const run = async ({ registry, digest, signature: signed }: Shown) => {
       page.feedback("");
       try {
-        const done = await kernel.call("entry.publish", { entry: named, registry, digest, signed: signed !== undefined, ...(signed === undefined ? {} : { signature: signed }) });
+        const done = await kernel.call("entry.publish", { entry: named, registry, digest, ...(signed === undefined ? {} : { signature: signed }) });
         if (!("published" in done)) return page.say("That could not be read. Look whether the registry has it before you publish it again.");
         waits = undefined;
         signing.replaceChildren();
-        page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${signed === undefined ? "" : ", signed"}.`);
+        page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}, ${done.published.signed ? "with its signature beside it" : "unsigned"}.`);
       } catch (error) {
         // It is signed for on the kernel's card, which says what comes of it once that is done.
         page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));

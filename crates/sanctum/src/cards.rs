@@ -768,6 +768,13 @@ pub(crate) fn preview(
             words.show(&at, value, &mut details, &mut labels);
         }
     }
+    // Whether it came is all a card says of these, and it says so either way.
+    for (name, of, label) in decl.whether {
+        let came = args.get(of).is_some_and(|it| !matches!(it, Value::Null));
+        let came = if came { "yes" } else { "no" };
+        details.insert((*name).to_owned(), Detail::Text(came.to_owned()));
+        labels.push(((*name).to_owned(), (*label).to_owned()));
+    }
     says(also, &mut details, &mut labels);
     let resource = decl.resource.as_ref();
     let preview = Preview {

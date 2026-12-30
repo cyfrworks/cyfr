@@ -160,6 +160,7 @@ const fn declared(
         resource,
         labels: &[],
         as_written: &[],
+        whether: &[],
         summary: "",
         args_schema: None,
         title: "Act",

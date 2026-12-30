@@ -58,6 +58,7 @@ pub mod feed {
                 kind: "feed",
             }),
             labels: &[("name", "Feed")],
+            whether: &[],
             as_written: &[],
             summary: "End a feed for good.",
             args_schema: Some(
@@ -145,6 +146,7 @@ pub mod feed {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            whether: &[],
             as_written: &[],
             summary: "What is kept fresh for your pages.",
             args_schema: Some(
@@ -238,6 +240,7 @@ pub mod feed {
                 ("name", "Called"),
                 ("shape", "Holds to"),
             ],
+            whether: &[],
             as_written: &["input", "shape"],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(

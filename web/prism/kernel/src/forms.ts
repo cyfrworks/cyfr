@@ -84,6 +84,36 @@ const BECAME: Record<string, string> = {
   erasing: "Erasing has begun.",
 };
 
+/**
+ * What became of a publication that was signed for, where more is so than that it was done or was not: where the version is public, and whether its
+ * signature is beside it, is not, or is not known; that the registry took it down or has it no more; and, of a call made again whose first is still
+ * at work or was answered nowhere it could be read, that it is not known and where to look. Nothing for an ending that left nothing public.
+ */
+function published({ args }: Asked, outcome: Outcome): [title: string, what: string] | undefined {
+  const where = (of: Record<string, unknown>) => `${of.entry} at ${of.registry}, as ${of.digest}`;
+  if (!("refusal" in outcome)) {
+    const made = isObject(outcome.ok) && isObject(outcome.ok.published) ? outcome.ok.published : undefined;
+    return made && [made.signed === true ? "Published, signed" : "Published, unsigned", `${where(made)}. ${made.signed === true ? "Its signature is public beside it." : "It has no signature."}`];
+  }
+  const { reason, message } = outcome.refusal;
+  const said = `${message} It is ${where(args)}.`;
+  const title = {
+    signature_not_published: "Published, without its signature",
+    signatures_full: "Published, without this signature",
+    signature_unknown: "Published, signature not known",
+    release_not_taken: "The registry took this version down",
+    release_not_there: "The registry has this version no more",
+  }[reason];
+  if (title) return [title, said];
+  const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
+  const unknown: Record<string, string> = {
+    call_in_progress: `Your CYFR is still publishing it. ${look}`,
+    answer_lost: look,
+    [DONE_ELSEWHERE]: `Another window sent it, and what became of it is said there. ${look}`,
+  };
+  return reason in unknown ? ["Whether this was published is not known", unknown[reason] as string] : undefined;
+}
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
@@ -474,11 +504,13 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
     if (card !== undefined && this.#confirmations.holds(card)) return;
+    const release = asked?.op === "entry.publish" ? published(asked, outcome) : undefined;
+    if (release) return void this.ask(...release, []);
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain";

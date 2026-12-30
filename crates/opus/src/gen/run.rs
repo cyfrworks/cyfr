@@ -97,6 +97,7 @@ pub mod run {
                 kind: "run",
             }),
             labels: &[("run", "Run")],
+            whether: &[],
             as_written: &[],
             summary: "How a run stands, and what it returned.",
             args_schema: Some(
@@ -194,6 +195,7 @@ pub mod run {
                 ("named", "Reagent"),
                 ("open", "Still going"),
             ],
+            whether: &[],
             as_written: &[],
             summary: "Your runs, the last one started first.",
             args_schema: Some(
@@ -264,6 +266,7 @@ pub mod run {
                 kind: "entry",
             }),
             labels: &[("entry", "Reagent"), ("function", "Function"), ("input", "With")],
+            whether: &[],
             as_written: &["input"],
             summary: "Run a reagent.",
             args_schema: Some(
@@ -346,6 +349,7 @@ pub mod run {
                 kind: "run",
             }),
             labels: &[("run", "Run")],
+            whether: &[],
             as_written: &[],
             summary: "Stop a run.",
             args_schema: Some(

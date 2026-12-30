@@ -62,6 +62,7 @@ impl ScriptedRoster {
             resource: None,
             labels: &[],
             as_written: &[],
+            whether: &[],
             summary: "",
             args_schema: None,
             title: "Act",

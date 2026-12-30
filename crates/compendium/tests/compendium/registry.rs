@@ -259,6 +259,7 @@ pub enum Publication {
         digest: String,
         entry: EntryRef,
         registry: String,
+        signed: bool,
     },
 }
 
@@ -314,7 +315,6 @@ async fn publish(
         digest,
         entry: entry(named),
         registry,
-        signed: signature.is_some(),
         signature,
     };
     publishes(home, args).await
@@ -327,10 +327,12 @@ async fn publishes(home: &Home, args: EntryPublishArgs) -> Result<Publication, R
             digest,
             entry,
             registry,
+            signed,
         } => Ok(Publication::Published {
             digest,
             entry,
             registry,
+            signed,
         }),
         EntryPublishAnswer::Asked { card } => panic!("{card} is asked"),
     }
@@ -352,7 +354,6 @@ async fn what_changed_since_it_was_shown_is_not_published() {
         digest,
         entry: entry(named),
         registry: AT.to_owned(),
-        signed: false,
         signature: None,
     };
     let reason =
@@ -487,6 +488,7 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
         digest: digest.clone(),
         entry: entry("r:alice.weather:1.0.0"),
         registry: AT.to_owned(),
+        signed: false,
     };
     assert!(answer == there);
     let shelf = Shelf::of(&custody.asked());
@@ -1137,7 +1139,6 @@ async fn nothing_is_published_without_a_credential() {
             digest,
             entry: entry(named),
             registry: AT.to_owned(),
-            signed: false,
             signature: None,
         },
     );
@@ -1222,7 +1223,7 @@ fn puts(custody: &FakeCustody) -> (usize, usize, usize) {
 /// A registry lists a release a moment after it took it, and takes no
 /// signature of it before. The home asks again for a quarter of a minute,
 /// hands it the release once more, asks a last time, and then says that the
-/// release is public without its signature. The same call again finishes it,
+/// release is public without its signature. Publishing it again finishes it,
 /// and sends no part a second time.
 #[tokio::test(start_paused = true)]
 async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() {
@@ -1248,7 +1249,10 @@ async fn a_signature_waits_for_its_release_to_be_listed_and_is_taken_up_again() 
     let script = (0..3).fold(script, |script, _| script.answers(not_yet()));
     let _script = script.answers(Ok(head(201, &[])));
     let done = publish(&home, named, true, Some(signature)).await;
-    assert!(matches!(done, Ok(Publication::Published { .. })));
+    assert!(matches!(
+        done,
+        Ok(Publication::Published { signed: true, .. })
+    ));
     assert_eq!(puts(&custody), (6, 1, 4));
 
     // Never listed: sixteen askings a second apart, the release once more, and
@@ -1829,4 +1833,191 @@ async fn a_person_chooses_their_registries_and_the_home_the_rest() {
         (refused.class, refused.reason.as_str()),
         (Class::SetupRequired, "registry_missing")
     );
+}
+
+/// The same author, in a home where a person signs for what is signed for.
+async fn signing_author(custody: &FakeCustody) -> (Home, sanctum::testing::Signatures) {
+    let signatures = sanctum::testing::Signatures::default();
+    let gate = sanctum::testing::AllowGate {
+        signatures: Some(signatures.clone()),
+        ..Default::default()
+    };
+    let tasks = std::sync::Arc::new(sanctum::testing::Inline::default());
+    let parts = sanctum::testing::Parts {
+        custody: custody.custody(),
+        tasks: tasks.clone(),
+        ..Home::parts()
+    };
+    let builds = std::sync::Arc::new(FakeBuilds::default());
+    let home = Home::started_by(tasks, builds, parts, |parts| gate.sanctum(parts));
+    let root = release(
+        "registry",
+        "weather",
+        "1.0.0",
+        r#","description":"Weather""#,
+    );
+    let shipped = compendium::Shipped::read(&root, &entry("r:local.weather:1.0.0")).unwrap();
+    home.fill(athanor_of(me()), &[shipped]).await.unwrap();
+    let args = compendium::ops::EntryForkArgs {
+        entry: entry("r:local.weather"),
+        into: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryFork>(args).await;
+    done(home.compendium.entries().fork(call).await.unwrap());
+    (home, signatures)
+}
+
+/// Has its person sign for `args`, and says what their card said.
+async fn signs_for(
+    home: &Home,
+    signatures: &sanctum::testing::Signatures,
+    args: &EntryPublishArgs,
+) -> (prima::CardId, Vec<String>) {
+    let raw = sanctum::RawCall::of(args).unwrap();
+    let unsigned = home.sanctum.gate().admit::<EntryPublish>(&home.me, raw);
+    assert!(unsigned.await.is_err());
+    let card = *signatures.raised().last().unwrap();
+    let preview = signatures.preview(card).unwrap();
+    let said = preview.labels.iter().map(|(name, label)| {
+        let prima::confirm::Detail::Text(text) = &preview.details[name] else {
+            panic!("{label} is a list")
+        };
+        format!("{label}: {text}")
+    });
+    assert!(signatures.sign(card));
+    (card, said.collect())
+}
+
+/// Makes the call its person signed `card` for, under `key`: for the first
+/// time, or again where it was made under that key before.
+async fn once_signed(
+    home: &Home,
+    card: prima::CardId,
+    args: &EntryPublishArgs,
+    key: &str,
+) -> Result<(serde_json::Value, bool), String> {
+    let raw = sanctum::RawCall {
+        confirmation: Some(card),
+        idem: Some(key.to_owned()),
+        ..sanctum::RawCall::of(args).unwrap()
+    };
+    let (first, again) = (home.compendium.clone(), home.compendium.clone());
+    let does = |call| -> prima::task::BoxFuture<'static, _> {
+        Box::pin(async move { EntryHandlers::publish(&*first, call).await })
+    };
+    let repeats = |call| -> prima::task::BoxFuture<'static, _> {
+        Box::pin(async move { EntryHandlers::publish_repeat(&*again, call).await })
+    };
+    let gate = home.sanctum.gate();
+    let came = gate.answer::<EntryPublish>(&home.me, raw, does, repeats);
+    let came = came
+        .await
+        .map_err(|why| why.refusal().reason.as_str().to_owned())?;
+    let answer = serde_json::from_str(came.answer.get()).unwrap();
+    Ok((answer, came.is_repeat))
+}
+
+/// What its person's card says of a signature is what the call carries, and
+/// what goes is so: a release goes signed with a signature that was checked,
+/// unsigned where its namespace is held to no key, and in no other way.
+#[tokio::test]
+async fn a_card_says_whether_a_signature_came_and_the_release_goes_as_it_says() {
+    let named = "r:alice.weather:1.0.0";
+    for (held, signs, on_card, came) in [
+        (Vec::new(), false, "no", Ok(false)),
+        (Vec::new(), true, "yes", Err("signature_unasked")),
+        (signed_by(7), false, "no", Err("signature_missing")),
+        (signed_by(7), true, "yes", Ok(true)),
+    ] {
+        let custody = FakeCustody::default();
+        let (home, signatures) = signing_author(&custody).await;
+        settle(&home, held).await;
+        let Publication::Unpublished {
+            digest, registry, ..
+        } = releases(&home, named).await.unwrap()
+        else {
+            panic!("it was looked at")
+        };
+        let signature = signs.then(|| bundle(7, Digest::parse(&digest).unwrap()));
+        let args = EntryPublishArgs {
+            digest: digest.clone(),
+            entry: entry(named),
+            registry: registry.clone(),
+            signature,
+        };
+        let (card, said) = signs_for(&home, &signatures, &args).await;
+        let shown = [
+            format!("Digest: {digest}"),
+            format!("Entry: {named}"),
+            format!("Registry: {registry}"),
+            format!("Signed: {on_card}"),
+        ];
+        assert_eq!(said, shown);
+        let before = custody.asked().len();
+        let script = if signs {
+            let script = takes(no_referrers(custody.clone()).answers(Ok(head(404, &[]))), 4);
+            takes_bundle(script).answers(Ok(head(201, &[])))
+        } else {
+            takes(custody.clone().answers(Ok(head(404, &[]))), 4)
+        };
+        let answered = once_signed(&home, card, &args, "one").await;
+        let answered = answered.map(|(answer, _)| answer["published"]["signed"] == true);
+        assert_eq!(answered, came.map_err(str::to_owned), "{said:?}");
+        let (_, _, signatures_put) = puts(&script);
+        assert_eq!(signatures_put, usize::from(came == Ok(true)), "{said:?}");
+        if came.is_err() {
+            assert_eq!(custody.asked().len(), before, "nothing left the home");
+        }
+    }
+}
+
+/// The same call again under its key, as the kernel makes it where the
+/// connection was lost before the answer came, is answered what the first
+/// came to and sends nothing: that it is public, or the registry's no.
+#[tokio::test]
+async fn a_publication_asked_again_under_its_key_says_what_the_first_came_to() {
+    let named = "r:alice.weather:1.0.0";
+    for status in [201, 403] {
+        let custody = FakeCustody::default();
+        let (home, signatures) = signing_author(&custody).await;
+        settle(&home, Vec::new()).await;
+        let Publication::Unpublished {
+            digest, registry, ..
+        } = releases(&home, named).await.unwrap()
+        else {
+            panic!("it was looked at")
+        };
+        let args = EntryPublishArgs {
+            digest,
+            entry: entry(named),
+            registry,
+            signature: None,
+        };
+        let (card, _) = signs_for(&home, &signatures, &args).await;
+        let _script = match status {
+            201 => takes(custody.clone().answers(Ok(head(404, &[]))), 4),
+            no => (custody.clone())
+                .answers(Ok(head(404, &[])))
+                .answers(Ok(head(404, &[])))
+                .answers(Ok(head(no, &[]))),
+        };
+        let first = once_signed(&home, card, &args, "one").await;
+        let sent = custody.asked().len();
+        let again = once_signed(&home, card, &args, "one").await;
+        assert_eq!(custody.asked().len(), sent, "nothing is sent twice");
+        match status {
+            201 => {
+                let ((first, _), (again, is_repeat)) = (first.unwrap(), again.unwrap());
+                assert!(is_repeat && first == again, "{first} {again}");
+                assert_eq!(again["published"]["signed"], false);
+            }
+            _ => {
+                assert_eq!(first.unwrap_err(), "publishing_refused");
+                assert_eq!(again.unwrap_err(), "publishing_refused");
+            }
+        }
+        // Under another key it is another call, and its signature was used.
+        let other = once_signed(&home, card, &args, "two").await;
+        assert_eq!(other.unwrap_err(), "confirmation_used");
+    }
 }

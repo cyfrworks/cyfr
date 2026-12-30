@@ -25,7 +25,7 @@ use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
-use sanctum::{Admitted, Attach, Attached, Unattached, Unheard};
+use sanctum::{Admitted, Attach, Attached, Repeat, Unattached, Unheard};
 use tokio::time::{Instant, sleep};
 
 use super::oci::{self, BUNDLE, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
@@ -911,6 +911,8 @@ pub struct Published {
     pub entry: EntryRef,
     pub registry: String,
     pub digest: Digest,
+    /// Whether its signature is public beside it.
+    pub signed: bool,
 }
 
 /// The parts of a version's image, each beside what it hashes to, and the image
@@ -1035,12 +1037,9 @@ pub(crate) async fn publish(
     if op.args().digest != digest.to_string() {
         return Err(NOT_AS_SHOWN);
     }
-    // And to whether it goes signed, which is as its namespace is held.
-    let signature = op.args().signature.clone().filter(|_| op.args().signed);
-    if !op.args().signed && op.args().signature.is_some() {
-        return Err(UNASKED);
-    }
-    let signature = signature.map(String::into_bytes);
+    // And to whether it goes signed, which their card said by whether a
+    // signature came: one does exactly where its namespace is held to a key.
+    let signature = op.args().signature.clone().map(String::into_bytes);
     match &place.signer {
         Some(signer) => signer.verify(signature.as_deref().ok_or(UNSIGNED)?, digest)?,
         // What is put beside a release is its signature, and one that nobody
@@ -1102,6 +1101,7 @@ pub(crate) async fn publish(
             there.put(&tag(&version), image.clone()).await?;
         }
     }
+    let signed = signature.is_some();
     if let Some(bundle) = signature {
         there.signs(&version, &image, bundle).await?;
     }
@@ -1109,5 +1109,23 @@ pub(crate) async fn publish(
         entry,
         registry,
         digest,
+        signed,
     }))
+}
+
+/// What the same call came to before, which the Gate says was answered and
+/// not refused: its person's is public as they agreed to it, with its
+/// signature where one came. A turn's may have had its person asked instead,
+/// and which of the two it was is kept nowhere.
+pub(crate) fn published(op: &Repeat<EntryPublish>) -> Result<Published, Refusal> {
+    if op.is_by_a_turn() {
+        return Err(Repeat::<EntryPublish>::unanswerable());
+    }
+    let args = op.args();
+    Ok(Published {
+        entry: args.entry.clone(),
+        registry: Address::parse(&args.registry)?.to_string(),
+        digest: Digest::parse(&args.digest).map_err(|_| Repeat::<EntryPublish>::unanswerable())?,
+        signed: args.signature.is_some(),
+    })
 }

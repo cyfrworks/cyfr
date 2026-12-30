@@ -30,7 +30,7 @@ use crate::ops::{
     RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
     SourceWriteAnswer, build, entry, registry,
 };
-use crate::registry::{Changed, Published, Stands, would_release};
+use crate::registry::{Changed, Published, Stands, published, would_release};
 use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
@@ -468,6 +468,17 @@ enum Read {
     Log(prima::RunId, Option<arca::BlobRef>),
 }
 
+impl From<Published> for EntryPublishAnswer {
+    fn from(published: Published) -> Self {
+        Self::Published {
+            digest: published.digest.to_string(),
+            entry: published.entry,
+            registry: published.registry,
+            signed: published.signed,
+        }
+    }
+}
+
 impl EntryHandlers for Compendium {
     fn search(
         &self,
@@ -530,18 +541,20 @@ impl EntryHandlers for Compendium {
     ) -> BoxFuture<'_, Result<EntryPublishAnswer, Refusal>> {
         Box::pin(async move {
             Ok(match self.entries().publish(call).await? {
-                Acted::Done(Published {
-                    entry,
-                    registry,
-                    digest,
-                }) => EntryPublishAnswer::Published {
-                    digest: digest.to_string(),
-                    entry,
-                    registry,
-                },
+                Acted::Done(published) => published.into(),
                 Acted::Asked(card) => EntryPublishAnswer::Asked { card },
             })
         })
+    }
+
+    fn publish_repeat(
+        &self,
+        call: Repeat<EntryPublish>,
+    ) -> BoxFuture<'_, Result<EntryPublishAnswer, Refusal>> {
+        Box::pin(self.core.store().read(move |tx| {
+            call.read(tx)?;
+            Ok(published(&call)?.into())
+        }))
     }
 
     fn activate(

@@ -527,11 +527,10 @@ fn who_may_not_is_told_so_by_the_same_step() {
                 if !own.offers(op) {
                     let not_offered = ["not_found", "known", "not_offered_here"];
                     assert!(is_refused_with(&came, not_offered), "{on}: {came:?}");
-                } else if op.fresh.is_some() && caller != Caller::Turn {
-                    // What is signed for waits for its person, and a run would
-                    // be told of the card too. A turn is not asked to sign.
-                    assert!(is_refused_with(&came, WAITS), "{on}: {came:?}");
                 } else {
+                    // Neither is asked to sign: nothing that is signed for is
+                    // open to a run, and a turn's person is asked instead.
+                    assert!(op.fresh.is_none() || caller == Caller::Turn, "{on}");
                     assert!(came.is_ok(), "{on}: {came:?}");
                 }
             }

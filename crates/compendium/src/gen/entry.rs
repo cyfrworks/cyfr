@@ -67,6 +67,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("changes", "Changed defaults"), ("entry", "Entry")],
+            whether: &[],
             as_written: &["changes"],
             summary: "Choose the version of a reagent, a tincture or a scroll that is used.",
             args_schema: Some(
@@ -144,6 +145,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            whether: &[],
             as_written: &[],
             summary: "Switch a reagent, a tincture or a scroll off and keep every version of it.",
             args_schema: Some(
@@ -235,6 +237,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "From"), ("into", "Yours")],
+            whether: &[],
             as_written: &[],
             summary: "Make a reagent, a tincture or a scroll of your own from one you have.",
             args_schema: Some(
@@ -548,6 +551,7 @@ pub mod entry {
                 ("release", "Release"),
                 ("webhook", "Webhook"),
             ],
+            whether: &[],
             as_written: &[],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
@@ -576,7 +580,6 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub signature: Option<String>,
-        pub signed: bool,
     }
     ::prima::object_only!(EntryPublishArgs);
     impl ::std::fmt::Debug for EntryPublishArgs {
@@ -601,7 +604,12 @@ pub mod entry {
         #[serde(rename = "asked")]
         Asked { card: ::prima::CardId },
         #[serde(rename = "published")]
-        Published { digest: String, entry: ::prima::EntryRef, registry: String },
+        Published {
+            digest: String,
+            entry: ::prima::EntryRef,
+            registry: String,
+            signed: bool,
+        },
     }
     ::prima::object_only!(EntryPublishAnswer);
     impl ::std::fmt::Debug for EntryPublishAnswer {
@@ -622,7 +630,7 @@ pub mod entry {
             kernel_only: false,
             door: ::prima::op::Door::Sync,
             fresh: Some(::prima::op::Fresh::Publication),
-            replay: ::prima::op::Replay::Safe,
+            replay: ::prima::op::Replay::Keyed,
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: Some(::prima::op::Resource {
@@ -633,12 +641,12 @@ pub mod entry {
                 ("digest", "Digest"),
                 ("entry", "Entry"),
                 ("registry", "Registry"),
-                ("signed", "Signed"),
             ],
+            whether: &[("signed", "signature", "Signed")],
             as_written: &[],
             summary: "Make a version you built public in a registry.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"},\"signed\":{\"description\":\"Signed\",\"type\":\"boolean\"}},\"required\":[\"digest\",\"entry\",\"registry\",\"signed\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"registry\":{\"description\":\"Registry\",\"maxLength\":280,\"minLength\":8,\"type\":\"string\"},\"signature\":{\"description\":\"Signed\",\"maxLength\":65536,\"minLength\":2,\"type\":\"string\"}},\"required\":[\"digest\",\"entry\",\"registry\"],\"type\":\"object\"}",
             ),
             title: "Publish this",
             sentence: Some(
@@ -660,6 +668,7 @@ pub mod entry {
             None
         }
     }
+    impl ::prima::op::Keyed for EntryPublish {}
     /// Get a version of a reagent, a tincture or a scroll from a registry.
     pub struct EntryPull;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -728,6 +737,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("registry", "Registry")],
+            whether: &[],
             as_written: &[],
             summary: "Get a version of a reagent, a tincture or a scroll from a registry.",
             args_schema: Some(
@@ -805,6 +815,7 @@ pub mod entry {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            whether: &[],
             as_written: &[],
             summary: "Remove a reagent, a tincture or a scroll and every version of it.",
             args_schema: Some(
@@ -901,6 +912,7 @@ pub mod entry {
             recorded: false,
             resource: None,
             labels: &[],
+            whether: &[],
             as_written: &[],
             summary: "The reagents, tinctures and scrolls you have.",
             args_schema: Some(
@@ -1344,6 +1356,11 @@ pub mod entry {
         fn publish(
             &self,
             call: ::sanctum::Admitted<EntryPublish>,
+        ) -> ::prima::task::BoxFuture<'_, Result<EntryPublishAnswer, ::prima::Refusal>>;
+        /// What `publish` answered the same call before, from the caller's own rows.
+        fn publish_repeat(
+            &self,
+            call: ::sanctum::Repeat<EntryPublish>,
         ) -> ::prima::task::BoxFuture<'_, Result<EntryPublishAnswer, ::prima::Refusal>>;
         /// Get a version of a reagent, a tincture or a scroll from a registry.
         fn pull(

@@ -58,6 +58,7 @@ pub mod schedule {
                 kind: "schedule",
             }),
             labels: &[("schedule", "Schedule")],
+            whether: &[],
             as_written: &[],
             summary: "End a schedule for good.",
             args_schema: Some(
@@ -147,6 +148,7 @@ pub mod schedule {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            whether: &[],
             as_written: &[],
             summary: "What starts at a time for you.",
             args_schema: Some(
@@ -245,6 +247,7 @@ pub mod schedule {
                 ("title", "Called"),
                 ("when", "When"),
             ],
+            whether: &[],
             as_written: &["starts.reagent.input"],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(

@@ -50,15 +50,24 @@ pub(super) mod entry {
                 }
             });
         table
-            .operation::<
+            .keyed::<
                 ::compendium::ops::EntryPublish,
-            >({
-                let owner = owner.clone();
-                move |call| {
+            >(
+                {
                     let owner = owner.clone();
-                    Box::pin(async move { owner.publish(call).await })
-                }
-            });
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.publish(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.publish_repeat(call).await })
+                    }
+                },
+            );
         table
             .operation::<
                 ::compendium::ops::EntryPull,

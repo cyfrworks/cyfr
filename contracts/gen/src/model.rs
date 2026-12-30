@@ -70,6 +70,9 @@ pub struct Words {
     pub title: String,
     pub sentence: Option<String>,
     pub labels: BTreeMap<String, String>,
+    /// What a card says only by whether an argument came: under the name of
+    /// each, that argument and what the card calls it.
+    pub whether: BTreeMap<String, (String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -263,6 +266,13 @@ fn cases(value: &Value) -> Vec<Case> {
     cases.map(case).collect()
 }
 
+/// The label of each name in `labels`.
+fn labelled(labels: &Value) -> BTreeMap<String, String> {
+    members(labels)
+        .filter_map(|(name, label)| Some((name.clone(), label.as_str()?.to_owned())))
+        .collect()
+}
+
 fn members(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
     value.as_object().into_iter().flatten()
 }
@@ -386,8 +396,9 @@ impl Operation {
             words: Words {
                 title: text(words, "title"),
                 sentence: words["sentence"].as_str().map(str::to_owned),
-                labels: members(&words["labels"])
-                    .filter_map(|(name, label)| Some((name.clone(), label.as_str()?.to_owned())))
+                labels: labelled(&words["labels"]),
+                whether: members(&words["whether"])
+                    .map(|(name, said)| (name.clone(), (text(said, "of"), text(said, "label"))))
                     .collect(),
             },
             cases: cases(value),

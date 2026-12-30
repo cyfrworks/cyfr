@@ -273,6 +273,8 @@ operations:
   # other. Its person signs for it, on a card that says the registry, the
   # version, the digest and whether it goes signed; a turn has its person
   # asked for each time.
+  # A call that is made again under its key is answered what the first came
+  # to, and is not made twice.
   entry.publish:
     summary: Make a version you built public in a registry.
     effect: external
@@ -282,7 +284,7 @@ operations:
     scope: athanor
     fresh: publication
     kernel_only: false
-    replay: safe
+    replay: keyed
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
@@ -317,7 +319,7 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [entry, registry, digest, signed]
+      required: [entry, registry, digest]
       properties:
         # At its version.
         entry: { $ref: "#/$defs/Entry" }
@@ -325,21 +327,22 @@ operations:
         # Of the release, as `entry.inspect` answered it. A release that is
         # another by now is not published.
         digest: { $ref: "#/$defs/Digest" }
-        # Whether a signature goes beside it: one does exactly where the
-        # namespace is held to a key, which it is checked by.
-        signed: { type: boolean }
         # A Sigstore bundle of version 0.3 over that digest, made outside the
-        # home with a key of its person's own.
+        # home with a key of its person's own. One goes beside the release
+        # exactly where the namespace is held to a key, which it is checked
+        # by; the card says whether one came.
         signature: { type: string, minLength: 2, maxLength: 65536 }
     answers:
       published:
         type: object
         additionalProperties: false
-        required: [entry, registry, digest]
+        required: [entry, registry, digest, signed]
         properties:
           entry: { $ref: "#/$defs/Entry" }
           registry: { $ref: "#/$defs/Address" }
           digest: { $ref: "#/$defs/Digest" }
+          # Whether its signature is public beside it.
+          signed: { type: boolean }
       # For a turn: nothing was done, and its person is asked, each time. It
       # asks for the same once more after they said yes.
       asked:
@@ -352,7 +355,8 @@ operations:
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
-      labels: { entry: Entry, registry: Registry, digest: Digest, signed: Signed }
+      labels: { entry: Entry, registry: Registry, digest: Digest }
+      whether: { signed: { of: signature, label: Signed } }
 
   # A turn's person may allow it for good of a reagent and of a tincture. Of a
   # scroll they are asked about each version, and shown what of it would run
