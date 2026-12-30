@@ -25,7 +25,7 @@ use crate::reactions::Left;
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
-use crate::{Admitted, Core};
+use crate::{Admitted, Core, shares};
 
 /// Rises whenever a shared thread, or how someone sits in one, changes.
 pub const SHARED_THREADS: Head = Head::new("sanctum.shared_thread.changed");
@@ -538,7 +538,7 @@ fn give(
 }
 
 /// Takes `person`'s seat in `row`'s thread away, with the streams they read
-/// it by. The last seat closes the thread.
+/// it by and what they share with it. The last seat closes the thread.
 fn take(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -547,6 +547,7 @@ fn take(
 ) -> Result<Unseated, Refusal> {
     let rows = core.rows_mut(tx);
     rows.drop_seat(row.id, person)?;
+    shares::unseated(&rows, row.id, person)?;
     core.rights.end_seat(tx, person, row.id);
     row.rev += 1;
     let open = !rows.seats(row.id)?.is_empty();

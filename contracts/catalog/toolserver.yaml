@@ -63,7 +63,41 @@ operations:
     words:
       title: Change this server
       sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
-      labels: { server: Called, seen: Changed from, at: At, tools: Tools }
+      labels: { server: Called, at: At, tools: Tools }
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`. A credential is named by its entry, and its secret is never said.
+  toolserver.inspect:
+    summary: How a tool server of yours is reached, and what it may offer.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+    answers:
+      server:
+        type: object
+        additionalProperties: false
+        required: [server, revision, at]
+        properties:
+          server: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
+          at: { $ref: "#/$defs/At" }
+          # Without it, every one.
+          tools: { $ref: "#/$defs/Patterns" }
+    words:
+      title: How this server is set up
+      labels: { server: Server }
 
   toolserver.list:
     summary: The tool servers you connected, what one of them offers, or one of its tools.

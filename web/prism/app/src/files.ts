@@ -4,10 +4,12 @@
 // A person's own files, under `data/`: what is in a folder, one of them on
 // the screen, and copies offered to someone in a shared thread.
 
+import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
-import { type View, button, el } from "./dom.ts";
+import { words } from "./catalog.ts";
+import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
-import { drawn } from "./markdown.ts";
+import { type Asks, drawn } from "./markdown.ts";
 import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
 import { SHOWN } from "./there.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -33,15 +35,33 @@ function folder(ground: Ground, at: string): View {
       return { items: files.files, next: files.next };
     },
     (listed, again) => {
-      if ("folder" in listed) return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: `${at}${listed.folder}/` })), page.act("file.delete", { path: `${at}${listed.folder}/` }, again));
+      if ("folder" in listed) {
+        const inner = `${at}${listed.folder}/`;
+        // Everything in it goes: how much that is is said first, and only that goes.
+        const look = async () => {
+          const counted = await page.does(() => kernel.call("file.list", { folder: inner, whole: true }));
+          const whole = counted?.files.whole;
+          if (counted && !whole) {
+            page.feedback(`${listed.folder}/ is gone already.`);
+            again();
+          }
+          return whole && { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
+        };
+        const remove = async (whole: string) => {
+          if (await page.does(() => kernel.call("file.delete", { path: inner, whole }))) again();
+        };
+        return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: inner })), sure(words("file.delete").title, remove, look));
+      }
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
+      const isLook = path === APPEARANCE_PATH;
       return row(
         name,
-        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at))),
+        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at)), isLook && el("span", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
-        page.act("file.delete", { path, seen: revision }, again),
+        // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
+        isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
     },
     "This folder is empty.",
@@ -93,6 +113,18 @@ async function write({ kernel }: Ground, path: string, from: ArrayBuffer): Promi
   return true;
 }
 
+/** What `whole`, the bytes of the file at `path`, looks like: its picture, its Markdown or its text. */
+export function preview(whole: Uint8Array<ArrayBuffer>, path: string, pictures: Pictures, asks: Asks): HTMLElement[] {
+  const type = pictureType(path);
+  if (type) return [pictures.show(whole, type, nameOf(path))];
+  const text = textOf(whole);
+  if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows.")];
+  if (!/\.(?:md|markdown)$/i.test(path)) return [el("pre", {}, text)];
+  // What a text says of itself before it begins is settings, and no Markdown.
+  const [head = "", settings] = /^---\r?\n(?=[\w-]+:)([^]*?)\r?\n---(?:\r?\n|$)/.exec(text) ?? [];
+  return [...(settings === undefined ? [] : [el("pre", {}, settings)]), el("div", { class: "markdown" }, ...drawn(text.slice(head.length), asks))];
+}
+
 /** A file on the screen: its picture, its Markdown or its text. */
 function file(ground: Ground, path: string): View {
   const { kernel, go } = ground;
@@ -115,20 +147,13 @@ function file(ground: Ground, path: string): View {
       parts.push("text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64));
       from = next;
     }
-    shown.replaceChildren(...draw(joined(parts)));
+    shown.replaceChildren(...preview(joined(parts), path, pictures, ground.asks));
   };
-  function draw(whole: Uint8Array<ArrayBuffer>): HTMLElement[] {
-    const type = pictureType(path);
-    if (type) return [pictures.show(whole, type, nameOf(path))];
-    const text = textOf(whole);
-    if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows. Download it to open it elsewhere.")];
-    if (/\.(?:md|markdown)$/i.test(path)) return [el("div", { class: "markdown" }, ...drawn(text, ground.asks))];
-    return [el("pre", {}, text)];
-  }
   page.actions(
     button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
     button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
   );
+  if (path === APPEARANCE_PATH) page.add(el("p", { class: "quiet" }, "This keeps your theme and thread view, as you chose them in Settings. Removed or renamed, it is not found the next time Prism looks, and Prism goes back to CYFR Classic and the Studio view."));
   page.add(shown);
   void read();
   return {

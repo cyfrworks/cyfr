@@ -124,7 +124,7 @@ pub struct Reactions;     // enter(tx, record): what a consumer may touch; purge
 pub struct Vault;         // put, narrow, revoke; answers envelopes to Custody alone
 pub struct Shares;        // create, audience, caps, revoke; enter(tx, person, share) -> SharedUse<'x>
 pub struct Flow;          // clear(tx, said) -> Clearance<'x>: may this be said here, now? (§4.11)
-pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw; forgets
+pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; stands(tx, &Allowed); registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw; forgets
 pub struct Custody;       // send, disclose, mask, verify, exchange, socket (seal is crate-private): the teller's one client
 
 impl Standings {
@@ -159,6 +159,7 @@ impl Foundation {
 pub struct Ports {
     pub catalog: Catalog,
     pub entries: Arc<dyn EntryFacts>,       pub tools: Arc<dyn ToolProxy>,
+    pub definitions: Arc<dyn Definitions>,
     pub fences: Arc<dyn ExecutionFences>,   pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,                   pub tasks: Arc<dyn Tasks>,
@@ -172,6 +173,7 @@ Each port in `Ports` is supplied by a higher layer or by `cyfrd` during startup 
 | `catalog` | Generated catalog table (`cyfrd`) | Closed set of generated operations and streams the Gate will admit |
 | `EntryFacts` | `compendium::ports::Facts` | Whether a release exists here, and its manifest digest. Reads only through the `AthanorRead` it receives and holds no state |
 | `ToolProxy` | `opus::ports::ToolTable` | The declaration of a tool offered by an external server, looked up by name. Reads only through the supplied transaction and holds no state |
+| `Definitions` | `opus::ports::DefinitionTable` | What a change to something a person defined adds, and how each part of it stood, for its confirmation; or why that change cannot be made (§4.10). It is asked for the `program_definition` row of the confirmation table alone. Reads only through the supplied transaction and holds no state |
 | `ExecutionFences` | `cyfrd` over stateless `opus::ports::Fences` and `aqua::ports::Fences` | `holds(&AthanorRead, Execution) -> Result<bool, Refusal>`: verifies that a claimed run attempt or turn step fence is still live inside the caller's transaction. From the same row, `read_scopes(rows, execution)` answers what the execution has drawn on so far, and `place(rows, execution)` answers a turn's own thread and its `beside` (§4.12) |
 | `Handlers` | `cyfrd`'s roster | Routes an admitted call or stream subscription by name to its owning domain handler/stream source and returns the outcome |
 | `DirectoryTransport` | `cyfrd` | Fetches raw account directory log bytes over the pinned transport |
@@ -188,7 +190,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_athanors` | *athanor*. Person (unique), state (`live`, `archived`, `purging`), `security_rev` |
 | `sanctum_shared_threads` | *thread*. Kind (`group`, `pair`), title, `pair_of`, creator, state (`open`, `closed`, `purging`), `audience_rev`, `security_rev` |
 | `sanctum_seats` | *thread*. Person, whether their Aqua receives messages from the thread, and whether they have archived it for themselves |
-| `sanctum_door` | Allow and deny rules, plus open invitations (token hash and expiry) |
+| `sanctum_door` | Allow and deny rules, plus invitations nobody has used (token hash and expiry). One whose time is up lets nobody in, is never listed, and is deleted by the hourly sweep |
 | `sanctum_sessions` | Token hash, person, address, signing key ID, ingress, expiry |
 | `sanctum_devices` | Device key ID, person, certificate, state |
 | `sanctum_standings` | *athanor*. Kind, state, reason, ceiling, `security_rev` |
@@ -198,7 +200,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
 | `sanctum_shares` | *athanor* (the owner's). Subject (a vault entry or a reagent), audience (a person, a shared thread's seated members, or everyone in the home), caps, state |
 | `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
-| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, audience revision for an `aloud` line, revision, state, verdict, deadline |
+| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, how what a definition is of stood, audience revision for an `aloud` line, revision, state, verdict, deadline |
 | `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
 | `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
 | `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps (kept 30 days, by the one retention constant of §4.12; anonymous refusals are counted in memory with zero database writes) |
@@ -276,7 +278,7 @@ Every person admitted to a home has one private athanor that tracks their lifecy
 - An athanor is created with its person in a single transaction and belongs to them permanently. No operation transfers ownership, adds another member, or creates a second athanor for the same person.
 - No operation takes an athanor ID as an argument; the athanor is always derived from the caller. The only cross-athanor mechanism is an explicit share (§4.6).
 - An administrator can archive a person's athanor, inspect its storage size, and erase it unread after the retention period, but cannot open or read it.
-- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last.
+- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last. The person stays known to the door, whose list then says `erased` of them: the home has nothing they kept any more. The disk of their programs is not waited for. Opus asks Locus to remove it once its own rows are gone, and asks again until Locus has ([Opus](opus.md)), so it may still be there while Locus is away. Whether they are let in is said apart from that: somebody let in again has nothing here until they sign in.
 
 ### 4.4 Shared threads
 
@@ -323,10 +325,13 @@ A share is one owner's explicit grant of access to a single resource, and is the
 | Reagent | Runs as the owner's instance, inside the owner's athanor, on the owner's approvals, keys, state, and budget | The owner's rights; the decision record logs who triggered it |
 
 - **Audience:** One person, the members currently seated in one shared thread, or everyone admitted to the home. Thread membership is evaluated live on every use.
+- **A thread share needs its owner's seat:** Only someone seated in a thread shares with it, and the share is used only while they sit there. The commit that takes their seat away, by whoever's hand, ends it for good: a thread that closes has no shares left, and neither a new seat nor a pair that reopens brings one back.
+- **Checked again as it is sent:** An allowed request that attaches a shared credential remembers its share. `Cards::stands` reads that very share, its audience, and both seats again in the transaction that records the request as sent, and refuses it where any of them is gone. No other share takes its place, and the use, counted as it was allowed, is not counted twice.
 - **Single owner:** A share never outlives its owner's standing, and only its owner can modify or revoke it. Shared threads cannot own shares.
 - **Vault sharing restrictions:** A vault entry can be shared only when it is not disclosable, is not an OAuth account, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
 - **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.
 - **Owner visibility:** The owner can view how often each person used the share, but cannot read what it was used for.
+- **The owner's account:** Closing it ends every share its person made. Once it was read longer ago than it is believed for, nobody uses their shares until it is read again, whether or not the owner's own work goes on (§4.7). The transaction of each use decides that by the time, so it waits for no poll.
 - **Approval routing:** A shared reagent routes all its authority cards to its owner. The recipient receives only its execution results.
 - **Transaction-scoped entry:** `Shares::enter` reads the share row, its current audience, and its owner's standing inside the active transaction, taking the owner's athanor strictly from that row and never from an argument.
 
@@ -337,9 +342,9 @@ Sign-in, invitations, device certificates, cryptographic proofs, and freshness r
 - **One device codec.** `cyfr-device/v1`, certificates, proofs, unlock, and the login directory are `prima::device` ([Prima](prima.md) §3.6). Sanctum is the home's end and Prism's native host the device's, and both read that one implementation. Sanctum keeps what a home stores of a device: its row, its certificate, and its state.
 - **A browser** signs in on the account pages and exchanges the return for its session cookie (`sign_in.json`).
 - **A native client** signs its person in to their account between its own host and the account pages ([Prism](prism.md) §4.2); the home takes no part in that. The home then admits the device over the device channel, and `session.unlock` issues the one-use ticket the host redeems at `POST /auth/device/complete`.
-- The home polls an active person's account directory log every 5 minutes by default (optional shorten-only `account_poll_ms` down to 2 s in `home.json`, `hosted: false`) through `DirectoryTransport`, verifies every entry itself, and rejects any log that is shorter than or forks from the head it already holds (preserving monotonic `read_at` timestamps on equal heads). Reading new entries past the held sequence records every `remove_key` and `recover` transition, so a key removed and re-added between polls—or any key relisted by a recovery—still terminates sessions and devices opened before that transition.
-- If the directory remains unreachable past the 24-hour freshness window (optional shorten-only `account_freshness_ms` down to 10 s with `freshness >= 3 × poll`), a person with any public session or device pauses all work (except authority-reducing operations) until the directory is read again, while a person whose sessions and devices are strictly local-only pauses externally reached standings (API keys, paired chats, webhooks) and continues local loopback sessions, schedules, and feeds.
-- When the configured account directory answers HTTP `410` with bounded JSON `{"error":"gone"}`, Sanctum atomically closes the person's active access in a single control transaction (ending sessions, devices, and live work, setting `paused = All` and `read_at = 0`, excluding the closed account from administrator counts, and refusing cached-key fallback everywhere including localhost). An unsigned `410 {"error":"gone"}` can end access, never grant it; an in-flight reading closure counter published via `WriteTx::after_commit` ensures overlapping pre-closure readings, concurrent first admissions, and stale WAL reader snapshots cannot reopen the closed account. If the directory later serves a valid signed log for the account, a fresh verified read heals the closed state (a deliberate choice instead of an irreversible local tombstone).
+- The home polls the account directory log of everyone that something here stands on—a session, a device, a standing that acts, a live share, an invitation nobody has used, or the OAuth client an administrator keeps—every 5 minutes by default (optional shorten-only `account_poll_ms` down to 2 s in `home.json`, `hosted: false`) through `DirectoryTransport`, verifies every entry itself, and rejects any log that is shorter than or forks from the head it already holds (preserving monotonic `read_at` timestamps on equal heads). Reading new entries past the held sequence records every `remove_key` and `recover` transition, so a key removed and re-added between polls—or any key relisted by a recovery—still terminates sessions and devices opened before that transition.
+- If the directory remains unreachable past the 24-hour freshness window (optional shorten-only `account_freshness_ms` down to 10 s with `freshness >= 3 × poll`), a person with any public session or device pauses all work (except authority-reducing operations) until the directory is read again, while a person who has none, or whose sessions and devices are strictly local-only, pauses what others reach (API keys, paired chats, webhooks, and what they share) and continues local loopback sessions, schedules, and feeds.
+- When the configured account directory answers HTTP `410` with bounded JSON `{"error":"gone"}`, Sanctum atomically closes the person's active access in a single control transaction (ending sessions, devices, live work, every share they made, every unused invitation they gave, every call they signed for or allowed once that was not made yet, and every provider sign-in they had begun, setting `paused = All` and `read_at = 0`, and refusing cached-key fallback everywhere including localhost). A closed account administers nothing: it is left out of administrator counts, and an OAuth client its person stored serves nobody while it is closed. An unsigned `410 {"error":"gone"}` can end access, never grant it; an in-flight reading closure counter published via `WriteTx::after_commit` ensures overlapping pre-closure readings, concurrent first admissions, and stale WAL reader snapshots cannot reopen the closed account. If the directory later serves a valid signed log for the account, a fresh verified read heals the closed state (a deliberate choice instead of an irreversible local tombstone).
 
 ### 4.8 Channels
 
@@ -405,6 +410,8 @@ Every card follows one lifecycle state machine:
 
 - **Commit before stream:** Raising a card commits its row inside the requester's transaction and emits the `sanctum.card.raised` signal. The `system.cards` stream on the system lane reads those rows and delivers them to every surface that person has open; surfaces connecting later catch up from the open rows.
 - **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field and is rendered inert.
+- **What a change of a definition shows** *(Not built yet for a program)*: What the change adds stands first, each part of it whole and apart from the next. Then come the rest, with what leaving an argument out allows said as well, and how each part that changes stood until now. What stays or stood may be shortened to one fact; what is added never is. The thing's owner says all of this for the revision the change was made from, through `Definitions`, and a change it would refuse is refused before anyone signs. A credential its person took back, or changed, is given again only by a card that says so. A card keeps a digest of what it said first and of how each credential the change gives stood then: which secret its person entered or which account they authorized, and all they said of it. An account whose tokens were only renewed stands as it did. The digest is compared once more as the call is let in, and in the transaction that makes the change. Where it is another, nothing is written and another card is asked for.
+- **What is removed takes its cards with it:** As a definition is removed, each confirmation that waits for it is withdrawn, and one that was signed and not used lets nothing on (`Cards::removed`).
 - **Single settlement operation:** Any card settles via `system.settle {card, revision, verdict}`, with `signed` beside a *sign*. The first settlement wins; a later attempt returns `conflict` with the recorded verdict.
 - **Strict ownership:** Only the person who owns the run, turn, or change may settle the card (for a shared resource, that is its owner). Nobody else—including an administrator—can view or settle it.
 - **One action, one card:** A person is never asked twice for the same action.
@@ -521,6 +528,8 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 |---|---|
 | Person is denied while their run is open | Next host call is refused; the run settles as `cancelled` |
 | Two members remove each other concurrently | One write commits first; the second sees its seat gone and is refused |
+| Share ends while a request it allowed is not yet sent | The transaction that records it as sent refuses it; the run is told no credential fits |
+| Share ends while a card that names it waits | Answering allows nothing: whoever asked is told no credential fits, and *always allow* leaves no standing answer |
 | Member is removed while their Aqua is writing to the thread | The write checks the seat inside its own transaction and is refused |
 | Last two members leave simultaneously | The first commit leaves one member; the second commit closes the thread |
 | Confirmation arrives after its target record changed | Digest differs; refused, and a fresh card is raised |

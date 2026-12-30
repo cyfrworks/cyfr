@@ -26,12 +26,16 @@ operations:
         folder: { $ref: "#/$defs/Path" }
         # Those after this name.
         after: { $ref: "#/$defs/FileName" }
+        # Whether all of the folder is told too: to its person, and no turn.
+        whole: { type: boolean }
     answers:
       files:
         type: object
         additionalProperties: false
         required: [files]
         properties:
+          # Where it was asked for, and there is such a folder.
+          whole: { $ref: "#/$defs/Whole" }
           files:
             type: array
             maxItems: 200
@@ -39,7 +43,7 @@ operations:
           next: { $ref: "#/$defs/FileName" }
     words:
       title: Files
-      labels: { folder: Folder, after: After }
+      labels: { folder: Folder, after: After, whole: All of it }
 
   file.read:
     summary: A file of yours, a piece at a time.
@@ -229,6 +233,10 @@ operations:
         path: { $ref: "#/$defs/Path" }
         # The revision of the file that was seen.
         seen: { $ref: "#/$defs/Revision" }
+        # The digest of all of the folder that was seen. A file that was
+        # written, brought there or taken away since makes it another. Its
+        # person's own to say: a turn is asked about by its card.
+        whole: { $ref: "#/$defs/Digest" }
     answers:
       deleted:
         type: object
@@ -246,7 +254,7 @@ operations:
           card: { $ref: "#/$defs/CardId" }
     words:
       title: Delete this
-      labels: { path: File, seen: Changed from }
+      labels: { path: File, seen: Changed from, whole: All of it }
 
   # A copy as each file is now, to one person who sits in the thread. What
   # becomes of the files here after it changes nothing of it.
@@ -459,6 +467,17 @@ $defs:
         additionalProperties: false
         required: [file]
         properties: { file: { $ref: "#/$defs/File" } }
+  # A folder with everything in it, and in the folders in it.
+  Whole:
+    type: object
+    additionalProperties: false
+    required: [files, size, digest]
+    properties:
+      files: { $ref: "#/$defs/Count" }
+      size: { $ref: "#/$defs/Bytes" }
+      # Of the revision of each file.
+      digest: { $ref: "#/$defs/Digest" }
+  Digest: { type: string, minLength: 71, maxLength: 71 }
   File:
     type: object
     additionalProperties: false

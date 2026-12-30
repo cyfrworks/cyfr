@@ -988,11 +988,11 @@ func TestLogInSentenceNamesTheFlagsThatMatter(t *testing.T) {
 func TestAPathSgCannotCarryIsToldToLogInAgain(t *testing.T) {
 	sg := madeSg(t)
 	for _, self := range []string{"/home/ana/my bin/cyfr", "/home/ana/$x/cyfr", "/home/ana/cyfr;id", "relative/cyfr"} {
-		if _, err := groupRun(sg, self, []string{"down"}, nil); err == nil {
+		if _, err := groupRun(sg, self, []string{"down"}); err == nil {
 			t.Errorf("%q went through sg", self)
 		}
 	}
-	if _, err := groupRun(sg, "/home/ana/.local/bin/cyfr-0.6_1+x", []string{"down"}, nil); err != nil {
+	if _, err := groupRun(sg, "/home/ana/.local/bin/cyfr-0.6_1+x", []string{"down"}); err != nil {
 		t.Errorf("a plain path was refused: %v", err)
 	}
 }
@@ -1011,7 +1011,9 @@ func madeSg(t *testing.T) string {
 // The second run reads its command line once and leaves no trace of it
 // for anything it starts; an unreadable one is refused.
 func TestTheSecondRunTakesItsCommandLineOnce(t *testing.T) {
-	cmd, err := groupRun(madeSg(t), "/opt/cyfr", []string{"restore", "it's $HOME `id` ;x\nnext"}, []string{groupRunVar + "=old", "KEEP=1"})
+	t.Setenv(groupRunVar, "old")
+	t.Setenv("KEEP", "1")
+	cmd, err := groupRun(madeSg(t), "/opt/cyfr", []string{"restore", "it's $HOME `id` ;x\nnext"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1322,17 +1324,17 @@ func TestNoSgAndADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 	}
 }
 
-// A hidden flag, one only the app passes, is not shown to a person at
+// A hidden flag, one only cyfr passes itself, is not shown to a person at
 // all; the second run gets it all the same.
-func TestTheSentenceShowsNoFlagOnlyTheAppPasses(t *testing.T) {
-	line := []string{"update", "--offer", "--confirmed", "ref-0123", "--yes"}
+func TestTheSentenceShowsNoFlagOnlyCyfrPasses(t *testing.T) {
+	line := []string{"update", "--continue-as", "0.9.1", "--yes"}
 	t.Run("no sg", func(t *testing.T) {
 		s := standInMachine(t)
 		s.member, s.refused = []string{"docker"}, socketDenied
 		sgProgram = filepath.Join(t.TempDir(), "sg")
 		cyfrHere(t)
 		err := runCommandLine(t, line...)
-		if err == nil || !strings.Contains(err.Error(), "Then run `cyfr update --yes` again") || strings.Contains(err.Error(), "ref-0123") {
+		if err == nil || !strings.Contains(err.Error(), "Then run `cyfr update --yes` again") || strings.Contains(err.Error(), "continue-as") {
 			t.Errorf("says %v", err)
 		}
 	})
@@ -1344,7 +1346,7 @@ func TestTheSentenceShowsNoFlagOnlyTheAppPasses(t *testing.T) {
 		if err := runCommandLine(t, line...); ExitStatus(err) != 0 {
 			t.Fatal(err)
 		}
-		if got := sgRan(t, record); !slices.Equal(got, []string{"update", "--confirmed=ref-0123", "--offer", "--yes"}) {
+		if got := sgRan(t, record); !slices.Equal(got, []string{"update", "--continue-as=0.9.1", "--yes"}) {
 			t.Errorf("sg ran %q", got)
 		}
 	})

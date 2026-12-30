@@ -8,6 +8,7 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
+import { stopped } from "../stopped.ts";
 import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
@@ -39,10 +40,10 @@ export interface Draft {
   made: Revision;
   /** The face it was last laid against. */
   face: Blob | undefined;
-  values: Record<string, Value>;
-  labels: Record<string, string>;
+  values: Map<string, Value>;
+  labels: Map<string, string>;
   /** The choices each picked answer was picked among, by their words: an answer names a choice by its place among them. */
-  choices: Record<string, readonly string[]>;
+  choices: Map<string, readonly string[]>;
   /** It was written for an earlier form: the person reads it over before sending. */
   earlier: boolean;
   /** Answers whose questions are gone, as their person gave them. They are not sent. */
@@ -113,7 +114,7 @@ function carried(picked: readonly number[], from: readonly string[], to: readonl
   }
   return { still, lost };
 }
-const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: {}, labels: {}, choices: {}, earlier: false, unsent: [], sending: false, edits: 0 });
+const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: new Map(), labels: new Map(), choices: new Map(), earlier: false, unsent: [], sending: false, edits: 0 });
 const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
 interface Held {
@@ -356,11 +357,11 @@ export class CanvasStore {
           const { revision, nodes, gone, assets } = change.batch;
           this.#merge(revision, nodes, gone, assets);
         },
-        end: (reason) => {
+        end: (reason, message) => {
           if (reading !== this.#reading) return;
           this.#stop = undefined;
           if (reason === "gap" || reason === "activation_changed") return this.open();
-          this.#over(reason === "revoked" ? "You are in this thread no more." : "This canvas cannot be followed any further. Open it again.");
+          this.#over(stopped(reason, "this canvas", message));
         },
       },
       String(after),
@@ -618,7 +619,7 @@ export class CanvasStore {
     held.edits++;
     delete held.trouble;
     if (earlier) held.earlier = true;
-    const label = held.labels[key] ?? (field ? labelOf(field) : key);
+    const label = held.labels.get(key) ?? (field ? labelOf(field) : key);
     let now = value;
     // What was picked among an earlier form's choices is picked among the ones there are now, by its words.
     if (earlier && field && value && "picked" in value) {
@@ -633,10 +634,10 @@ export class CanvasStore {
       if (now !== undefined && !empty(now)) held.unsent.push({ label, says: saidOf(now, field?.choices ?? among) });
       return this.#touched(node);
     }
-    if (now === undefined) delete held.values[key];
-    else held.values[key] = now;
-    held.labels[key] = labelOf(field);
-    held.choices[key] = field.choices ?? [];
+    if (now === undefined) held.values.delete(key);
+    else held.values.set(key, now);
+    held.labels.set(key, labelOf(field));
+    held.choices.set(key, field.choices ?? []);
     if (earlier) this.#touched(node);
   }
 
@@ -666,7 +667,7 @@ export class CanvasStore {
     // Only what the form as it is now asks, in a way it takes, is sent.
     let unfit = false;
     const misformed: string[] = [];
-    for (const [key, value] of Object.entries(held.values)) {
+    for (const [key, value] of [...held.values]) {
       const field = fields.find((one) => one.key === key);
       if (field && (fits(field, value) || empty(value))) continue;
       // What its person typed here, into this question, stays for them to mend. Anything else is no answer to it.
@@ -674,11 +675,11 @@ export class CanvasStore {
         misformed.push(`${labelOf(field)} is not a ${field.asks === "date" ? "day" : "figure"}`);
         continue;
       }
-      held.unsent.push({ label: held.labels[key] ?? key, says: saidOf(value, held.choices[key]) });
-      delete held.values[key];
+      held.unsent.push({ label: held.labels.get(key) ?? key, says: saidOf(value, held.choices.get(key)) });
+      held.values.delete(key);
       held.earlier = unfit = true;
     }
-    const missing = fields.filter((field) => field.needed && empty(held.values[field.key]));
+    const missing = fields.filter((field) => field.needed && empty(held.values.get(field.key)));
     if (unfit) held.trouble = "Some answers no longer fit this form. Read it over, then send.";
     else if (misformed.length > 0) held.trouble = `${misformed.join(", ")}.`;
     else if (missing.length > 0) held.trouble = `Still needed: ${missing.map(labelOf).join(", ")}.`;
@@ -687,7 +688,7 @@ export class CanvasStore {
       this.#touched(node);
       return "refused";
     }
-    const sent: Filled[] = fields.flatMap(({ key }) => (empty(held.values[key]) ? [] : [{ key, value: held.values[key] as Value }]));
+    const sent: Filled[] = fields.flatMap(({ key }) => (empty(held.values.get(key)) ? [] : [{ key, value: held.values.get(key) as Value }]));
     const edits = held.edits;
     const reading = this.#reading;
     held.sending = true;
@@ -711,26 +712,26 @@ export class CanvasStore {
     if (held.made !== view.made) return void this.#drafts.delete(view.node);
     if (held.face === view.face) return;
     const fields = propsOf(view, "form")?.fields ?? [];
-    for (const [key, value] of Object.entries(held.values)) {
+    for (const [key, value] of [...held.values]) {
       const field = fields.find((one) => one.key === key);
-      const label = held.labels[key] ?? key;
-      const among = held.choices[key] ?? [];
-      if (field) held.labels[key] = labelOf(field);
+      const label = held.labels.get(key) ?? key;
+      const among = held.choices.get(key) ?? [];
+      if (field) held.labels.set(key, labelOf(field));
       // A choice is carried by its words: its place among the others may be another now.
       const moved = field && "picked" in value ? carried(value.picked, among, field.choices ?? []) : undefined;
       const now = moved ? { picked: moved.still } : value;
       if (field && fits(field, now) && !moved?.lost.length) {
-        held.values[key] = now;
-        held.choices[key] = field.choices ?? [];
+        held.values.set(key, now);
+        held.choices.set(key, field.choices ?? []);
         continue;
       }
       // Of several choices, those the field still has stay where it still takes several.
       const still = field?.asks === "many" && moved ? moved.still : [];
       held.unsent.push({ label, says: moved ? (still.length > 0 ? moved.lost : [...moved.still.map((at) => field?.choices?.[at] as string), ...moved.lost]).join(", ") : saidOf(value, among) });
       if (still.length > 0) {
-        held.values[key] = { picked: still };
-        held.choices[key] = field?.choices ?? [];
-      } else delete held.values[key];
+        held.values.set(key, { picked: still });
+        held.choices.set(key, field?.choices ?? []);
+      } else held.values.delete(key);
     }
     held.face = view.face;
     held.earlier = true;

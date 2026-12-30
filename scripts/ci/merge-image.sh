@@ -2,44 +2,40 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Publishes one release's multi-arch manifest from the digests its own run
-# pushed, never from a tag another run can move.
+# Makes one release's multi-arch manifest of the digests its own run pushed,
+# never of what a tag names, and pushes it by its digest alone: nothing names
+# it until scripts/ci/tag-image.sh does.
 #
-# Usage: scripts/ci/merge-image.sh IMAGE VERSION DIGEST DIGEST
+# Usage: scripts/ci/merge-image.sh IMAGE DIGEST DIGEST
 #
-# IMAGE is a repository, VERSION the release's version (a tag name, never
-# latest) and each DIGEST sha256:<64 lowercase hex>.
+# IMAGE is a repository and each DIGEST sha256:<64 lowercase hex>.
 #
 # Each DIGEST is one platform's build as pushed: an index holding the
 # platform image and its provenance attestation, or a bare image manifest.
 # Together they must be exactly one linux/amd64 and one linux/arm64 image.
-# The script creates IMAGE:VERSION alone from IMAGE@DIGEST for both and
-# reads it back through that tag, never :latest, which a later release
-# moves. The manifests the index lists, with their platforms, must be
-# exactly the ones the given digests hold: one missing, added or moved to
-# another platform fails the script, prints nothing and leaves :latest
-# where it was. When VERSION is a bare release version, MAJOR.MINOR.PATCH
-# without a pre-release, the verified index then moves :latest, by its
-# digest; any other VERSION, a pre-release's, leaves :latest where it was.
-# The index's digest is printed on stdout, the one the attestation names.
+# The index is reckoned first, which gives its digest, then pushed by that
+# digest and read back by it: buildx pushes an index under the digest it
+# has, whatever digest it was asked for, and exits 0. The manifests it
+# lists, with their platforms, must be exactly the ones the given digests
+# hold: one missing, added or moved to another platform fails the script and
+# prints nothing. The same digests make the same index, so a run that is
+# repeated prints the same one. It is printed on stdout.
 #
-# Exit status: 0 published, 1 the platforms, the published manifest or,
-# for a bare release version, :latest are not the ones given, 64 usage,
-# 69 docker buildx or jq missing.
+# Exit status: 0 pushed, 1 the platforms or the index that is read back are
+# not the ones given, 64 usage, 69 docker buildx or jq missing.
 set -euo pipefail
 # Byte by byte: under another locale a range can admit characters outside
 # ASCII.
 export LC_ALL=C
 
 usage() {
-  echo "usage: $0 IMAGE VERSION DIGEST DIGEST" >&2
+  echo "usage: $0 IMAGE DIGEST DIGEST" >&2
   exit 64
 }
 
-[ "$#" -eq 4 ] || usage
+[ "$#" -eq 3 ] || usage
 image=$1
-version=$2
-shift 2
+shift
 
 # IMAGE is a repository: no tag on its last component, no digest.
 case "$image" in
@@ -48,10 +44,6 @@ esac
 case "${image##*/}" in
   *:* ) usage ;;
 esac
-# The version tag is the attested name; it is never the moving one.
-if ! [[ "$version" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || [ "$version" = latest ]; then
-  usage
-fi
 for digest in "$@"; do
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || usage
 done
@@ -84,34 +76,18 @@ fi
 
 sources=()
 for digest in "$@"; do sources+=("$image@$digest"); done
-docker buildx imagetools create --tag "$image:$version" "${sources[@]}" >&2
+# The bytes buildx pushes, but for the line's end it prints them with.
+index=$(docker buildx imagetools create --dry-run "${sources[@]}")
+merged="sha256:$(printf '%s' "$index" | sha256sum | cut -d ' ' -f 1)"
+docker buildx imagetools create --tag "$image@$merged" "${sources[@]}" >&2
 
-# One read gives both the digest printed and the list checked, so they
-# describe the same manifest.
-manifest=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}')
-published=$(jq -r '.digest' <<< "$manifest")
-listed=$(jq -r ".manifests[]? | \"\\(.digest) \\(.platform | $platform)\"" <<< "$manifest" | sort -u)
-
-if ! [[ "$published" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-  echo "$0: $image:$version has no manifest digest" >&2
-  exit 1
-fi
+listed=$(docker buildx imagetools inspect "$image@$merged" --format '{{json .Manifest}}' |
+  jq -r ".manifests[]? | \"\\(.digest) \\(.platform | $platform)\"" | sort -u)
 if [ "$listed" != "$given" ]; then
-  echo "$0: $image:$version ($published) is not the manifest of the digests given" >&2
+  echo "$0: $image@$merged is not the manifest of the digests given" >&2
   echo "  given:" $given >&2
   echo "  listed:" $listed >&2
   exit 1
 fi
 
-# By digest, so :latest names the index just verified whatever the version
-# tag names by now. A pre-release is never the one :latest names.
-if [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  docker buildx imagetools create --tag "$image:latest" "$image@$published" >&2
-  latest=$(docker buildx imagetools inspect "$image:latest" --format '{{json .Manifest}}' | jq -r '.digest')
-  if [ "$latest" != "$published" ]; then
-    echo "$0: $image:latest names $latest, not the published $published" >&2
-    exit 1
-  fi
-fi
-
-echo "$published"
+echo "$merged"

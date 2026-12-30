@@ -318,7 +318,7 @@ func TestAStderrTailIsMaskedWholeThenCut(t *testing.T) {
 			Kept  uint64          `json:"kept_bytes"`
 		}
 		_ = json.Unmarshal(c.Expect, &want)
-		if got := b.StderrTail(Masked(c.Secrets)); got != string(text(t, want.Tail)) || b.StderrBytes() != want.Bytes || b.StderrKept() != want.Kept {
+		if got := b.StderrSnapshot().Tail(Masked(c.Secrets)); got != string(text(t, want.Tail)) || b.StderrBytes() != want.Bytes || b.StderrKept() != want.Kept {
 			t.Errorf("%s: tail %q, %d bytes written, %d kept", c.Name, trimmed([]byte(got)), b.StderrBytes(), b.StderrKept())
 		}
 	}
@@ -359,8 +359,8 @@ func TestDropToDropsTheOldestThenTheStderrKeptWhole(t *testing.T) {
 		t.Fatalf("after one drop: %d from %d, %d dropped", b.Count(), b.FirstSeq(), b.Dropped())
 	}
 	b.DropTo(4)
-	if b.Count() != 0 || b.Held() != 0 || b.StderrTail(nil) != "" || b.StderrBytes() != 10 {
-		t.Fatalf("after the drop: %d held, tail %q", b.Held(), b.StderrTail(nil))
+	if b.Count() != 0 || b.Held() != 0 || b.StderrSnapshot().Tail(nil) != "" || b.StderrBytes() != 10 {
+		t.Fatalf("after the drop: %d held, tail %q", b.Held(), b.StderrSnapshot().Tail(nil))
 	}
 }
 
@@ -508,11 +508,11 @@ func TestTheUnreadBoundDropsTheKeptStderrWholeNeverItsEnd(t *testing.T) {
 	secret := "sk-canary-0123456789abcdef"
 	b := NewBuffer(false)
 	b.Stderr([]byte("error: token " + secret + " was refused\n"))
-	if tail := b.StderrTail(Masked([]string{secret})); strings.Contains(tail, "0123456789abcdef") {
+	if tail := b.StderrSnapshot().Tail(Masked([]string{secret})); strings.Contains(tail, "0123456789abcdef") {
 		t.Fatalf("before the drop the tail shows it: %q", tail)
 	}
 	b.DropTo(b.Held() - 23)
-	if tail := b.StderrTail(Masked([]string{secret})); tail != "" || b.StderrKept() != 0 || b.Held() != 0 {
+	if tail := b.StderrSnapshot().Tail(Masked([]string{secret})); tail != "" || b.StderrKept() != 0 || b.Held() != 0 {
 		t.Errorf("after the unread bound's drop the tail is %q, %d bytes kept", tail, b.StderrKept())
 	}
 	if b.StderrBytes() == 0 {
@@ -524,18 +524,18 @@ func TestTheUnreadBoundDropsTheKeptStderrWholeNeverItsEnd(t *testing.T) {
 // names a body chose among them, and never a member's value.
 func TestAnErrorNamesAMemberAndNeverAValue(t *testing.T) {
 	for body, named := range map[string]string{
-		`{"version":12,"type":"homes","whatever-the-sender-wrote":1}`: "whatever-the-sender-wrote",
-		`{"version":12,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"c","env_names":["LOCUS_WHATEVER"],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "LOCUS_WHATEVER",
+		`{"version":13,"type":"homes","whatever-the-sender-wrote":1}`: "whatever-the-sender-wrote",
+		`{"version":13,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"c","env_names":["LOCUS_WHATEVER"],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "LOCUS_WHATEVER",
 	} {
 		if _, err := ReadControl([]byte(body)); err == nil || !strings.Contains(err.Error(), named) {
 			t.Errorf("the error of a body naming %s is %v", named, err)
 		}
 	}
 	for body, value := range map[string]string{
-		`{"version":12,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"run vault:secret-value-xyz","env_names":[],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "secret-value-xyz",
-		`{"version":12,"type":"remove_disk","athanor":"ath with VALUEXYZ"}`:                   "VALUEXYZ",
-		`{"version":12,"type":"home","op":"reset","athanor":"a","home_id":"bad id VALUEXYZ"}`: "VALUEXYZ",
-		`{"version":12,"type":"renew","lease_ms":"VALUEXYZ","owners":[]}`:                     "VALUEXYZ",
+		`{"version":13,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"run vault:secret-value-xyz","env_names":[],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "secret-value-xyz",
+		`{"version":13,"type":"remove_disk","athanor":"ath with VALUEXYZ"}`:                   "VALUEXYZ",
+		`{"version":13,"type":"home","op":"reset","athanor":"a","home_id":"bad id VALUEXYZ"}`: "VALUEXYZ",
+		`{"version":13,"type":"renew","lease_ms":"VALUEXYZ","owners":[]}`:                     "VALUEXYZ",
 	} {
 		if _, err := ReadControl([]byte(body)); err == nil || strings.Contains(err.Error(), value) {
 			t.Errorf("the error of a body holding %s is %v", value, err)
@@ -561,8 +561,8 @@ func TestPastTheUnreadBoundABufferDropsAsTheVectorsSay(t *testing.T) {
 			Tail    string `json:"stderr_tail"`
 		}
 		_ = json.Unmarshal(c.Expect, &want)
-		if b.Count() != want.Count || b.Dropped() != want.Dropped || b.Held() != want.Held || b.StderrKept() != want.Kept || b.StderrTail(Masked(c.Secrets)) != want.Tail {
-			t.Errorf("%s: %d entries, %d dropped, %d held, %d kept, tail %q", c.Name, b.Count(), b.Dropped(), b.Held(), b.StderrKept(), b.StderrTail(Masked(c.Secrets)))
+		if b.Count() != want.Count || b.Dropped() != want.Dropped || b.Held() != want.Held || b.StderrKept() != want.Kept || b.StderrSnapshot().Tail(Masked(c.Secrets)) != want.Tail {
+			t.Errorf("%s: %d entries, %d dropped, %d held, %d kept, tail %q", c.Name, b.Count(), b.Dropped(), b.Held(), b.StderrKept(), b.StderrSnapshot().Tail(Masked(c.Secrets)))
 		}
 	}
 }
@@ -576,7 +576,7 @@ func TestATailKeptFromADropShowsNoCredentialsEnd(t *testing.T) {
 	b.Stderr([]byte("error: token sk-canary-01"))
 	b.DropTo(b.Held() - 1)
 	b.Stderr([]byte("23456789abcdef was refused\n"))
-	if tail := b.StderrTail(Masked([]string{secret})); strings.Contains(tail, "23456789abcdef") {
+	if tail := b.StderrSnapshot().Tail(Masked([]string{secret})); strings.Contains(tail, "23456789abcdef") {
 		t.Errorf("the tail after a drop is %q", tail)
 	}
 }
@@ -591,12 +591,12 @@ func TestATailWhoseWindowBeginsWithinACredentialShowsNoneOfIt(t *testing.T) {
 	b := NewBuffer(false)
 	b.Stderr([]byte("token " + secret[:30]))
 	b.Stderr([]byte(front + rest + strings.Repeat("z", StderrTailBytes+StderrTailSlackBytes-len(front)-len(rest))))
-	if tail := b.StderrTail(Masked([]string{"Bearer " + secret})); strings.Contains(tail, secret[30:60]) {
+	if tail := b.StderrSnapshot().Tail(Masked([]string{"Bearer " + secret})); strings.Contains(tail, secret[30:60]) {
 		t.Errorf("the tail begins %q", tail[:80])
 	}
 	whole := NewBuffer(false)
 	whole.Stderr([]byte("short and whole"))
-	if got := whole.StderrTail(nil); got != "short and whole" {
+	if got := whole.StderrSnapshot().Tail(nil); got != "short and whole" {
 		t.Errorf("a short stream kept whole shows %q", got)
 	}
 }
@@ -625,7 +625,7 @@ func partGrownTail(seed int64, at []int) (string, string) {
 	b := NewBuffer(false)
 	b.Stderr([]byte("t" + long[:1]))
 	b.Stderr([]byte(log + strings.Repeat("z", StderrTailBytes+StderrTailSlackBytes-len(log))))
-	return b.StderrTail(Masked([]string{long, short})), long
+	return b.StderrSnapshot().Tail(Masked([]string{long, short})), long
 }
 
 // A value masked inside a part of a credential lengthens it as masked, so
