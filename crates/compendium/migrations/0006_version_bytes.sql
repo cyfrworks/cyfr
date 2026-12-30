@@ -6,8 +6,8 @@
 -- charged for them as for the artifact.
 ALTER TABLE compendium_versions ADD COLUMN stored_bytes INTEGER NOT NULL DEFAULT 0;
 
-UPDATE compendium_versions SET stored_bytes = octet_length(manifest)
-    + octet_length(provenance)
-    + coalesce(octet_length(wit), 0)
-    + coalesce(octet_length(functions), 0)
-    + coalesce(octet_length(scroll_files), 0);
+UPDATE compendium_versions SET stored_bytes = length(CAST(manifest AS BLOB))
+    + length(CAST(provenance AS BLOB))
+    + coalesce(length(CAST(wit AS BLOB)), 0)
+    + coalesce(length(CAST(functions AS BLOB)), 0)
+    + coalesce(length(CAST(scroll_files AS BLOB)), 0);
