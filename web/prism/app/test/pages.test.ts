@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
-import { automation, plain, run } from "../src/automation.ts";
+import { automation } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
@@ -18,6 +18,8 @@ import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
+import { plain } from "../src/programs.ts";
+import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
