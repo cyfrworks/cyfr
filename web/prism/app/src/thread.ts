@@ -6,8 +6,9 @@
 // that opens reads it from the home, and one that fell behind reads it anew.
 
 import { fromBase64, joined } from "./blobs.ts";
+import type { Draft, Outcome } from "./drafts.ts";
 import { messageSendHasWords } from "./gen/message.ts";
-import type { Attachment, MessageAttachmentAnswer, Pointing } from "./gen/message.ts";
+import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
@@ -34,11 +35,10 @@ export interface State {
   items: Item[];
   /** What the Aqua's turn last became. */
   turn?: TurnChange;
-  sending: boolean;
   /** Why the last thing asked was not done. */
   trouble?: string;
-  /** Where the last thing said went, where it is not here. */
-  elsewhere?: string;
+  /** The person may read it no more. */
+  isOver?: true;
 }
 
 /** What was not done, in a sentence for a person. */
@@ -88,7 +88,7 @@ export class Thread {
 
   /** Follows `thread`, or today's once something is said in it. */
   constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string, live = true) {
-    this.state = { items: [], sending: false, ...(thread ? { thread } : {}) };
+    this.state = { items: [], ...(thread ? { thread } : {}) };
     this.me = me;
     this.#kernel = kernel;
     this.#changed = changed;
@@ -119,11 +119,10 @@ export class Thread {
     this.#follow();
   }
 
-  /** Says `body` here, with what its person picked out on the thread's canvas, and resolves to the message it became, or nothing where it was not said. */
-  async send(body: string, attachments: Attachment[] = [], aside = false, pointing?: Pointing): Promise<string | undefined> {
-    if (this.state.sending || !hasMessage(body, attachments)) return undefined;
-    attachments = attachments.filter((file) => file.base64.length > 0);
-    this.#set({ sending: true, trouble: undefined, elsewhere: undefined });
+  /** Says `draft` here, or to the person's Aqua alone. */
+  async send({ text: body, aside, files, pointing }: Draft): Promise<Outcome> {
+    const attachments = files.filter((file) => file.base64.length > 0);
+    this.#set({ trouble: undefined });
     try {
       const { thread } = this.state;
       const { sent } = await this.#kernel.call("message.send", {
@@ -133,20 +132,16 @@ export class Thread {
         ...(aside ? { aside } : {}),
         ...(pointing ? { pointing } : {}),
       });
-      if (this.#ended) return sent.message;
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
-      if (thread !== undefined && sent.thread !== thread) {
-        this.#set({ sending: false, elsewhere: "Said to your Aqua alone, in today's thread. It answers there." });
-        return sent.message;
-      }
+      if (thread !== undefined && sent.thread !== thread) return { message: sent.message, elsewhere: true };
+      if (this.#ended) return { message: sent.message };
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
       this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
-      this.#set({ sending: false, thread: sent.thread });
+      this.#set({ thread: sent.thread });
       this.#follow();
-      return sent.message;
+      return { message: sent.message };
     } catch (error) {
-      this.#set({ sending: false, trouble: why(error, "That could not be sent.") });
-      return undefined;
+      return { why: why(error, "That could not be sent.") };
     }
   }
 
@@ -184,7 +179,7 @@ export class Thread {
         end: (reason, message) => {
           this.#stop = undefined;
           if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
-          this.#set({ trouble: stopped(reason, "this thread", message) });
+          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
         },
       },
       { retryActivation: false },
@@ -209,7 +204,7 @@ export class Thread {
   #set(change: { [Key in keyof State]?: State[Key] | undefined }): void {
     if (this.#ended) return;
     const next = { ...this.state, ...change };
-    for (const name of ["thread", "turn", "trouble", "elsewhere"] as const) if (next[name] === undefined) delete next[name];
+    for (const name of ["thread", "turn", "trouble"] as const) if (next[name] === undefined) delete next[name];
     this.state = next as State;
     this.#changed(this.state);
   }

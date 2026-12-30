@@ -13,7 +13,7 @@ import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
-import { ME, reads } from "../../kernel/test/stub-roster.ts";
+import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { type Page, happens, page, settle } from "./page.ts";
@@ -237,14 +237,14 @@ const held = (...of: [thread: string, text: string, aside?: boolean][]) => JSON.
 
 test("the composer restores the host draft, writes edits and clears a sent draft", async () => {
   const answers = { "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
-  const { body, home, posted, press, asked } = await opened(1200, answers, held(["today", "from the host"]));
+  const { body, home, posted, press, asked } = await opened(1200, answers, held([THREAD, "from the host"]));
   const composer = body.classed("composer")[0]?.tagged("textarea")[0] as Page;
   assert.equal(composer.value, "from the host");
   composer.value = "a longer draft";
   composer.dispatch("input");
   const drafts = () => posted.filter(({ t }) => t === "draft").map(({ draft }) => draft);
-  assert.deepEqual(drafts(), [held(["today", "a longer draft"])]);
-  home("live", { draft: held(["today", "an old draft"]) });
+  assert.deepEqual(drafts(), [held([THREAD, "a longer draft"])]);
+  home("live", { draft: held([THREAD, "an old draft"]) });
   assert.equal(composer.value, "a longer draft");
   await press("Send");
   assert.deepEqual([composer.value, drafts().at(-1), asked("message.send")], ["", "", [{ thread: THREAD, body: "a longer draft" }]]);
@@ -259,7 +259,7 @@ test("an acknowledgement clears the sent draft after the composer was closed", a
   await openedHere.press("Send");
   await openedHere.press("Files");
   assert.equal(openedHere.heading(), "Files");
-  assert.deepEqual([openedHere.draft(), openedHere.asked("message.send")], [held(["today", "already sent"]), [{ thread: THREAD, body: "already sent" }]]);
+  assert.deepEqual([openedHere.draft(), openedHere.asked("message.send")], [held([THREAD, "already sent"]), [{ thread: THREAD, body: "already sent" }]]);
 
   ack.resolve({ sent: { message: "m1", seq: 1, thread: THREAD } });
   await openedHere.turns();
@@ -283,7 +283,7 @@ test("an earlier acknowledgement preserves the draft written in a newer composer
   type("written after sending");
   ack.resolve({ sent: { message: "m1", seq: 1, thread: THREAD } });
   await openedHere.turns();
-  assert.equal(openedHere.draft(), held(["today", "written after sending"]));
+  assert.equal(openedHere.draft(), held([THREAD, "written after sending"]));
   const reopened = await opened(1200, {}, openedHere.draft());
   assert.equal(reopened.body.classed("composer")[0]?.tagged("textarea")[0]?.value, "written after sending");
 });
@@ -312,7 +312,7 @@ test("what is typed in a thread and not sent is there when its person comes back
   assert.deepEqual([words().value, alone().checked, words().getAttribute("placeholder")], ["what do you make of Bob?", true, "Ask your Aqua privately"]);
   await press("Move the blog");
   assert.equal(words().value, "the old posts");
-  assert.equal(draft(), held(["today", "for today"], [SHARED, "what do you make of Bob?", true], [blog, "the old posts"]));
+  assert.equal(draft(), held([THREAD, "for today"], [SHARED, "what do you make of Bob?", true], [blog, "the old posts"]));
 
   const again = await opened(1200, answers, draft());
   assert.equal(words(again.body).value, "for today");
@@ -320,32 +320,131 @@ test("what is typed in a thread and not sent is there when its person comes back
   assert.deepEqual([words(again.body).value, alone(again.body).checked], ["what do you make of Bob?", true]);
   // Sent, it is over there alone. In a thread that was left nothing is kept.
   await again.press("Send");
-  assert.deepEqual([again.asked("message.send"), again.draft()], [[{ thread: SHARED, body: "what do you make of Bob?", aside: true }], held(["today", "for today"], [blog, "the old posts"])]);
+  assert.deepEqual([again.asked("message.send"), again.draft()], [[{ thread: SHARED, body: "what do you make of Bob?", aside: true }], held([THREAD, "for today"], [blog, "the old posts"])]);
   words(again.body).value = "bye";
   words(again.body).dispatch("input");
   const manage = again.body.classed("manage")[0] as Page;
   await again.press("Leave", manage);
   await again.press("Leave: press again", manage);
-  assert.deepEqual([again.heading(), again.draft()], ["Today", held(["today", "for today"], [blog, "the old posts"])]);
+  assert.deepEqual([again.heading(), again.draft()], ["Today", held([THREAD, "for today"], [blog, "the old posts"])]);
   assert.deepEqual(asked("message.send"), []);
 });
 
-test("words that are on their way are in no composer, and are there again where they were not said", async () => {
-  const ack = later<unknown>();
-  const answers: Record<string, unknown> = { "message.send": ack.promise };
-  const { body, press, turns } = await opened(1200, answers);
-  const words = () => body.classed("composer")[0]?.tagged("textarea")[0] as Page;
-  words().value = "hello";
-  words().dispatch("input");
-  await press("Send");
-  await press("Move the blog");
-  await press("Today");
-  assert.equal(words().value, "");
-  ack.resolve(undefined);
-  await turns();
-  await press("Move the blog");
-  await press("Today");
-  assert.equal(words().value, "hello");
+/** A shared thread two people sit in, and the parts of its composer. */
+const garden = { thread: SHARED, kind: "group", title: "Garden", seated: 2, others: [OTHER_PERSON], archived: false, aqua_listens: false };
+const inGarden = (): Record<string, unknown> => ({ "shared_thread.list": { threads: { threads: [garden], more: false } }, "shared_thread.people": { people: { people: [ME, OTHER_PERSON], more: false } } });
+function composer({ body, turns }: Awaited<ReturnType<typeof opened>>) {
+  const box = () => body.classed("composer")[0] as Page;
+  const words = () => box().tagged("textarea")[0] as Page;
+  const alone = () => box().tagged("input")[0] as Page & { checked: boolean };
+  return {
+    words,
+    alone,
+    type: (text: string) => ((words().value = text), words().dispatch("input")),
+    aside: (is: boolean) => ((alone().checked = is), alone().dispatch("change")),
+    stands: () => [words().value, alone()?.checked],
+    /** Those that did not go, as they are shown. */
+    unsent: () => (box().classed("unsent")[0] as Page).children.map((one) => (one as Page).textContent),
+    open: async (title: string) => (body.classed("thread-link").find((link) => link.classed("thread-title")[0]?.textContent === title)?.click(), turns()),
+  };
+}
+
+test("a message to one's own Aqua alone that did not go never lends its words to one for everyone, and what is written after one was sent has a mark of its own", async () => {
+  const [first, second] = [later<unknown>(), later<unknown>()];
+  const answers = { ...inGarden(), "message.send": first.promise };
+  const at = await opened(1200, answers);
+  const { words, type, aside, stands, unsent, open } = composer(at);
+  await open("Garden");
+  aside(true);
+  type("what do you make of Bob?");
+  await at.press("Send");
+  // The box is clear, and for everyone, as it says.
+  assert.deepEqual([stands(), words().getAttribute("placeholder"), at.body.button("Send").disabled], [["", false], "Say something to everyone here", true]);
+  type("The hedge is cut.");
+  first.resolve(undefined);
+  await at.turns();
+  assert.deepEqual([stands(), unsent()], [["The hedge is cut.", false], ["Not sent to your Aqua alone No message.send.what do you make of Bob?Send againDiscard"]]);
+  // It lies there still when its person comes back, and goes to whom it was for.
+  await open("Move the blog");
+  await open("Garden");
+  answers["message.send"] = second.promise;
+  await at.press("Send again");
+  // What is written meanwhile is for the Aqua too, and stays so once the one before it was answered.
+  type("and of Eve?");
+  aside(true);
+  second.resolve({ sent: { message: "m1", seq: 1, thread: THREAD } });
+  await at.turns();
+  assert.deepEqual([at.asked("message.send"), stands(), unsent()], [Array(2).fill({ thread: SHARED, body: "what do you make of Bob?", aside: true }), ["and of Eve?", true], []]);
+});
+
+test("a thread that is opened again before a message was answered shows that it is on its way, and what became of it", async () => {
+  for (const goes of [false, true]) {
+    const answered = later<unknown>();
+    const at = await opened(1200, { ...inGarden(), "message.send": answered.promise });
+    const { type, aside, stands, unsent, open } = composer(at);
+    await open("Garden");
+    aside(true);
+    type("cannot send");
+    await at.press("Send");
+    await open("Move the blog");
+    await open("Garden");
+    assert.deepEqual([stands(), unsent(), at.body.button("Send").disabled], [["", false], ["On its way: cannot send"], true]);
+    answered.resolve(goes ? { sent: { message: "m1", seq: 1, thread: THREAD } } : undefined);
+    await at.turns();
+    assert.deepEqual([stands(), unsent()], [goes ? ["", false] : ["cannot send", true], []]);
+    assert.equal(at.body.classed("talk")[0]?.textContent.includes("No message.send."), !goes);
+    assert.equal(at.body.classed("turn")[0]?.textContent.startsWith("Said to your Aqua alone"), goes);
+  }
+});
+
+test("what was written in the thread of one day is that day's, and today's begins with nothing", async (t) => {
+  const answers: Record<string, unknown> = {};
+  const at = await opened(1200, answers);
+  const { type, stands, open } = composer(at);
+  type("for that day");
+  await open("Move the blog");
+  const held = at.draft();
+  const next = THREAD.replace("8798", "8796");
+  t.mock.method(Date, "now", () => (day + 1) * 86_400_000 + 1000);
+  answers["thread.list"] = { threads: { threads: [{ id: next, kind: "daily", day: day + 1, title: "", archived: false, at: 1 }, { id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }] } };
+  await at.press("Show those put away");
+  await at.press("Show those in use");
+  await open("Today");
+  assert.equal(stands()[0], "");
+  // Another application that is given what the host held has it with that day too.
+  assert.equal(composer(await opened(1200, answers, held)).stands()[0], "");
+});
+
+test("what was written before the first word of a day, in no thread yet, is there the next day where none came of it", async (t) => {
+  const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } } };
+  const at = await opened(1200, answers);
+  composer(at).type("half a thought");
+  await at.press("Files");
+  t.mock.method(Date, "now", () => (day + 1) * 86_400_000 + 1000);
+  await at.press("Show those put away");
+  await at.press("Show those in use");
+  await at.press("Threads");
+  assert.equal(composer(at).stands()[0], "half a thought");
+});
+
+test("whoever sits in a thread no more, wherever they left it, has nothing they wrote there, also once they are let in again", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const { words, type, aside, stands, open } = composer(at);
+  await open("Garden");
+  aside(true);
+  type("while seated");
+  assert.notEqual(at.draft(), "");
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  at.says({ t: "end", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, reason: "revoked" });
+  await at.turns();
+  assert.deepEqual([stands(), words().disabled, at.draft()], [["", false], true, ""]);
+  await open("Today");
+  Object.assign(answers, inGarden());
+  await at.press("Show those put away");
+  await at.press("Show those in use");
+  await open("Garden");
+  assert.deepEqual([stands(), words().disabled], [["", false], false]);
 });
 
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
@@ -460,6 +559,91 @@ test("a thread that was put away is called by its title, brought back where it i
     await press("Put away", manage());
     assert.deepEqual([asked(op).at(-1), heading(), labels()], [{ thread, archived: true }, "Today", ["Today"]]);
     answers["thread.list"] = { threads: { threads: [cellar] } };
+  }
+});
+
+test("a second press while a thread is being brought back asks for nothing, and leaves its person in it", async () => {
+  const answered = later<unknown>();
+  const attic = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: false };
+  const { body, press, heading, asked, turns } = await opened(1200, { "shared_thread.list": { threads: { threads: [attic], more: false } }, "shared_thread.update": answered.promise });
+  const list = body.classed("threads")[0] as Page;
+  await press("Show those put away", list);
+  await press("Attic", list);
+  const manage = body.classed("manage")[0] as Page;
+  const back = manage.button("Bring back");
+  back.click();
+  back.click();
+  await turns();
+  assert.deepEqual([back.disabled, back.textContent], [true, "Bring back"]);
+  attic.archived = false;
+  answered.resolve({ updated: { thread: SHARED } });
+  await turns();
+  assert.deepEqual([asked("shared_thread.update"), heading(), back.textContent, back.disabled], [[{ thread: SHARED, archived: false }], "Attic", "Put away", false]);
+});
+
+test("a change is told to whichever page of the thread is open once it is answered, and takes nobody away from where they went meanwhile", async () => {
+  const answered = later<unknown>();
+  const attic = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: false };
+  const answers: Record<string, unknown> = { "shared_thread.list": { threads: { threads: [attic], more: false } }, "shared_thread.update": answered.promise };
+  const { body, press, heading, asked, turns } = await opened(1200, answers);
+  const list = body.classed("threads")[0] as Page;
+  const manage = () => body.classed("manage")[0] as Page;
+  const away = () => manage().tagged("button").find(({ textContent }) => textContent === "Put away" || textContent === "Bring back") as Page;
+  await press("Show those put away", list);
+  await press("Attic", list);
+  await press("Bring back", manage());
+  await press("Today", list);
+  await press("Attic", list);
+  // Its page is another one, and says that the same change is on its way.
+  assert.deepEqual([away().textContent, away().disabled], ["Bring back", true]);
+  attic.archived = false;
+  answered.resolve({ updated: { thread: SHARED } });
+  await turns();
+  assert.deepEqual([heading(), away().textContent, away().disabled, asked("shared_thread.update").length], ["Attic", "Put away", false, 1]);
+
+  const slow = later<unknown>();
+  answers["shared_thread.update"] = slow.promise;
+  await press("Put away", manage());
+  await press("Files");
+  attic.archived = true;
+  slow.resolve({ updated: { thread: SHARED } });
+  await turns();
+  assert.equal(heading(), "Files");
+});
+
+test("a thread that was opened before the list was read says its title and how it stands once it is, and keeps what somebody types as its title", async () => {
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const attic = { thread: SHARED, kind: "pair", title: "Attic", seated: 2, others: [bob], archived: true, aqua_listens: false };
+  const answers: Record<string, unknown> = {
+    "shared_thread.pair": { paired: { thread: SHARED } },
+    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false } },
+    "shared_thread.update": { updated: { thread: SHARED } },
+  };
+  for (const typed of [undefined, "Loft"]) {
+    const listed = later<unknown>();
+    const { body, press, heading, turns, asked } = await opened(1200, { ...answers, "shared_thread.list": listed.promise });
+    const folded = body.classed("new-thread")[0] as Page & { open: boolean };
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+    const [kind, whom] = [folded.tagged("select")[0], folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom")] as [Page, Page];
+    kind.value = "pair";
+    kind.dispatch("change");
+    whom.value = bob;
+    whom.dispatch("change");
+    await press("New thread", folded);
+    const manage = body.classed("manage")[0] as Page;
+    const title = manage.tagged("input")[0] as Page;
+    const button = () => manage.tagged("button").find(({ textContent }) => textContent === "Put away" || textContent === "Bring back") as Page;
+    // Whether it is put away is not known: nothing can be asked of that yet.
+    assert.deepEqual([heading(), title.value, button().disabled], ["@bob", "", true]);
+    if (typed !== undefined) title.value = typed;
+    // The list is turned meanwhile, and read anew for that: what the first reading would have said is not lost with it.
+    if (typed !== undefined) await press("Show those put away", body.classed("threads")[0] as Page);
+    listed.resolve({ threads: { threads: [attic], more: false } });
+    await turns();
+    assert.deepEqual([heading(), title.value, button().textContent, button().disabled], ["Attic", typed ?? "Attic", "Bring back", false]);
+    assert.deepEqual(asked("shared_thread.update"), []);
   }
 });
 
