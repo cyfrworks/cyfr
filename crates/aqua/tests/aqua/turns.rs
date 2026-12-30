@@ -553,7 +553,7 @@ impl Home {
         who: PersonId,
         thread: ThreadId,
     ) -> Result<ThreadStopAnswer, Refusal> {
-        let call = raw(&json!({ "thread": thread }), "stop");
+        let call = raw(&json!({ "thread": thread }), &format!("stop:{thread}"));
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
