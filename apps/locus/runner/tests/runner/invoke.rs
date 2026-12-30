@@ -1551,12 +1551,17 @@ fn a_run_past_its_budget_says_that_a_request_waited_for_a_connection() {
     let asks = [(0..3), (3..7)].map(|all| json!({"ops": all.map(get).collect::<Vec<_>>()}));
     let ops: Vec<Value> = asks.iter().map(|ops| run("together", ops)).collect();
     let mut job = probe("together", json!({"ops": ops}));
-    job.timeout_ms = 3_000;
+    job.timeout_ms = 8_000;
     let children = asks.map(|ops| child(&job, "together", ops)).to_vec();
     let mut admitted = admitting(children);
     let mut service = Service::start();
+    // The runner keeps the probe's compile from a run before, so that the
+    // budget is its run's alone, however loaded the host.
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
     service.assign_fetching(
-        &job,
+        &warm,
         Box::new(move |call, job| match call.op.as_str() {
             "egress_pin" => {
                 let url = call.args["url"].as_str().expect("a url");
@@ -1567,13 +1572,15 @@ fn a_run_past_its_budget_says_that_a_request_waited_for_a_connection() {
         // Its head, and its end never.
         Box::new(|_fetch, _job| vec![Upstream::Head(200, vec![], b"some".to_vec())]),
     );
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
     let last = Seen::default().last(&service);
     assert_eq!(last["execution_id"], json!(job.execution_id), "{last}");
     assert_eq!(service.calls_of("egress_pin").len(), 6);
     let fail = calls(&service, "fail", &job);
     assert_eq!(
         fail[0].args["outcome"]["error"],
-        json!(words::timeout_unconnected(3_000))
+        json!(words::timeout_unconnected(8_000))
     );
 }
 
