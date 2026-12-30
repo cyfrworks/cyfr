@@ -113,18 +113,10 @@ export class Confirmations {
   readonly #making = new Set<string>();
   /** The cards a call was kept for as the cards were last read from their start. */
   #began = new Set<string>();
-  /** How many cards were signed whose call is not answered for good yet. */
-  #signedFor = 0;
-  readonly #finished: () => void;
 
-  /** `pages` is the address of the account's pages, and `leave` goes there. `anew` hears of a card that is asked in the place of one that was signed. `now` is this browser's time, by which nothing is refused. `finished` hears that a call an application held is answered for good. */
-  constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void, anew: (card: string) => void, now: () => number = Date.now, finished: () => void = () => {}) {
-    [this.#sync, this.#store, this.#pages, this.#leave, this.#anew, this.#now, this.#finished] = [sync, store, pages, leave, anew, now, finished];
-  }
-
-  /** Whether a card was signed whose call is still to be made or answered, the card that is asked in its place too, or a call on its way may yet be answered with a card that was signed meanwhile. The application that waits for it is not to go before then. */
-  get finishing(): boolean {
-    return this.#signedFor > 0 || [...this.#hears].some(({ over }) => [...over.values()].some(({ state, verdict }) => state === "settled" && verdict === "sign"));
+  /** `pages` is the address of the account's pages, and `leave` goes there. `anew` hears of a card that is asked in the place of one that was signed. `now` is this browser's time, by which nothing is refused. */
+  constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void, anew: (card: string) => void, now: () => number = Date.now) {
+    [this.#sync, this.#store, this.#pages, this.#leave, this.#anew, this.#now] = [sync, store, pages, leave, anew, now];
   }
 
   /** The home named the session this is. What the tab kept of another is dropped: it is not made under this one, whoever signs for it. */
@@ -207,27 +199,20 @@ export class Confirmations {
    * that it has to be signed for.
    */
   async held(op: string, args: Record<string, unknown>, idem: string, realm: AbortSignal, from: string): Promise<Outcome> {
-    let signedFor = 0;
-    try {
-      for (let signed: string | undefined; ; ) {
-        const heard: Heard = { over: new Map(), missed: !this.#hearing };
-        this.#hears.add(heard);
-        const outcome = await this.#make({ op, args, idem }, signed, realm, from);
-        this.#hears.delete(heard);
-        if (realm.aborted && signed !== undefined) this.forget(signed);
-        const card = cardOf(outcome);
-        if (card === undefined || !this.holds(card)) return outcome;
-        const forget = () => this.forget(card);
-        realm.addEventListener("abort", forget, { once: true });
-        const isSigned = await this.#signed(card, heard);
-        realm.removeEventListener("abort", forget);
-        if (!isSigned) return outcome;
-        signedFor++;
-        signed = card;
-      }
-    } finally {
-      this.#signedFor -= signedFor;
-      this.#finished();
+    for (let signed: string | undefined; ; ) {
+      const heard: Heard = { over: new Map(), missed: !this.#hearing };
+      this.#hears.add(heard);
+      const outcome = await this.#make({ op, args, idem }, signed, realm, from);
+      this.#hears.delete(heard);
+      if (realm.aborted && signed !== undefined) this.forget(signed);
+      const card = cardOf(outcome);
+      if (card === undefined || !this.holds(card)) return outcome;
+      const forget = () => this.forget(card);
+      realm.addEventListener("abort", forget, { once: true });
+      const isSigned = await this.#signed(card, heard);
+      realm.removeEventListener("abort", forget);
+      if (!isSigned) return outcome;
+      signed = card;
     }
   }
 
@@ -365,10 +350,7 @@ export class Confirmations {
     if (!this.#waits.has(card)) {
       // Nobody waits to make its call again, and a card that is over is signed no more: what the tab kept for it is of no use. But for the card this page came back to sign for, and one whose call is on its way: that call ends what is kept.
       if (card !== this.#returning && !this.#making.has(card)) this.forget(card);
-    } else if (state === "settled" && verdict === "sign" && this.holds(card)) {
-      this.#signedFor++;
-      this.#end(card, true);
-    }
+    } else if (state === "settled" && verdict === "sign" && this.holds(card)) this.#end(card, true);
     else this.forget(card);
   }
 

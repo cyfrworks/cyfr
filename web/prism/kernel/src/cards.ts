@@ -388,7 +388,7 @@ export class SystemLayer {
   }
 
   /** One item of the stream: a card to show, or the end of one. */
-  take(item: unknown): void {
+  take(item: unknown): Card | undefined {
     const card = readCard(item);
     if (!card) return;
     // A card nobody was watching (`left`) waits for its answer as an open one does. One with no answer here is not asked.
@@ -399,6 +399,7 @@ export class SystemLayer {
       this.#aside.delete(card.card);
     }
     this.#draw();
+    return card;
   }
 
   /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */

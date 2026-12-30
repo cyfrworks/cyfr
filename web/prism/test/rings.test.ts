@@ -19,7 +19,7 @@ import { type State, Thread } from "../app/src/thread.ts";
 import { Bar } from "../kernel/src/bar.ts";
 import { Bridge } from "../kernel/src/app.ts";
 import { Assets } from "../kernel/src/assets.ts";
-import { GUARD_MS, Guard, SystemLayer, readCard } from "../kernel/src/cards.ts";
+import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
 import { Confirmations } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
@@ -126,9 +126,8 @@ function rings(store = new FakeStore()) {
   confirmations.hearing();
   sync.sub("system.cards", {}, {
     ev(_seq, item) {
-      const card = readCard(item);
+      const card = layer.take(item);
       if (card) confirmations.heard(card);
-      layer.take(item);
     },
     end: () => confirmations.unheard(),
   });
