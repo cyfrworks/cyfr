@@ -571,12 +571,64 @@
     run: () => run
   });
 
+  // attempts.js
+  var PREFIX = "cyfr-account-attempt:";
+  var LIFETIME_MS = 24 * 60 * 60 * 1e3;
+  function attempts(storage2, now) {
+    const keys2 = () => {
+      try {
+        return Array.from({ length: storage2.length }, (_, i) => storage2.key(i)).filter((key) => key?.startsWith(PREFIX));
+      } catch (_error) {
+        return [];
+      }
+    };
+    const read2 = (key) => {
+      try {
+        return JSON.parse(storage2.getItem(key));
+      } catch (_error) {
+        return null;
+      }
+    };
+    const waitsOf = (identifier2) => read2(PREFIX + identifier2)?.waits ?? {};
+    const drop = (key) => {
+      try {
+        storage2.removeItem(key);
+      } catch (_error) {
+      }
+    };
+    return {
+      /** The attempts still open, oldest first; expired or unreadable ones are removed. */
+      list() {
+        const open = [];
+        for (const key of keys2()) {
+          const attempt2 = read2(key);
+          if (attempt2 && typeof attempt2.created_at === "number" && now() - attempt2.created_at < LIFETIME_MS) open.push(attempt2);
+          else drop(key);
+        }
+        return open.sort((a, b) => a.created_at - b.created_at);
+      },
+      /** When each refused request of the attempt `identifier` may be sent again, as any tab saved it. */
+      waits: waitsOf,
+      save(attempt2) {
+        const waits = { ...waitsOf(attempt2.identifier) };
+        for (const [request, until] of Object.entries(attempt2.waits ?? {})) waits[request] = Math.max(until, waits[request] ?? 0);
+        try {
+          storage2.setItem(PREFIX + attempt2.identifier, JSON.stringify({ ...attempt2, waits }));
+        } catch (_error) {
+        }
+      },
+      remove(identifier2) {
+        drop(PREFIX + identifier2);
+      }
+    };
+  }
+
   // registry.js
   var PROTOCOL2 = "cyfr-registry-request/v2";
   var HANDLE_PROTOCOL = "cyfr-handle/v1";
   var MAX_BYTES = 16384;
   var NONCE_BYTES = 16;
-  var LIFETIME_MS = 12e4;
+  var LIFETIME_MS2 = 12e4;
   var ROUTES = {
     "handle.claim": "/v1/namespaces/personal/claim",
     "policy.accept": "/v1/legal/accept"
@@ -664,7 +716,7 @@
       identifier: identifier2,
       signer,
       nonce: b64(nonce),
-      expires_at: now + LIFETIME_MS,
+      expires_at: now + LIFETIME_MS2,
       body
     };
   }
@@ -764,9 +816,11 @@
     } catch (_error) {
       json = null;
     }
-    const wait = response.headers.get("retry-after") ?? "";
-    return { status: response.status, text: text2, json, wait: /^[1-9][0-9]{0,5}$/.test(wait) ? Number(wait) : void 0 };
+    const said = response.headers.get("retry-after") ?? "";
+    const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS ? Number(said) : void 0;
+    return { status: response.status, text: text2, json, wait };
   }
+  var refused = (reason, wait, detail = {}) => refuse(reason, reason === "rate_limited" ? { ...detail, wait } : detail);
   async function readConfig(origin, fetchFn) {
     const { status, json } = await call(fetchFn, `${origin}/account/config.json`);
     const valid = status === 200 && isObject(json) && isDirectoryUrl(json.directory) && isHome(json.registry) && (json.policy === null || isPolicy(json.policy));
@@ -789,7 +843,7 @@
       if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
       if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
       const { error, ...detail } = json;
-      return refuse(error, { ...detail, wait });
+      return refused(error, wait, detail);
     }
     return {
       url,
@@ -803,9 +857,10 @@
         const entries = [];
         let after = -1;
         for (let pages = 0; pages < MAX_PAGES; pages++) {
-          const { status, json } = await call(fetchFn, `${base}/${identifier2}?after=${after}`);
+          const { status, json, wait } = await call(fetchFn, `${base}/${identifier2}?after=${after}`);
           if (status === 410) refuse("gone");
           if (status === 404) refuse("not_found");
+          if (status === 429) refused("rate_limited", wait);
           if (status !== 200 || !isObject(json) || json.identifier !== identifier2 || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page");
           entries.push(...json.entries);
           if (json.next === null) {
@@ -831,7 +886,7 @@
     const asked = async (path, read2) => {
       const { text: text2, wait } = await call(fetchFn, `${origin}${path}`);
       const found = read2(text2);
-      return found.error === "rate_limited" ? refuse(found.error, { wait }) : found;
+      return found.error === "rate_limited" ? refused(found.error, wait) : found;
     };
     return {
       host,
@@ -843,7 +898,7 @@
       async send(operation, bytes2) {
         const { status, text: text2, json, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
         if (status >= 200 && status < 300) return json;
-        throw new Refusal(refusal(text2), { wait });
+        return refused(refusal(text2), wait);
       }
     };
   }
@@ -932,7 +987,7 @@
   async function newPasskey(env2, identifier2, name, exclude = []) {
     return passkeyAdded(await env2.passkeys.create({ userId: userId(identifier2), name, challenge: env2.random(32), exclude }));
   }
-  async function appendOnce(dir, identifier2, entry, retry, refused = () => {
+  async function appendOnce(dir, identifier2, entry, retry, refused2 = () => {
   }) {
     if (retry) {
       const read2 = await dir.read(identifier2);
@@ -942,7 +997,7 @@
     try {
       await dir.append(identifier2, entry);
     } catch (error) {
-      if (error instanceof Refusal) refused();
+      if (error instanceof Refusal && error.reason !== "rate_limited") refused2();
       throw error;
     }
     return dir.read(identifier2);
@@ -1006,22 +1061,27 @@
   function words(error) {
     if (error instanceof Unreachable) return WORDS.unreachable;
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
-    if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return `Too many tries. Try again in ${span(error.detail.wait)}.`;
+    if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
     return "Something went wrong. Try again.";
   }
-  function span(seconds) {
-    const [count, unit] = seconds <= 90 ? [seconds, "second"] : seconds <= 90 * 60 ? [Math.ceil(seconds / 60), "minute"] : [Math.ceil(seconds / 3600), "hour"];
-    return `${count} ${unit}${count === 1 ? "" : "s"}`;
+  var LONGEST_HOLD_S = 60 * 60;
+  function tooMany(seconds) {
+    if (seconds > LONGEST_HOLD_S) return "Too many tries. Come back later.";
+    const [count, unit] = seconds <= 90 ? [seconds, "second"] : [Math.ceil(seconds / 60), "minute"];
+    return `Too many tries. Try again in ${count} ${unit}${count === 1 ? "" : "s"}.`;
   }
   var $ = (doc, id) => doc.getElementById(id);
+  var waiting = /* @__PURE__ */ new WeakMap();
+  var waitSaid = /* @__PURE__ */ new WeakMap();
   function only(doc, id) {
     for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id;
   }
   function say(doc, id, text2) {
     const element2 = $(doc, id);
+    waitSaid.delete(element2);
     element2.textContent = text2;
     element2.hidden = text2 === "";
   }
@@ -1038,34 +1098,47 @@
     again.hidden = false;
   }
   var refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError";
-  var isHeld = (button) => button.getAttribute("aria-disabled") === "true";
-  function holdFor(doc, button, errorId, error) {
-    const wait = error.detail?.wait;
-    if (!wait) return false;
-    const said = words(error);
-    button.setAttribute("aria-disabled", "true");
+  function holdFor(doc, buttons, errorId, error) {
+    const wait = error.reason === "rate_limited" ? error.detail.wait : void 0;
+    if (!wait || wait > LONGEST_HOLD_S) return;
+    const held = { until: Date.now() + wait * 1e3 };
+    for (const button of buttons) {
+      waiting.set(button, held);
+      button.setAttribute("aria-disabled", "true");
+    }
+    const element2 = $(doc, errorId);
+    waitSaid.set(element2, held);
     setTimeout(() => {
-      button.removeAttribute("aria-disabled");
-      if ($(doc, errorId).textContent === said) say(doc, errorId, "You can try again now.");
+      for (const button of buttons) {
+        if (waiting.get(button) !== held) continue;
+        waiting.delete(button);
+        button.removeAttribute("aria-disabled");
+      }
+      if (waitSaid.get(element2) === held) say(doc, errorId, "You can try again now.");
     }, wait * 1e3);
+  }
+  function stillWaits(doc, button, errorId) {
+    const held = waiting.get(button);
+    if (!held) return false;
+    say(doc, errorId, tooMany(Math.max(1, Math.ceil((held.until - Date.now()) / 1e3))));
+    waitSaid.set($(doc, errorId), held);
     return true;
   }
-  async function attempt(doc, button, errorId, action) {
-    if (isHeld(button)) return;
+  async function attempt(doc, button, errorId, action, holds = () => [button]) {
+    if (stillWaits(doc, button, errorId) || button.getAttribute("aria-disabled") === "true") return;
     const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled);
     for (const other of others) other.disabled = true;
     button.setAttribute("aria-disabled", "true");
     say(doc, errorId, "");
-    let waits = false;
     try {
       await action();
     } catch (error) {
       tell(doc, errorId, error);
       button.hidden = Boolean(error.detail?.request);
       if (button.offsetParent === null) focusOn($(doc, errorId));
-      waits = holdFor(doc, button, errorId, error);
+      holdFor(doc, holds(), errorId, error);
     } finally {
-      if (!waits) button.removeAttribute("aria-disabled");
+      if (!waiting.has(button)) button.removeAttribute("aria-disabled");
       for (const other of others) other.disabled = false;
     }
   }
@@ -1267,51 +1340,6 @@
     Creation: () => Creation,
     run: () => run4
   });
-
-  // attempts.js
-  var PREFIX = "cyfr-account-attempt:";
-  var LIFETIME_MS2 = 24 * 60 * 60 * 1e3;
-  function attempts(storage2, now) {
-    const keys2 = () => {
-      try {
-        return Array.from({ length: storage2.length }, (_, i) => storage2.key(i)).filter((key) => key?.startsWith(PREFIX));
-      } catch (_error) {
-        return [];
-      }
-    };
-    const drop = (key) => {
-      try {
-        storage2.removeItem(key);
-      } catch (_error) {
-      }
-    };
-    return {
-      /** The attempts still open, oldest first; expired or unreadable ones are removed. */
-      list() {
-        const open = [];
-        for (const key of keys2()) {
-          let attempt2;
-          try {
-            attempt2 = JSON.parse(storage2.getItem(key));
-          } catch (_error) {
-            attempt2 = null;
-          }
-          if (attempt2 && typeof attempt2.created_at === "number" && now() - attempt2.created_at < LIFETIME_MS2) open.push(attempt2);
-          else drop(key);
-        }
-        return open.sort((a, b) => a.created_at - b.created_at);
-      },
-      save(attempt2) {
-        try {
-          storage2.setItem(PREFIX + attempt2.identifier, JSON.stringify(attempt2));
-        } catch (_error) {
-        }
-      },
-      remove(identifier2) {
-        drop(PREFIX + identifier2);
-      }
-    };
-  }
 
   // recovery_code.js
   var PROTOCOL3 = "cyfr-recovery-code/v1";
@@ -1799,14 +1827,29 @@
       this.key = null;
     }
     async register() {
-      await this.directory.register(this.attempt.genesis);
+      await this.asks("register", () => this.directory.register(this.attempt.genesis));
     }
     async append() {
-      await this.directory.append(this.attempt.identifier, this.attempt.add_key);
+      await this.asks("append", () => this.directory.append(this.attempt.identifier, this.attempt.add_key));
+    }
+    // Send the attempt's request `what`, unless the server said to wait and that
+    // is not over: then what is left of it is refused here. A wait longer than
+    // the page holds a button for is not kept, nor one a changed clock makes so.
+    async asks(what, send) {
+      const { identifier: identifier2, waits = {} } = this.attempt;
+      const left = Math.max(waits[what] ?? 0, this.attempts.waits(identifier2)[what] ?? 0) - this.env.now();
+      if (left > 0 && left <= LONGEST_HOLD_S * 1e3) refuse("rate_limited", { wait: Math.ceil(left / 1e3) });
+      try {
+        return await send();
+      } catch (error) {
+        const wait = error.reason === "rate_limited" ? error.detail.wait : void 0;
+        if (wait <= LONGEST_HOLD_S) this.keep({ waits: { ...this.attempt.waits, [what]: this.env.now() + wait * 1e3 } });
+        throw error;
+      }
     }
     async name() {
       const { identifier: identifier2, name } = this.attempt;
-      const found = await this.registry.handle(name);
+      const found = await this.asks("lookup", () => this.registry.handle(name));
       if (found.answer) {
         if (found.answer.identifier === identifier2) return;
         refuse("name_taken");
@@ -1815,10 +1858,10 @@
       const { accepted, accept } = this.attempt;
       try {
         if (accepted !== null && !accept?.done) {
-          await this.send("accept", "policy.accept", { policy_version: accepted });
+          await this.asks("accept", () => this.send("accept", "policy.accept", { policy_version: accepted }));
           this.keep({ accept: { ...this.attempt.accept, done: true } });
         }
-        await this.send("claim", "handle.claim", { handle: name });
+        await this.asks("claim", () => this.send("claim", "handle.claim", { handle: name }));
       } catch (error) {
         if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken");
         if (error instanceof Refusal && error.reason === "policy_required") {
@@ -1914,7 +1957,7 @@
         }
         say(doc, "working-error", words(error));
         retry.hidden = false;
-        holdFor(doc, retry, "working-error", error);
+        holdFor(doc, [retry], "working-error", error);
         focusOn($(doc, "working-error"));
       }
     };
@@ -1955,12 +1998,12 @@
         await proceed();
       })
     );
-    retry.addEventListener("click", () => isHeld(retry) ? void 0 : proceed());
+    retry.addEventListener("click", () => stillWaits(doc, retry, "working-error") ? void 0 : proceed());
     const rename = $(doc, "rename-submit");
     rename.addEventListener(
       "click",
       () => attempt(doc, rename, "rename-error", async () => {
-        creation.rename(await creation.check($(doc, "rename-name").value));
+        creation.rename(await creation.asks("lookup", () => creation.check($(doc, "rename-name").value)));
         await proceed();
       })
     );
@@ -2049,8 +2092,8 @@
     /**
      * Append `entry`, then read the log again; with no entry, retry the one
      * still pending. Once it lands, `key` signs what follows. An entry stays
-     * pending until a read shows it: after a lost response, or a read that
-     * failed (`appendOnce`).
+     * pending until a read shows it: after a lost response, a read that
+     * failed, or an append the directory did not look at (`appendOnce`).
      */
     async submit(entry, key = this.key) {
       const retry = entry === void 0;
@@ -2080,6 +2123,8 @@
     only(doc, "enter");
     let recovery2 = null;
     let afterSaved = null;
+    let unfinished = null;
+    const retry = $(doc, "retry");
     const draw = () => {
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
@@ -2087,18 +2132,37 @@
       say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added." : "");
       only(doc, "account");
     };
-    const act = (button, action) => attempt(doc, button, "account-error", async () => {
-      $(doc, "retry").hidden = true;
-      try {
-        await action();
-      } catch (error) {
-        if (error.reason === "stale_head") await recovery2.reread().then(draw, () => {
-        });
-        $(doc, "retry").hidden = !recovery2.pending;
-        throw error;
-      }
-      draw();
-    });
+    const retryFirst = () => {
+      if (retry.hidden) return false;
+      if (!stillWaits(doc, retry, "account-error")) say(doc, "account-error", "Press Try again first.");
+      return true;
+    };
+    const submits = (button, action) => attempt(
+      doc,
+      button,
+      "account-error",
+      async () => {
+        retry.hidden = true;
+        try {
+          await action();
+        } catch (error) {
+          if (error.reason === "stale_head") await recovery2.reread().then(draw, () => {
+          });
+          const unsent = unfinished && (error instanceof Unreachable || error.reason === "rate_limited");
+          retry.hidden = !recovery2.pending && !unsent;
+          if (unfinished) {
+            if (retry.hidden) unfinished = null;
+            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.");
+          }
+          throw error;
+        }
+        unfinished = null;
+        say(doc, "code-note", "");
+        draw();
+      },
+      () => retry.hidden ? [button] : [retry, button]
+    );
+    const act = (button, action) => retryFirst() ? void 0 : submits(button, action);
     const enter = $(doc, "enter-code");
     enter.addEventListener(
       "click",
@@ -2142,18 +2206,18 @@
       only(doc, "show-code");
     };
     const addCode = $(doc, "add-code");
-    addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
+    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
     const replace = $(doc, "replace");
-    replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
+    replace.addEventListener("click", () => retryFirst() || attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {
       $(doc, "code").replaceChildren();
       draw();
-      act(saved, afterSaved);
+      unfinished = afterSaved;
+      submits(saved, unfinished);
     });
-    const retry = $(doc, "retry");
-    retry.addEventListener("click", () => act(retry, () => recovery2.submit()));
+    retry.addEventListener("click", () => submits(retry, () => recovery2.pending ? recovery2.submit() : unfinished()));
   }
 
   // main.js

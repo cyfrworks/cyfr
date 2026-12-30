@@ -17,9 +17,10 @@
 // A server that has been asked too often says for how long to stop
 // (`Retry-After`), and its refusal `rate_limited` carries that as `wait`, in
 // seconds: undefined where the server does not say, or the browser withholds
-// it, as from another origin.
+// it, as from another origin, or it is longer than an attempt is kept.
 
-import {Refusal, isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
+import {isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
+import {LIFETIME_MS} from "./attempts.js"
 import {walk} from "./identity.js"
 import {ROUTES, handleAnswer, nameAnswer, refusal} from "./registry.js"
 
@@ -70,9 +71,13 @@ async function call(fetchFn, url, {method = "GET", body} = {}) {
   } catch (_error) {
     json = null
   }
-  const wait = response.headers.get("retry-after") ?? ""
-  return {status: response.status, text, json, wait: /^[1-9][0-9]{0,5}$/.test(wait) ? Number(wait) : undefined}
+  const said = response.headers.get("retry-after") ?? ""
+  const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1000 <= LIFETIME_MS ? Number(said) : undefined
+  return {status: response.status, text, json, wait}
 }
+
+/** Throw the refusal `reason`, with the server's `wait` where it was asked too often. */
+const refused = (reason, wait, detail = {}) => refuse(reason, reason === "rate_limited" ? {...detail, wait} : detail)
 
 /**
  * The directory's configuration: its URL, the registry it names, and the
@@ -124,7 +129,7 @@ export function directory(url, fetchFn) {
     // write landed.
     if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable()
     const {error, ...detail} = json
-    return refuse(error, {...detail, wait})
+    return refused(error, wait, detail)
   }
 
   return {
@@ -140,9 +145,10 @@ export function directory(url, fetchFn) {
       const entries = []
       let after = -1
       for (let pages = 0; pages < MAX_PAGES; pages++) {
-        const {status, json} = await call(fetchFn, `${base}/${identifier}?after=${after}`)
+        const {status, json, wait} = await call(fetchFn, `${base}/${identifier}?after=${after}`)
         if (status === 410) refuse("gone")
         if (status === 404) refuse("not_found")
+        if (status === 429) refused("rate_limited", wait)
         if (status !== 200 || !isObject(json) || json.identifier !== identifier || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page")
         entries.push(...json.entries)
         if (json.next === null) {
@@ -173,7 +179,7 @@ export function registry(origin, fetchFn) {
   const asked = async (path, read) => {
     const {text, wait} = await call(fetchFn, `${origin}${path}`)
     const found = read(text)
-    return found.error === "rate_limited" ? refuse(found.error, {wait}) : found
+    return found.error === "rate_limited" ? refused(found.error, wait) : found
   }
 
   return {
@@ -189,7 +195,7 @@ export function registry(origin, fetchFn) {
     async send(operation, bytes) {
       const {status, text, json, wait} = await call(fetchFn, `${origin}${ROUTES[operation]}`, {method: "POST", body: bytes})
       if (status >= 200 && status < 300) return json
-      throw new Refusal(refusal(text), {wait})
+      return refused(refusal(text), wait)
     }
   }
 }

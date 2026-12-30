@@ -194,6 +194,7 @@ was put in, and `https://other.test`, which `cyfr-fixture` wrote.
   and is made once; a browser with no passkey of the account's signs for nothing;
   nobody signs in while the account service answers nobody, and they do once it
   does; somebody told to wait at a sign-up reads for how long, and goes on after;
+  a recovery code saved during such a wait works once it is over;
   and nobody signs in by an account that was closed.
 - Both homes end with 0, and no log has a session's cookie.
 
