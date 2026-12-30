@@ -38,6 +38,7 @@ use crate::disk;
 use crate::engine::{Engine, read_lease};
 use crate::guard::Names;
 use crate::objects::{Object, Objects};
+use crate::open::Terms;
 use crate::replica::bucket::{
     self, BASE, BLOBS, If, LOG, Listed, Put, blob_place, list_key, marked, piece_key, segment_key,
 };
@@ -134,9 +135,6 @@ impl Pieces {
     }
 }
 
-/// It failed, and is begun again later.
-struct Undone;
-
 struct Snapshot<'a>(&'a Path);
 
 impl Drop for Snapshot<'_> {
@@ -157,38 +155,51 @@ impl Copier {
     /// A long claim needs a whole copy before the local writer begins. The
     /// snapshot replaces the acknowledged log at its current sequence, so
     /// an unsuccessful repair adds no runs to the claim.
-    pub(crate) fn repair(&self, place: &Path, names: &Arc<Names>) -> Result<(), OpenError> {
-        let copied = self.snapshot(place, names);
+    pub(crate) fn repair(
+        &self,
+        place: &Path,
+        names: &Arc<Names>,
+        terms: &Terms<'_>,
+    ) -> Result<(), OpenError> {
+        let copied = self.snapshot(place, names, terms);
         self.shared.holds()?;
         if copied.is_err() {
             self.warn();
-            return Err(OpenError::ClaimTooLarge);
         }
-        Ok(())
+        copied
     }
 
-    fn snapshot(&self, place: &Path, names: &Arc<Names>) -> Result<(), Undone> {
-        let at = self.shared.record().at.ok_or(Undone)?;
-        disk::clear(place, REPAIR).map_err(|_| Undone)?;
+    fn snapshot(
+        &self,
+        place: &Path,
+        names: &Arc<Names>,
+        terms: &Terms<'_>,
+    ) -> Result<(), OpenError> {
+        let at = self.shared.record().at.ok_or(OpenError::ClaimTooLarge)?;
+        let unwritable = |why| terms.unwritable(why);
+        let stopped = terms.stopped("replica_snapshot");
+        disk::clear(place, REPAIR).map_err(unwritable)?;
         let _cleanup = Snapshot(place);
         let path = place.join(REPAIR);
-        drop(disk::file(&path).map_err(|_| Undone)?);
+        drop(disk::file(&path).map_err(unwritable)?);
         let home = place.join("home.db");
-        let db = Db::open(Site::Snapshot(&home), names.clone()).map_err(|_| Undone)?;
+        let db = Db::open(Site::Snapshot(&home), names.clone()).map_err(&stopped)?;
         db.backup(&path, || self.goes_on().is_ok())
-            .map_err(|_| Undone)?;
+            .map_err(&stopped)?;
         drop(db);
-        let db = Db::open(Site::Still(&path), names.clone()).map_err(|_| Undone)?;
-        let lease = read_lease(&db).map_err(|_| Undone)?.ok_or(Undone)?;
+        let db = Db::open(Site::Still(&path), names.clone()).map_err(&stopped)?;
+        let lease = read_lease(&db)
+            .map_err(&stopped)?
+            .ok_or(OpenError::ClaimTooLarge)?;
         let from = Place {
-            generation: lease.generation.ok_or(Undone)?,
+            generation: lease.generation.ok_or(OpenError::ClaimTooLarge)?,
             fence: lease.fence,
             ..at
         };
-        let file = File::open(&path).map_err(|_| Undone)?;
-        let objects = Objects::open(place.join("blobs")).map_err(|_| Undone)?;
+        let file = File::open(&path).map_err(unwritable)?;
+        let objects = Objects::open(place.join("blobs")).map_err(unwritable)?;
         self.names(&file, from, Some(from), || {
-            let live = pull::live_blobs(&db).map_err(|_| Undone)?;
+            let live = pull::live_blobs(&db).map_err(stopped)?;
             self.has_every_blob(&objects, live.into_iter().map(|(object, _)| object), |_| {
                 Ok(true)
             })
@@ -258,13 +269,16 @@ impl Copier {
     }
 
     /// Fails once the home is not this opening's, or it ends.
-    fn goes_on(&self) -> Result<(), Undone> {
-        let ends = self.shared.has_ended() || self.shared.holds().is_err();
-        if ends { Err(Undone) } else { Ok(()) }
+    fn goes_on(&self) -> Result<(), OpenError> {
+        self.shared.holds()?;
+        if self.shared.has_ended() {
+            return Err(OpenError::Unreached);
+        }
+        Ok(())
     }
 
     /// Lets what was committed go first, where that has waited for long.
-    fn holds_back(&self) -> Result<(), Undone> {
+    fn holds_back(&self) -> Result<(), OpenError> {
         let shared = &self.shared;
         while shared.standing.waits(shared.machine.boot_ms()) >= HOLDS_BACK_MS {
             self.goes_on()?;
@@ -275,7 +289,7 @@ impl Copier {
 
     /// Tries `once` again and again until it comes to something. A copy is many
     /// steps, and is not begun again for one of them that failed.
-    fn settles<T>(&self, mut once: impl FnMut() -> Option<T>) -> Result<T, Undone> {
+    fn settles<T>(&self, mut once: impl FnMut() -> Option<T>) -> Result<T, OpenError> {
         let until = Instant::now() + SETTLES_WITHIN;
         loop {
             self.holds_back()?;
@@ -283,25 +297,25 @@ impl Copier {
                 return Ok(came);
             }
             if Instant::now() >= until {
-                return Err(Undone);
+                return Err(OpenError::Unreached);
             }
             self.shared.waits(self.shared.pace.again, |_| false);
         }
     }
 
-    fn puts(&self, key: &str, bytes: &[u8]) -> Result<(), Undone> {
+    fn puts(&self, key: &str, bytes: &[u8]) -> Result<(), OpenError> {
         self.settles(|| match self.shared.bucket.put(key, bytes, If::Any) {
             Put::Done(_) => Some(()),
             Put::Unmet | Put::Unknown => None,
         })
     }
 
-    fn lists(&self, under: &str) -> Result<Vec<Listed>, Undone> {
+    fn lists(&self, under: &str) -> Result<Vec<Listed>, OpenError> {
         pull::listed(|after| self.settles(|| self.shared.bucket.list(under, after)))
     }
 
     /// Makes a copy, and has the record name it.
-    fn copies(&self, home: &Home) -> Result<(), Undone> {
+    fn copies(&self, home: &Home) -> Result<(), OpenError> {
         let shared = &self.shared;
         // From a place that is known, and as late as can be.
         shared.signals(|signals| {
@@ -311,7 +325,9 @@ impl Copier {
         while !shared.waits(shared.pace.look, |signals| signals.folded.is_some()) {
             self.goes_on()?;
         }
-        let from = shared.signals(|signals| signals.folded).ok_or(Undone)?;
+        let from = shared
+            .signals(|signals| signals.folded)
+            .ok_or(OpenError::ClaimTooLarge)?;
         self.names(&home.file, from, None, || {
             self.has_every_blob(&home.depot.objects, self.rows(home)?, |object| {
                 self.is_live(home, object)
@@ -325,16 +341,19 @@ impl Copier {
         file: &File,
         from: Place,
         at: Option<Place>,
-        blobs: impl FnOnce() -> Result<(), Undone>,
-    ) -> Result<(), Undone> {
+        blobs: impl FnOnce() -> Result<(), OpenError>,
+    ) -> Result<(), OpenError> {
         let shared = &self.shared;
+        let made_at = shared.machine.wall().0;
         let mut there = self.pieces_there()?;
-        let size = file.metadata().map_err(|_| Undone)?.len();
+        let size = file.metadata().map_err(|_| OpenError::ClaimTooLarge)?.len();
         let mut each = Vec::new();
         for start in (0..size).step_by(PIECE as usize) {
-            let length = usize::try_from(PIECE.min(size - start)).map_err(|_| Undone)?;
+            let length =
+                usize::try_from(PIECE.min(size - start)).map_err(|_| OpenError::ClaimTooLarge)?;
             let mut piece = vec![0; length];
-            file.read_exact_at(&mut piece, start).map_err(|_| Undone)?;
+            file.read_exact_at(&mut piece, start)
+                .map_err(|_| OpenError::ClaimTooLarge)?;
             let digest = Digest::of(&piece);
             let mark = match there.get(&digest) {
                 Some(mark) => mark.clone(),
@@ -349,7 +368,9 @@ impl Copier {
         }
         blobs()?;
         let mark = shared.mark();
-        let list = Pieces { mark, size, each }.write().ok_or(Undone)?;
+        let list = Pieces { mark, size, each }
+            .write()
+            .ok_or(OpenError::ClaimTooLarge)?;
         let pieces = Digest::of(list.as_bytes());
         self.puts(&list_key(&pieces), list.as_bytes())?;
         let base = Base {
@@ -357,7 +378,7 @@ impl Copier {
             chain: from.chain,
             bytes: from.bytes,
             pieces,
-            made_at: shared.machine.wall().0,
+            made_at,
         };
         shared.signals(|signals| signals.base = Some(MadeCopy { base, at }));
         while shared.record().base != Some(base) {
@@ -371,7 +392,7 @@ impl Copier {
     /// the copy the record names, and those that are too young for anybody to
     /// have swept them. A copy that was begun is among these. One that is named
     /// and went missing is not: it is put there anew.
-    fn pieces_there(&self) -> Result<HashMap<Digest, String>, Undone> {
+    fn pieces_there(&self) -> Result<HashMap<Digest, String>, OpenError> {
         let mut there = HashMap::new();
         let listed = self.lists(BASE)?;
         for Listed { key, age_s } in &listed {
@@ -393,21 +414,21 @@ impl Copier {
                 }
                 // That one is no copy any more, and all of it is put there anew.
                 Err(OpenError::Unrestorable) => {}
-                Err(_) => return Err(Undone),
+                Err(why) => return Err(why),
             }
         }
         Ok(there)
     }
 
     /// Every blob there is a row of, whoever holds it.
-    fn rows(&self, home: &Home) -> Result<HashSet<Object>, Undone> {
+    fn rows(&self, home: &Home) -> Result<HashSet<Object>, OpenError> {
         let mut all = HashSet::new();
         let mut after = None;
         loop {
             self.goes_on()?;
             let page = move |engine: &Engine| engine.objects(after);
             let page = home.workers.ask_now(Lane::Normal, true, page);
-            let page = page.map_err(|_| Undone)?;
+            let page = page.map_err(OpenError::Failed)?;
             let Some(last) = page.last() else {
                 return Ok(all);
             };
@@ -422,8 +443,8 @@ impl Copier {
         &self,
         objects: &Objects,
         rows: impl IntoIterator<Item = Object>,
-        is_live: impl Fn(Object) -> Result<bool, Undone>,
-    ) -> Result<(), Undone> {
+        is_live: impl Fn(Object) -> Result<bool, OpenError>,
+    ) -> Result<(), OpenError> {
         let shared = &self.shared;
         let record = shared.record();
         // A restore brings rows back whose blobs were swept, or were told to go.
@@ -451,22 +472,22 @@ impl Copier {
                 // is there before anybody does.
                 _ if !is_live(object)? => {}
                 // A copy without it is none that anybody has the home by.
-                _ => return Err(Undone),
+                _ => return Err(OpenError::ClaimTooLarge),
             }
         }
         Ok(())
     }
 
     /// Whether somebody holds `object`.
-    fn is_live(&self, home: &Home, object: Object) -> Result<bool, Undone> {
+    fn is_live(&self, home: &Home, object: Object) -> Result<bool, OpenError> {
         let is_live = move |engine: &Engine| engine.is_live(&object);
         let is_live = home.workers.ask_now(Lane::Normal, true, is_live);
-        is_live.map_err(|_| Undone)
+        is_live.map_err(OpenError::Failed)
     }
 
     /// Deletes what was there for long enough and nothing refers to. A blob that
     /// is stored again meanwhile is at a key of its own by then.
-    fn sweeps(&self, home: &Home) -> Result<(), Undone> {
+    fn sweeps(&self, home: &Home) -> Result<(), OpenError> {
         let shared = &self.shared;
         let is_old = |listed: &Listed| listed.age_s >= LEFT_S;
         // What is listed is so old by then, however long all of this takes.
@@ -504,7 +525,11 @@ impl Copier {
             .partition(|it| is_old(it));
         for Listed { key, .. } in old {
             self.goes_on()?;
-            shared.bucket.delete(key).then_some(()).ok_or(Undone)?;
+            shared
+                .bucket
+                .delete(key)
+                .then_some(())
+                .ok_or(OpenError::Unreached)?;
         }
         // Each that was too young goes as soon as it is old enough, the oldest of
         // them first: nothing that is left later, by another copy too, has it
@@ -519,11 +544,11 @@ impl Copier {
     }
 
     /// The keys of the copy the record names.
-    fn pieces_of(&self, record: &Record) -> Result<HashSet<String>, Undone> {
+    fn pieces_of(&self, record: &Record) -> Result<HashSet<String>, OpenError> {
         let Some(base) = record.base else {
-            return Err(Undone);
+            return Err(OpenError::ClaimTooLarge);
         };
-        let pieces = pull::pieces(&self.shared.bucket, &base).map_err(|_| Undone)?;
+        let pieces = pull::pieces(&self.shared.bucket, &base)?;
         let pieces = pieces.each.iter();
         let mut keys: HashSet<_> = pieces.map(|(it, mark)| piece_key(it, mark)).collect();
         keys.insert(list_key(&base.pieces));

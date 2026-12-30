@@ -586,10 +586,6 @@ fn claims_once(
         Some(record) if goes_on => record.opened(replica, generation),
         _ => Record::enrolled(terms.home, replica, generation, file.is_none()),
     };
-    let needs_copy = goes_on
-        && found
-            .as_ref()
-            .is_some_and(|record| record.bytes() > SERVING_BYTES);
     let mut held = Held::new(
         bucket.clone(),
         found.unwrap_or_else(|| next.clone()),
@@ -609,6 +605,7 @@ fn claims_once(
     drop(disk::file(&place.join(MARK)).map_err(unwritable)?);
     disk::settle(place).map_err(unwritable)?;
 
+    let needs_copy = held.record.bytes() > SERVING_BYTES;
     let shared = Arc::new(Shared {
         standing: Standing::new(began),
         machine: terms.machine.clone(),
@@ -630,8 +627,8 @@ fn claims_once(
     let shipper = Shipper::new(shared.clone(), held);
     let ships = spawn("arca-ships", move || shipper.run()).map_err(unwritable)?;
     kept.threads.push(ships);
-    if needs_copy || shared.copy_status().claim_bytes > SERVING_BYTES {
-        Copier::new(shared).repair(place, names)?;
+    if needs_copy {
+        Copier::new(shared).repair(place, names, terms)?;
     }
     Ok(Some((kept, generation)))
 }

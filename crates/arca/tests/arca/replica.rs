@@ -1352,6 +1352,20 @@ async fn a_long_claim_is_compacted_before_the_home_opens() {
     assert!((32 * 1024 + 1..=64 * 1024).contains(&canonical.len()));
     storage.put("claim", canonical.as_bytes());
 
+    storage.fails(|asked| {
+        if asked.key.starts_with("base/") {
+            Fault::Lost
+        } else {
+            Fault::None
+        }
+    });
+    let refused = Store::open(&folder, home, Some(mark), DOMAINS, Some(&replica)).await;
+    assert_eq!(refused.err(), Some(OpenError::Unreached));
+    let failed = record(&storage);
+    assert_eq!(failed.get("runs"), long.get("runs"));
+    assert_eq!(failed.get("base"), long.get("base"));
+    storage.fails(|_| Fault::None);
+
     for key in keys_of(&storage, &blob) {
         storage.delete(&key);
     }
@@ -1632,10 +1646,12 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
     eventually("one that sends it", || is_held.load(Ordering::SeqCst));
     std::thread::sleep(Duration::from_millis(100));
     assert!(goes_on() && !has_base(&storage));
+    let began = clock.now();
+    clock.advance_ms(1_000);
     is_let.store(true, Ordering::SeqCst);
     eventually("the end of it", || !goes_on());
     assert!(has_base(&storage));
-    assert_eq!(last_copy(), Some(opening.store.now()));
+    assert_eq!(last_copy(), Some(began));
 }
 
 /// What a copy took the place of is gone a day after it, however often the home
