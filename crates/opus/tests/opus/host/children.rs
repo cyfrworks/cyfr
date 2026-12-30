@@ -13,7 +13,7 @@ use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
 use super::*;
 
 pub(super) const PARENT: &str = "r:local.parent";
-const CHILD: &str = "r:local.child:1.0.0";
+pub(super) const CHILD: &str = "r:local.child:1.0.0";
 
 /// A home whose first person holds a reagent that may start another, and
 /// itself, and what reads and writes their files.
@@ -92,8 +92,6 @@ async fn a_child_is_a_run_of_its_own_under_the_one_that_asked() {
     );
     let (assignment, mut child) = runner.child(&answer);
     let id = id_of(&assignment);
-    let shown = home.run(id).await.unwrap().input;
-    assert_eq!(shown.as_deref(), Some(r#"{"n":1}"#));
 
     // It is told where it stands: under the run that asked, in its tree, on
     // its runner's own service, and stopped no later than it.

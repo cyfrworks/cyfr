@@ -12,7 +12,7 @@ import { automation } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
-import { el } from "../src/dom.ts";
+import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
@@ -158,6 +158,24 @@ test("what is remembered is read a page at a time, found by what it is about, an
   assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
 });
 
+test("what asks for a second press waits for it however long that takes, and no longer than its person stays with it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  page();
+  let done = 0;
+  const made = sure("Remove", () => void done++) as unknown as Page;
+  made.click();
+  t.mock.timers.tick(3_600_000);
+  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+
+  made.click();
+  made.dispatch("blur");
+  assert.equal(made.textContent, "Remove");
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
+});
+
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
   const { ground: on } = await ground();
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));
@@ -195,10 +213,10 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
 test("a run that returned its error is told from one that did what it was asked, and each says what it was given", async () => {
   const at = Date.now();
   const of = (run: string, more: Json): Json => ({ run, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: at, ended_at: at, state: "completed", ...more });
-  const [bad, good, whole] = [of("exec_bad", { answered: "err", input: '{"url":"https://bad.example/"}' }), of("exec_good", { answered: "ok", input: '{"url":"https://good.example/"}' }), of("exec_whole", {})];
-  const { ground: on, kernel } = await ground({
-    "run.list": { runs: { runs: [bad, good, whole] } },
-    "run.get": ({ run: named }: Json) => ({ run: { run: named === "exec_bad" ? bad : whole, ...(named === "exec_bad" ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
+  const [bad, good, whole, asked] = [of("exec_bad", { answered: "err", input: '{"url":"https://bad.example/"}' }), of("exec_good", { answered: "ok", input: '{"url":"https://good.example/"}' }), of("exec_whole", {}), of("exec_asked", { thread: THREAD })];
+  const { ground: on, kernel, gone } = await ground({
+    "run.list": { runs: { runs: [bad, good, whole, asked] } },
+    "run.get": ({ run: named }: Json) => ({ run: { run: { exec_bad: bad, exec_asked: asked }[named as string] ?? whole, ...(named === "exec_bad" ? { input: '{"url":"https://bad.example/","all":"of it"}' } : {}), output: '{"err":{"kind":"authentication"}}', uncertain: [] } }),
   });
   const list = automation(on);
   const rows = (await shown(list)).classed("row").filter((row) => row.textContent.includes("api#fetch"));
@@ -220,6 +238,14 @@ test("a run that returned its error is told from one that did what it was asked,
   const silent = await shown(run(on, "exec_whole"));
   const input = silent.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Input") as Page;
   assert.equal(input.hidden, true);
+  assert.throws(() => silent.button("Open the thread"));
+
+  // One that their Aqua started says so, and leads to the thread it did in.
+  assert.deepEqual(rows.slice(2, 4).map((row) => row.textContent.includes("your Aqua")), [false, true]);
+  const itsOwn = await shown(run(on, "exec_asked"));
+  assert.ok(itsOwn.tagged("dd").some((fact) => fact.textContent === "your Aqua"));
+  itsOwn.button("Open the thread").click();
+  assert.deepEqual(gone.at(-1), { page: "thread", thread: THREAD });
 });
 
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
@@ -236,6 +262,14 @@ test("Refresh reads the schedules with the runs, so that Last run opens the last
   assert.deepEqual(["run.list", "schedule.list", "feed.list", "webhook.list"].map((op) => kernel.asked(op).length), before.map((count) => count + 1));
   made.button("Last run").click();
   assert.deepEqual(gone.at(-1), { page: "automation", run: "exec_second" });
+  // So does a filter, which reads the runs again too.
+  for (const [filter, run] of [["search", "exec_third"], ["checkbox", "exec_fourth"]]) {
+    last = run as string;
+    made.tagged("input").find((input) => input.getAttribute("type") === filter)?.dispatch("change");
+    await shown(view);
+    made.button("Last run").click();
+    assert.deepEqual(gone.at(-1), { page: "automation", run });
+  }
   view.end?.();
 });
 
@@ -272,7 +306,7 @@ test("where a run's events stop before it is over the page says why and reads th
   kernel.says(named, { said: { n: 1 } }, 1);
   kernel.stops(named, "ended");
   assert.deepEqual(told(), ['{"n":1}']);
-  assert.ok(notice()?.textContent.startsWith("What comes here has stopped."));
+  assert.ok(notice()?.textContent.startsWith("Your CYFR stopped sending this run. Read it again."));
   notice()?.button("Try again").click();
   assert.deepEqual(told(), ['{"n":1}']);
   kernel.says(named, { said: { n: 1 } }, 1);
@@ -295,7 +329,7 @@ test("what a feed last returned stays where its stream stops, and the page says 
   kernel.stops("feed.values", "ended");
   const notice = made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
   assert.deepEqual([values.hidden, values.classed("row").length], [false, 1]);
-  assert.ok(notice.textContent.startsWith("What comes here has stopped."));
+  assert.ok(notice.textContent.startsWith("Your CYFR stopped sending your feeds. Read it again."));
   notice.button("Try again").click();
   kernel.says("feed.values", { name: "weather", label: "Weather", at: 2, result: { value: 8 } }, 1);
   assert.deepEqual([notice.textContent, values.classed("row").length], ["", 1]);
@@ -316,6 +350,16 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   assert.equal(typed.disabled, true);
   terminal.button("Try again").click();
   assert.equal(typed.disabled, false);
+
+  // Read again, the home says all it holds: that stands once, and what was cut off before runs into none of it.
+  const says = (...bytes: number[]) => kernel.says("program.output", { base64: btoa(String.fromCharCode(...bytes)) }, 1);
+  const ran = [...new TextEncoder().encode("$ make\ndone\n")];
+  says(...ran, 0xc3);
+  says(0x1b, 0x5b);
+  kernel.stops("program.output", "revoked");
+  terminal.button("Try again").click();
+  says(...ran);
+  assert.equal(terminal.classed("log")[0]?.textContent, "$ make\ndone\n");
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   assert.equal(typed.disabled, true);
   kernel.stops("program.output", "ended");
@@ -529,7 +573,7 @@ test("a crew member's tools are sent only where they were changed, and one who i
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
-  const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, made_at: 1, ...more });
+  const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, ranat: 1, ...more });
   const channels = [...["telegram", "slack", "discord", "whatsapp"].map((platform) => chat(platform)), chat("external", { label: "Matrix" })];
   const { ground: on } = await ground({ "channel.list": { channels: { channels, more: false } } });
   const made = await shown(settings(on, "chats"));

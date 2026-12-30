@@ -51,7 +51,8 @@
                 "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "standing": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "started_at": 9007199254740991,
-                "state": "uncertain"
+                "state": "uncertain",
+                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
               },
               "uncertain": {
                 "$repeat": [
@@ -228,7 +229,8 @@
                       "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "standing": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "started_at": 9007199254740991,
-                      "state": "uncertain"
+                      "state": "uncertain",
+                      "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
                     }
                   ],
                   50
@@ -609,6 +611,7 @@
           },
           "most": {
             "ended": {
+              "answered": "err",
               "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
               "state": "uncertain"
             }

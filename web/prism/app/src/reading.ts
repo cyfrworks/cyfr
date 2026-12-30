@@ -7,6 +7,7 @@
 import type { Streams } from "./catalog.ts";
 import { button, el } from "./dom.ts";
 import type { Kernel } from "./kernel.ts";
+import { stopped } from "./stopped.ts";
 
 export interface Shows<Item> {
   item(item: Item): void;
@@ -18,8 +19,8 @@ export interface Shows<Item> {
   live?(is: boolean): void;
 }
 
-/** Reads `stream` until `end` is called. `element` says where it stopped, and is empty while it goes on. */
-export function reading<Name extends keyof Streams>(kernel: Kernel, stream: Name, subject: Streams[Name]["subject"], on: Shows<Streams[Name]["item"]>): { element: HTMLElement; end(): void } {
+/** Reads `stream`, which a person knows as `what`, until `end` is called. `element` says why it stopped, and is empty while it goes on. */
+export function reading<Name extends keyof Streams>(kernel: Kernel, what: string, stream: Name, subject: Streams[Name]["subject"], on: Shows<Streams[Name]["item"]>): { element: HTMLElement; end(): void } {
   const element = el("div", { class: "acts", role: "status" });
   /** Whether what was read before is still shown: it stays until something comes in its place. */
   let stale = false;
@@ -34,11 +35,11 @@ export function reading<Name extends keyof Streams>(kernel: Kernel, stream: Name
         on.item(item);
       },
       reread: () => on.reread(),
-      end(_, message) {
+      end(reason, message) {
         on.live?.(false);
         if (on.over?.()) return;
         stale = true;
-        element.replaceChildren(message ?? "What comes here has stopped.", button("Try again", read));
+        element.replaceChildren(stopped(reason, what, message), button("Try again", read));
       },
     });
   };

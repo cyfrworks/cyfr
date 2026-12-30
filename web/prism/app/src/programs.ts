@@ -81,7 +81,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });
-    const reads = new TextDecoder();
+    let reads = new TextDecoder();
     const act = (act: object) => page.does(() => kernel.call("program.session", { program, act: act as never }));
     typed.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.isComposing) return;
@@ -98,7 +98,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       shown.scrollTop = shown.scrollHeight;
     };
     let over = false;
-    const output = reading(kernel, "program.output", { program, session }, {
+    const output = reading(kernel, "this terminal", "program.output", { program, session }, {
       item(written) {
         if ("base64" in written) write(reads.decode(fromBase64(written.base64), { stream: true }));
         else if ("missed" in written) write(`\n[${written.missed} bytes were written too fast to show]\n`);
@@ -108,7 +108,11 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
           void list.again();
         }
       },
-      reread() {},
+      // The home says all it still holds from its first piece on, which no letter and no escape of before runs into.
+      reread() {
+        shown.textContent = begun = "";
+        reads = new TextDecoder();
+      },
       over: () => over,
       live(is) {
         typed.disabled = !is;

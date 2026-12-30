@@ -44,7 +44,7 @@ export type Streams = Streamed;
 /** Who hears a stream. */
 export interface Hears<Item> {
   item(item: Item, seq: string): void;
-  end(reason: string): void;
+  end(reason: string, message?: string): void;
 }
 
 /** The canvas's way to its home: the calls and streams of its family, and its assets. */

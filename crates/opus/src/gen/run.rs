@@ -293,7 +293,16 @@ pub mod run {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RunStopAnswer {
         #[serde(rename = "ended")]
-        Ended { run: ::prima::RunId, state: State },
+        Ended {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            answered: Option<Answered>,
+            run: ::prima::RunId,
+            state: State,
+        },
         #[serde(rename = "stopped")]
         Stopped { run: ::prima::RunId },
     }
@@ -466,6 +475,12 @@ pub mod run {
         pub standing: Option<::prima::StandingId>,
         pub started_at: u64,
         pub state: State,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadId>,
     }
     ::prima::object_only!(Run);
     impl ::std::fmt::Debug for Run {
@@ -507,6 +522,9 @@ pub mod run {
                 0,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }

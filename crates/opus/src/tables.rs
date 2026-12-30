@@ -111,18 +111,16 @@ arca::statements! { OpusTables;
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open.
-    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, r.answered,
-        substr(r.input, 1, 201) AS input, l.runner, l.claim_until, l.lease_until,
+    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
-    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered,
-        substr(r.input, 1, 201) AS input, l.runner, l.claim_until, l.lease_until,
+    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
-        WHERE r.run_id < :before AND (:named IS NULL OR instr(r.entry, :named) > 0)
+        WHERE r.run_id < :before AND (:named IS NULL OR instr(lower(r.entry), :named) > 0)
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
     // What one was called with, as far as it is kept.
@@ -132,7 +130,7 @@ arca::statements! { OpusTables;
             coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal, r.answered
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
-    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
+    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, thread_id, parent_id,
         root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
         output, ended_at, input, answered);
     // The first end stands.

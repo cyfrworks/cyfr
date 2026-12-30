@@ -30,7 +30,7 @@ export type RunStartAnswer = { started: { run: RunId } };
 export interface RunStopArgs {
   run: RunId;
 }
-export type RunStopAnswer = { ended: { run: RunId; state: State } } | { stopped: { run: RunId } };
+export type RunStopAnswer = { ended: { answered?: Answered; run: RunId; state: State } } | { stopped: { run: RunId } };
 
 /** What a run says and does while it runs. */
 export interface RunEventsSubject {
@@ -59,6 +59,7 @@ export interface Run {
   standing?: StandingId;
   started_at: Time;
   state: State;
+  thread?: ThreadId;
 }
 
 export type RunEvent = { said: Record<string, unknown> } | { state: Stands };
@@ -74,6 +75,8 @@ export interface Stands {
 }
 
 export type State = "admitted" | "running" | "parked" | "completed" | "failed" | "stopped" | "lapsed" | "uncertain";
+
+export type ThreadId = string;
 
 export type Time = number;
 

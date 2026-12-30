@@ -8,6 +8,7 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
+import { stopped } from "../stopped.ts";
 import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
@@ -356,11 +357,11 @@ export class CanvasStore {
           const { revision, nodes, gone, assets } = change.batch;
           this.#merge(revision, nodes, gone, assets);
         },
-        end: (reason) => {
+        end: (reason, message) => {
           if (reading !== this.#reading) return;
           this.#stop = undefined;
           if (reason === "gap" || reason === "activation_changed") return this.open();
-          this.#over(reason === "revoked" ? "You are in this thread no more." : "This canvas cannot be followed any further. Open it again.");
+          this.#over(stopped(reason, "this canvas", message));
         },
       },
       String(after),
