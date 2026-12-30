@@ -309,6 +309,8 @@ pub mod note {
             )]
             still: Option<::prima::canvas::Pointing>,
         },
+        #[serde(rename = "unseen")]
+        Unseen {},
     }
     ::prima::object_only!(NoteShowAnswer);
     impl ::std::fmt::Debug for NoteShowAnswer {
@@ -341,9 +343,13 @@ pub mod note {
         };
         type Args = NoteShowArgs;
         type Answer = NoteShowAnswer;
-        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
-        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
-            Some(::prima::op::CameTo::Done)
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteShowAnswer::Shown { .. } => ::prima::op::CameTo::Done,
+                    NoteShowAnswer::Unseen { .. } => ::prima::op::CameTo::Failed,
+                },
+            )
         }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None

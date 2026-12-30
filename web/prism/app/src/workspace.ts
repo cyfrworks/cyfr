@@ -5,7 +5,7 @@
 
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
-import { type ThreadView, threadView } from "./thread-view.ts";
+import { type Known, type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
 import { entries, entry } from "./entries.ts";
@@ -43,10 +43,12 @@ export function workspace(transport: Transport): void {
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
+  let shown: View | undefined;
   let threadShown: ThreadView | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, restarted }) {
+      const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
       brand.setAttribute("title", home.name);
@@ -57,6 +59,9 @@ export function workspace(transport: Transport): void {
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
+      if (shown !== threadShown) shown?.reach?.(live, restarted);
+      // While it was out of reach whoever answers may have become another.
+      if (live && !wasLive) void threads.look();
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
         else keptDraft = draft;
@@ -103,14 +108,16 @@ export function workspace(transport: Transport): void {
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
-  let shown: View | undefined;
   /** The view of today's thread, while it is not known which that is. */
   let today: ThreadView | undefined;
+  /** Which thread is shown, where that is known by its address. */
+  let threadHere: string | undefined;
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
     today = undefined;
     threadShown = undefined;
+    threadHere = place.page === "thread" ? place.thread : undefined;
     trouble.textContent = "";
     drawer(false);
     listed.hidden = place.page !== "thread";
@@ -140,17 +147,25 @@ export function workspace(transport: Transport): void {
     }
   }
 
-  function thread(named: string | undefined, fresh?: true): ThreadView {
+  /** What the list has of `named` by now. */
+  function knows(named: string | undefined): Known {
     const [of, sits] = [threads.listed(named), threads.shared(named)];
+    return {
+      ...(of && { listed: of }),
+      ...(sits?.title !== undefined && { title: sits.title }),
+      ...(sits?.with !== undefined && { with: sits.with }),
+      ...(sits?.kind !== undefined && { kind: sits.kind }),
+    };
+  }
+
+  function thread(named: string | undefined, fresh?: true): ThreadView {
     const made = threadView(
       ground,
       {
-        ...(of ? { listed: of } : {}),
+        ...knows(named),
         ...(fresh && { fresh }),
-        ...(sits?.title !== undefined && { title: sits.title }),
-        ...(sits?.with !== undefined && { with: sits.with }),
-        ...(sits?.kind !== undefined && { kind: sits.kind }),
         known: () => void threads.read(),
+        stale: () => void threads.look(),
         changed(change) {
           if (!named) return;
           threads.change(named, change);
@@ -181,6 +196,7 @@ export function workspace(transport: Transport): void {
   function known(): void {
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
+    if (threadHere !== undefined) threadShown?.relist(knows(threadHere), threads.answers);
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */

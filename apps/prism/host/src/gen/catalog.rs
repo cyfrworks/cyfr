@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:94f29e6908dbca36361509d2320b47f0c6713ce8a3b3636e1d66085cd2c69fd2";
+    "sha256:f38ed47754da79667ca1f0a0d6ff81b89814a3218df153a9844bf48c8d80bef8";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -119,6 +119,12 @@ pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "channel.update",
         kernel_only: true,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "crew.inspect",
+        kernel_only: false,
         http: false,
         replay: Replay::Safe,
     },
@@ -391,6 +397,36 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.empty",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.errors",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.folder",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.inspect",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.install",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Keyed,
     },
     Operation {
         name: "program.list",
@@ -673,6 +709,12 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+    },
+    Operation {
+        name: "toolserver.check",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
     },
     Operation {
         name: "toolserver.create",

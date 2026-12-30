@@ -27,12 +27,12 @@ use crate::ops::note::{Note, NoteBy as Wrote};
 use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
-    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewList,
-    CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer,
-    MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers,
-    NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer,
-    ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
-    ThreadUpdate, ThreadUpdateAnswer,
+    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
+    CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
+    MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
+    NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
+    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
+    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
@@ -258,8 +258,13 @@ impl MessageHandlers for Aqua {
     }
 }
 
-fn thread(row: ThreadRow) -> Thread {
-    Thread {
+fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
+    let member = row.member.as_deref();
+    let answers = member
+        .map(|name| Crew::answers_there(rows, name))
+        .transpose()?;
+    Ok(Thread {
+        retired: answers.filter(|answers| !answers).map(|_| true),
         archived: row.archived,
         at: row.at.0,
         day: row.day,
@@ -271,7 +276,7 @@ fn thread(row: ThreadRow) -> Thread {
         },
         member: row.member,
         title: row.title,
-    }
+    })
 }
 
 impl ThreadHandlers for Aqua {
@@ -314,9 +319,10 @@ impl ThreadHandlers for Aqua {
             let more = found.len() as u64 > threads::PAGE;
             found.truncate(threads::PAGE as usize);
             let next = found.last().filter(|_| more).map(|thread| thread.id);
+            let threads = found.into_iter().map(|row| thread(&rows, row));
             Ok(ThreadListAnswer::Threads {
                 next,
-                threads: found.into_iter().map(thread).collect(),
+                threads: threads.collect::<Result<_, _>>()?,
             })
         }))
     }
@@ -334,7 +340,7 @@ impl ThreadHandlers for Aqua {
             };
             let changed = Threads::change(&rows, args.thread, &change)?;
             Ok(ThreadUpdateAnswer::Updated {
-                thread: thread(changed),
+                thread: thread(&rows, changed)?,
             })
         }))
     }
@@ -381,9 +387,26 @@ impl CrewHandlers for Aqua {
         }))
     }
 
+    fn inspect(
+        &self,
+        call: Admitted<CrewInspect>,
+    ) -> BoxFuture<'_, Result<CrewInspectAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let crew = Crew::inspect(&rows, &call.args().name)?;
+            Ok(CrewInspectAnswer::Crew { crew })
+        }))
+    }
+
     fn set(&self, call: Admitted<CrewSet>) -> BoxFuture<'_, Result<CrewSetAnswer, Refusal>> {
+        let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
-            Crew::set(&tx.athanor(&call.enter(tx)?), call.args())
+            let rows = tx.athanor(&call.enter(tx)?);
+            let set = Crew::set(&rows, call.args())?;
+            // What waited for somebody who did not read may begin.
+            let next = engine.turns(tx, &rows).looks_again()?;
+            engine.starts_after(tx, next);
+            Ok(set)
         }))
     }
 }
@@ -673,7 +696,7 @@ impl CardHandlers for Aqua {
                             asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
-                        let next = engine.turns(tx, &rows).begin(thread)?;
+                        let next = engine.turns(tx, &rows).begins_next(thread)?;
                         engine.starts_after(tx, next.into_iter().collect());
                     }
                     acted
@@ -1039,11 +1062,16 @@ mod tests {
         me: prima::PersonId,
         brain: crate::ops::crew::Brain,
     ) {
+        let name = crate::crew::SOUL.to_owned();
+        let looks = crate::ops::CrewInspectArgs { name: name.clone() };
+        let looks = admitted::<CrewInspect>(sanctum, &person(me), &looks).await;
+        let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(aqua, looks).await.unwrap();
         let args = crate::ops::CrewSetArgs {
             brain: Some(brain),
-            name: crate::crew::SOUL.to_owned(),
+            name,
+            release: None,
             retired: None,
-            seen: None,
+            seen: crew.revision,
             text: None,
             tools: None,
         };

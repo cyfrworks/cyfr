@@ -46,7 +46,7 @@ impl Consumer for Next {
             }
         } else {
             let TurnEnded { turn } = record.read()?;
-            let next = turns.begin(turns::thread(&rows, turn)?)?;
+            let next = turns.begins_next(turns::thread(&rows, turn)?)?;
             next.into_iter().collect()
         };
         engine.starts_after(tx, next);

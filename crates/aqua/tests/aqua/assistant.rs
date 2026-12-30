@@ -168,33 +168,33 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
     let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
     let ada = json!({
         "name": "ada", "seen": 0, "text": "You are Ada. You count.", "tools": ["note.add"],
-        "brain": model,
+        "brain": model.clone(),
     });
-    let CrewSetAnswer::Set { member } = op!(&home, CrewHandlers::set, CrewSet, "s1", ada.clone())
-    else {
-        panic!("she is new")
-    };
-    assert_eq!((member.revision, member.tools.len()), (1, 1));
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s1", ada.clone());
+    assert_eq!(set, CrewSetAnswer::Set { revision: 1 });
+    assert_eq!(crew(&home).await[1].tools, ["note.add"]);
     // Whoever changes what another changed first is told so.
     let stale = op!(&home, CrewHandlers::set, CrewSet, "s2", ada);
     assert!(matches!(stale, CrewSetAnswer::Changed { revision: 1 }));
-    let told = json!({ "name": "ada", "seen": 1, "text": "You are Ada. You count twice." });
-    let CrewSetAnswer::Set { member } = op!(&home, CrewHandlers::set, CrewSet, "s3", told) else {
-        panic!("it was seen")
-    };
-    // What was left out stays as it was.
-    assert_eq!(
-        (member.revision, member.tools.as_slice()),
-        (2, &["note.add".to_owned()][..])
-    );
+    // She is changed whole: what is left out is chosen by nobody any more.
+    let told = json!({
+        "name": "ada", "seen": 1, "text": "You are Ada. You count twice.", "brain": model,
+    });
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s3", told.clone());
+    assert_eq!(set, CrewSetAnswer::Set { revision: 2 });
+    assert!(crew(&home).await[1].tools.len() > 1);
+    let mut hers = told;
+    (hers["seen"], hers["tools"]) = (json!(2), json!(["note.add"]));
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s4", hers);
+    assert_eq!(set, CrewSetAnswer::Set { revision: 3 });
     let names: Vec<_> = crew(&home).await.into_iter().map(|it| it.name).collect();
     assert_eq!(names, ["aqua", "ada"]);
     for bad in [
-        json!({ "name": "Ada B", "text": "x" }),
-        json!({ "name": "rules", "text": "x" }),
-        json!({ "name": "bob" }),
-        json!({ "name": "aqua", "retired": true }),
-        json!({ "name": "bob", "text": "x", "brain": { "model": { "reagent": "nope", "model": "m" } } }),
+        json!({ "name": "Ada B", "seen": 0, "text": "x" }),
+        json!({ "name": "rules", "seen": 0, "text": "x", "tools": [] }),
+        json!({ "name": "bob", "seen": 0 }),
+        json!({ "name": "aqua", "seen": 0, "retired": true }),
+        json!({ "name": "bob", "seen": 0, "text": "x", "brain": { "model": { "reagent": "nope", "model": "m" } } }),
     ] {
         let refused = refused!(&home, me(), CrewHandlers::set, CrewSet, bad);
         assert_eq!(refused, Class::InvalidArgument, "{bad}");
@@ -813,7 +813,7 @@ async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_anoth
         "n1",
         json!({ "body": "Milk" })
     );
-    let ada = json!({ "name": "ada", "text": "You are Ada." });
+    let ada = json!({ "name": "ada", "seen": 0, "text": "You are Ada." });
     op!(&home, CrewHandlers::set, CrewSet, "s1", ada);
     // A turn of theirs goes on as they are erased.
     let thread = home.say("k2", "And?").await;

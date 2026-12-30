@@ -1562,7 +1562,7 @@ fn says_nothing_of_the_first(why: &Refusal) -> bool {
 }
 
 /// Whether the same thing may well be done a little later.
-fn may_pass(why: &Refusal) -> bool {
+pub(crate) fn may_pass(why: &Refusal) -> bool {
     matches!(why.class, Class::Unavailable | Class::Timeout)
 }
 
