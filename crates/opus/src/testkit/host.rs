@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
 use crate::files::run::Kept;
-use crate::host::storage::{By, Found, Puts, Room, Tree};
+use crate::host::storage::{By, Found, NotBrought, Puts, Room, Tree};
 use crate::host::tools::Declares;
 use crate::places::Places;
 use crate::runs::NewRun;
@@ -192,15 +192,28 @@ impl Tree for Papers {
 
     fn brings<'a>(
         &'a self,
-        _by: &'a By,
+        by: &'a By,
         path: &'a str,
         act: Act,
         contents: Vec<u8>,
         _room: Room,
-    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
+    ) -> BoxFuture<'a, Result<Puts, NotBrought>> {
         Box::pin(async move {
             self.allowed(act.name(), path).await;
             let (papers, path) = (self.clone(), path.to_owned());
+            if act == Act::Append {
+                // Behind what the file has now.
+                let (entered, shelf, at) = (by.clone(), self.shelf.clone(), path.clone());
+                let there = self.store.write(Lane::Normal, move |tx| {
+                    let at = (entered.enter(tx)?.athanor(), at);
+                    let there = lock(&shelf).get(&at).cloned();
+                    Ok(there.map_or_else(Vec::new, |paper| paper.bytes))
+                });
+                let there: Result<Vec<u8>, Refusal> = there.await;
+                let mut whole = there?;
+                whole.extend(&contents);
+                by.joins(&whole, contents.len()).await?;
+            }
             let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
                 if let Some(why) = lock(&papers.refuses).pop_front() {
                     return Err(why);
@@ -321,6 +334,7 @@ pub async fn starts(
         let new = NewRun {
             person,
             standing: None,
+            thread: None,
             origin,
             entry: &entry,
             function,

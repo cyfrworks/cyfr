@@ -13,7 +13,7 @@ use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
 use super::*;
 
 pub(super) const PARENT: &str = "r:local.parent";
-const CHILD: &str = "r:local.child:1.0.0";
+pub(super) const CHILD: &str = "r:local.child:1.0.0";
 
 /// A home whose first person holds a reagent that may start another, and
 /// itself, and what reads and writes their files.
@@ -233,6 +233,17 @@ async fn a_child_the_manifest_does_not_name_is_refused_and_the_refusal_is_told()
         home.events(run).await,
         vec![value(r#"{"denied":"child_undeclared"}"#); 3]
     );
+    // One that names a credential is refused for that before anything else,
+    // whether or not the manifest names it, and that is told without the name.
+    for reference in ["r:local.http:2.0.4", CHILD] {
+        let named = asks_for("ck_1", reference)
+            .replace(r#""function""#, r#""connection":"Personal","function""#);
+        assert_eq!(refused(named).await, "connection_not_granted");
+    }
+    assert_eq!(
+        home.events(run).await[3..],
+        vec![value(r#"{"denied":"child_connection"}"#); 2]
+    );
     // One it names that its person does not hold.
     assert_eq!(
         refused(asks_for("ck_1", "r:local.gone:1.0.0")).await,
@@ -362,6 +373,62 @@ async fn a_child_that_is_given_back_ends_and_makes_room() {
     }
     let its_own = child(&mut stranger, "ck_2", CHILD).await.0;
     assert_eq!(home.run(its_own).await.unwrap().state, RunState::Running);
+}
+
+/// Its runner gives back what it could not start, whatever its guest asked
+/// before.
+#[tokio::test]
+async fn a_run_that_calls_without_end_gives_a_child_back_and_makes_room() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut root) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (_, _, mut below) = child(&mut root, "mid", "r:local.parent:1.0.0").await;
+    let (id, ..) = child(&mut root, "ck_1", CHILD).await;
+    for n in 0..6 {
+        child(&mut below, &format!("ck_{n}"), CHILD).await;
+    }
+    let more = asks_for("more", CHILD);
+    let more = below.call(Callback::AdmitChild, &more).await;
+    assert_eq!(guest(more), "resource_limit");
+    root.has_called_without_end();
+    let back = root.call(Callback::ReleaseChild, &released("ck_1")).await;
+    assert_eq!(back.ok(), value("true"));
+    let state = home.run(id).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "child_given_back"),
+        "{state:?}"
+    );
+    child(&mut below, "more", CHILD).await;
+}
+
+/// A home that could not hear another run's life starts none, and those that it
+/// has go on to their end.
+#[tokio::test]
+async fn a_home_with_as_many_runs_as_it_can_hear_starts_no_child_and_loses_no_run() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (_, _, mut below) = child(&mut runner, "ck_1", CHILD).await;
+    runner.is_among_all_the_home_can_have();
+    // Whatever was refused so took no place in its tree, and was not begun.
+    for n in 0..9 {
+        let more = asks_for(&format!("more_{n}"), CHILD);
+        let more = runner.call(Callback::AdmitChild, &more).await;
+        assert_eq!(more.refused().0, "unavailable");
+    }
+    let lost = runner
+        .call(Callback::ReleaseChild, &released("more_0"))
+        .await;
+    assert_eq!(lost.refused().0, "lost");
+    // Nor is another claimed.
+    home.start(PARENT, "api#go", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    let mut late = Runner::of(&home.opus, &started, "run_late");
+    assert_eq!(late.attach(&started).await.refused().0, "unavailable");
+    for its in [&mut below, &mut runner] {
+        let renew = format!(r#"{{"attempts":["{}"]}}"#, its.attempt.attempt);
+        its.call(Callback::Renew, &renew).await.ok();
+        let outcome = completed(its, 200);
+        its.call(Callback::Complete, &outcome).await.ok();
+    }
 }
 
 /// The runner hands a parent its child's result once the home has answered

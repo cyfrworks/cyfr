@@ -19,20 +19,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::{self, Clock};
-use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota};
+use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota, StorageCeiling};
 use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{
     FileAccept, FileDecline, FileDelete, FileHandlers, FileList, FileLook, FileMove, FileOffer,
     FileOffers, FileRead, FileWithdraw, FileWrite,
 };
-use opus::testkit::Outside;
 use opus::{EgressPolicy, LocusClient, Opus};
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Exit};
 use prima::{AthanorId, Catalog, Generation, PersonId, Refusal, SharedThreadId, TurnId};
 use sanctum::testing::{
-    Directory, Inline, Parts, alice, athanor_of, by_device, neighbour, numbered, sits, unhurried,
+    Directory, Inline, Outside, Parts, alice, athanor_of, by_device, neighbour, numbered, sits,
+    unhurried,
 };
 use sanctum::{
     Caller, Execution, ExecutionFences, Foundation, Outcome, RawCall, Sanctum, TurnClaim,
@@ -66,10 +66,10 @@ impl Rooms {
 }
 
 impl Quota for Rooms {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let most = self.0.lock().unwrap().get(&payer).copied();
         let ceiling = most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At);
-        Box::pin(async move { Ok(ceiling) })
+        Box::pin(async move { Ok(ceiling.into()) })
     }
 }
 
@@ -136,6 +136,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(rooms.clone()),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let [sender, recipient, other, outsider] =
             [1, 2, 3, 4].map(|n| PersonId::mint(1, numbered(n)));
@@ -243,7 +244,7 @@ impl Home {
 
     async fn writes(&self, who: PersonId, path: &str, text: &str) {
         // However often a test does.
-        unhurried(&self.sanctum).await;
+        unhurried(&self.sanctum);
         let args = json!({ "path": path, "content": { "text": text } });
         let wrote = self.ask(who, "write", args).await;
         assert!(wrote.get("written").is_some(), "{wrote}");

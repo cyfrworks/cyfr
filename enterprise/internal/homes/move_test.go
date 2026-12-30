@@ -217,7 +217,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 		if storage {
 			t.Error("what the storage has of it is taken away")
 		}
-		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
+		if _, err := b.node.Enter(t.Context(), host, someone); !errors.Is(err, ErrUnknown) {
 			t.Errorf("its name leads somewhere: %v", err)
 		}
 	})

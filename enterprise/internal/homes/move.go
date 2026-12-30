@@ -149,7 +149,7 @@ func (n *Node) HandOver(ctx context.Context, id string, without bool, written fu
 // sends opens the home, as whoever asks for it does, for as long as it takes to
 // have a whole copy of it be in object storage.
 func (h *Home) sends(ctx context.Context) error {
-	visit, err := h.enter(ctx)
+	visit, err := h.enter(ctx, itself)
 	if err != nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()

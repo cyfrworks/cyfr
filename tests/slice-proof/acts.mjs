@@ -10,12 +10,15 @@ import { APP, FORM, person as prisms } from "../../web/prism/test/person.mjs";
 
 /** In the kernel: fills the secret form and submits it. */
 function fill(kind, name, secret, hosts, methods) {
+  const of = document.querySelector("dialog.form select");
+  of.value = kind;
+  of.dispatchEvent(new Event("change"));
   const [named, typed, to, , by] = document.querySelectorAll("dialog.form input");
-  document.querySelector("dialog.form select").value = kind;
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
-  by.value = methods;
+  // A signing secret is sent nowhere, and its form asks for no address.
+  if (to) to.value = hosts;
+  if (by) by.value = methods;
   document.querySelector("dialog.form form").requestSubmit();
 }
 
@@ -32,7 +35,7 @@ function pick(...names) {
 /** What is done in `page` at the home whose kernel document's address matches `kernel`. */
 export function person(page, kernel) {
   const { sign, answer } = prisms(page, kernel);
-  const threadView = () => page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  const threadView = () => page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
 
   /** Stores a credential that may be sent to `hosts` by `methods`, through the application's button, the kernel's form and a signature. */
   async function store(kind, name, secret, hosts, methods = "POST") {

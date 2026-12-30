@@ -32,12 +32,12 @@ use prima::teller::Recipient;
 use prima::{Class, PersonId, Reason, Refusal, StandingId};
 use sanctum::cards::Allowed;
 use sanctum::{
-    Attach, Attached, Custody, Disclosed, Items, MacScheme, Masked, PresentedMac, Raw, Reader,
-    Source, Verified,
+    Attach, Attached, Custody, Disclosed, Items, MacScheme, Masked, OutwardHttp, PresentedMac, Raw,
+    Reader, Source, Unattached, Verified,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::{Opus, OutwardHttp, Unattached};
+use crate::Opus;
 
 /// How long a host call waits for a place: less than its runner waits for an
 /// answer, so that it is told that it is busy.

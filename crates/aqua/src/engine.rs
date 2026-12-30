@@ -26,15 +26,15 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, TimerId, ToolCall,
-    ToolOutcome, TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, ToolCall, ToolOutcome,
+    TurnEvent, heard,
 };
-use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx};
+use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
-    Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReply, BrainSaid,
-    BrainSession, BrainStart, Opus, RunEnd, RunState,
+    Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReplied, BrainSaid,
+    BrainSession, BrainStart, BrainStop, Opus, PROGRAM_PERMISSION_DENIED, RunEnd, RunState,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -42,7 +42,7 @@ use prima::model::Tool;
 use prima::task::{Exit, Token};
 use prima::{
     Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
-    SharedThreadId, Stage, StandingId, ThreadRef,
+    SharedThreadId, Stage, ThreadRef,
 };
 use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
 use tokio::time::sleep;
@@ -53,7 +53,7 @@ use crate::cards::{Cards, Put};
 use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
-use crate::tables::EVENTS;
+use crate::tables::{EVENTS, TurnRow};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Work};
 
 /// Rises when a run ends.
@@ -61,6 +61,10 @@ const RUN_ENDED: Head = Head::new("opus.run.ended");
 
 /// How long a turn goes on from when it began, or was last taken up.
 const TURN_MS: u64 = 60 * 60 * 1_000;
+
+fn remaining(since: u64, now: WallTime) -> Duration {
+    Duration::from_millis(TURN_MS.saturating_sub(now.0.saturating_sub(since)))
+}
 
 const NO_SUCH_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -93,6 +97,11 @@ enum Came {
     /// It was answered at once.
     Answered(Answered),
     Refused(Refusal),
+}
+
+enum Expiry {
+    Renewed(u64),
+    Ended(Landed),
 }
 
 #[derive(Clone)]
@@ -173,7 +182,9 @@ impl Engine {
             match self.read(turn, move |_, rows| turns::open(rows, id)).await {
                 Ok(Some(Some(_))) => return self.hand.take_alone(Doing::Carrying(id)),
                 Ok(Some(None) | None) => return None,
-                Err(why) if !may_pass(&why) => return None,
+                // Nobody waits here for its person's account: `aqua.next`
+                // takes it up once that is read.
+                Err(why) if sanctum::is_paused(&why) || !may_pass(&why) => return None,
                 Err(_) => {}
             }
             let wait = retry(failures)?;
@@ -230,6 +241,9 @@ impl Engine {
                 Ok(_) if revoked.is_cancelled() => break StopReason::StandingEnded,
                 Ok(Left::Over) => return Err(Exit::Done),
                 Ok(Left::Idle) => return Ok(()),
+                // Nothing of it has failed: it is taken up again once its
+                // person's account is read (`aqua.next`).
+                Err(why) if sanctum::is_paused(&why) => return Ok(()),
                 Err(why) => why,
             };
             match why.class {
@@ -286,12 +300,9 @@ impl Engine {
         let id = turn.turn;
         let ended = self.end(turn, move |turns| turns.give_up(id, why));
         match ended.await {
-            Ok(Some(Some(next))) => self.start(next),
-            Ok(Some(None) | None) => {}
-            Err(why) if why.class == Class::Unauthenticated => {}
-            Err(why) => return Err(why),
+            Err(why) if why.class != Class::Unauthenticated => Err(why),
+            Ok(_) | Err(_) => Ok(()),
         }
-        Ok(())
     }
 
     /// Does each step of `turn` in turn, until it has none open, and says
@@ -311,18 +322,8 @@ impl Engine {
                 None => return Ok(Left::Over),
             };
             let open = Arc::new(open);
-            let late = self.store().now().0.saturating_sub(open.since) > TURN_MS;
             let landed = match &open.work {
-                _ if late => {
-                    let late = vec![TurnEvent::Timeout(TimerId::Turn)];
-                    self.lands(turn, &open, late, token).await?
-                }
-                Work::Brain(_) | Work::Tool(_) => {
-                    let Some(events) = self.does(turn, &open, token, mind).await? else {
-                        return Ok(Left::Over);
-                    };
-                    self.lands(turn, &open, events, token).await?
-                }
+                Work::Brain(_) | Work::Tool(_) => self.waits(turn, &open, token, mind).await?,
                 Work::Say { .. } | Work::Put(_) => self.writes(turn, &open, token).await?,
             };
             match landed {
@@ -343,6 +344,39 @@ impl Engine {
         }
     }
 
+    /// Waits for the step under the turn's deadline. If a card renewed the
+    /// hour while the step was running, it keeps waiting for the same call.
+    async fn waits(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        token: &Token,
+        mind: &mut Option<Mind>,
+    ) -> Result<Option<Landed>, Refusal> {
+        let mut answer = pin!(self.does(turn, open, token, mind));
+        let mut since = open.since;
+        loop {
+            let left = remaining(since, self.store().now());
+            if !left.is_zero() {
+                tokio::select! {
+                    biased;
+                    () = sleep(left) => {}
+                    events = &mut answer => {
+                        let Some(events) = events? else {
+                            return Ok(None);
+                        };
+                        return self.lands(turn, open, events, token).await;
+                    }
+                }
+            }
+            match self.times_out(turn, since, token).await? {
+                Some(Expiry::Renewed(start)) => since = start,
+                Some(Expiry::Ended(landed)) => return Ok(Some(landed)),
+                None => return Ok(None),
+            }
+        }
+    }
+
     /// Writes what the step `open` came to. None when the turn is at it no
     /// more, or `token` was cancelled.
     async fn lands(
@@ -352,27 +386,70 @@ impl Engine {
         events: Vec<TurnEvent>,
         token: &Token,
     ) -> Result<Option<Landed>, Refusal> {
-        let lands = move |_: &Self, _: &WriteTx<'_>, turns: &Turns<'_, '_, '_>, of: &Open| {
-            turns.land(of, events.clone())
-        };
-        self.commits(turn, open, token, lands).await
+        let of = open.clone();
+        self.commits_step(turn, token, move |_, _, turns, row| {
+            turns.land(row, &of, events.clone())
+        })
+        .await
     }
 
-    /// Runs `f` as the transaction that lands the step `open`, again while a
-    /// stop waits to be written first.
-    async fn commits(
+    async fn times_out(
         &self,
         turn: &Arc<Carrying>,
-        open: &Arc<Open>,
+        since: u64,
         token: &Token,
-        f: impl Fn(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>, &Open) -> Result<Landed, Refusal>
+    ) -> Result<Option<Expiry>, Refusal> {
+        self.commits(turn, token, move |_, tx, turns, row| {
+            if row.since != since && !remaining(row.since, tx.now()).is_zero() {
+                return Ok(Expiry::Renewed(row.since));
+            }
+            turns.time_out(row).map(Expiry::Ended)
+        })
+        .await
+    }
+
+    /// Checks the current deadline before accepting an answer or making the
+    /// write that lands a step.
+    async fn commits_step(
+        &self,
+        turn: &Arc<Carrying>,
+        token: &Token,
+        f: impl Fn(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>, TurnRow) -> Result<Landed, Refusal>
         + Clone
         + Send
         + 'static,
     ) -> Result<Option<Landed>, Refusal> {
+        let landed = self
+            .commits(turn, token, move |engine, tx, turns, row| {
+                if remaining(row.since, tx.now()).is_zero() {
+                    return turns.time_out(row);
+                }
+                f(engine, tx, turns, row)
+            })
+            .await?;
+        if landed.is_some() {
+            turn.landed.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(landed)
+    }
+
+    /// Runs `f` in the live turn's transaction, again while a stop waits
+    /// to be written first.
+    async fn commits<T: Send + 'static>(
+        &self,
+        turn: &Arc<Carrying>,
+        token: &Token,
+        f: impl Fn(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>, TurnRow) -> Result<T, Refusal>
+        + Clone
+        + Send
+        + 'static,
+    ) -> Result<Option<T>, Refusal> {
+        let id = turn.turn;
         loop {
-            let (of, f) = (open.clone(), f.clone());
-            let landed = self.write(turn, move |engine, tx, turns| f(engine, tx, turns, &of));
+            let f = f.clone();
+            let landed = self.write(turn, move |engine, tx, turns| {
+                f(engine, tx, turns, turns.turn(id)?)
+            });
             match landed.await {
                 Err(why) if why == BEING_STOPPED => {
                     let stopping = Doing::Stopping(turn.person, turn.thread);
@@ -381,12 +458,7 @@ impl Engine {
                         return Ok(None);
                     }
                 }
-                landed => {
-                    if matches!(landed, Ok(Some(_))) {
-                        turn.landed.fetch_add(1, Ordering::Relaxed);
-                    }
-                    return landed;
-                }
+                landed => return landed,
             }
         }
     }
@@ -413,7 +485,13 @@ impl Engine {
         turn: &Arc<Carrying>,
         f: impl FnOnce(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<Option<T>, Refusal> {
-        self.write_in(Lane::Normal, turn, turn.standing, f).await
+        let (engine, turn) = (self.clone(), turn.clone());
+        let written = self.store().write(Lane::Normal, move |tx| {
+            let (sanctum, claim) = (&engine.sanctum, turn.execution());
+            let grant = sanctum.enter_execution(tx, turn.person, claim, turn.standing)?;
+            f(&engine, tx, &engine.turns(tx, &tx.athanor(&grant)))
+        });
+        unless_over(written.await)
     }
 
     /// The same, for ending the turn. It is written before what waits to be
@@ -424,22 +502,11 @@ impl Engine {
         turn: &Arc<Carrying>,
         f: impl FnOnce(&Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<Option<T>, Refusal> {
-        self.write_in(Lane::Control, turn, None, |_, _, turns| f(turns))
-            .await
-    }
-
-    async fn write_in<T: Send + 'static>(
-        &self,
-        lane: Lane,
-        turn: &Arc<Carrying>,
-        standing: Option<StandingId>,
-        f: impl FnOnce(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
-    ) -> Result<Option<T>, Refusal> {
         let (engine, turn) = (self.clone(), turn.clone());
-        let written = self.store().write(lane, move |tx| {
-            let (sanctum, claim) = (&engine.sanctum, turn.execution());
-            let grant = sanctum.enter_execution(tx, turn.person, claim, standing)?;
-            f(&engine, tx, &engine.turns(tx, &tx.athanor(&grant)))
+        let written = self.store().write(Lane::Control, move |tx| {
+            let claim = turn.execution();
+            let grant = engine.sanctum.looks_after(tx, turn.person, claim)?;
+            f(&engine.turns(tx, &tx.athanor(&grant)))
         });
         unless_over(written.await)
     }
@@ -484,7 +551,12 @@ impl Engine {
                 match &who.brain {
                     Thinks::Program(program) => {
                         let asked = (request, program, &who, tools.as_slice());
-                        return self.thinks(turn, open, asked, mind, token).await;
+                        return tokio::select! {
+                            biased;
+                            () = token.cancelled() => Ok(None),
+                            ended = self.waits_for_turn_end(turn) => ended.map(|()| None),
+                            answer = self.thinks(turn, open, asked, mind) => answer,
+                        };
                     }
                     Thinks::Model(model) => {
                         let seen = match request.transcript.newest_picture() {
@@ -518,6 +590,22 @@ impl Engine {
             events.extend(said(&open.work, came));
             events
         }))
+    }
+
+    /// Waits for the fence of `turn` to close. A retryable read leaves the
+    /// program exchange running while the fence is checked again.
+    async fn waits_for_turn_end(&self, turn: &Arc<Carrying>) -> Result<(), Refusal> {
+        let mut changed = self.store().signal(EVENTS);
+        loop {
+            changed.borrow_and_update();
+            let live = match tries(|| self.read(turn, |_, _| Ok(()))).await {
+                Err(why) if may_pass(&why) => continue,
+                read => read?,
+            };
+            if live.is_none() || changed.changed().await.is_err() {
+                return Ok(());
+            }
+        }
     }
 
     /// `picture` as `model` sees it: its bytes, or how it is seen in their
@@ -634,9 +722,8 @@ impl Engine {
         open: &Arc<Open>,
         (request, program, who, tools): (&BrainRequest, &Program, &Crewed, &[Tool]),
         mind: &mut Option<Mind>,
-        token: &Token,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
-        let failed = |why| Ok(Some(vec![TurnEvent::BrainDone(BrainEnd::Failed(why))]));
+        let failed = |why| self.program_failed(turn, why);
         if mind.is_none() {
             let goes_on = open.session.clone().map(|name| BrainSession {
                 name,
@@ -649,13 +736,16 @@ impl Engine {
                 effort: program.effort.clone(),
                 access: program.access.clone(),
                 goes_on,
-                instructions: Some(who.text.clone()),
+                instructions: Some(format!(
+                    "{}\n\nCYFR does not grant permission in a turn. A denial of a program prompt comes from CYFR.",
+                    who.text
+                )),
                 tools: brain::for_program(tools)?,
             };
             let brain = match self.opus.programs().brain(&turn.claim(), start).await {
                 Ok(brain) => brain,
                 Err(why) if why.class == Class::Stale => return Ok(None),
-                Err(why) => return failed(why),
+                Err(why) => return failed(why).await,
             };
             let began = brain.began().clone();
             // One that is new, or another than the turn had, heard nothing.
@@ -668,6 +758,7 @@ impl Engine {
                 posts: Vec::new(),
                 shown: None,
                 made: BTreeSet::new(),
+                denied: false,
                 at: None,
             });
         }
@@ -709,7 +800,7 @@ impl Engine {
                 // It was told this before whoever told it was gone.
                 _ if began.as_ref().is_some_and(|it| has(&it.held)) => Ok(Vec::new()),
                 _ if began.as_ref().is_some_and(|it| has(&it.uncertain)) => {
-                    return failed(brain::NOT_KNOWN_TOLD);
+                    return failed(brain::NOT_KNOWN_TOLD).await;
                 }
                 Next::Results(results) if own(results) => {
                     let sight = match telling.looks(Past::Heard) {
@@ -721,14 +812,14 @@ impl Engine {
                     };
                     let sight = match sight {
                         Ok(sight) => sight,
-                        Err(why) => return failed(why),
+                        Err(why) => return failed(why).await,
                     };
                     let mut told = Vec::new();
                     for came in results {
-                        let (content, failed) = came.told(sight);
-                        match mind.brain.answer(came.call, content, failed).await {
+                        let (content, is_error) = came.told(sight);
+                        match mind.brain.answer(came.call, content, is_error).await {
                             Ok(posted) => told.push(posted),
-                            Err(why) => return Ok(Some(brain_failed(why))),
+                            Err(why) => return failed(why).await,
                         }
                         mind.made.remove(came.call);
                     }
@@ -777,9 +868,9 @@ impl Engine {
                 }
             };
             match told {
-                Err(why) => return failed(why),
+                Err(why) => return failed(why).await,
                 Ok(told) if told.iter().any(|it| matches!(it, BrainPosted::Refused(_))) => {
-                    return failed(UNREADABLE);
+                    return failed(UNREADABLE).await;
                 }
                 Ok(_) => {}
             }
@@ -788,6 +879,7 @@ impl Engine {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
+                notice: None,
                 came: None,
             });
         }
@@ -802,47 +894,89 @@ impl Engine {
             }
             at.has_it = false;
         }
-        if let Some(came) = &at.came {
-            return Ok(Some(came.clone()));
-        }
-        let mut changed = self.store().signal(EVENTS);
         loop {
-            changed.borrow_and_update();
-            // A turn that was stopped is listened for no longer.
-            if self.read(turn, |_, _| Ok(())).await?.is_none() {
-                return Ok(None);
-            }
-            let stirred = either(changed.changed(), token.cancelled());
-            let Some(said) = either(mind.brain.next(), stirred).await else {
-                if token.is_cancelled() {
+            if let Some(body) = at.notice {
+                if self.program_notice(turn, body).await?.is_none() {
                     return Ok(None);
                 }
-                continue;
-            };
-            let events = match said {
+                at.notice = None;
+            }
+            if let Some(came) = &at.came {
+                return Ok(Some(came.clone()));
+            }
+            let events = match mind.brain.next().await {
                 None => Some(brain::over()),
-                Some(said) => {
-                    // What a program asks its person is its own to ask in
-                    // its own window. A turn answers none of it.
-                    if let BrainSaid::Asks(question) = &said {
-                        let declined = BrainReply::Declined;
-                        let _ = mind.brain.reply(&question.question, &declined).await;
+                Some(BrainSaid::Asks(question)) => {
+                    let replied = match brain::rejection(&question) {
+                        Some(reply) => mind.brain.reply(&question.question, &reply).await,
+                        None if !mind.brain.question_is_open(&question.question) => continue,
+                        None => Ok(BrainReplied::Refused),
+                    };
+                    match replied {
+                        Ok(BrainReplied::Withdrawn) => continue,
+                        Ok(replied) => {
+                            at.notice = Some(brain::prompt_notice(&question));
+                            mind.denied = replied == BrainReplied::Taken;
+                            (!mind.denied).then(|| brain_failed(PROGRAM_PERMISSION_DENIED))
+                        }
+                        Err(why) => return failed(why).await,
                     }
+                }
+                Some(BrainSaid::Over(ended)) if ended.asked => {
+                    at.notice = Some(brain::UNANSWERABLE_PROMPT);
+                    Some(brain_failed(PROGRAM_PERMISSION_DENIED))
+                }
+                Some(said) => {
                     if let BrainSaid::Calls(call) = &said {
                         mind.made.insert(call.call.clone());
                     }
                     // What waited for its turn to end is given to it now.
-                    if let (BrainSaid::Rests { .. }, Some(shown)) = (&said, &mut mind.shown) {
-                        shown.waits = false;
+                    if let BrainSaid::Rests { answered, stop, .. } = &said {
+                        if let Some(shown) = &mut mind.shown {
+                            shown.waits = false;
+                        }
+                        let denied = std::mem::take(&mut mind.denied);
+                        if denied
+                            && *stop == BrainStop::Cancelled
+                            && at.hearing.cancelled_here(answered)
+                        {
+                            at.came = Some(brain_failed(PROGRAM_PERMISSION_DENIED));
+                            continue;
+                        }
                     }
                     at.hearing.hears(said)
                 }
             };
             if let Some(events) = events {
-                at.came = Some(events.clone());
-                return Ok(Some(events));
+                at.came = Some(events);
             }
         }
+    }
+
+    async fn program_failed(
+        &self,
+        turn: &Arc<Carrying>,
+        why: Refusal,
+    ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
+        if why.reason == PROGRAM_PERMISSION_DENIED.reason
+            && self
+                .program_notice(turn, brain::UNANSWERABLE_PROMPT)
+                .await?
+                .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(brain_failed(why)))
+    }
+
+    async fn program_notice(
+        &self,
+        turn: &Arc<Carrying>,
+        body: &'static str,
+    ) -> Result<Option<()>, Refusal> {
+        let id = turn.turn;
+        self.write(turn, move |_, _, turns| turns.program_notice(id, body))
+            .await
     }
 
     /// Shows the program the picture of `look` in a post of its own, before
@@ -1010,14 +1144,13 @@ impl Engine {
         open: &Arc<Open>,
         token: &Token,
     ) -> Result<Option<Landed>, Refusal> {
-        let carried = turn.clone();
-        let writes =
-            move |engine: &Self, tx: &WriteTx<'_>, turns: &Turns<'_, '_, '_>, of: &Open| {
-                let step = turns.speaking(of, carried.fence)?;
-                let event = engine.written(tx, turns, &carried, &step, &of.work)?;
-                turns.land(of, vec![event])
-            };
-        self.commits(turn, open, token, writes).await
+        let (carried, of) = (turn.clone(), open.clone());
+        self.commits_step(turn, token, move |engine, tx, turns, row| {
+            let step = Turns::speaking(&of, &row, carried.fence);
+            let event = engine.written(tx, turns, &carried, &step, &of.work)?;
+            turns.land(row, &of, vec![event])
+        })
+        .await
     }
 
     /// What the write `work` comes to in `tx`.
@@ -1151,6 +1284,8 @@ struct Mind {
     shown: Option<Shown>,
     /// The calls this process made and was not told of yet.
     made: BTreeSet<String>,
+    /// The native turn took a turned-down prompt, until it rests.
+    denied: bool,
     /// The step it thinks for.
     at: Option<Thinking>,
 }
@@ -1187,6 +1322,8 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
+    /// A turned-down prompt that still needs to be written to the thread.
+    notice: Option<&'static str>,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
 }

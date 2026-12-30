@@ -198,7 +198,7 @@ A home occupies one of eight states: `closed`, `waking`, `open`, `draining`, `ba
 | Transition | Trigger | Guard and effect |
 |---|---|---|
 | `closed → waking` | Inbound request for its hostname, due `next_wake`, or `home open` | Not `barred`, `moving`, `standby`, or `removed`; below the node's open-home ceiling (otherwise returns `503` with `Retry-After`). `cyfr-hostd` binds the listeners and starts `cyfr-teller` and `cyfrd`. |
-| `waking → open` | `ready` status line received and `/api/health/ready` responds on `http.sock` | Must complete within the 15 s wake deadline (which covers the 10 s an opening may wait for Teller). A home kept in object storage whose file is missing here has 30 minutes more to fetch it; requests are answered `503` with `Retry-After` after 15 s meanwhile. `cyfr-hostd` records the activation. |
+| `waking → open` | `ready` status line received and `/api/health/ready` responds on `http.sock` | The 15 s wake deadline covers the 10 s an opening may wait for Teller. A replicated home has 30 minutes more to fetch its file or finish a copy required to serve. Requests to a replicated home still opening after 15 s get `503` with `Retry-After`. `cyfr-hostd` records the activation. |
 | `waking → closed` | Wake deadline expires without `ready`, or process exits | Queued requests receive `503`; the exit code determines follow-up action. |
 | `open → draining` | Quiet window expires, `home close`, or stack shutdown | Quiet means no active connection through `cyfr-hostd` and the last status line is `idle`. `cyfr-hostd` sends `SIGTERM`; a home never closes itself unilaterally. |
 | `draining → closed` | Process exits | `cyfr-hostd` stores `next_wake` and the generation, then stops `cyfr-teller`. A home exceeding the 40 s drain deadline (against its own 30 s bound) is killed and its lease lapses on its own. |
@@ -238,6 +238,13 @@ The wake latency budget is 150 ms at p95, measured from the first byte of a requ
 
 - `cyfr-hostd` selects the target home by hostname and forwards the raw byte stream to `http.sock`. WebSocket upgrades pass through unchanged and count as open connections.
 - It strips every inbound `Forwarded` and `X-Forwarded-*` header (and request trailers), then sets the forwarded host, scheme (`https`), and client address (`X-Forwarded-For`, using the last valid IP from the local reverse proxy on loopback, falling back to the peer address) itself. A home trusts those headers from `http.sock` alone (using `X-Forwarded-For` exclusively for rate limiting, per [SECURITY.md](../SECURITY.md) §8.1 and [emissary.md](emissary.md) §4.1); nothing else is rewritten.
+- **Bounds.** A client is the one that `X-Forwarded-For` above names, or in `terminate` mode whoever connected. Who counts as one client is the home's to say, which counts the same requests again: [emissary.md](emissary.md) §4.11.
+  - One opening of a home is given 496 connections at once. At most 310 of them are WebSockets, and at most 124 are what one client asks and has no whole answer to yet. So whoever has all of both leaves 62 to what others ask.
+  - A connection is a WebSocket once the home has answered `101`, and is no request of its client's from then on. How many of a home's are one client's is not bounded here: the home counts by itself, for each client, the sockets of whoever it does not know yet.
+  - The listener has 8,192 connections at once, and the rest wait to be accepted. At most 5,120 of them are WebSockets, of all homes together, so that 3,072 are left for requests; and at most 1,280 of those are one client's, so that nobody keeps others from a home that is not theirs. Of those that are no WebSockets one client has at most 512, whichever homes they are for. In `terminate` mode those are the client's from the moment it connects, and one more is closed before the TLS handshake. From a proxy a connection is the client's whose request it has, until the request is over with all that was left of it.
+  - What is past a bound is answered `503` with `Retry-After`, and of one client's 513th request nothing more is read.
+  - What is left of a request's body once the home has answered or is gone, or the request was refused, has 10 s to come, or its connection is closed. A home's answer does not wait for it. Before that a body takes as long as it does.
+  - An operator's proxy that names no client has all of them counted as one.
 - Requests for an unknown hostname and requests for a removed home's hostname both return `421`.
 - Request and response bodies stream directly; body size limits are enforced by the home.
 - Access logs record only the home ID, HTTP status class, byte counts, and duration—never a path, query string, header, or body. A query can carry a credential: a provider returns a grant's `state` and `code` on `/auth/oauth/callback` ([prism.md](prism.md) §4.8).
@@ -359,7 +366,8 @@ A transfer that this node began after the backup was made has no row at all. It 
 - **It holds the key; the home does not.** `serve --replica-bucket NAME --replica-region REGION --replica-credentials FILE` names the bucket and a file (`0600`, root's) with the key to it. `--replica-endpoint` names an S3 storage other than AWS, and `--replica-prefix` what every key begins with. The key is in no description, log, or setting that is kept.
 - **It relays.** Beside each such home it serves `run/replica.sock`: mode `0600`, given to `uid_cyfrd`, and each connection's user is asked of the kernel (`SO_PEERCRED`). A home can `get`, `put` (optionally only where nothing is, or only in the place of a version), `delete`, and `list` its claim, log, copies, and blobs. The relay puts `homes/<home_id>/` before every key, so a home has no way to name another's. Bodies stream through and are neither kept nor read, and S3 holds each to the digest it was signed with. `replica_wire.json` pins the wire; `internal/homesock/` is the socket and its framing, and serves any other home socket the same way.
 - **It says only what it knows.** An answer that a write was not done because of what is there means that and nothing else; one that met another write at the same moment (`409`), or that did not come in time, is unknown and is asked again. It answers a home once nothing reads the body any more, however early the storage answered. A deletion that is unknown may be done at any time after, and no home counts on the contrary.
-- **It proves the storage first.** Everything rests on the storage refusing a write whose condition is not met. At start `cyfr-hostd` tries both conditions, met and unmet, on a key of its own. A storage that accepts what it must refuse ends the start before any home is served. One that does not answer keeps back only the homes in it, and is tried again when one is asked for.
+- **It holds writes of the claim to the readers' limit** ([arca.md](arca.md) §4.10). A claim put with a body over that limit is refused at the relay.
+- **It proves the storage first.** Everything rests on the storage refusing a write whose condition is not met. At start `cyfr-hostd` tries both conditions, met and unmet, on a key of its own. A storage that accepts what it must refuse ends the start before any home is served. One that does not answer, or whose answer breaks off, keeps back only the homes in it, and is tried again when one is asked for. It is tried once for all that wait for it, and each of them waits no longer than it has itself: a home closes at once meanwhile.
 - **It forgets.** `home remove` first writes in the claim that the home is removed, then deletes all of its prefix, the claim last. A home whose claim names another node keeps everything there.
 
 **What an operator has to know.**
@@ -568,6 +576,7 @@ The following isolation and fail-closed invariants hold across every hosting nod
 | Rule | Enforced by |
 |---|---|
 | Fail closed on routing | Unknown hostnames, `barred` homes, and capacity-exceeded nodes are refused; nothing falls through to a default home. |
+| No client keeps others out | What a client asks is counted for it at a home and at the listener, below what each takes in all, and WebSockets leave room for it (§4.3). |
 | No ambient authority to a home | The home description and listeners arrive strictly as file descriptors; the child environment is empty. |
 | The keyring belongs to Teller | `teller/` and `incoming/` are owned by `uid_teller`; neither `cyfrd` nor `cyfr-hostd` ever opens a file in them, including during transfers and on a standby (Teller seals its own export). |
 | The bucket's key is the operator's | In a file of root's alone, read by `cyfr-hostd`, and in no description, log, or kept setting. A home reaches only its own prefix, by a socket only its own user is answered at. |
@@ -616,7 +625,7 @@ Verification for `enterprise/` splits into fast pure-rule checks, full race-chec
 | Benchmark | 20-home private RSS and wake latency benchmarks | `enterprise/bench/` | Reported, then enforced as a ceiling |
 | License boundary | Confirms no Apache-licensed component depends on `enterprise/` | `tests/license_boundary_test.py` | — |
 | Real programs | A home of the real `cyfrd` and `cyfr-teller`: opened, killed, moved, taken over, and refused with files that were put back | `enterprise/test/boot.sh PROGRAMS`, CI job `real-programs` | Under 2 min |
-| Parity proof | Create home, open setup link, sign in, close, wake on request, and remove | `tests/release-boot/enterprise.sh`, CI job `release-enterprise` | — |
+| Parity proof | Create home, open setup link, sign in, close, wake on request, and remove | `tests/release-boot/enterprise.sh`, on the hosting machine's image; CI job `hosting` | — |
 
 CI lane: `kernel-fortress.yml` ([VERIFICATION.md](../VERIFICATION.md)).
 

@@ -5,6 +5,8 @@
 //! thread is said there and waits its turn, their answer is good however
 //! long they take, and none of it is lost to who was quicker.
 
+use std::time::Duration;
+
 use arca::Delivery;
 use opus::RunState;
 use opus::testkit::Scripted;
@@ -17,8 +19,8 @@ use aqua::ops::ThreadStopAnswer;
 
 use super::assistant::{asked_on, fires, hears, owes, schedule, workspace};
 use super::turns::{
-    Home, Meanwhile, calls, ended, home, home_with, me, says, turn, turns_of, until_it_waits,
-    waiting,
+    Home, Meanwhile, calls, ended, held_up, home, home_with, me, says, turn, turns_of,
+    until_it_waits, waiting,
 };
 
 fn card(n: u8) -> CardId {
@@ -181,13 +183,20 @@ async fn a_yes_to_an_older_card_waits_for_the_turn_that_waits_now() {
     assert!(!read.contains(&"Stopped".to_owned()), "{read:?}");
 }
 
+/// It goes on by itself once her stop has ended the other, and on a disk
+/// that is nearly full once there is room: the stop waits for none.
 #[tokio::test]
-async fn a_stop_lets_what_waited_for_the_thread_go_on() {
+async fn a_stop_lets_what_waited_for_the_thread_go_on_once_there_is_room() {
     let script = Scripted::default()
         .then(keeps_a_note())
         .then(Ok(RunState::Running))
         .then(ended(&says("Watered.")));
-    let home = home(script);
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
     testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
@@ -204,14 +213,225 @@ async fn a_stop_lets_what_waited_for_the_thread_go_on() {
     settles(&home, card(5), true).await;
     assert!(home.begun().is_none());
     keeps(&home);
+    let leaves_free = |free| {
+        clock.leave_free(free);
+        arca::testkit::look_at_disk(home.sanctum.store());
+    };
+    leaves_free(0);
     let stopped = home.stop(me(), thread).await.unwrap();
     assert!(matches!(stopped, ThreadStopAnswer::Stopped { turn } if turn != first));
     assert_eq!(carried.await, Exit::Done);
+    let next = aqua::testkit::delivers(&home.aqua, "aqua.next").await;
+    assert_eq!(next, Err(arca::StoreError::Depleted));
+    assert!(home.begun().is_none());
+    assert_eq!(home.fence(me(), first).await, None);
+    leaves_free(2 * arca::testkit::MARK);
+    hears(&home, "aqua.next").await;
     assert_eq!(home.fence(me(), first).await, Some(2));
     home.carry().await;
     let read = said(&home, thread).await;
     assert_eq!(read[read.len() - 2..], ["aqua: Watered.", "Answered"]);
     assert_eq!(home.tools_asked(), ["note.add", "note.add"]);
+}
+
+/// A schedule's turn that waited at `card(5)`, which `me` has said yes to
+/// while another turn goes on in its thread: the schedule, the thread, that
+/// first turn and whoever carries the other.
+async fn waits_behind(
+    home: &Home,
+) -> (
+    prima::StandingId,
+    ThreadId,
+    TurnId,
+    prima::task::BoxFuture<'static, Exit>,
+) {
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(home).await;
+    let schedule = schedule(home, thread, "Water the plants").await;
+    asks_first(home, card(5));
+    fires(home, schedule, thread, 1).await;
+    home.carry().await;
+    let first = turn(home, thread).await;
+    let asks = json!({ "body": "Hi", "thread": thread });
+    home.send(&person(me()), "k1", asks).await.unwrap();
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    settles(home, card(5), true).await;
+    assert!(home.begun().is_none());
+    (schedule, thread, first, carried)
+}
+
+/// While her account cannot be read all of hers waits, and only what takes
+/// away is done: she stops one turn, and the other she had said yes to begins
+/// once her account is read again, with her yes still good.
+#[tokio::test]
+async fn what_waits_for_the_thread_waits_for_its_persons_account_too() {
+    let script = Scripted::default()
+        .then(keeps_a_note())
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Watered.")));
+    let home = home(script);
+    let (_, thread, first, carried) = waits_behind(&home).await;
+    testing::pauses(&home.sanctum, me()).await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, Exit::Done);
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    assert_eq!(home.fence(me(), first).await, None);
+
+    keeps(&home);
+    testing::resumes(&home.sanctum, me()).await;
+    hears(&home, "aqua.next").await;
+    assert_eq!(home.fence(me(), first).await, Some(2));
+    home.carry().await;
+    assert_eq!(home.tools_asked(), ["note.add", "note.add"]);
+    let read = said(&home, thread).await;
+    assert_eq!(read[read.len() - 2..], ["aqua: Watered.", "Answered"]);
+}
+
+/// Her turn waits at a card as her account is closed. Her yes to it once she is
+/// back takes up nothing from before, though nobody has heard yet that her
+/// account is read again: the turn ends there.
+#[tokio::test]
+async fn a_yes_takes_up_no_turn_from_before_an_account_was_closed() {
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default().then(keeps_a_note()), parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    asks_first(&home, card(5));
+    let thread = home.say("k1", "Water the plants").await;
+    home.carry().await;
+    let first = turn(&home, thread).await;
+    assert_eq!(home.fence(me(), first).await, Some(1));
+
+    clock.advance_ms(1);
+    let sanctum = home.sanctum.clone();
+    let closed = home.sanctum.store().write(arca::Lane::Control, move |tx| {
+        testing::closes_account(&sanctum, tx, &format!("of {}", me()))
+    });
+    closed.await.unwrap();
+    clock.advance_ms(1);
+    testing::resumes(&home.sanctum, me()).await;
+    settles(&home, card(5), true).await;
+    assert!(home.begun().is_none());
+    assert_eq!(stands(&home, first).await, "stopped");
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    assert_eq!(home.tools_asked(), ["note.add"]);
+}
+
+/// The directory says that `me`'s account is closed, and serves it again.
+async fn closes_and_opens(home: &Home) {
+    let sanctum = home.sanctum.clone();
+    let closed = home.sanctum.store().write(arca::Lane::Control, move |tx| {
+        testing::closes_account(&sanctum, tx, &format!("of {}", me()))
+    });
+    closed.await.unwrap();
+    testing::resumes(&home.sanctum, me()).await;
+}
+
+/// What nobody watched ended at her card, and her account was closed and read
+/// again. A yes she gave before that begins nothing, though it is heard of
+/// after. One she gives after it is as good as any.
+#[tokio::test]
+async fn a_yes_from_before_an_account_was_closed_is_worth_nothing_however_late() {
+    for before in [true, false] {
+        let script = Scripted::default()
+            .then(keeps_a_note())
+            .then(ended(&says("Watered.")));
+        let home = home(script);
+        testing::resident(&home.sanctum, me()).await;
+        let thread = workspace(&home).await;
+        let schedule = schedule(&home, thread, "Water the plants").await;
+        asks_first(&home, card(5));
+        fires(&home, schedule, thread, 1).await;
+        home.carry().await;
+        let first = turn(&home, thread).await;
+        assert_eq!(stands(&home, first).await, "waiting");
+
+        let says_yes = async || testing::settle(&home.sanctum, me(), card(5), true).await;
+        if before {
+            says_yes().await;
+        }
+        closes_and_opens(&home).await;
+        if !before {
+            says_yes().await;
+        }
+        keeps(&home);
+        hears(&home, "aqua.card").await;
+        hears(&home, "aqua.next").await;
+        home.carry().await;
+        let (ended, asked) = if before {
+            ("stopped", 1)
+        } else {
+            ("answered", 2)
+        };
+        assert_eq!(stands(&home, first).await, ended, "{before}");
+        assert_eq!(home.tools_asked().len(), asked, "{before}");
+        assert_eq!(home.runs.started().len(), asked, "{before}");
+    }
+}
+
+/// A schedule had fired before her account was closed, and Aqua hears of that
+/// once it is read again. It is said in its thread, and nothing is done.
+#[tokio::test]
+async fn what_fired_before_an_account_was_closed_begins_nothing_however_late() {
+    let home = home(Scripted::default().then(ended(&says("Watered."))));
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Water the plants").await;
+    let fired = async |nth: u64| {
+        let fired = opus::ScheduleFired {
+            schedule,
+            due_at: nth,
+            thread,
+        };
+        let source = format!("{schedule}:{nth}");
+        owes(&home, opus::SCHEDULE_FIRED, source, json!(fired)).await;
+    };
+    fired(1).await;
+    closes_and_opens(&home).await;
+    hears(&home, "aqua.wake").await;
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    assert_eq!(
+        said(&home, thread).await,
+        ["home: Water the plants", "Stopped"]
+    );
+    // The next time it fires is after.
+    fired(2).await;
+    hears(&home, "aqua.wake").await;
+    home.carry().await;
+    assert_eq!(said(&home, thread).await.last().unwrap(), "Answered");
+    assert_eq!(home.runs.started().len(), 1);
+}
+
+/// What a schedule asked for goes on by nobody once the schedule acts no more,
+/// though its person had said yes to it: it ends, and holds up nothing.
+#[tokio::test]
+async fn a_yes_to_what_acts_no_more_begins_nothing() {
+    let script = Scripted::default()
+        .then(keeps_a_note())
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Hello.")));
+    let home = home(script);
+    let (schedule, thread, first, carried) = waits_behind(&home).await;
+    home.rights.end_standing(schedule);
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, Exit::Done);
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    assert_eq!(home.fence(me(), first).await, None);
+    assert_eq!(stands(&home, first).await, "stopped");
+    let more = json!({ "body": "Still there?", "thread": thread });
+    home.send(&person(me()), "k2", more).await.unwrap();
+    home.carry().await;
+    let read = said(&home, thread).await;
+    assert_eq!(read[read.len() - 2..], ["aqua: Hello.", "Answered"]);
+    assert_eq!(home.tools_asked(), ["note.add"]);
 }
 
 #[tokio::test]
@@ -237,6 +457,62 @@ async fn a_yes_after_more_than_an_hour_is_a_yes() {
     let told = prima::json::write(&home.runs.started()[1].input);
     assert!(told.contains(r#"{\"added\":{\"note\":\"1\"}}"#), "{told}");
     assert_eq!(home.fence(me(), id).await, None);
+    assert_eq!(stands(&home, id).await, "answered");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_card_renews_the_hour_while_a_call_is_running() {
+    a_card_renews_a_running_call(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_card_renews_the_hour_when_a_running_call_answers() {
+    a_card_renews_a_running_call(false).await;
+}
+
+async fn a_card_renews_a_running_call(timer_elapsed: bool) {
+    let mut both = calls("note-add", r#"{"body":"Milk"}"#);
+    both["ok"]["content"].as_array_mut().unwrap().push(json!({
+        "tool-call": { "id": "c2", "name": "note-list", "arguments": "{}" }
+    }));
+    let script = Scripted::default()
+        .then(ended(&both))
+        .then(ended(&says("Done.")));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    let card = card(5);
+    asks_first(&home, card);
+    home.tool_says(&json!({ "notes": ["Bread"] }), ScopeSet::new());
+    keeps(&home);
+    // Even an extra dispatch is answered, so the test can count retries.
+    keeps(&home);
+    home.before_the_answer(Box::new(|| Box::pin(async {})));
+    let (answer, held) = held_up();
+    home.before_the_answer(held.unwrap());
+
+    let thread = home.say("k1", "Check the notes and keep one").await;
+    let id = turn(&home, thread).await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    assert_eq!(home.tools_asked(), ["note.add", "note.list"]);
+    clock.advance_ms(59 * 60 * 1_000);
+    settles(&home, card, true).await;
+    clock.advance_ms(2 * 60 * 1_000);
+    if timer_elapsed {
+        tokio::time::advance(Duration::from_secs(60 * 60 + 1)).await;
+        assert_eq!(until_it_waits(&mut carried).await, None);
+    }
+
+    answer.send(()).expect("the same tool call still waits");
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    assert_eq!(home.tools_asked(), ["note.add", "note.list", "note.add"]);
+    let told = prima::json::write(&home.runs.started()[1].input);
+    assert!(told.contains("Bread"), "{told}");
     assert_eq!(stands(&home, id).await, "answered");
 }
 
@@ -401,6 +677,7 @@ async fn what_her_stop_held_back_stays_so_when_an_older_turn_she_said_yes_to_end
     keeps(&home);
     home.stop(me(), thread).await.unwrap();
     assert_eq!(carried.await, Exit::Done);
+    hears(&home, "aqua.next").await;
     assert_eq!(home.fence(me(), first).await, Some(2));
     home.carry().await;
     // The older one has ended, and nothing else began.
@@ -513,6 +790,7 @@ mod of_the_homes_own {
     use std::sync::Arc;
 
     use aqua::Aqua;
+    use aqua::ops::thread::ThreadEvent;
     use aqua::ops::{
         CrewHandlers, CrewSet, CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
     };
@@ -520,7 +798,8 @@ mod of_the_homes_own {
     use opus::RunState;
     use opus::testkit::Scripted;
     use prima::task::Exit;
-    use prima::{CardId, Refusal, Revision, StandingId, ThreadId};
+    use prima::{Actor, CardId, Refusal, Revision, StandingId, ThreadId, TurnId};
+    use sanctum::cards::Withdrawal;
     use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
     use sanctum::testing::{self, alice};
     use sanctum::{Caller, RawCall, RawSubject, Sanctum};
@@ -528,7 +807,7 @@ mod of_the_homes_own {
     use serde_json::value::to_raw_value;
 
     use super::super::assistant::hears;
-    use super::super::live::{live, say, signs_in};
+    use super::super::live::{closes, live, say, signs_in};
     use super::super::turns::{Home, calls, ended, raw, says, until_it_waits, waiting};
 
     fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
@@ -562,8 +841,13 @@ mod of_the_homes_own {
 
     /// `who` allows once what they are asked on, and whoever asked hears.
     async fn allows(sanctum: &Sanctum, aqua: &Aqua, who: &Caller) {
+        settles_as(sanctum, aqua, who, "allow_once").await;
+    }
+
+    /// The same, with `verdict`.
+    async fn settles_as(sanctum: &Sanctum, aqua: &Aqua, who: &Caller, verdict: &str) {
         let (card, revision) = card_of(sanctum, who).await.expect("they are asked");
-        let verdict = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
+        let verdict = json!({ "card": card, "revision": revision, "verdict": verdict });
         let raw = RawCall::new(to_raw_value(&verdict).unwrap().into());
         let settle = sanctum.gate().admit::<SystemSettle>(who, raw).await;
         SystemHandlers::settle(sanctum, settle.unwrap())
@@ -678,6 +962,58 @@ mod of_the_homes_own {
         assert_eq!(home.tools_asked(), ["file.write"; 4]);
         assert_eq!(last(&home, &me, thread).await, "Answered");
         assert!(matches!(ended().await, Delivery::Passed(_)));
+    }
+
+    /// Such a turn waits as her account is closed and read again. Her no to its
+    /// card then, or a card that is withdrawn, is no new asking: the turn from
+    /// before ends, and her model is not asked again.
+    #[tokio::test]
+    async fn a_card_that_ends_without_a_yes_takes_up_nothing_from_before_a_closing() {
+        for is_withdrawn in [false, true] {
+            let script = Scripted::default()
+                .then(writes_a_file("notes/list.md"))
+                .then(ended(&says("Then not.")));
+            let (home, _teller) = live(script);
+            let (me, _) = signs_in(&home, &alice()).await;
+            writes_files(&home, &me).await;
+            let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
+            fires(&home, &me, schedule, thread).await;
+            home.carry().await;
+            assert_eq!(last(&home, &me, thread).await, "Waiting");
+            let id = turn_of(&home, &me, thread).await;
+
+            closes(&home, &alice()).await;
+            let person = me.person().unwrap();
+            testing::resumes(&home.sanctum, person).await;
+            let (me, _) = signs_in(&home, &alice()).await;
+            if is_withdrawn {
+                let sanctum = home.sanctum.clone();
+                let withdrawn = home.sanctum.store().write(Lane::Control, move |tx| {
+                    let asker = Actor::Turn { id, person };
+                    sanctum.cards().withdraw(tx, asker, Withdrawal::Superseded)
+                });
+                withdrawn.await.unwrap();
+                hears(&home, "aqua.card").await;
+            } else {
+                settles_as(&home.sanctum, &home.aqua, &me, "deny").await;
+            }
+            hears(&home, "aqua.next").await;
+            home.carry().await;
+            let on = format!("withdrawn: {is_withdrawn}");
+            assert!(card_of(&home.sanctum, &me).await.is_none(), "{on}");
+            assert_eq!(last(&home, &me, thread).await, "Stopped", "{on}");
+            assert_eq!(home.runs.started().len(), 1, "{on}");
+        }
+    }
+
+    /// The first turn of `thread`.
+    async fn turn_of(home: &Home, me: &Caller, thread: ThreadId) -> TurnId {
+        let mut events = home.events(me, thread, None).await.unwrap();
+        loop {
+            if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
+                return turn.id;
+            }
+        }
     }
 
     /// She says yes as soon as she is asked, and stops the turn before the

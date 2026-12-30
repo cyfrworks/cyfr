@@ -26,6 +26,7 @@
     {"why": "teller_silent", "code": 75, "exit_line": false},
     {"why": "listener_taken", "code": 75, "exit_line": false},
     {"why": "claim_unknown", "code": 75, "exit_line": false},
+    {"why": "claim_too_large", "code": 78, "exit_line": false},
     {"why": "witness_silent", "code": 75, "exit_line": false},
     {"why": "unshipped", "code": 75, "exit_line": false},
     {"why": "claim_lost", "code": 76, "exit_line": false},

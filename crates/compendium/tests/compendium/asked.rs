@@ -13,14 +13,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::AthanorRead;
 use arca::testkit::Clock;
 use compendium::Shipped;
+use compendium::ops::registry::Registry;
 use compendium::ops::{
-    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
-    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryHandlers, RegistrySet,
-    SourceHandlers, SourceWrite,
+    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryDeactivateAnswer, EntryFork,
+    EntryHandlers, EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd,
+    RegistryHandlers, RegistryInspect, RegistrySearch, RegistrySet, SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
-use prima::dest::{Destination, HostPattern, Method, Scheme};
-use prima::op::TurnApproval;
+use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::op::{CameTo, TurnApproval};
 use prima::teller::{CredentialKind, Job};
 use prima::{CardId, Catalog, EntryId, GateRejection, Generation, Refusal, Seq, TurnId};
 use sanctum::ops::{
@@ -51,6 +52,11 @@ impl ExecutionFences for Fences {
     }
 }
 
+/// Another credential of theirs for the first registry.
+fn spare() -> EntryId {
+    EntryId::mint(1, [9; 10])
+}
+
 /// Another registry its person has a credential for, and that credential.
 const ELSEWHERE: &str = "https://203.0.113.8";
 
@@ -58,8 +64,10 @@ fn another() -> EntryId {
     EntryId::mint(1, [8; 10])
 }
 
+/// Has a source written at whichever revision it is at.
+const NOW: u64 = u64::MAX;
 /// Every entry a test touches.
-const ENTRIES: [&str; 14] = [
+const ENTRIES: [&str; 15] = [
     "r:local.kept",
     "r:local.other",
     "r:local.made",
@@ -70,6 +78,7 @@ const ENTRIES: [&str; 14] = [
     "r:alice.sea",
     "r:alice.weather",
     "t:local.page",
+    "t:local.built",
     "t:local.mine",
     "t:local.yours",
     "s:local.kept",
@@ -99,8 +108,19 @@ fn builds() -> FakeBuilds {
             builds = builds.builds(sources, Ok(outputs));
         }
     }
-    builds
+    let source = BUILT.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
+    let page = vec![("dist/index.html".to_owned(), b"<p>".to_vec())];
+    builds.builds(FakeBuilds::sources(&source), Ok(page))
 }
+
+/// The source of a tincture that a tool builds.
+const BUILT: [(&str, &str); 2] = [
+    (
+        "cyfr-manifest.json",
+        r#"{"name":"built","publisher":"local","tincture":{"build":{"tool":"vite"},"entry":"dist/index.html"},"version":"1.0.0"}"#,
+    ),
+    ("src/main.ts", "let a: number;"),
+];
 
 /// A person at home, and their Aqua at work in one step of a turn.
 struct Turned {
@@ -155,6 +175,7 @@ impl Turned {
         }
         for (id, name, host, port) in [
             (credential(), "My registry", "203.0.113.7", 5_000),
+            (spare(), "My spare", "203.0.113.7", 5_000),
             (another(), "The other one", "203.0.113.8", 443),
         ] {
             let kept = VaultEntry {
@@ -165,7 +186,7 @@ impl Turned {
                     hosts: vec![HostPattern::parse(host).unwrap()],
                     scheme: Scheme::Https,
                     port,
-                    methods: vec![Method::Get],
+                    methods: vec![Method::Get, Method::Head],
                     paths: Vec::new(),
                 },
                 disclosable: false,
@@ -200,16 +221,23 @@ impl Turned {
 
     /// Its person uses both registries, the first with `credential`.
     async fn uses(&self, credential: EntryId) {
-        let registries = json!([
-            { "address": AT, "credential": credential },
-            { "address": ELSEWHERE, "credential": another() },
-        ]);
-        self.does("registry.set", json!({ "registries": registries }))
-            .await;
+        let of = |address: &str, credential| Registry {
+            address: address.to_owned(),
+            credential: Some(credential),
+        };
+        let registries = vec![of(AT, credential), of(ELSEWHERE, another())];
+        let compendium = &self.home.compendium;
+        compendium::testkit::chooses(compendium, athanor_of(me()), registries).await;
     }
 
     /// The call of `named` that `who` makes, under a key of its own.
     async fn calls(&self, who: &Caller, named: &str, args: Value) -> Result<Value, Refusal> {
+        let mut args = args;
+        if args["at"] == NOW {
+            let inspects = json!({ "entry": args["entry"] });
+            let read = Box::pin(self.calls(&self.me, "entry.inspect", inspects)).await?;
+            args["at"] = read["entry"]["source"]["revision"].clone();
+        }
         static KEYS: AtomicU64 = AtomicU64::new(0);
         let key = format!("call-{}", KEYS.fetch_add(1, Ordering::Relaxed));
         self.calls_under(who, named, args, key).await
@@ -256,12 +284,30 @@ impl Turned {
             "entry.publish" => answer!(EntryPublish, EntryHandlers::publish),
             "entry.pull" => answer!(EntryPull, EntryHandlers::pull),
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
+            "registry.add" => answer!(RegistryAdd, RegistryHandlers::add),
+            "registry.inspect" => answer!(RegistryInspect, RegistryHandlers::inspect),
+            "registry.search" => answer!(RegistrySearch, RegistryHandlers::search),
             "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
             _ => panic!("{named} is called by no test"),
         };
         let answered = answered.map_err(|why: GateRejection| why.refusal().clone())?;
         Ok(serde_json::from_str(answered.get()).unwrap())
+    }
+
+    /// Their registries with what `changes` says in place of what they have.
+    async fn sets(&self, changes: Value) -> Result<Value, Refusal> {
+        let there = self.does("registry.inspect", json!({})).await;
+        let there = &there["registries"];
+        let mut args = json!({
+            "seen": there["revision"],
+            "registries": there["registries"],
+            "namespaces": there["namespaces"],
+        });
+        for (name, changed) in changes.as_object().unwrap() {
+            args[name] = changed.clone();
+        }
+        self.calls(&self.me, "registry.set", args).await
     }
 
     /// Its person does it themselves, whom nobody asks.
@@ -465,7 +511,7 @@ fn at_home() -> Vec<Done> {
             named: "build.compile",
             call: json!({ "entry": "r:local.made" }),
             undone: vec![removes("r:local.made"), source(0, "1.0.0")],
-            next: vec![source(1, "1.1.0")],
+            next: vec![source(NOW, "1.1.0")],
             version: json!({ "entry": "r:local.made" }),
             other: json!({ "entry": "r:local.more" }),
         },
@@ -499,7 +545,7 @@ fn at_home() -> Vec<Done> {
             call: file("r:local.mine", 0, "a.txt"),
             undone: vec![removes("r:local.mine")],
             next: Vec::new(),
-            version: file("r:local.mine", 1, "b.txt"),
+            version: file("r:local.mine", NOW, "b.txt"),
             other: file("r:local.yours", 0, "a.txt"),
         },
     ]
@@ -614,7 +660,7 @@ async fn what_was_allowed_for_good_is_so_of_every_version_of_that_entry_alone() 
 #[tokio::test]
 async fn nothing_that_was_allowed_of_an_entry_outlives_it() {
     let home = Turned::new().await;
-    let writes = |entry: &str| json!({ "entry": entry, "at": 1, "path": "a.txt", "content": { "text": "one" } });
+    let writes = |entry: &str| json!({ "entry": entry, "at": NOW, "path": "a.txt", "content": { "text": "one" } });
     let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" });
     let activates = |entry: &str| json!({ "entry": entry });
     let allowed = [
@@ -673,7 +719,7 @@ async fn a_yes_ends_with_its_entry(is_late: bool) {
     let removes = |entry: &str| ("entry.remove", json!({ "entry": entry }));
     let writes = |entry: &str| {
         let content = json!({ "text": "one" });
-        let args = json!({ "entry": entry, "at": 1, "path": "a.txt", "content": content });
+        let args = json!({ "entry": entry, "at": NOW, "path": "a.txt", "content": content });
         ("source.write", args)
     };
     let of_it = [removes("r:local.made"), writes("r:local.made")];
@@ -807,7 +853,7 @@ async fn each_version_of_a_scroll_is_asked_about_for_itself() {
 #[tokio::test]
 async fn a_card_shows_what_of_a_scroll_would_run() {
     let skill: (&str, &[u8]) = ("skills/a/SKILL.md", b"---\nname: a\n---\nRead b.");
-    let runs: [(&str, &[u8]); 7] = [
+    let runs: [(&str, &[u8]); 8] = [
         (
             ".claude-plugin/plugin.json",
             br#"{"name":"a","hooks":{},"mcpServers":{}}"#,
@@ -816,11 +862,15 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
         ("hooks/hooks.json", b"{}"),
         ("hooks/pre.sh", b"#!/bin/sh\n"),
         skill,
+        (
+            "skills/a/agents/openai.yaml",
+            b"dependencies:\n  tools:\n    - type: mcp\n      value: a\n",
+        ),
         ("skills/a/go.py", b"print()"),
         ("skills/a/broken.json", b"{"),
     ];
     let bytes: usize = runs.iter().map(|(_, bytes)| bytes.len()).sum();
-    let all = format!("7, {bytes} bytes in all");
+    let all = format!("8, {bytes} bytes in all");
     let one = format!("1, {} bytes in all", skill.1.len());
     let cases = [
         (
@@ -832,8 +882,11 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
                     "Hooks?",
                     ".claude-plugin/plugin.json, hooks/hooks.json, hooks/pre.sh",
                 ),
-                ("MCP servers", "2"),
-                ("MCP servers?", ".claude-plugin/plugin.json, .mcp.json"),
+                ("Files that may bring a server", "3"),
+                (
+                    "Files that may bring a server?",
+                    ".claude-plugin/plugin.json, .mcp.json, skills/a/agents/openai.yaml",
+                ),
                 ("Scripts", "2"),
                 ("Scripts?", "hooks/pre.sh, skills/a/go.py"),
                 ("Settings CYFR cannot read", "1"),
@@ -845,7 +898,7 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
             vec![
                 ("Files", one.as_str()),
                 ("Hooks", "None"),
-                ("MCP servers", "None"),
+                ("Files that may bring a server", "None"),
                 ("Scripts", "None"),
             ],
         ),
@@ -879,6 +932,50 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
     }
 }
 
+/// The card counts the files that may bring a server, not the servers, and says
+/// that there is none only of a pack whose settings all read.
+#[tokio::test]
+async fn a_card_says_no_more_of_a_scroll_than_was_read() {
+    let servers = "Files that may bring a server";
+    let untold = "None found, and some settings could not be read";
+    let two = "tools:\n  - {type: mcp, value: a}\n  - {type: mcp, value: b}\n";
+    let cases = [
+        ("a.yaml", "a: &b mcp\ntype: *b\n", untold),
+        ("agents/openai.yaml", "description: !custom note\n", untold),
+        ("a.json", "{", untold),
+        ("a.json", r#"{"example":{"type":"mcp"}}"#, "1"),
+        ("a.toml", "[lsp_servers.a]\n", "1"),
+        ("agents/openai.yaml", two, "1"),
+    ];
+    for (path, text, said) in cases {
+        let home = Turned::new().await;
+        home.ships_scroll("pack", "1.0.0", &[("SKILL.md", b"")])
+            .await;
+        let files: [(&str, &[u8]); 2] = [("SKILL.md", b"a"), (path, text.as_bytes())];
+        home.ships_scroll("pack", "1.1.0", &files).await;
+        let call = activates("s:local.pack:1.1.0");
+        let card = home.asked("entry.activate", &call).await;
+        let (_, _, facts) = home.shown(card).await;
+        let of = |label: &str| {
+            let fact = facts.iter().find(|(it, _)| it == label);
+            fact.map(|(_, value)| value.as_str())
+        };
+        let (others, unread) = match said {
+            "1" => ("None", None),
+            _ => (untold, Some(path)),
+        };
+        assert_eq!(of(servers), Some(said), "{text}");
+        assert_eq!(
+            (of("Hooks"), of("Scripts")),
+            (Some(others), Some(others)),
+            "{text}"
+        );
+        assert_eq!(of("Settings CYFR cannot read?"), unread, "{text}");
+        let listed = (said == "1").then_some(path);
+        assert_eq!(of(&format!("{servers}?")), listed, "{text}");
+    }
+}
+
 /// A pack that has as many of each as it can, at paths as long as they may be,
 /// is asked about all the same, and what is not shown is counted.
 #[tokio::test]
@@ -904,11 +1001,45 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
         let named = facts.iter().filter(|(it, _)| it == label);
         named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
     };
-    for label in ["Hooks", "MCP servers", "Scripts"] {
+    for label in ["Hooks", "Files that may bring a server", "Scripts"] {
         assert_eq!(of(label), ["200"], "{label}");
         assert!(!of(&format!("{label}?")).is_empty(), "{label}");
     }
     assert_eq!(of("Not shown").len(), 4);
+}
+
+/// A turn that asks its person whether to switch an entry off, and goes before
+/// it is answered, switched nothing off: what is kept of its call says that
+/// they are asked first.
+#[tokio::test]
+async fn a_turn_that_goes_as_its_person_is_asked_did_not_do_it() {
+    let home = Turned::new().await;
+    let sanctum = &home.home.sanctum;
+    let before = testing::last_decision(sanctum).await;
+    let compendium = home.home.compendium.clone();
+    let (at_work, asked) = tokio::sync::oneshot::channel();
+    let asks = |call| -> prima::task::BoxFuture<'static, _> {
+        Box::pin(async move {
+            let answer = EntryHandlers::deactivate(&*compendium, call).await;
+            at_work
+                .send(answer.map(|answer| matches!(answer, EntryDeactivateAnswer::Asked { .. })))
+                .unwrap();
+            std::future::pending().await
+        })
+    };
+    let args = to_raw_value(&json!({ "entry": "r:local.kept" })).unwrap();
+    let args = RawCall::new(args.into());
+    let gate = sanctum.gate();
+    let call = gate.answer::<EntryDeactivate>(&home.turn, args, asks, unrepeatable);
+    let was_asked = tokio::select! {
+        _ = call => panic!("nobody answers it"),
+        asked = asked => asked.unwrap(),
+    };
+    assert_eq!(was_asked, Ok(true));
+    let kept = testing::decisions(sanctum, before).await;
+    let kept: Vec<_> = kept.iter().map(|it| (&*it.named, it.came_to)).collect();
+    assert_eq!(kept, [("entry.deactivate", Some(CameTo::Asked))]);
+    assert!(home.holds("r:local.kept").await.0.is_some());
 }
 
 /// What was allowed for good that would have an entry run again is over once
@@ -1035,7 +1166,7 @@ async fn nobody_but_a_person_and_their_turn_has_a_scroll_used() {
 #[tokio::test]
 async fn what_is_asked_of_one_thing_allows_no_other_done_to_the_same_entry() {
     let file = |more: Value| {
-        let mut args = json!({ "entry": "r:local.made", "at": 1, "path": "cyfr-manifest.json" });
+        let mut args = json!({ "entry": "r:local.made", "at": NOW, "path": "cyfr-manifest.json" });
         let members = args.as_object_mut().unwrap();
         members.extend(more.as_object().unwrap().clone());
         args
@@ -1138,10 +1269,10 @@ async fn what_changed_since_they_were_asked_is_asked_about_anew() {
             removes("r:local.other"),
             vec![activates("r:local.other:1.1.0")],
         ),
-        // Another source, at the revision the first one was at.
+        // Another source of its name.
         (
             vec![writes("r:local.mine", 0, "one")],
-            writes("r:local.mine", 1, "two"),
+            writes("r:local.mine", NOW, "two"),
             vec![removes("r:local.mine"), writes("r:local.mine", 0, "three")],
         ),
         // What is forked is the version that runs.
@@ -1153,7 +1284,7 @@ async fn what_changed_since_they_were_asked_is_asked_about_anew() {
         (
             Vec::new(),
             ("build.compile", json!({ "entry": "r:local.made" })),
-            vec![made(1, "one")],
+            vec![made(NOW, "one")],
         ),
     ];
     for (first, (named, call), changed) in cases {
@@ -1308,12 +1439,12 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
         ),
         (
             "source.write",
-            file("r:local.mine", 1, "../a", "two"),
+            file("r:local.mine", NOW, "../a", "two"),
             "path_invalid",
         ),
         (
             "source.write",
-            json!({ "entry": "r:local.mine", "at": 1, "path": "b.txt", "remove": true }),
+            json!({ "entry": "r:local.mine", "at": NOW, "path": "b.txt", "remove": true }),
             "file_not_found",
         ),
         (
@@ -1344,7 +1475,7 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
         (
             "entry.pull",
             json!({ "entry": "r:alice.weather", "registry": "https://203.0.113.9" }),
-            "registry_credential_missing",
+            "registry_not_chosen",
         ),
         (
             "entry.publish",
@@ -1381,22 +1512,22 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             forks,
             json!({ "forked": { "entry": "r:alice.sky:1.0.0" } }),
         ),
-        // The write that was made last, one of what is there, and one that
+        // Two of what is there already, whichever it was seen at, and one that
         // comes too late.
         (
             "source.write",
             file("r:local.mine", 0, "a.txt", "one"),
-            json!({ "written": { "revision": 1 } }),
+            json!({ "written": { "revision": 3 } }),
         ),
         (
             "source.write",
             file("r:local.mine", 1, "a.txt", "one"),
-            json!({ "written": { "revision": 1 } }),
+            json!({ "written": { "revision": 3 } }),
         ),
         (
             "source.write",
             file("r:local.mine", 0, "a.txt", "two"),
-            json!({ "changed": { "revision": 1 } }),
+            json!({ "changed": { "revision": 3 } }),
         ),
     ] {
         assert_eq!(home.goes(named, &args).await, answer, "{named} {args}");
@@ -1411,6 +1542,84 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
 
 /// What tells one such call from another is on its card, and what a file is
 /// to hold is not. What a model or an outsider wrote is marked as such.
+/// What a copy of a tincture is changed by is the source it was built from, or
+/// its pages once that is another. Which of them is said, and a yes to one is
+/// none to the other.
+#[tokio::test]
+async fn what_is_copied_of_a_built_tincture_is_part_of_what_was_allowed() {
+    let built = async || {
+        let home = Turned::new().await;
+        for (at, (path, text)) in [0, NOW].into_iter().zip(BUILT) {
+            let content = json!({ "text": text });
+            let file =
+                json!({ "entry": "t:local.built", "at": at, "path": path, "content": content });
+            home.does("source.write", file).await;
+        }
+        home.does("build.compile", json!({ "entry": "t:local.built" }))
+            .await;
+        home.home.tasks.settle().await;
+        home
+    };
+    let edits = async |home: &Turned| {
+        let content = json!({ "text": "let b: string;" });
+        let file = json!({ "entry": "t:local.built", "at": NOW, "path": "src/main.ts", "content": content });
+        home.does("source.write", file).await;
+    };
+    let forks = json!({ "entry": "t:local.built:1.0.0", "into": "t:local.mine" });
+    let copied = async |home: &Turned| {
+        home.goes("entry.fork", &forks).await;
+        let inspects = json!({ "entry": "t:local.mine" });
+        let read = home.does("entry.inspect", inspects).await;
+        let files = read["entry"]["source"]["files"].as_array().unwrap().iter();
+        let paths = files.map(|file| file["path"].as_str().unwrap().to_owned());
+        paths.collect::<Vec<_>>()
+    };
+    let (source, pages) = (
+        ["cyfr-manifest.json", "src/main.ts"],
+        ["cyfr-manifest.json", "dist/index.html"],
+    );
+    for (is_edited, says, holds) in [
+        (false, "The source it was built from", source),
+        (true, "Its pages, which nothing builds", pages),
+    ] {
+        let home = built().await;
+        if is_edited {
+            edits(&home).await;
+        }
+        let card = home.asked("entry.fork", &forks).await;
+        let (_, _, facts) = home.shown(card).await;
+        assert!(
+            facts.contains(&("Copies".to_owned(), says.to_owned())),
+            "{facts:?}"
+        );
+        home.says(card, "allow_once").await.unwrap();
+        assert_eq!(copied(&home).await, holds);
+    }
+
+    let home = built().await;
+    let card = home.asked("entry.fork", &forks).await;
+    home.says(card, "allow_once").await.unwrap();
+    edits(&home).await;
+    let anew = home.asked("entry.fork", &forks).await;
+    assert_ne!(anew, card);
+    assert_eq!(home.state(card).await, "settled");
+    home.says(anew, "allow_once").await.unwrap();
+    assert_eq!(copied(&home).await, pages);
+
+    // A copy of a reagent is of its version, whatever its source is by then.
+    let home = Turned::new().await;
+    home.does("build.compile", json!({ "entry": "r:local.made" }))
+        .await;
+    home.home.tasks.settle().await;
+    let forks = json!({ "entry": "r:local.made:1.0.0", "into": "r:local.mine" });
+    let card = home.asked("entry.fork", &forks).await;
+    home.says(card, "allow_once").await.unwrap();
+    let content = json!({ "text": "another" });
+    let file = json!({ "entry": "r:local.made", "at": NOW, "path": "notes", "content": content });
+    home.does("source.write", file).await;
+    home.goes("entry.fork", &forks).await;
+}
+
 #[tokio::test]
 async fn a_card_shows_what_would_be_done() {
     let digest = |home: &Value| home["digest"].as_str().unwrap().to_owned();
@@ -1523,7 +1732,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "My registry"),
                 (
                     whole,
-                    "Get this: r:alice.weather at https://203.0.113.7:5000",
+                    "Get this with the credential My registry: r:alice.weather at https://203.0.113.7:5000",
                 ),
             ],
         ),
@@ -1536,7 +1745,10 @@ async fn a_card_shows_what_would_be_done() {
                 ("Registry", ELSEWHERE),
                 ("Version?", "1.0.0"),
                 ("Credential", "The other one"),
-                (whole, "Get this: r:alice.weather at https://203.0.113.8"),
+                (
+                    whole,
+                    "Get this with the credential The other one: r:alice.weather at https://203.0.113.8",
+                ),
             ],
         ),
         (
@@ -1663,6 +1875,239 @@ async fn a_registry_is_asked_by_a_turn_once_its_person_let_it_and_not_before() {
     assert_eq!(home.sent(sent.len()).len(), 1);
 }
 
+/// Where no credential goes with it, a turn's pull is asked about all the
+/// same, and leave to send one is no leave to send none.
+#[tokio::test]
+async fn a_turn_pulls_without_a_credential_once_its_person_let_it() {
+    let (shelf, _) = published().await;
+    let home = Turned::new().await;
+    let args = json!({ "entry": "r:alice.weather:1.0.0" });
+    let before = home.asked("entry.pull", &args).await;
+    home.says(before, "allow_always").await.unwrap();
+    home.sets(json!({ "registries": [{ "address": AT }] }))
+        .await
+        .unwrap();
+    let card = home.asked("entry.pull", &args).await;
+    let (title, _, facts) = home.shown(card).await;
+    assert_eq!(title, "Get this");
+    assert!(
+        facts
+            .iter()
+            .any(|it| it == &("Registry".to_owned(), AT.to_owned()))
+    );
+    assert!(facts.iter().all(|(label, _)| label != "Credential"));
+    assert!(home.home.outside.sent().is_empty());
+
+    home.says(card, "allow_once").await.unwrap();
+    shelf.gives(&home.home.outside, "1.0.0");
+    let pulled = home.goes("entry.pull", &args).await;
+    assert_eq!(pulled["pulled"]["entry"], "r:alice.weather:1.0.0");
+    let sent = home.home.outside.sent().len();
+    assert_eq!(sent, 2 + shelf.parts("1.0.0").len());
+    assert!(home.custody.asked().is_empty());
+    assert_eq!(home.state(card).await, "spent");
+    home.asked("entry.pull", &args).await;
+    assert_eq!(home.home.outside.sent().len(), sent);
+}
+
+/// A registry takes the credential its person keeps for it. Whatever else is
+/// chosen for one is refused as it is chosen, not once something is pulled.
+#[tokio::test]
+async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
+    let home = Turned::new().await;
+    let there = "203.0.113.9";
+    let at = format!("https://{there}");
+    let uses = |credential| {
+        let registry = Registry {
+            address: at.clone(),
+            credential,
+        };
+        let compendium = home.home.compendium.clone();
+        async move { compendium::testkit::chooses(&compendium, athanor_of(me()), vec![registry]).await }
+    };
+    uses(None).await;
+    let kept = |number: u8, host: &str, methods: &[Method], paths: &[&str], live| VaultEntry {
+        entry: EntryId::mint(1, [number; 10]),
+        revision: 1,
+        name: format!("Number {number}"),
+        destination: Destination {
+            hosts: vec![HostPattern::parse(host).unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: methods.to_vec(),
+            paths: paths
+                .iter()
+                .map(|path| PathPrefix::parse(path).unwrap())
+                .collect(),
+        },
+        disclosable: false,
+        live,
+        entered: 1,
+        expires_at: None,
+    };
+    let reads = &[Method::Get, Method::Head];
+    let registry = CredentialKind::Registry;
+    let other = testing::people().seated[1];
+    testing::known(&home.home.sanctum, &[&person(other)]).await;
+    for (whose, kind, entry) in [
+        (
+            me(),
+            CredentialKind::ApiKey,
+            kept(20, there, reads, &[], true),
+        ),
+        (me(), registry, kept(21, "203.0.113.10", reads, &[], true)),
+        (me(), registry, kept(22, there, &reads[..1], &[], true)),
+        (me(), registry, kept(23, there, reads, &[], false)),
+        (other, registry, kept(24, there, reads, &[], true)),
+        (
+            me(),
+            registry,
+            kept(25, there, reads, &["/v1", "/v2x"], true),
+        ),
+        (
+            me(),
+            registry,
+            kept(26, there, reads, &["/v1", "/v2/alice"], true),
+        ),
+        (me(), registry, kept(27, there, reads, &["/"], true)),
+        (me(), registry, kept(28, there, reads, &[], true)),
+    ] {
+        store(&home.home.sanctum, whose, kind, entry).await;
+    }
+    let with = |number: u8| {
+        let credential = EntryId::mint(1, [number; 10]);
+        json!({ "registries": [{ "address": at, "credential": credential }] })
+    };
+    // Number 29 is nobody's.
+    for number in [20, 21, 22, 23, 24, 25, 29] {
+        let refused = home.sets(with(number)).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(
+            refused.reason.as_str(),
+            "registry_credential_unfit",
+            "{number}"
+        );
+    }
+    let stands = home.does("registry.inspect", json!({})).await;
+    let stands = &stands["registries"]["registries"];
+    assert_eq!(*stands, json!([{ "address": at }]));
+    for number in [26, 27, 28] {
+        home.sets(with(number)).await.unwrap();
+    }
+
+    // One that is gone by now is said to be, where it is to be used, and
+    // keeps nothing else from being changed.
+    let sanctum = home.home.sanctum.clone();
+    let store = home.home.sanctum.store();
+    let ends = store.write(arca::Lane::Normal, move |tx| {
+        let owner = arca::testkit::athanor(tx, athanor_of(me()));
+        sanctum
+            .vault()
+            .revoke(tx, &owner, EntryId::mint(1, [28; 10]))
+    });
+    ends.await.unwrap();
+    let mut more = with(28);
+    more["namespaces"] = json!([{ "namespace": "alice", "registry": at }]);
+    home.sets(more).await.unwrap();
+    let pulls = json!({ "entry": "r:alice.weather:1.0.0" });
+    let refused = home.calls(&home.me, "entry.pull", pulls.clone()).await;
+    let gone = "registry_credential_gone";
+    assert_eq!(refused.unwrap_err().reason.as_str(), gone);
+    assert_eq!(home.refused("entry.pull", &pulls).await, gone);
+    // Taken off, it is asked for as anybody would.
+    home.sets(json!({ "registries": [{ "address": at }] }))
+        .await
+        .unwrap();
+    home.home.outside.answers(404, Vec::new(), Vec::new());
+    let refused = home.calls(&home.me, "entry.pull", pulls).await;
+    assert_eq!(refused.unwrap_err().reason.as_str(), "registry_has_none");
+    assert!(home.custody.asked().is_empty());
+}
+
+/// A credential goes to a registry's list only where it may. One for the
+/// entries alone stays, and a list that nobody sees without one says so.
+#[tokio::test]
+async fn a_list_is_asked_with_the_credential_that_may_go_there() {
+    for (number, path, goes) in [(40, "/v2", false), (41, "/v1", true), (42, "/", true)] {
+        let home = Turned::new().await;
+        let entry = VaultEntry {
+            entry: EntryId::mint(1, [number; 10]),
+            revision: 1,
+            name: format!("Number {number}"),
+            destination: Destination {
+                hosts: vec![HostPattern::parse("203.0.113.7").unwrap()],
+                scheme: Scheme::Https,
+                port: 5_000,
+                methods: vec![Method::Get, Method::Head],
+                paths: vec![PathPrefix::parse(path).unwrap()],
+            },
+            disclosable: false,
+            live: true,
+            entered: 1,
+            expires_at: None,
+        };
+        let credential = entry.entry;
+        store(&home.home.sanctum, me(), CredentialKind::Registry, entry).await;
+        home.uses(credential).await;
+        let list = br#"{"entries":[],"total":0}"#.to_vec();
+        home.home
+            .outside
+            .answers(200, Vec::new(), vec![list.clone()]);
+        drop(
+            home.custody
+                .clone()
+                .answers_with(Ok(head(200, &[])), vec![list]),
+        );
+        home.does("registry.search", json!({ "registry": AT }))
+            .await;
+        let (by_teller, bare) = (home.custody.asked(), home.home.outside.sent());
+        assert_eq!(
+            (by_teller.len(), bare.len()),
+            if goes { (1, 0) } else { (0, 1) },
+            "{path}"
+        );
+        if !goes {
+            home.home.outside.answers(401, Vec::new(), Vec::new());
+            let refused = home.calls(&home.me, "registry.search", json!({ "registry": AT }));
+            let refused = refused.await.unwrap_err();
+            assert_eq!(refused.reason.as_str(), "registry_list_credential_unfit");
+        }
+        let elsewhere = json!({ "registry": "https://203.0.113.9" });
+        let refused = home.calls(&home.me, "registry.search", elsewhere).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), "registry_not_chosen");
+    }
+}
+
+/// Whoever names it, a registry that nobody chose is not asked: neither a
+/// person's own call has it be, nor a turn's, which its person is not even
+/// asked about. An address that was not there before is signed for.
+#[tokio::test]
+async fn a_registry_that_nobody_chose_is_asked_nothing() {
+    let home = Turned::new().await;
+    let unchosen = "https://203.0.113.9";
+    let pulls = json!({ "entry": "r:alice.weather:1.0.0", "registry": unchosen });
+    let refused = home.calls(&home.me, "entry.pull", pulls.clone()).await;
+    let not_chosen = "registry_not_chosen";
+    assert_eq!(refused.unwrap_err().reason.as_str(), not_chosen);
+    assert_eq!(home.refused("entry.pull", &pulls).await, not_chosen);
+    for sets in [
+        json!({ "registries": [{ "address": unchosen }] }),
+        json!({ "namespaces": [{ "namespace": "alice", "registry": unchosen }] }),
+    ] {
+        let refused = home.sets(sets).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), not_chosen);
+    }
+    for adds in [
+        json!({ "address": unchosen }),
+        json!({ "address": unchosen, "entry": credential() }),
+    ] {
+        let unsigned = home.calls(&home.me, "registry.add", adds).await;
+        let unsigned = unsigned.unwrap_err();
+        assert_eq!(unsigned.class, prima::Class::ConfirmationRequired);
+    }
+    assert!(home.custody.asked().is_empty() && home.home.outside.sent().is_empty());
+}
+
 #[tokio::test]
 async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
     let home = Turned::new().await;
@@ -1691,7 +2136,7 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
     home.asked("entry.pull", &elsewhere).await;
     // It is to send that credential, and is asked again while another is
     // chosen for the same place.
-    home.uses(another()).await;
+    home.uses(spare()).await;
     let args = pulls("r:alice.weather:1.0.0");
     assert_ne!(home.asked("entry.pull", &args).await, first);
     home.uses(credential()).await;
@@ -1702,7 +2147,7 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
     let args = pulls("r:alice.other:1.0.0");
     let once = home.asked("entry.pull", &args).await;
     home.says(once, "allow_once").await.unwrap();
-    home.uses(another()).await;
+    home.uses(spare()).await;
     assert_ne!(home.asked("entry.pull", &args).await, once);
     home.uses(credential()).await;
     home.forgets().await;
@@ -1724,7 +2169,7 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     let other = home.asked("entry.publish", &signed).await;
     assert_ne!(other, card);
     // Nor is it sent with another credential than they were shown.
-    home.uses(another()).await;
+    home.uses(spare()).await;
     assert_ne!(home.asked("entry.publish", &publishes).await, card);
     home.uses(credential()).await;
 

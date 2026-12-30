@@ -142,7 +142,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		asked := make(chan error, 1)
 		b.machine.unmakes = func(context.Context) error {
 			go func() {
-				_, err := b.node.Enter(t.Context(), host)
+				_, err := b.node.Enter(t.Context(), host, someone)
 				asked <- err
 			}()
 			synctest.Wait()
@@ -156,7 +156,7 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		}
 		b.did("row draining", "terminate", "row closed 7, not due", "row removed", "unmake, disks too")
 		b.is(store.Removed)
-		if _, err := b.node.Enter(t.Context(), host); !errors.Is(err, ErrUnknown) {
+		if _, err := b.node.Enter(t.Context(), host, someone); !errors.Is(err, ErrUnknown) {
 			t.Errorf("its name leads to it: %v", err)
 		}
 		if id, _, is := b.node.Named(host); is {
@@ -611,7 +611,7 @@ func TestAHomeIsNotRemovedWhileALeaseMayStand(t *testing.T) {
 		}, true}, {"refused", ends(78), false}, {"closed", lives, false},
 	} {
 		on(t, func(b bench) {
-			if visit, err := b.node.Enter(b.Context(), host); err == nil {
+			if visit, err := b.node.Enter(b.Context(), host, someone); err == nil {
 				visit.Leave()
 			}
 			if err := b.node.Close(b.Context(), "one"); err != nil {

@@ -925,21 +925,24 @@ pub(crate) trait Kept: Send + Sync {
     /// Every credential any field of which `to` was disclosed, each once.
     fn disclosed(&self, to: Reader) -> BoxFuture<'_, Result<Vec<Held>, Refusal>>;
 
-    /// The client the account `of` is authorized as at its provider, or `of`
-    /// itself where it is a client: a grant is begun before its account is
-    /// there.
+    /// The client `of`, as which a grant is begun.
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
 
-    /// Spends the attempt at authorizing `of` that was begun with `state`,
-    /// and answers it. One that was spent before, or is past its time, is
-    /// none.
-    fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
-
-    /// The tokens the account `of` has now.
-    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
+    /// What the account `of` is renewed with, as all of it stands at one
+    /// moment, for whoever has leave to use its `revision`. One that is
+    /// another account since is refused.
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>>;
 }
 
-/// An attempt at an account's grant, as it was begun.
+/// The tokens an account has, and the client it is authorized as at its
+/// provider.
+pub(crate) struct Renewal {
+    pub(crate) client: Held,
+    pub(crate) account: Held,
+}
+
+/// An attempt at an account's grant, as it was begun. Whoever holds it spent
+/// it.
 pub(crate) struct Attempt {
     /// The client it was begun as.
     pub(crate) client: Held,
@@ -958,6 +961,20 @@ pub(crate) enum Exchanged {
     Begun(Begun),
     /// The account's tokens, to be kept before anything is done with them.
     Granted(Granted),
+}
+
+impl Tokens {
+    /// The same, as those of the account they are sealed for.
+    fn of(self, binding: Box<Binding>) -> Granted {
+        Granted {
+            account: Held {
+                binding,
+                envelope: self.envelope,
+            },
+            expires_at: self.expires_at,
+            scopes: self.scopes,
+        }
+    }
 }
 
 /// An account's new tokens and what they are sealed for.
@@ -1110,16 +1127,12 @@ impl Verified {
 pub enum GrantStep {
     /// What its person is sent to the provider's page with.
     Begin,
-    /// What they came back with.
-    Code {
-        code: GrantCode,
-        state: String,
+    /// New tokens for the ones the account has.
+    Refresh {
+        /// The revision that whoever asks has leave to use.
+        revision: u64,
         /// The address the caller pinned for the host of the provider's
         /// token endpoint.
-        address: SocketAddr,
-    },
-    Refresh {
-        /// The same.
         address: SocketAddr,
     },
 }
@@ -1129,7 +1142,6 @@ impl std::fmt::Debug for GrantStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Begin => "begin",
-            Self::Code { .. } => "code",
             Self::Refresh { .. } => "refresh",
         })
     }
@@ -1314,12 +1326,27 @@ impl Custody {
         }
     }
 
-    /// Takes one step of an account's grant at its provider: begins it as
-    /// the client `entry`, trades the code the person of the account `entry`
-    /// came back with, or renews what that account holds.
+    /// Trades the code a person came back with for the tokens of the account
+    /// that `attempt`, which is spent, was for. The provider's token endpoint
+    /// is dialed at `address`, which the caller pinned.
     /// The tokens stay with the teller, which answers their envelope, when
     /// they end and what they were granted. Nothing of it is kept here:
     /// whoever asks writes it down before it is used.
+    pub(crate) async fn trade(
+        &self,
+        attempt: Attempt,
+        code: GrantCode,
+        address: SocketAddr,
+    ) -> Result<Granted, Refusal> {
+        let generation = self.kept()?.generation();
+        let binding = attempt.account.clone();
+        let tokens = self.courier.code(generation, attempt, code, address);
+        Ok(tokens.await?.of(binding))
+    }
+
+    /// Takes one step of an account's grant at its provider: begins it as
+    /// the client `entry`, or renews what the account `entry` holds. What
+    /// comes of that is as `trade` has it.
     pub(crate) async fn exchange(
         &self,
         entry: EntryId,
@@ -1327,39 +1354,20 @@ impl Custody {
     ) -> Result<Exchanged, Refusal> {
         let kept = self.kept()?;
         let generation = kept.generation();
-        let (tokens, binding) = match step {
+        match step {
             GrantStep::Begin => {
                 let client = kept.client(entry).await?;
                 let begun = self.courier.begin(generation, client).await?;
-                return Ok(Exchanged::Begun(begun));
+                Ok(Exchanged::Begun(begun))
             }
-            GrantStep::Code {
-                code,
-                state,
-                address,
-            } => {
-                let attempt = kept.attempt(entry, state).await?;
-                let binding = attempt.account.clone();
-                let tokens = self.courier.code(generation, attempt, code, address);
-                (tokens.await?, binding)
-            }
-            GrantStep::Refresh { address } => {
-                let client = kept.client(entry).await?;
-                let account = kept.account(entry).await?;
+            GrantStep::Refresh { revision, address } => {
+                let Renewal { client, account } = kept.renewal(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);
-                (tokens.await?, binding)
+                Ok(Exchanged::Granted(tokens.await?.of(binding)))
             }
-        };
-        Ok(Exchanged::Granted(Granted {
-            account: Held {
-                binding,
-                envelope: tokens.envelope,
-            },
-            expires_at: tokens.expires_at,
-            scopes: tokens.scopes,
-        }))
+        }
     }
 
     /// Opens a connection a chat platform keeps open, with the bot's token
@@ -1417,7 +1425,7 @@ pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
 );
 /// The teller is not at its socket, or went away in the middle of a job
 /// that does nothing outside it.
-const UNAVAILABLE: Refusal = Refusal::new(
+pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
     "Credentials cannot be used just now.",
@@ -1429,6 +1437,14 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
     "The request may or may not have been sent.",
+);
+/// The other side answered more than the request's limits let anybody read.
+/// What it did with the request is not known. A body that goes past them ends
+/// so, by whichever way it came.
+pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_answer_too_large"),
+    "The request may have been carried out: its answer is more than CYFR reads.",
 );
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
@@ -1475,11 +1491,17 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
-/// own answer: its provider refused the grant.
+/// own answer: its provider refused the grant. That it answered too much is
+/// said, and is no less uncertain: a request is measured before it is sent, so
+/// what was too large by then came back.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
     if sent && why != Why::GrantRefused {
-        return UNCERTAIN;
+        return if why == Why::TooLarge {
+            ANSWER_TOO_LARGE
+        } else {
+            UNCERTAIN
+        };
     }
     let (class, reason, message) = match why {
         // The home asked what this wire has no place for, or of another

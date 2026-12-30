@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 )
@@ -33,13 +34,12 @@ const (
 	// the binary it holds, each far above what a release ships.
 	maxArchiveSize = 256 << 20
 	maxBinarySize  = 512 << 20
-	// maxPackageSize bounds the CYFR app's installer, which carries its
-	// engine, as downloaded.
-	maxPackageSize = 512 << 20
+	// maxAssetSize bounds what WriteAsset takes.
+	maxAssetSize = 64 << 20
 )
 
-// checksumsURLTemplate and downloadURLTemplate are the URLs FetchBinary and
-// FetchPackage read, variables so tests can point them at an httptest
+// checksumsURLTemplate and downloadURLTemplate are the URLs FetchBinary
+// reads, variables so tests can point them at an httptest
 // server.
 var (
 	checksumsURLTemplate = ChecksumsURLTemplate
@@ -54,20 +54,9 @@ var (
 // asset, refuse with an error wrapping ErrUnverified; a download that
 // fails is a transport error.
 func VerifiedChecksum(ctx context.Context, client *http.Client, checksumsURL, version, asset string) (string, error) {
-	checksums, err := FetchBounded(ctx, client, checksumsURL, maxChecksumsSize)
-	if err != nil {
-		return "", fmt.Errorf("checksums.txt: %w", err)
-	}
-	bundle, err := FetchBounded(ctx, client, checksumsURL+BundleSuffix, maxChecksumsSize)
-	if err != nil {
-		return "", fmt.Errorf("checksums.txt's signature: %w", err)
-	}
-	trusted, err := TrustMaterial(ctx)
+	checksums, err := verifiedChecksums(ctx, client, checksumsURL, version)
 	if err != nil {
 		return "", err
-	}
-	if err := VerifyBlob(checksums, bundle, version, trusted); err != nil {
-		return "", fmt.Errorf("checksums.txt for %s: %w", version, err)
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(checksums))
 	for scanner.Scan() {
@@ -82,6 +71,27 @@ func VerifiedChecksum(ctx context.Context, client *http.Client, checksumsURL, ve
 	return "", fmt.Errorf("%w: the signed checksums.txt for %s has no %s entry", ErrUnverified, version, asset)
 }
 
+// verifiedChecksums answers the bytes of the checksums.txt at checksumsURL,
+// once its bundle verifies as VerifiedChecksum has it.
+func verifiedChecksums(ctx context.Context, client *http.Client, checksumsURL, version string) ([]byte, error) {
+	checksums, err := FetchBounded(ctx, client, checksumsURL, maxChecksumsSize)
+	if err != nil {
+		return nil, fmt.Errorf("checksums.txt: %w", err)
+	}
+	bundle, err := FetchBounded(ctx, client, checksumsURL+BundleSuffix, maxChecksumsSize)
+	if err != nil {
+		return nil, fmt.Errorf("checksums.txt's signature: %w", err)
+	}
+	trusted, err := TrustMaterial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := VerifyBlob(checksums, bundle, version, trusted); err != nil {
+		return nil, fmt.Errorf("checksums.txt for %s: %w", version, err)
+	}
+	return checksums, nil
+}
+
 // ArchiveName is the CLI archive the release ships for a platform, as
 // .goreleaser.yml's archives name it: a zip for Windows, else a gzipped
 // tar.
@@ -91,17 +101,6 @@ func ArchiveName(version, goos, goarch string) string {
 		ext = "zip"
 	}
 	return fmt.Sprintf("cyfr_%s_%s_%s.%s", version, goos, goarch, ext)
-}
-
-// packageFormats are the CYFR app's installers by system: a DEB for Linux, a DMG for macOS
-// and an MSI for Windows.
-var packageFormats = map[string]string{"linux": "deb", "darwin": "dmg", "windows": "msi"}
-
-// PackageName is the CYFR app's installer for a system and an architecture
-// (cyfr-desktop_VERSION_OS_ARCH.EXT). A system with no installer has a
-// name no release ships, so asking for it is refused as a missing entry.
-func PackageName(version, goos, goarch string) string {
-	return fmt.Sprintf("cyfr-desktop_%s_%s_%s.%s", version, goos, goarch, packageFormats[goos])
 }
 
 // BinaryName is the CLI's file name in its archive on goos.
@@ -128,47 +127,19 @@ func FetchBinary(ctx context.Context, version, goos, goarch string) ([]byte, err
 	return binary, nil
 }
 
-// PackageChecksum answers the sha256 release version's signed checksums.txt
-// names for its CYFR app installer for goos on goarch (assetChecksum),
-// reading nothing else of the release. A release with no installer for
-// them refuses with ErrUnverified.
-func PackageChecksum(ctx context.Context, version, goos, goarch string) (string, error) {
-	return assetChecksum(ctx, version, PackageName(version, goos, goarch))
-}
-
-// FetchPackage downloads release version's CYFR app installer for goos on
-// goarch and answers its bytes once their sha256 is want, the sum
-// PackageChecksum answered (fetchAsset).
-func FetchPackage(ctx context.Context, version, goos, goarch, want string) ([]byte, error) {
-	return fetchAsset(ctx, version, PackageName(version, goos, goarch), want, maxPackageSize)
-}
-
 // fetchVerified answers release version's asset, at most limit bytes, once
-// it is the file the release's signed checksums.txt names (assetChecksum,
-// fetchAsset).
+// its sha256 is the one the release's checksums.txt names for it, itself
+// verified as the release workflow's signature for version
+// (VerifiedChecksum). Every integrity failure wraps ErrUnverified; a download
+// that fails is a transport error.
 func fetchVerified(ctx context.Context, version, asset string, limit int64) ([]byte, error) {
-	want, err := assetChecksum(ctx, version, asset)
+	if !IsVersion(version) {
+		return nil, fmt.Errorf("%w: %q is not a release version (MAJOR.MINOR.PATCH, or with a pre-release)", ErrUnverified, version)
+	}
+	want, err := VerifiedChecksum(ctx, &http.Client{}, fmt.Sprintf(checksumsURLTemplate, version), version, asset)
 	if err != nil {
 		return nil, err
 	}
-	return fetchAsset(ctx, version, asset, want, limit)
-}
-
-// assetChecksum is the sha256 the line of release version's checksums.txt
-// names for asset, answered only once checksums.txt verifies as the
-// release workflow's signature for version (VerifiedChecksum). Every
-// integrity failure wraps ErrUnverified; a download that fails is a
-// transport error.
-func assetChecksum(ctx context.Context, version, asset string) (string, error) {
-	if !IsVersion(version) {
-		return "", fmt.Errorf("%w: %q is not a release version (MAJOR.MINOR.PATCH, or with a pre-release)", ErrUnverified, version)
-	}
-	return VerifiedChecksum(ctx, &http.Client{}, fmt.Sprintf(checksumsURLTemplate, version), version, asset)
-}
-
-// fetchAsset answers release version's asset, at most limit bytes, once its
-// sha256 is want; one that is not refuses with ErrUnverified.
-func fetchAsset(ctx context.Context, version, asset, want string, limit int64) ([]byte, error) {
 	data, err := FetchBounded(ctx, &http.Client{}, fmt.Sprintf(downloadURLTemplate, version, asset), limit)
 	if err != nil {
 		return nil, err
@@ -177,6 +148,23 @@ func fetchAsset(ctx context.Context, version, asset, want string, limit int64) (
 		return nil, fmt.Errorf("%w: %s does not match the release's signed checksums.txt", ErrUnverified, asset)
 	}
 	return data, nil
+}
+
+// WriteAsset writes release version's asset to file, verified as FetchBinary's
+// archive is (fetchVerified), or its checksums.txt itself, verified by the
+// signature alone. Where it is not, file is left as it was.
+func WriteAsset(ctx context.Context, version, asset, file string) error {
+	var data []byte
+	var err error
+	if asset == "checksums.txt" && IsVersion(version) {
+		data, err = verifiedChecksums(ctx, &http.Client{}, fmt.Sprintf(checksumsURLTemplate, version), version)
+	} else {
+		data, err = fetchVerified(ctx, version, asset, maxAssetSize)
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, data, 0o644)
 }
 
 // extractBinary answers the regular file named BinaryName(goos) at the top

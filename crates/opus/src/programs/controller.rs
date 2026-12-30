@@ -58,7 +58,7 @@ const fn unused_for(way: Way) -> u64 {
     match way {
         Way::Terminal => 24 * 60 * MINUTE,
         Way::Mcp => 15 * MINUTE,
-        Way::Brain | Way::Browser => u64::MAX,
+        Way::Brain => u64::MAX,
     }
 }
 
@@ -248,8 +248,11 @@ impl Opus {
 
     /// Renews every lease that is still wanted, those of each start of a service
     /// by themselves: one that does not answer is asked again once it did not.
+    /// What a start that was not heard for a while is then asked has a place of
+    /// its own, once for each, so that no lease waits for that answer.
     async fn renews(&self) {
-        let mut under_way: BTreeMap<String, BoxFuture<'_, ()>> = BTreeMap::new();
+        let mut under_way: BTreeMap<String, BoxFuture<'_, Vec<Arc<Owner>>>> = BTreeMap::new();
+        let mut asks: BTreeMap<String, BoxFuture<'_, ()>> = BTreeMap::new();
         while !self.held.is_over() {
             for (boot, owners) in self.leases() {
                 let renews = under_way.entry(boot);
@@ -257,7 +260,15 @@ impl Opus {
                     .or_insert_with_key(|boot| Box::pin(self.renews_leases(boot.clone(), owners)));
             }
             let answered = poll_fn(|cx| {
-                under_way.retain(|_, renews| renews.as_mut().poll(cx).is_pending());
+                under_way.retain(|boot, renews| {
+                    let Poll::Ready(run) = renews.as_mut().poll(cx) else {
+                        return true;
+                    };
+                    let asks = asks.entry(boot.clone());
+                    asks.or_insert_with_key(|boot| Box::pin(self.sees_again(boot.clone(), run)));
+                    false
+                });
+                asks.retain(|_, sees| sees.as_mut().poll(cx).is_pending());
                 Poll::<()>::Pending
             });
             tokio::select! {
@@ -279,16 +290,19 @@ impl Opus {
         by_boot
     }
 
-    /// Renews the leases of `owners`, which the start `boot` runs, once. A
-    /// program the service runs no more takes its sessions with it.
-    async fn renews_leases(&self, boot: String, owners: Vec<Arc<Owner>>) {
-        // One start is one Locus's.
-        let first = owners.first().map(|owner| owner.of.athanor);
-        let Some(Ok(locus)) = first.map(|athanor| self.loci.programs_now(athanor)) else {
-            return;
-        };
-        let Ok(backends) = locus.backends() else {
-            return;
+    /// The Locus whose service runs `owners` at one start of it.
+    pub(super) fn locus_of(&self, owners: &[Arc<Owner>]) -> Option<At> {
+        let athanor = owners.first()?.of.athanor;
+        self.loci.programs_now(athanor).ok()
+    }
+
+    /// Renews the leases of `owners`, which the start `boot` runs, once, and
+    /// answers those that it still runs. A program the service runs no more takes
+    /// its sessions with it.
+    async fn renews_leases(&self, boot: String, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
+        let locus = self.locus_of(&owners);
+        let Some(Ok(backends)) = locus.as_ref().map(|locus| locus.backends()) else {
+            return Vec::new();
         };
         let by = self.controller(&boot);
         let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
@@ -297,7 +311,7 @@ impl Opus {
             Err(undone) => {
                 self.lost_sight(&boot, &owners);
                 self.heard(&boot, &undone).await;
-                return;
+                return Vec::new();
             }
         };
         let runs = |owner: &Arc<Owner>| {
@@ -312,7 +326,7 @@ impl Opus {
             its.iter().for_each(|live| live.finds(Over::LET_GO));
             self.held.owes.notify_one();
         }
-        self.sees_again(backends, &by, &run).await;
+        run
     }
 
     async fn ends_what_is_over(&self) {

@@ -10,7 +10,7 @@ use arca::{
     StagedBlob, Value,
 };
 use prima::{
-    Actor, Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, SharedThreadId,
+    Actor, Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
     StandingId, ThreadRef, TurnId,
 };
 use sanctum::{Admitted, CallKey};
@@ -108,6 +108,7 @@ pub(crate) enum By<'a> {
         standing: Option<StandingId>,
         member: Option<&'a str>,
         read: &'a ScopeSet,
+        key: Option<&'a str>,
     },
     /// The home, to this person's Aqua: by a schedule or a webhook that
     /// fired, of a card that was pressed, or of a build that ended.
@@ -120,6 +121,9 @@ pub(crate) enum By<'a> {
         /// What it says was written from: the card that was pressed, or
         /// the turn that ordered the build.
         read: &'a ScopeSet,
+        /// The place among the home's records of what asked for this, where
+        /// that was before it is said.
+        asked: Option<Seq>,
     },
 }
 
@@ -168,8 +172,9 @@ pub(crate) fn add(
             turn,
             standing,
             member,
+            key,
             ..
-        } => (None, *standing, "turn", Some(*turn), *member, None),
+        } => (*key, *standing, "turn", Some(*turn), *member, None),
         By::Home {
             standing,
             surface,
@@ -188,6 +193,19 @@ pub(crate) fn add(
         turn.map(|id| id.to_string()),
         beside.map(|id| id.to_string()),
     );
+    let posted = rows.emit(OutboxRecord {
+        kind: POSTED,
+        source_id: message_id.clone(),
+        source_revision: Revision(1),
+        payload: serde_json::json!(MessagePosted {
+            thread,
+            message: id
+        }),
+    })?;
+    let record = match by {
+        By::Home { asked, .. } => asked.unwrap_or(posted),
+        By::Caller(..) | By::Aqua { .. } => posted,
+    };
     let row = [
         ("thread_id", Value::Text(&thread_id)),
         ("seq", integer(threads::next(rows, thread)?.0)),
@@ -204,17 +222,9 @@ pub(crate) fn add(
         ("pointing", maybe(pointing.as_deref())),
         ("idem", maybe(key)),
         ("at", integer(at.0)),
+        ("record", integer(record.0)),
     ];
     rows.run(ADD_MESSAGE, row)?;
-    rows.emit(OutboxRecord {
-        kind: POSTED,
-        source_id: message_id,
-        source_revision: Revision(1),
-        payload: serde_json::json!(MessagePosted {
-            thread,
-            message: id
-        }),
-    })?;
     rows.signal(EVENTS);
     Ok(id)
 }
@@ -275,16 +285,25 @@ pub(crate) fn say(
     Ok((id, true))
 }
 
-/// What the home says in `thread` under `key`, once however often it is
-/// said, and whether this was the first time.
+/// What the home or a turn says in `thread` under a key, once however often
+/// it is said, and whether this was the first time.
 pub(crate) fn note(
     rows: &AthanorTx<'_, '_>,
     thread: ThreadRef,
     by: &By<'_>,
     body: &str,
 ) -> Result<(MessageId, bool), Refusal> {
-    if let By::Home { person, key, .. } = by
-        && let Some(said) = sent(rows, *person, key)?
+    let keyed = match by {
+        By::Home { person, key, .. }
+        | By::Aqua {
+            person,
+            key: Some(key),
+            ..
+        } => Some((*person, *key)),
+        By::Caller(..) | By::Aqua { key: None, .. } => None,
+    };
+    if let Some((person, key)) = keyed
+        && let Some(said) = sent(rows, person, key)?
     {
         return Ok((said.id, false));
     }

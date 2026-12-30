@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fixtureId } from "../../test/fixture-names.ts";
 
 import { FILE_BYTES, type State, Thread, attachment } from "../src/thread.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -56,7 +57,7 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   kernel.says(SHARED, message("m2", "new", { person: "usr_2" }), 900);
   assert.deepEqual(bodies(thread.state), [[900, false, "new"]]);
   kernel.reading.get(SHARED)?.end("revoked");
-  assert.equal(thread.state.trouble, "You are in this thread no more.");
+  assert.equal(thread.state.trouble, "You may read this thread no more. Ask someone who can to let you in again.");
 });
 
 test("what others say in a shared thread is theirs, and a card stands where it was put", () => {
@@ -110,20 +111,20 @@ test("a refusal is said and nothing is shown as said, a turn is stopped, and wha
   await thread.stop();
   assert.equal(await thread.send("hi"), undefined);
   assert.deepEqual([kernel.calls.length, thread.state], [1, { items: [], sending: false, trouble: "Wait a moment." }]);
-  kernel.answers = sent(SHARED);
-  await thread.send("", [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], true);
-  assert.deepEqual(kernel.asked("message.send").at(-1), { body: "", attachments: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], aside: true });
+  kernel.answers = sent(OWN);
+  await thread.send("See attached.", [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], true);
+  assert.deepEqual(kernel.asked("message.send").at(-1), { body: "See attached.", attachments: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], aside: true });
   assert.equal(thread.state.trouble, undefined);
   const [first] = thread.state.items;
   assert.deepEqual(first && "said" in first && first.said.attachments, [{ name: "a.txt", media_type: "text/plain", size: 2 }]);
   await thread.stop();
-  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: SHARED }]);
+  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: OWN }]);
   thread.end();
   assert.equal(kernel.reading.size, 0);
 });
 
 test("a file of a message's is read a piece at a time and whole, and no further once nobody waits for it", async () => {
-  const of = { thread: SHARED, message: "msg_1", index: 1 };
+  const of = { thread: SHARED, message: fixtureId("msg", 1), index: 1 };
   const whole = new Uint8Array(70_000).map((_, at) => at % 251);
   const piece = (bytes: Uint8Array, more: object) => ({ piece: { name: "a.bin", media_type: "x/y", size: whole.length, base64: Buffer.from(bytes).toString("base64"), ...more } });
   const kernel = new FakeKernel({ "message.attachment": ({ from = 0 }: { from?: number }) => piece(whole.subarray(from, from + 32_768), from + 32_768 < whole.length ? { next: from + 32_768 } : {}) });

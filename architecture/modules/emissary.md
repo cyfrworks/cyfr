@@ -84,7 +84,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 | `GET /_k/<hash>.js`, `/_app/<hash>/*` | `ShellAssets` | The kernel script and the application bundle: static, content-hashed, served immutable | — |
 | `POST /auth/sign-in` | `SignIn` | Account's signed answer to this home's challenge; sets the session cookie | browser |
 | `POST /auth/setup` | `Setup` | One-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
-| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (`InvitePath`, `apps/codex/internal/link/grammar.go`) | browser |
+| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
 | `POST /auth/device/complete` | `DeviceUnlock` | Redeems the device channel's one-use ticket (`device_unlock.json`) for a session, which the native host posts itself and keeps in process memory | browser |
 | `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: certificate and proof, or a first device's hello (§4.9) | machine |
 | `GET`, `POST /auth/oauth/callback` | `OAuthCallback` | `GET`: the kernel document (no cookie read). `POST`: submits `{state, code}` for one pending grant, under the session that asked for it (§4.8) | `POST`: browser |
@@ -103,7 +103,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 - **Machine requests.** Authenticated machine ingress requires no `Origin` header: external channel tokens (`channel.create`), signed webhooks, signed chat pushes, link control, and the device channel all omit it.
 - **Machine requests carrying an `Origin`.** If an `Origin` header is present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's exact origin or the request is refused. Only one credential is evaluated per request: when a bearer channel token is presented, any session cookie is ignored so neither lends the other its rights ([SECURITY.md](../SECURITY.md) §8.1).
 
-Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation, whose response clears the cookie.
+Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It names the session it ends, which may be any of its caller's own, so that one asked for again ends no other; its response clears the cookie where that session was the cookie's.
 
 ### 3.3 Owned tables
 
@@ -134,7 +134,19 @@ accepted connection (ingress tag)
   → Gate::dispatch(caller, name, raw): decode by schema, admit, the owner's handler, encode by declaration
 ```
 
-The ingress tag comes strictly from the listener that accepted the connection, and no header can change it. Self-hosted deployments use `HomeSocket` as the single canonical edge ingress; forwarded-address headers are inspected only on `HomeSocket`, exclusively for rate limiting. HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.
+The ingress tag comes strictly from the listener that accepted the connection, and no header can change it. Self-hosted deployments use `HomeSocket` as the single canonical edge ingress.
+
+**Who a client is** (`site::client`, `sanctum::Client`) is decided once, for every rate and every count of what one client holds, and for nothing else:
+
+| Ingress | The client is |
+|---|---|
+| `HomeSocket`, `Proxy` | The last address in `X-Forwarded-For`, which the proxy or `cyfr-hostd` at the other end wrote itself. Where it wrote none that reads, whoever is at the other end of the connection: then everyone behind a proxy is one client |
+| `Tunnel` | The peer's tunnel key, which `cyfr-link` names |
+| `Loopback` | The address at the other end of the connection, whatever a header says |
+
+An IPv4 address counts by itself, also when it is written as an IPv6 one, and an IPv6 address by the network of 64 bits it is in.
+
+ HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.
 
 ### 4.2 `/sync`
 
@@ -150,13 +162,13 @@ Each of Prism's trusted hosts keeps a single WebSocket with a home, and an exter
 - **Catalog agreement.** Every `ready`, on a first connection and on every reconnect alike, also carries `catalog` and `release`, and both are required. `catalog` is the catalog digest that `contracts-gen` writes as one constant into `cyfrd`, both hosts, and the application: `sha256:` and 64 lowercase hexadecimal characters, pinned by `catalog_digest.json` ([contracts.md](contracts.md) §4.2). `release` is the home's version. A host checks the digest against its own before it sends anything else, and sends nothing to a home whose digest differs ([prism.md](prism.md) §4.4).
 - **Lanes.** Lane `0` (`system`) carries the `system.cards` stream's `ev`, `revoke`, and `ret`; lane `1` (`interactive`) carries thread, run, and canvas change streams; lane `2` (`bulk`) carries canvas presence, lists, and memory. The writer always drains the lowest-numbered non-empty lane first. Each stream's lane is declared in the catalog.
 - **Lane 0 is first in, first out.** A call's answer and a system card wait in one line in the order they came, and a card has no priority in it (§4.11).
-- **Credit applies to lanes 1 and 2 only.** On lanes 1 and 2, `sub` provides initial credit, `credit` adds more, and the server emits an `ev` only against outstanding credit for that `id`, queuing nothing past it. Lane 0 is exempt: `system.cards` opens without credit and delivers each item immediately, bounded by pending frame count instead (§4.11).
+- **Credit applies to lanes 1 and 2 only.** On lanes 1 and 2, `sub` provides initial credit, `credit` adds more, and the server emits an `ev` only against outstanding credit for that `id`, queuing nothing past it. Lane 0 is exempt: `system.cards` opens without credit and delivers each item immediately, bounded by pending frame count instead (§4.11). A stream with credit is asked for its next item only once there is room for the largest frame among what waits to be written (§4.11), and that room is kept for it: an honest reader over a slow line is sent all it gave room for, and no item is written out and waits anywhere else. The application gives a stream 32 credit at a time.
 - **Doors as declared.** A `call` naming an operation the catalog gives `door: http`, as `canvas.asset` does, is refused on `/sync` and never dispatched (§4.4).
 - **Stream kinds.** A `journal` stream delivers facts with a monotonic `seq`. A `delta` or `bytes` stream (model tokens, terminal output) is bounded and coalesced or dropped under backpressure; the final content lives in a database row.
 - **Cursor.** `sub` with a `cursor` replays a journal within its declared retention window. Outside that window, the server sends `end {reason: "gap"}`, and the client refetches via `call` before subscribing again.
-- **Slow consumers.** A subscription stuck at zero credit past its replay window terminates with `gap`. A socket exceeding its send buffer limit closes, and the client resumes using its cursors.
+- **Slow consumers.** A subscription stuck at zero credit past its replay window terminates with `gap`. A socket that has not taken the whole of a frame within 20 s is cut. Where what nobody gave credit for, as an answer or the end of a stream, finds no room among what waits (§4.11), the socket closes with 1013. In both cases the client resumes using its cursors.
 - **Calls.** `idem` passes unchanged to the Gate, and Emissary stores no call table. What a client does about a lost `ret` goes by the operation's declared `replay` ([contracts.md](contracts.md) §3.2). A `safe` call is made again. A `keyed` call is made again with the same `idem` only within the 30-day idempotency retention window, where the Gate answers it as the first call was answered while its kept answer still stands; past that window—or when a kept owner answer has expired—prior execution cannot be excluded and the outcome stays `uncertain`. A `never` call is sent a single time: its lost answer is reported as uncertain and it is never resent ([prism.md](prism.md) §4.4). A `keyed` call whose handler committed before `cyfrd` ended, and before the Gate wrote that the call ended, is answered `uncertain` when it is made again, and stays so: the caller reads the state the call would have changed and does not send it under a new key blind ([canvas.md](canvas.md) §4.5).
-- **Revocation.** The Gate admits each `sub` once and returns a grant (`Subscription` carrying `Ends { revoked, at }`). Any standing, seat, or session sign-out ends affected subscriptions immediately with `end {reason: "revoked"}` before any further `ev` is sent, and Emissary closes quiet streams when `Ends.at` (session expiry) arrives. Ending a session sends `revoke` and closes the socket.
+- **Revocation.** The Gate admits each `sub` once and returns a grant (`Subscription` carrying `Ends { revoked, at }`). Any standing, seat, or session sign-out ends affected subscriptions immediately with `end {reason: "revoked"}` before any further `ev` is sent, and Emissary closes quiet streams when `Ends.at` (session expiry) arrives. Ending a session sends `revoke` and closes the socket. **What is said is its reader's for as long as the right it was read by is.** An item keeps that right, with its end and its expiry, until it is out or dropped, whether or not its stream is still read or has more: once the right is over it is not written, and one that is being written has one second more to be taken. What is a socket's own to say, answers to its calls among it, goes by the right the socket is had by. The end of that drops all that waits, and leaves one second for these together: what is being written, the answer to the very `session.end` that ended it, the `revoke`, and the closing. A device's channel goes by the same rule, with its certificate's expiry. A frame cannot be broken off, so what is not taken by then goes with the connection, and the client comes back to what it still may read. An answer over HTTP is not held to this: it is the one that was asked for, and ends as every other does where nobody takes it (§4.11).
 - **Liveness** (**Default**, matching [prism.md](prism.md) §4.4). The server sends `ping` every 5 s on an idle socket and closes the connection after three unanswered pings (15 s). A host reports the home `lost` after 10 s without any incoming frame, or at once when the socket closes; a connection that has brought nothing for 10 s is not live.
 
 ### 4.3 System cards
@@ -223,7 +235,7 @@ A provider grant returns by one protocol for both of Prism's hosts, pinned by `o
 ### 4.9 Device channel and link control
 
 - `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device connects with its certificate and proof. A first connection has no certificate: its hello sends its public key, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and admission issues its first certificate, under which the same connection then proceeds. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
-- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`; every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
+- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`, and is told how many connections the listener takes of the link service (§4.11); every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
 
 ### 4.10 Chat gateway
 
@@ -235,12 +247,13 @@ pub trait ChatBridge: Send + Sync {
     fn platform(&self) -> Platform;
     fn transport(&self) -> Transport;                       // Poll | Socket | Webhook
     fn run<'a>(&'a self, cx: &'a BridgeCx, sink: InboundSink) -> BoxFuture<'a, Result<(), BridgeError>>;
-    fn parse_push(&self, raw: &RawPush) -> Result<Vec<Inbound>, BridgeError>;
-    fn send<'a>(&'a self, cx: &'a BridgeCx, out: Outbound) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
+    fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError>;
+    fn reports_within(&self) -> Option<Duration>;           // how long it may still report a message lost
+    fn send<'a>(&'a self, cx: &'a BridgeCx, out: Outbound, taken: usize) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
 }
 ```
 
-`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
+`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `Delivered` carries the platform's ID of every part it took, and why the rest did not go; `taken` is how many parts it has already. `Pushed` is an `Inbound`, or the ID of a message the platform took and what became of it. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
 
 Emissary integrates four first-party chat platform bridges:
 
@@ -251,11 +264,22 @@ Emissary integrates four first-party chat platform bridges:
 | Discord | `bridge-discord` | Gateway, outbound |
 | WhatsApp Business Cloud | `bridge-whatsapp` | Webhook at `/chat/whatsapp/<channel_id>`: requires a public address or the optional stateless relay at `cyfr.run` over the link |
 
-A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). Teller verifies push webhook signatures before the bridge parses the payload.
+A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. The right to the token is asked for last, once the address was looked up, so that no lookup stands between it and the request. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). A socket is good for the right it was opened by, the bot's for Discord and the opener's for Slack: the right is asked for again before the token goes in, and whenever a credential or a channel changes, and the socket ends when that right has ended or is another, as after the token was entered again. Teller verifies push webhook signatures before the bridge parses the payload.
 
 - **Pairing.** `channel.pair` (under a fresh confirmation) creates an unpaired standing and a one-use code valid for ten minutes (up to 5 tries). The person sends that code to the bot, and the gateway calls Sanctum's redeem endpoint with the platform, account, external user, chat, message ID, and code (`ChannelPairing`), committing the binding and redeeming message ID atomically so replaying the pairing update never starts an Aqua turn. Unpaired senders receive one fixed, rate-limited reply.
 - **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). The gateway passes the platform's message ID as `idem` so the message's owner deduplicates it; Emissary stores only the transport offset and per-channel cursor.
-- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`. A card is marked shown only after delivery succeeds (so an interrupted round retries unsent cards rather than dropping them); WhatsApp 24-hour window refusals (`CannotWriteNow`) and delivery-failure callbacks (`Undelivered`) pause outbound delivery and replay from the last delivered cursor once the person writes again.
+- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`, which only ever goes on. A card counts as shown once it went out. What went out is never sent again, and what became of a message decides what the chat is still owed:
+
+| What the platform said, at once or in a later callback | What follows |
+|---|---|
+| It takes nothing until the person writes again (`CannotWriteNow`, `Undelivered`), and no part of the message arrived | Delivery pauses, and the message is sent once they write |
+| It will not take the message (`Refused`) | One fixed notice in its place, that there is something to read in CYFR |
+| It took a part of an answer, and not the rest, or lost a part of anything | The notice, and never the message |
+| It took a part of a card, and may take the rest later | The rest, in which the buttons are. The notice once the card reads otherwise, or the rest is refused |
+| It refuses the notice too, as for a person who blocked the bot | Delivery pauses; what is owed is said once they write, the message itself only where no part of it was ever taken |
+| Nothing that reads, or a 2xx its interface does not name (`Uncertain`, `Malformed`) | The outcome is unknown: nothing is sent again or said to be missing |
+
+All of this is written down and nothing of it is remembered, so the next opening of the home goes on where the last one stood, and so does a chat that was paused. It is dropped once the chat has ended for good. What is owed is a row of `emissary_bridge_owed`, which a card has for as long as it waits. An owed answer that lies further back than its thread's replay, and whatever came behind it while delivery was paused, ends with the notice. Each part of what went out is a row of `emissary_bridge_sent` with its ID and one word: sent, arrived, failed until the person writes, refused for good, or not known. What is owed goes by those words alone: a part that arrived or is not known is never sent again, and one that was lost stays lost when the others go out. The rows are kept for as long as the platform may still report on them (`reports_within`), or until all of the parts arrived. For WhatsApp that is 37 days: Meta tries for 30 and repeats a report for 7. A callback about an ID nobody knows while a message is on its way is answered 503, and the platform reports it again. A report never holds up a pairing code that comes with it: a channel that waits for its code reads all of a delivery first, and then has a loss reported again if it still waits. What a chat is owed goes out by itself, also where it follows no thread, as after a pause. A home that ends without closing may say once more what it was sending at that moment.
 - **System cards in chat.** The gateway, bridges, and Emissary impose no ceiling of their own; Sanctum's ceiling is fixed and authoritative. A channel may always Deny or Cancel any card its person could—including secret lines and `FreshConfirmation` cards—exactly as listed in `contracts/authority.json`. For positive verdicts, a channel may grant Allow once only on an eligible `Line` that is neither `secret` nor `once_only`, and only when enabled on that channel's row; it can never approve an `Ask`, never grant Always, and never give a positive verdict on a secret line or a `FreshConfirmation` (those require Prism). Rendering and tests derive from `contracts/authority.json`, never from a duplicate table in Emissary:
 
 | Channel setting | What the bridge renders for a system card |
@@ -271,22 +295,44 @@ Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above 
 
 ### 4.11 Bounds
 
-The following **Default** bounds are configured by the home administrator and can never be raised by a caller:
+No caller can raise any of these bounds. The connections of a listener are the administrator's to set ([cyfr-host.md](cyfr-host.md) §4.5), and the shares of them follow; every other number is fixed:
 
 | Bound | Value |
 |---|---|
 | HTTP call, webhook, and chat push body | 1 MiB unless the operation declares a lower limit |
 | `/sync` text frame | 256 KiB |
-| Subscriptions per socket; sockets per session | 64; 8 |
+| Subscriptions per socket | 64, each with at most 1,024 credit |
+| Sockets of one session or token; channels of one device | 8 |
+| Calls one session or token waits for at once | 64 on a socket; 64 over HTTP |
+| Sockets and HTTP calls of one session, token or device together | Half of what the listener takes of one peer, and never fewer than one |
+| Calls of one of these that only take authority away, where that half is taken | A quarter of what the listener takes of one peer, at least one and at most 4, each with 3 s for its body. Whether a call does goes by its operation's `reduces_authority` and, where that says so, by its arguments; any other is refused. On a socket and a device's channel they go one after the other |
+| Bytes waiting to be written to a socket, all three lanes together | 8 MiB, room that is kept for an item among it. Items take all but the last 256 KiB; any other frame that finds no room closes the socket |
 | Lane 0 frames pending | 32 for a socket; the enqueue of a 33rd closes the socket |
+| Places of clients that have proven nothing, at one listener | Half of what the listener takes of one peer, and an eighth of that half for one client: 256 and 32 by default |
+| Connections `cyfr-link` makes to the home for its peers | All but an eighth of what the tunnel's listener takes, and an eighth for one peer: 448 and 64 by default |
+| An answer of which nothing is taken | The connection ends after 60 s |
 | Rate limits | Unauthenticated: per address and route class; authenticated: per caller and effect class |
 
-**The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: its only bound is this count. A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
+**Clients that have proven nothing.** A listener takes so many connections of one peer, and behind a proxy the proxy is that one peer for everyone. Emissary therefore counts what each client (§4.1) holds over them by itself, in shares of the number the listener really has (`places.rs`):
+
+- **What is a place.** One request, from its head until its body has come and its answer has been taken, or one `/sync` socket or device channel. A socket gives its place back once it is counted among its session's or its token's own, and a device channel once its device is let in. A call over the HTTP door has a place only when what it presents is nobody's. Health, metrics, and link control have none, and nor have the kernel document, its script, and any file of the application a connection takes whole (64 KiB): a page that did not begin could not say why.
+- **What happens past it.** The next is refused with `429` `too_many_at_once` before its body is read for what it says and before any upgrade: that reason always means that nothing was heard. A `429` for having asked too often (`rate_limited`) may come after, and says in `Retry-After` when more is heard. Past one client's share no other client is refused. Whichever bound is met, a call that presents a valid session or token is answered from any address, and a socket that has said whose it is stays.
+- **What is left of a refused request.** Up to 8 KiB of it is waited for, for a second at most, so that whoever writes it can read the answer. At most an eighth of what the listener takes of one peer waits so at once; past that a refusal ends its connection at once.
+- **An answer nobody takes.** A connection that takes nothing of an answer for 60 seconds ends, and its place is free. One that goes on taking, however slowly, goes on.
+- **What a person sees.** The page asks a busy door again for half a minute and says so, and a link to set up or join is as good afterwards as before. An application whose files were refused is loaded again ([prism.md](prism.md) §4.4).
+- **Small listeners.** A client may hold up to half of the strangers' share where an eighth would be fewer than four. The shares leave room for another client, and for whoever has proven who they are, from 4 connections of one peer up. A home that is told to take fewer lets one stranger in at a time.
+
+**Sessions, tokens and devices.** Each holds its own number of sockets and calls, and together at most half of what the listener takes of one peer, so that one leaves room for others. None is counted for its person: whoever has got hold of one session cannot keep its person from ending it by another. A socket past them closes with 1013, a device's channel with `try_again`, and a call is refused with `429` `too_many_at_once` before its body is read. A place is its connection's, and is given back once that is gone. **What only takes authority away has a few places beside**, so that whoever holds all the ordinary ones cannot keep a session from being ended: a place each for the calls of one holder, from their head until their answer has been taken, with three seconds for the body. Sanctum says of the call as it stands whether it does (`Gate::only_takes_away`), by what its operation declares and, where that says so, by its arguments. On a socket or a device's channel such a call waits for the one of its kind before it.
+
+**The tunnel.** `cyfr-link` is one peer of the home's too. The answer that opens link control says how many connections the tunnel's listener takes of it (`x-cyfr-link-connections`), and it shares those out: it closes a peer's connection past that peer's share as it is accepted, and answers `503` to a request that finds none for peers free. What is left is link control's, which always finds a place. A home that comes back and names a smaller number has it at once: what is open over the new shares is closed, what carries no request first. While link control is down nobody has named one, and the service makes a new connection for peers only while they have none.
+
+**The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: it is bounded by this count, and with the other lanes by the bytes of all three (32 of the largest frames). A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
 
 ## 5. Security rules
 
 - **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
 - **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
+- **Strangers hold little.** Whoever has proven nothing holds a bounded share of a listener's connections, counted by client and never by the proxy in front of them, and what they leave lying is given up after a minute (§4.11).
 - **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).
 - **Doors as declared.** An operation the catalog gives `door: http` is never dispatched from `/sync`, and the list that says so is generated, never written by hand (§4.4).
 - **A callback is transport, not evidence.** `GET /auth/oauth/callback` reads no cookie, and a posted `{state, code}` completes a grant only under the session that asked (§4.8).
@@ -300,7 +346,7 @@ Emissary tests cover pure framing and header rules, in-memory sockets, protocol 
 | Suite | Command | Budget |
 |---|---|---|
 | Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
-| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
+| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a kernel that reads nothing let go and reading on from its cursor; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
 | Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test vectors` | under 10 s |
 | Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
 | Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test conformance` | under 60 s |

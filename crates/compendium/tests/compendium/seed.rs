@@ -18,7 +18,7 @@ use prima::entry::EntryKind;
 use prima::task::Exit;
 use prima::teller::Placement;
 use prima::{AthanorId, Class, Ingress, Refusal};
-use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Parts, alice};
+use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Outside, Parts, alice};
 use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
 
 use crate::support::{Home, entry};
@@ -556,7 +556,13 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
     let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
     let shipped = Shipped::all(&seed_folder()).unwrap();
     let builds = Arc::new(FakeBuilds::default());
-    let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), shipped);
+    let compendium = Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        shipped,
+    );
     let compendium = Arc::new(compendium);
 
     let me = signs_in(&sanctum, &alice()).await;
@@ -566,6 +572,7 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
         let call = RawCall::of(&EntryInspectArgs {
             entry: entry("r:local.http"),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,

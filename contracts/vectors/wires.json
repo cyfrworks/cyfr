@@ -21,7 +21,6 @@
     }},
     {"pins": "Builds, programs and their drivers", "awaited_by": ["crates/opus", "crates/prima"], "files": {
       "brain_wire": ["crates/opus"],
-      "browser_frames": ["crates/opus"],
       "locus_backends": ["crates/cyfrd", "crates/opus", "crates/prima", "crates/teller"],
       "locus_builds": ["crates/compendium", "crates/opus"],
       "program_logins": ["crates/opus"]
@@ -34,12 +33,10 @@
       "json_form": ["crates/compendium", "crates/prima"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
       "prose_links": ["crates/aqua-core"],
-      "reagent_features": ["crates/compendium"],
-      "tincture_wire": ["crates/opus"]
+      "reagent_features": ["crates/compendium"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],
-      "app_sign_in": ["crates/sanctum"],
       "confirm_words": [],
       "confirmation": ["crates/prima"],
       "confirmation_pending": [],
@@ -47,8 +44,7 @@
       "device_cert": ["crates/prima"],
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "tests/slice-proof"],
-      "identity": ["crates/prima", "crates/sanctum"],
-      "invitation_qr": [],
+      "identity": ["crates/prima"],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],
       "registry_wire": ["crates/compendium"],
@@ -56,9 +52,7 @@
     }},
     {"pins": "The machine and the link", "awaited_by": ["crates/cyfrd", "crates/prima"], "files": {
       "access": ["scripts/ci"],
-      "desktop-process": [],
       "link": ["crates/emissary", "crates/prima"],
-      "link_code": [],
       "release_manifest": ["scripts/release", "web/prism/kernel"],
       "restore_barrier": ["crates/cyfrd"]
     }},

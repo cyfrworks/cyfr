@@ -17,6 +17,8 @@ mod disclosing;
 mod ending;
 #[path = "jobs/exchange.rs"]
 mod exchange;
+#[path = "jobs/lagging.rs"]
+mod lagging;
 #[path = "jobs/rules.rs"]
 mod rules;
 #[path = "jobs/socket.rs"]
@@ -598,8 +600,9 @@ fn a_key_goes_out_in_its_header_and_never_comes_back() {
 }
 
 /// A key whose own text runs into its hexadecimal: `abc6` and then
-/// `61626336`, sharing the `6`. The head and the body mask the one that
-/// begins first, and neither leaves the key's beginning before a mask.
+/// `61626336`, sharing the `6`. In the head and in the body all that either
+/// covers is one mask, and no piece of the key or of its hexadecimal stands
+/// beside it.
 #[test]
 fn a_key_that_overlaps_its_own_encoding_is_masked_alike_in_the_head_and_the_body() {
     run(async {
@@ -616,11 +619,8 @@ fn a_key_that_overlaps_its_own_encoding_is_masked_alike_in_the_head_and_the_body
         let reply = rig.send(job, b"{}").await;
         assert_eq!(reply.end, Heard::Whole);
         let (_, headers) = reply.head.unwrap();
-        assert_eq!(
-            headers,
-            [("x-echo".to_owned(), "[REDACTED]1626336".to_owned())]
-        );
-        assert_eq!(reply.body, b"[REDACTED]1626336");
+        assert_eq!(headers, [("x-echo".to_owned(), "[REDACTED]".to_owned())]);
+        assert_eq!(reply.body, b"[REDACTED]");
     });
 }
 

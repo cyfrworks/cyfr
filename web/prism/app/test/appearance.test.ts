@@ -21,7 +21,7 @@ function kept(first?: string) {
   const kernel = new FakeKernel({
     "file.read": ({ path }: Json) => {
       assert.equal(path, APPEARANCE_PATH);
-      return file.text === undefined ? refusal("file_not_found", "There is no such file.", "not_found") : { piece: { content: { text: file.text }, revision: file.revision, size: file.text.length } };
+      return file.text === undefined ? refusal("file_not_found", "There is no such file.", "not_found") : { piece: { content: { text: file.text }, revision: file.revision, size: Buffer.byteLength(file.text) } };
     },
     "file.write": ({ path, content, seen }: Json) => {
       assert.equal(path, APPEARANCE_PATH);
@@ -88,6 +88,17 @@ test("a file that is another each time it is written is written over twice at th
   appearance.setTheme("light");
   await turns();
   assert.deepEqual([kernel.asked("file.write").length, theme(), appearance.kept], [2, "light", "unsaved_error"]);
+});
+
+test("a file that begins with a mark of its encoding says what it says without one", async () => {
+  const { appearance, said, theme } = kept(`\ufeff${JSON.stringify({ version: 1, theme: "dark", lens: "voxel" })}`);
+  appearance.reach(true);
+  await turns();
+  assert.equal(theme(), "dark");
+  // Nor is what else it says lost with the next choice.
+  appearance.setTheme("light");
+  await turns();
+  assert.deepEqual(said(), { version: 1, theme: "light", lens: "voxel" });
 });
 
 test("a choice made while the file is being read, or another being written, is the one that stands", async () => {

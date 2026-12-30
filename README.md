@@ -40,7 +40,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 ## Quick start
 
-CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported: use a host without that setting, or give CYFR a Docker daemon of its own. Turning the setting off would take SELinux's separation from every other container of that daemon.
 
 ### 1. Install `cyfr`
 
@@ -75,9 +75,9 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing
 http://localhost:4000/setup#<64 letters and digits>
 ```
 
-Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
+Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
-The link is told once and kept nowhere. If you lost it, or `cyfr up` showed only a link that begins with `cyfr://`, make a new one:
+The link is told once and kept nowhere. If you lost it, make a new one:
 
 ```bash
 cyfr setup-link
@@ -85,13 +85,13 @@ cyfr setup-link
 
 A CYFR that runs is stopped for some seconds for it, so it asks first; `--yes` does not ask. The link before it opens nothing any more. Whoever opens a setup link administers this CYFR, also one that has people already. So it is also the way back in when no administrator is left, and nobody else should have it.
 
-**Over SSH.** The address `http://localhost:4000` answers on the server alone. Run `cyfr setup-link` in your SSH session. It prints an `ssh` command like the one below, then the link:
+**Over SSH.** The address `http://localhost:4000` answers on the server alone. So in an SSH session `cyfr up` prints an `ssh` command like the one below, then the setup link:
 
 ```bash
 ssh -L 4000:127.0.0.1:4000 you@your-server
 ```
 
-Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr setup-link` then prints a link at that address.
+Run that on your own computer, leave it open, and open the link in your browser there. Or [give CYFR an address](#reaching-it-from-other-devices) first: `cyfr up` asks whether you want one, and prints the setup link at it too.
 
 ### 4. Give Aqua a model
 
@@ -118,7 +118,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Pages**
 
-- **Entries** holds your reagents, tinctures and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there too.
+- **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
@@ -129,6 +129,57 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A chat can say no to a card. It can say yes once only where you allowed that, and never always.
 
+**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script that holds it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
+
+What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
+
+```js
+// ask.mjs
+const { CYFR, TOKEN } = process.env;
+const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+const body = JSON.stringify({ body: process.argv[2] });
+const answer = await fetch(`${CYFR}/api/v2/call/message.send`, { method: "POST", headers, body });
+if (!answer.ok) throw new Error(await answer.text());
+const { thread, seq } = (await answer.json()).sent;
+
+const sync = new WebSocket(`${CYFR.replace("http", "ws")}/sync`, { headers });
+const say = (frame) => sync.send(JSON.stringify(frame));
+let silence;
+const end = (why) => {
+  clearTimeout(silence);
+  sync.onmessage = sync.onclose = null;
+  if (why) console.error(why);
+  process.stdout.write("", () => process.exit(why ? 1 : 0));
+};
+const cut = () => end("The connection was cut.");
+// CYFR says something every 5 seconds.
+const heard = () => {
+  clearTimeout(silence);
+  silence = setTimeout(cut, 20_000);
+};
+heard();
+sync.onopen = () => say({ t: "hello", v: 1 });
+sync.onclose = cut;
+sync.onmessage = ({ data }) => {
+  heard();
+  const { t, reason, data: { message, turn, state, title } = {} } = JSON.parse(data);
+  if (t === "ping") say({ t: "pong" });
+  if (t === "ready") {
+    say({ t: "sub", id: 1, stream: "thread.events", args: { thread }, cursor: seq, credit: 100 });
+    say({ t: "sub", id: 2, stream: "system.cards", args: {} });
+  }
+  if (message?.author.aqua) console.log(message.body);
+  if (state === "open") console.error(`Waits for your answer in CYFR: ${title}`);
+  if (turn?.state === "answered") end();
+  if (turn?.state === "stopped" || turn?.state === "failed") end(`No answer: your Aqua's turn ${turn.state}.`);
+  if (t === "end" || t === "revoke") end(`CYFR ended this: ${reason}.`);
+};
+```
+
+```bash
+CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list today?"
+```
+
 ### Programs
 
 A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. Add one under **Automation → Programs**, with a name, the command, and one of four uses:
@@ -138,7 +189,6 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **At its terminal** | A program you type to |
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
-| **The browser your Aqua uses** | A browser |
 
 Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
 
@@ -202,7 +252,7 @@ server {
 }
 ```
 
-**The link.** `cyfr up` also prints a link that begins with `cyfr://`, and turns on the service behind it. It is for the CYFR app, which no release ships. A browser does not open it, so use the setup link and an address from the table above. `cyfr access link off` turns the service off.
+**The link.** CYFR has a tunnel for an app of its own, which no release ships yet, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
 
 ## Letting people in
 
@@ -224,7 +274,7 @@ What `cyfr up` starts:
 | `cyfrd` | CYFR itself |
 | `teller` | Keeps the keys, and is the only one that can open a credential |
 | `locus`, `locus-guard` | Run reagents, builds and programs, and hold their way to the network |
-| `link` | The way in for the CYFR app, while its link is on |
+| `link` | The tunnel of [CYFR's link](#reaching-it-from-other-devices), where you turned it on |
 | `caddy` or `tailscale` | HTTPS, for a domain or a tailnet address |
 
 CYFR is published on `127.0.0.1` alone. `GET /api/health/ready` answers whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never cross. `cyfr down` stops it.
@@ -311,7 +361,7 @@ A release runs only on a database that its own version of the database's layout 
 cyfr uninstall
 ```
 
-It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. The last lines name each, with the command that removes it.
+It shows what it removes and what it leaves, and asks once. It stops CYFR and removes its containers, networks and images, and `cyfr` itself. CYFR's folder stays, with your data and backups, and so do the stack's volumes. A CYFR app on this computer stays too, with its data and keys, and so does a `cyfr-screen` service. The last lines name each, and how to remove it.
 
 ## Hosting many CYFRs
 
@@ -398,7 +448,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 | `apps/prism/` | Prism's native client, in Rust. No release ships it |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
-| `seed/` | What ships with CYFR: reagents, tinctures, a scroll, and what Aqua is told |
+| `seed/` | What ships with CYFR: reagents, a scroll, and what Aqua is told. The tinctures in it are for tests |
 | `enterprise/` | The hosting daemon. Fair Source |
 | `scripts/`, `tests/` | The checks, the release, and the proofs on real containers |
 | `architecture/` | How CYFR is built, and why |
@@ -427,6 +477,18 @@ cosign verify-blob \
   checksums.txt &&
 awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 ```
+
+### Verifying the browser kernel a CYFR serves
+
+1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `VERSION` to that release tag and run the `cosign verify-blob` command above, ending at `checksums.txt`. Continue only if the signature verifies.
+2. Fetch the first page of your CYFR and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
+3. Check the SHA-256 of the downloaded script against the verified release entry.
+
+   ```bash
+   awk '$2 == "prism-kernel.js"' checksums.txt | sha256sum --check --strict
+   ```
+
+4. Check that the top-level page contains exactly one script tag, that its `src` is the path you verified, and that there is no inline script. Reload with the browser's Network panel open and the cache disabled. Check the initiators to confirm the top-level page loads only that script. The application iframe has its own scripts.
 
 ## License
 

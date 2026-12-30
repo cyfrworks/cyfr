@@ -5,6 +5,7 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { checkedCall } from "../../test/checked-calls.ts";
 import { test } from "node:test";
 
 import { type Home, portTransport } from "../src/bridge.ts";
@@ -15,7 +16,7 @@ import { workspace } from "../src/workspace.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, page, settle } from "./page.ts";
+import { type Page, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -25,8 +26,7 @@ const day = Math.floor(Date.now() / 86_400_000);
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
 async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string) {
   const body = page();
-  const listeners = new Map<string, (event: Json) => void>();
-  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} }, addEventListener: (type: string, run: (event: Json) => void) => void listeners.set(type, run) });
+  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
@@ -52,10 +52,19 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
   };
-  async function answer(under: number, { t, id, op, args, draft }: Json): Promise<void> {
+  async function answer(under: number, { t, id, op, args, draft, thread, blob }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
     if (t === "draft") keptDraft = draft;
+    if (t === "asset") {
+      const why = checkedCall("canvas.asset", { thread, blob });
+      const refusal = why
+        ? { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" }
+        : { class: "not_found", reason: "not_found", message: "There is no such asset here.", stage: "handler" };
+      return tells({ epoch: under, msg: { t: "ret", id, refusal } });
+    }
     if (t !== "op") return;
+    const why = checkedCall(op, args);
+    if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
     const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
     const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });
@@ -70,14 +79,14 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
   const heading = () => body.classed("page")[0]?.tagged("h1")[0]?.textContent;
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
-  return { body, says, tells, home, posted, asked, reading, heading, press, turns, listeners, draft: () => keptDraft };
+  return { body, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
 
 test("it opens on today's thread, which it finds in the list and reads from the start of what is held", async () => {
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["cards.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -100,7 +109,7 @@ test("each page is a press away, and what one read is read no more once another 
   const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
   const shown = THREAD.replace("8798", "8799");
-  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.events", shown]]);
+  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.events", shown]]);
 });
 
 test("that a card is open is said, with how many wait, and nothing of what it says", async () => {
@@ -126,6 +135,10 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   const readonly = () => canvas.classList.contains("cv-readonly");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
   assert.equal(status.getAttribute("title"), "Live · Home");
+  home("lost");
+  // It may be of the very same version: what does not fit is said, and no version.
+  home("mismatch");
+  assert.equal(status.textContent, "Not compatible");
   home("lost");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. What you see is as it was."]);
   home("live");
@@ -274,7 +287,7 @@ test("a person's own threads are listed though those they share cannot be read",
 });
 
 test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
-  const { body, press, posted, listeners, heading } = await opened(400);
+  const { body, press, posted, heading } = await opened(400);
   const list = body.classed("threads")[0] as Page;
   const main = body.classed("page")[0];
   assert.ok(main);
@@ -286,7 +299,7 @@ test("the drawer and canvas pane are local and send no frame or layout messages"
   assert.equal(main.inert, true);
   assert.equal(rail.inert, false);
   assert.equal(document.activeElement, list.button("Today"));
-  listeners.get("keydown")?.({ key: "Escape" });
+  happens("keydown", { key: "Escape" });
   assert.equal(list.classList.contains("open"), false);
   assert.equal(drawer.getAttribute("aria-expanded"), "false");
   assert.equal(main.inert, false);

@@ -37,7 +37,7 @@ test("a malformed message never claims its number, even where the port can answe
   for (const { why, msg } of vector.taken) assert.deepEqual(readToHost(enveloped(msg), 1), msg, why);
   const [first] = vector.taken;
   for (const { why, msg } of vector.malformed) {
-    const { says, told, sent } = bridged();
+    const { says, told, sent } = bridged({ malformedCalls: ["message.send"] });
     assert.equal(says(msg), "malformed", why);
     // The number it named is still to be brought.
     assert.equal(says(first.msg), undefined, why);
@@ -113,7 +113,7 @@ test("what a request comes to is said under its number, with the bytes that are 
   for (const { why, msg: asked, ok } of vector.answers as Json[]) {
     // The broker gives out what its hash says: the asset is asked for by the hash of what the vector answers.
     const msg = asked.t === "asset" ? { ...asked, blob: `sha256:${createHash("sha256").update(Buffer.from(ok.bytes.$base64, "base64")).digest("hex")}` } : asked;
-    const { says, said, handed, bar, forms, door, document, answer, confirmations } = bridged();
+    const { says, said, handed, bar, forms, door, document, answer, confirmations } = bridged({ malformedCalls: msg.act === "download" ? ["file.read"] : [] });
     if (ok.state === "signing") mock.method(confirmations, "call", async () => ({ refusal: { class: "confirmation_required", reason: "sign", message: "Sign it.", stage: "fresh", card: "card_01a09fee-045b-770b-b745-a62792bb8701" } }));
     assert.equal(says(msg), undefined, why);
     const answers = (yes: boolean) => {
@@ -128,7 +128,12 @@ test("what a request comes to is said under its number, with the bytes that are 
       await settle();
     } else if (ok.state) {
       if (ok.state === "closed") forms.end();
-      else (forms.dialog as unknown as FakeElement).querySelectorAll("form")[0]?.dispatch("submit"), ok.state === "done" && forms.end("done");
+      else {
+        const dialog = forms.dialog as unknown as FakeElement;
+        for (const field of dialog.querySelectorAll("input")) field.value = "typed";
+        dialog.querySelectorAll("form")[0]?.dispatch("submit");
+        if (ok.state === "done") forms.end("done");
+      }
     } else if (msg.act === "download") {
       await answer({ ok: { piece: { content: { text: "a" }, revision: 1, size: 1 } } });
       answers(true);
@@ -165,7 +170,7 @@ function same(heard: Json, said: Json): Json {
 
 test("each exchange goes as the vector says, whatever the application, its home and its host say", async () => {
   for (const { why, steps } of vector.exchanges as Json[]) {
-    const { bridge, says, said, sent, home, door, assets, forms } = bridged({ agreed: false });
+    const { bridge, says, said, sent, home, door, assets, forms } = bridged({ agreed: false, malformedCalls: ["message.send"] });
     /** The socket's number for what the application asked last under each of its own. */
     const carried = new Map<number, number>();
     let read = 0;

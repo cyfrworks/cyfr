@@ -136,7 +136,7 @@ Every stored secret uses envelope format version `0x05`, authenticated against i
 - Each envelope uses a fresh random 256-bit data key with AES-256-GCM throughout.
 - The wrapping key is `HKDF-SHA256(master, salt = home id, info = "cyfr/v2/vault/" + kind)`.
 - Payload associated data is the version byte plus the canonical JSON of `Binding`; key-wrap associated data appends the master key label. An envelope moved to another athanor, entry, revision, or destination fails both decryption layers.
-- Rotating the master key rewraps only the data key under the new label while leaving the payload ciphertext unchanged. Narrowing a binding re-encrypts the payload under a fresh data key.
+- Master-key rotation is *(Not built yet)*: a keyring is created with one master key (`k1`) and no command adds a master key, changes `primary`, or rewraps a home's envelopes. When `rewrap` receives an equal binding for an older label it rewraps only the data key under the primary label while leaving the payload ciphertext unchanged; narrowing a binding re-encrypts the payload under a fresh data key.
 - Envelopes with any other version byte are rejected.
 
 ### 4.2 The floor
@@ -168,7 +168,7 @@ A secret a person types is encrypted directly to Teller using HPKE, by the trust
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
 | Associated data | The canonical JSON of the `Binding` as the sealing host built it: `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent to the home | `vault.put {entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -178,10 +178,10 @@ A secret a person types is encrypted directly to Teller using HPKE, by the trust
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.5).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path.
 - **The home builds the same binding.** `seal` opens the message under the binding the home reconstructed from the call's own arguments ([Sanctum](sanctum.md) §4.9). Any difference returns `binding_mismatch`, and nothing is stored: a message sealed for anything else does not open.
 - **What a document may hold.** A document has its kind's members and no other. For `api_key` and `chat` it is `{"value":"…"}` of `1..=8192` bytes with no extra fields or whitespace: `api_key` allows visible ASCII excluding `"` and `\`, and `chat` restricts characters to RFC 3986 path-segment characters (`A–Z`, `a–z`, `0–9`, `-._~!$&'()*+,=:@`) so tokens embed safely in URL path templates. Teller validates member names and bounds against the credential kind (`kind_refused`) and never returns a value.
-- **Rotation.** The intake key rotates every 30 days. Teller keeps the previous private key for 1 day and opens a message sealed to it during that day, so a page that was open across a rotation still succeeds. After that day a message naming the superseded `kid` is not opened: `seal` refuses it, and the home refuses its `vault.put`. Before it answers, the home takes Teller's current intake key again (`hello` with `probe`) in place of the one it cached from an earlier `hello`, so the host's fresh `vault.intake` answers the key Teller accepts ([Sanctum](sanctum.md) §4.9). The host then seals the same plaintext again under that key, once, while its page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
+- **Rotation.** The intake key rotates every 30 days. Teller keeps the previous private key for 1 day and opens a message sealed to it during that day. The host asks for the key as the page is sent and a confirmation waits five minutes for its signature, so a message opens when its person has signed for it, and a host seals once. One can still come too late: a `vault.put` that nobody answered is sent again when the connection is back, and that may be days after. A message that names a `kid` Teller holds no more is not opened: `seal` refuses it as `binding_mismatch`, and the home refuses its `vault.put`. Nothing is stored then and nothing that was stored changes, and the host that made the call says so and asks for the secret again.
 
 ### 4.4 Send
 
@@ -205,10 +205,13 @@ Once connected, request and response bodies stream both ways within the job's li
 | Case | Behavior |
 |---|---|
 | Upstream echoes the credential | Masked in response headers and body; any header whose *name* contains the credential is dropped |
-| Credential splits across two chunks | The streaming masker holds back the longest tail that could begin a match and releases it at EOF |
+| Credential splits across two chunks | Masked as one. A byte of the body is passed on only once a set number of bytes came behind it, by when every form that begins at it has come whole; what is kept back follows at EOF |
+| Answer ends in the beginning of the credential | Passed on as any other answer of its length. The number of bytes kept back is the least power of two that the credential's longest form fits in, and at least 512: it follows from how long that form is, which is the credential's length times up to six by the characters it has. So how much of an answer has come through tells whoever chose its text which power of two that is and whether the credential holds a line feed, and nothing of what it begins with |
+| Upstream answers in lines and does not end its body | A line feed passes on everything up to it at once, where no form of the credential holds one: a form that begins before it does not go on behind it. Each line, and so each event of an event stream, reaches the home as it ends, whatever it says |
+| Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
-| Upstream never ends | The job's deadline and byte limit terminate it |
+| Upstream never ends | The job's deadline and byte limit terminate it; the home marks the call `uncertain`, and says of the limit that the answer went past it |
 
 ### 4.5 Exchange
 
@@ -221,7 +224,7 @@ OAuth authorization and refresh run inside Teller so client secrets, PKCE verifi
 ```
 
 - **Teller makes the verifier and never releases it.** It leaves Teller only sealed, in the attempt envelope Sanctum keeps with the pending grant, and nothing but Teller opens that. The provider URL that `vault.authorize` answers carries only the challenge.
-- **One grant shape for both hosts.** A grant is asked with `returns: browser` or `returns: native`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8). `returns` decides only how `state` and `code` travel back to the home: the kernel document posts them under its session cookie, or hands them to the native host through its return link for the host to post. `begin` and `code` are the same jobs for both, and Teller is told nothing of which it was.
+- **One grant shape for both hosts.** A grant is asked with `returns: browser` or `returns: native`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8). `returns` decides only how `state` and `code` travel back to the home: the kernel document posts them under its session cookie, or hands them to the native host through its return link for the host to post *(native return-link delivery is Not built yet)*. `begin` and `code` are the same jobs for both, and Teller is told nothing of which it was.
 - **The code is redeemed only after Sanctum's check.** Sanctum asks for `code` once the posting session is the session that asked, the grant is pending and unexpired, and its `state` is unused ([Sanctum](sanctum.md) §4.9). The authorization code passes through `cyfrd` on the way and is unusable there, as it is to anyone who intercepts a return, without the sealed verifier and the client's secret.
 - **Teller seals what it redeemed.** The account's tokens come back as an `oauth` envelope. No host seals that kind, and no token is ever answered in plaintext.
 - Refresh is single-flight per entry inside Teller. `cyfrd` commits the new envelope before using the new access token, so a crash loses at most one refresh. If a provider rotates refresh tokens and rejects a lost one, the entry transitions to `needs authorization`.
@@ -242,8 +245,9 @@ When a run or program session requires direct access to a disclosable credential
 - **Teller reads who the Locus is by itself.** `--locus-identities` names the `public/locus.json` that the Locus alone writes. On a hosting node whose homes may be placed on others it names a file of the same form that root writes for the one home, with the Locus of each node at which something of the home is, and no other ([enterprise.md](enterprise.md) §4.6). Each of those may sign for a runner, and for a session only where the session's service has the name that the file gives it. Teller opens the file for every `disclose` as a regular file, following no link and waiting for no writer, up to the bound every reader of it has. Nothing `cyfrd` sends has a part in that. With no such file, one that does not read, or no signature by a Locus it names, the answer is `recipient_refused`.
 - **A signature outlives what it was for; the opening does not.** A Locus's word for a key is good for ever, and a home may have kept it. So a recipient's own generation has to be the job's, which the floor holds to the home's present opening (§4.2): a runner or a session of an earlier one is `recipient_refused`, though its key was signed for.
 - **What this does not stop.** `cyfrd` decides who is shown what, so a compromised one can disclose a disclosable value to a run or a program it chose to give it away ([Security](../SECURITY.md) §1.3).
+- **What `mask` keeps back:** whoever writes the text was given the values, and may be answered line by line. So `mask` keeps back only an ending that could begin a value, until the next byte settles it. `cyfrd`, which passes the text on, is told by that where a disclosable value begins, and can so read one a byte at a time ([Security](../SECURITY.md) §5.2). A response to `send` is never passed on this way (§4.4).
 - **Stateless mask recovery:** `mask` rebuilds its match set from envelopes at session start—covering only fields that `disclose` may answer (for `oauth`, the access token alone, never the refresh token)—so a restarted Teller masks identically to the previous process. `cyfrd` names the envelopes from its disclosure rows.
-- **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding—matched longest first. Secrets shorter than four bytes are masked raw only. These rules are pinned by the masking sections of `locus_backends.json`.
+- **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding. Secrets shorter than four bytes are masked raw only. `mask` matches them longest first, as the masking sections of `locus_backends.json` pin; in what comes from outside, a response to `send` (§4.4) and what a socket's peer says (§4.7), every byte that a form covers is masked, and forms that overlap or touch are one mask.
 
 ### 4.7 Socket
 
@@ -253,7 +257,7 @@ Discord requires sending its bot token inside an initial WebSocket *identify* me
 - **One frame, once:** The caller supplies a JSON text template holding `{}` exactly once inside a string value before opening the connection. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection.
 - **Greeting passthrough:** Because the platform speaks first, `cyfrd` reads the greeting from the relayed bytes and tells Teller when to inject; Teller parses none of the platform's protocol messages.
 - **Byte relay:** Everything else flows as raw bytes in both directions. Reconnecting requires a new `socket` job.
-- **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately.
+- **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately. What a message says is passed on as a response body is (§4.4): a set length behind where it has come to, a line as it ends, and all of it once the message has ended. So how much of a message has passed tells the home nothing of what the token begins with.
 - **Awake lifetime:** An open `socket` job keeps Teller awake past the idle timer; a home without such a channel never holds one open.
 
 Slack's Socket Mode does not require `socket`: its token rides in an ordinary `send` request that returns a single-use URL `cyfrd` connects to directly.
@@ -338,7 +342,7 @@ These boundaries constrain what each compromise exposes:
 
 | Attacker | Can obtain | Cannot obtain |
 |---|---|---|
-| Compromised `cyfrd` | Requests sent to sealed destinations; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination; service for an older generation |
+| Compromised `cyfrd` | Requests sent to sealed destinations; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination; service for an older generation |
 | Hostile upstream | The credential bound to that destination | Any other credential |
 | Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
 | Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |

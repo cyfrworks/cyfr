@@ -67,7 +67,7 @@ fn every_vector_is_listed_and_every_wire_can_be_read() {
     let found = files(FOLDER);
     assert_eq!(apart(&wires, &found), [] as [String; 0]);
     let vectors: Vec<&String> = wires.groups.iter().flat_map(|it| it.files.keys()).collect();
-    assert_eq!(vectors.len(), 52);
+    assert_eq!(vectors.len(), 46);
     for name in &vectors {
         // Each section as its text: one of them holds what no number is.
         let vector = text(&format!("{FOLDER}/{name}.json"));
@@ -265,11 +265,11 @@ fn every_wire_is_read_by_exactly_who_is_listed() {
     // One begins that nobody waits for, one that somebody does, and one that
     // reads what is no vector.
     let mut more = readers.clone();
-    assert!(!more.contains_key("link_code"), "nobody reads it yet");
-    more.insert("link_code".to_owned(), of("crates/aqua"));
-    let said = format!("crates/aqua reads link_code: name it there in {MANIFEST}");
+    assert!(!more.contains_key("confirm_words"), "nobody reads it yet");
+    more.insert("confirm_words".to_owned(), of("crates/aqua"));
+    let said = format!("crates/aqua reads confirm_words: name it there in {MANIFEST}");
     assert_eq!(astray(&wires(), &more), [said]);
-    more.insert("link_code".to_owned(), of("crates/prima"));
+    more.insert("confirm_words".to_owned(), of("crates/prima"));
     assert_eq!(astray(&wires(), &more), [] as [String; 0]);
     more.insert("linked".to_owned(), of("crates/prima"));
     assert_eq!(astray(&wires(), &more).len(), 1);

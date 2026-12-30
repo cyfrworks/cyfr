@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -219,7 +220,7 @@ func (s *side) makes(host string) string {
 
 // asks asks the home of that name on this node what it is.
 func (s *side) asks(host, path string) (is fakehome.Answer, err error) {
-	visit, err := s.Enter(s.Context(), host)
+	visit, err := s.Enter(s.Context(), host, netip.IPv6Loopback())
 	if err != nil {
 		return is, err
 	}
@@ -325,7 +326,7 @@ func (s *side) gone(home string) {
 	if _, err := os.Lstat(filepath.Join(s.root, "homes", home)); !errors.Is(err, fs.ErrNotExist) {
 		s.Errorf("its folder is there: %v", err)
 	}
-	if _, err := s.Enter(s.Context(), host); !errors.Is(err, homes.ErrUnknown) {
+	if _, err := s.Enter(s.Context(), host, netip.IPv6Loopback()); !errors.Is(err, homes.ErrUnknown) {
 		s.Errorf("its name leads somewhere: %v", err)
 	}
 }

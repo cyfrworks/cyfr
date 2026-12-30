@@ -221,6 +221,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
                 Leave::Given => FileWriteAnswer::Written {
                     revision: 1,
                     size: 4,
+                    already: None,
                 },
             })
         })
@@ -284,6 +285,17 @@ impl ExecutionFences for Steps {
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
             // What a program is opened by is an attempt of Opus's own.
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
         }
     }
 
@@ -410,7 +422,7 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     let opus = move |sanctum: Arc<Sanctum>, compendium| {
         let home = sanctum.store().home();
         let locus = Arc::new(opus::LocusClient::new(home, Some(endpoint)));
-        let outward = Arc::new(opus::testkit::Outside::default());
+        let outward = Arc::new(sanctum::testing::Outside::default());
         let egress = opus::EgressPolicy::default();
         Opus::new(
             sanctum,
@@ -419,6 +431,7 @@ pub(crate) fn home_with_programs(at: String) -> Home {
             egress,
             outward,
             Arc::new(NoQuota),
+            Arc::new(aqua::ports::Readers),
         )
     };
     let parts = Parts {
@@ -990,6 +1003,79 @@ async fn a_stop_ends_the_run_its_turn_waits_for() {
     assert_eq!(home.runs.started().len(), 2);
 }
 
+/// Whoever looks after what is kept of runs asks which of them a turn has
+/// still to read.
+#[tokio::test]
+async fn a_run_is_waited_for_while_its_turn_goes_on_and_no_longer() {
+    let script = Scripted::default()
+        .then(ended(&reads_a_page()))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waits = async |at: usize| {
+        let run = home.run(at);
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            opus::ports::RunReaders::waits(&aqua::ports::Readers, &tx.athanor(&grant), run)
+        });
+        read.await.unwrap()
+    };
+    // The brain's own run is over and read, and the page's is not.
+    assert_eq!((waits(0).await, waits(1).await), (false, true));
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!((waits(0).await, waits(1).await), (false, false));
+    assert_eq!(carried.await, Exit::Done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_turn_deadline_ends_the_run_it_waits_for() {
+    let hour = std::time::Duration::from_secs(60 * 60);
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let run = home.run(0);
+
+    tokio::time::advance(hour - std::time::Duration::from_secs(1)).await;
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    assert_eq!(
+        home.read(me(), thread).await,
+        lines([(1, "person: Hi"), (3, "Failed")])
+    );
+    assert_eq!(
+        home.runs.view(run).unwrap().state,
+        RunState::Ended(RunEnd::Stopped)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_turn_deadline_refuses_a_late_answer() {
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let runs = Scripted::default().then(Ok(RunState::Running));
+    let home = home_with(runs, parts, None);
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+
+    clock.advance_ms(60 * 60 * 1_000);
+    home.answers(0, &says("Too late.")).await;
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    let device = sanctum::testing::by_device(me());
+    let mut events = home.events(&device, thread, None).await.unwrap();
+    assert_eq!(
+        waiting(&mut events).await,
+        lines([(1, "person: Hi"), (3, "Failed")])
+    );
+}
+
 #[tokio::test]
 async fn a_stop_after_the_answer_landed_changes_nothing() {
     let home = home(Scripted::default().then(ended(&says("Hello."))));
@@ -1537,7 +1623,7 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         (calls("run-start", "{"), "arguments do not read"),
         (
             calls("run-start", r#"{"entry":1}"#),
-            "arguments do not read",
+            "“entry” is not written as it has to be.",
         ),
         (unknown, "no such tool"),
     ];

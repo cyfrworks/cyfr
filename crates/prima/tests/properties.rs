@@ -19,8 +19,10 @@ use prima::json::{self, Document, Float, MAX_SAFE_INTEGER, Value};
 use prima::locus::host_api::CallFields;
 use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
+use prima::mac::Field;
 use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
+use prima::seal::{self, IV_BYTES, Unsealable};
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, MacScheme,
@@ -77,7 +79,7 @@ fn nearly_a_document() -> impl Strategy<Value = Vec<u8>> {
 /// value or a refusal: reaching the end is the property.
 fn read_by_every_parser(bytes: &[u8]) {
     let _ = json::read(bytes);
-    let _ = json::read_carried(bytes);
+    let _ = json::read_carried(bytes, json::MAX_VALUES);
     let _ = Control::decode(bytes);
     let _ = Frame::read(FrameKind::Control, bytes.to_vec());
     let _ = Frame::read(FrameKind::Data, bytes.to_vec());
@@ -1044,6 +1046,7 @@ fn v4() -> impl Strategy<Value = Ipv4Addr> {
             "224.0.0.1",
             "255.255.255.255",
             "192.0.0.192",
+            "168.63.129.16",
             "192.0.2.1",
             "8.8.8.8",
         ]
@@ -1267,7 +1270,7 @@ fn credentials_in_a_text() -> impl Strategy<Value = (Vec<String>, String)> {
             .collect();
         let piece = prop_oneof![
             3 => select(forms),
-            2 => "[a-c0-2 /+_.\"=-]{0,6}",
+            2 => "[a-c0-2 /+_.\"=\n-]{0,6}",
             // The beginning of a form, which is none.
             1 => (select(credentials.clone()), any::<prop::sample::Index>())
                 .prop_map(|(credential, cut)| credential[..cut.index(credential.len())].to_owned()),
@@ -1329,6 +1332,20 @@ proptest! {
         }
         let in_pieces = streamed(&forms, &cut_up(text.as_bytes(), &cuts), Some(&in_one));
         prop_assert_eq!(&in_pieces, &in_one);
+
+        // Kept back behind its end, with all that forms cover masked: it
+        // comes to the same wherever it is cut, and no form is left in it.
+        let lagged = |pieces: &[&[u8]]| {
+            let mut lagging = forms.lagging();
+            let mut out: Vec<u8> = pieces.iter().flat_map(|piece| lagging.push(piece)).collect();
+            out.extend(lagging.finish());
+            out
+        };
+        let kept_back = lagged(&[text.as_bytes()]);
+        prop_assert_eq!(&lagged(&cut_up(text.as_bytes(), &cuts)), &kept_back);
+        for form in credentials.iter().flat_map(|credential| known_forms(credential)) {
+            prop_assert!(!contains(&kept_back, form.as_bytes()), "{:?} in {:?}", form, kept_back);
+        }
 
         // Stopped short, what is held is masked and never let out.
         let mut stream = forms.stream();
@@ -1441,5 +1458,34 @@ proptest! {
         let read = secret::from_wire(&mut wire);
         prop_assert!(wire.iter().all(|byte| *byte == 0));
         prop_assert!(read.eq_ct(&prima::Secret::new(a)));
+    }
+}
+
+proptest! {
+    /// A sealed value opens under its own key, label and fields, and under no
+    /// others.
+    #[test]
+    fn a_value_opens_only_as_what_it_was_sealed_for(
+        [key, other] in any::<[[u8; 32]; 2]>(),
+        iv in any::<[u8; IV_BYTES]>(),
+        plain in bytes(),
+        generation in 0..=MAX_SAFE_INTEGER,
+    ) {
+        prop_assume!(key != other);
+        let [key, other] = [key, other].map(secret::Secret::new);
+        let fields = [Field::Text("a"), Field::Integer(generation)];
+        let sealed = seal::seal(&key, "label", &fields, &plain, &iv).unwrap();
+        prop_assert_eq!(sealed.len(), seal::sealed_len(plain.len()));
+        let opens = |key: &secret::Secret<[u8; 32]>, label: &str, fields: &[Field<'_>]| {
+            seal::open(key, label, fields, &sealed).map(|opened| opened.to_vec())
+        };
+        prop_assert_eq!(opens(&key, "label", &fields), Ok(plain));
+        prop_assert_eq!(opens(&other, "label", &fields), Err(Unsealable));
+        prop_assert_eq!(opens(&key, "other", &fields), Err(Unsealable));
+        prop_assert_eq!(opens(&key, "label", &fields[..1]), Err(Unsealable));
+        let cut = seal::open(&key, "label", &fields, &sealed[..sealed.len() - 4]);
+        prop_assert_eq!(cut, Err(Unsealable));
+        let unwritten = seal::seal(&key, "label", &[Field::Text("a b")], b"", &iv);
+        prop_assert!(unwritten.is_err());
     }
 }

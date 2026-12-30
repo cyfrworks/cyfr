@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::Clock;
-use arca::{AthanorRead, AthanorTx, BlobRef, Lane, Quota};
+use arca::{AthanorRead, AthanorTx, BlobRef, Lane, Quota, StorageCeiling};
 use compendium::Compendium;
 use compendium::testkit::{FakeBuilds, Shelf, fill};
 use prima::digest::Digest;
@@ -120,7 +120,7 @@ const UNANSWERED: Refusal = Refusal::new(
 );
 
 impl Quota for Rooms {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let (most, unanswered, waits) = {
             let mut asked = self.0.lock().unwrap();
             asked.times += 1;
@@ -135,7 +135,9 @@ impl Quota for Rooms {
             if unanswered {
                 return Err(UNANSWERED);
             }
-            Ok(most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
+            Ok(most
+                .map_or(CapacityCeiling::Unlimited, CapacityCeiling::At)
+                .into())
         })
     }
 }
@@ -181,7 +183,13 @@ pub(crate) async fn shipped_home() -> Home {
     let mut home = live_home().await;
     let (sanctum, builds) = (home.opus.sanctum.clone(), Arc::new(FakeBuilds::default()));
     let quota = Arc::new(testing::NoQuota);
-    let compendium = Arc::new(Compendium::new(sanctum, builds, quota, Vec::new()));
+    let compendium = Arc::new(Compendium::new(
+        sanctum,
+        builds,
+        Arc::new(testing::Outside::default()),
+        quota,
+        Vec::new(),
+    ));
     let filled = fill(&compendium, athanor_of(home.sender), shipped());
     filled.await.unwrap();
     home.opus = Opus {
@@ -206,7 +214,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
     let compendium = Arc::new(Shelf::default().compendium(sanctum.clone()));
     let locus = Arc::new(LocusClient::new(sanctum.store().home(), None));
     let quota = Arc::new(rooms.clone());
-    let outward = Arc::new(crate::testkit::Outside::default());
+    let outward = Arc::new(testing::Outside::default());
     let opus = Opus::new(
         sanctum,
         compendium,
@@ -214,6 +222,7 @@ fn of(sanctum: impl FnOnce(Parts) -> Sanctum) -> Home {
         EgressPolicy::default(),
         outward,
         quota,
+        Arc::new(crate::testkit::NobodyWaits),
     );
     let [sender, recipient, other] = people().seated;
     Home {
@@ -296,7 +305,7 @@ impl Home {
         args: serde_json::Value,
     ) -> Result<serde_json::Value, GateRejection> {
         // However often a test does.
-        testing::unhurried(&self.opus.sanctum).await;
+        testing::unhurried(&self.opus.sanctum);
         let (gate, opus) = (self.opus.sanctum.gate(), self.opus.clone());
         let raw = RawCall::new(to_raw_value(&args).unwrap().into());
         macro_rules! by {
@@ -445,7 +454,10 @@ impl Home {
         let wrote = self.rows(who, move |rows| {
             tree::write(rows, &path, None, staged, &drew_on)
         });
-        assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
+        assert!(matches!(
+            wrote.await,
+            Ok(tree::Wrote::Written(_) | tree::Wrote::Had(_))
+        ));
     }
 
     pub(super) async fn deletes(&self, who: PersonId, path: &str) {

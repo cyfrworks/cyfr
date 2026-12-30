@@ -606,7 +606,7 @@ func TestAVMMsStageIsStartedAndReapedByItsKeepersStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Machine{dir: dir, group: folderGroup(t), done: make(chan struct{})}
-	if err := m.startStage(self, stage.Spec{UID: 59996, GID: 59996}, Config{Start: start}); err != nil {
+	if err := m.startStage(t.Context(), self, stage.Spec{UID: 59996, GID: 59996}, Config{Start: start}); err != nil {
 		t.Fatal(err)
 	}
 	select {

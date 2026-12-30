@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use prima::Secret;
 use prima::b64;
 use prima::digest::Digest;
-use prima::locus::host_api::{CallFields, Callback, Half};
+use prima::locus::host_api::{BoundaryRefusal, CallFields, Callback, Half};
 use prima::locus::recipient::runner_context;
 use prima::locus::worker::{Attempt, AttemptKeys, Token, seal_attempt_keys};
 use prima::mac::{Field, Key};
@@ -450,6 +450,13 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
         "attach" => Reply::Ok(json!({})),
         "fetch_artifact" => Reply::Ok(Value::String(b64::encode(&job.of(&call.attempt).reagent))),
         "complete" => Reply::Ok(call.args["outcome"]["output"].clone()),
+        "fail" if call.args["outcome"]["status"] == "refused" => {
+            let reason = call.args["outcome"]["reason"]
+                .as_str()
+                .and_then(BoundaryRefusal::from_name)
+                .expect("a boundary refusal");
+            Reply::Ok(json!(reason.message()))
+        }
         "fail" => Reply::Ok(call.args["outcome"]["error"].clone()),
         "renew" => Reply::Ok(json!({ call.attempt.clone(): {"lease_until": now_ms() + 180_000} })),
         "record_denial" => Reply::Ok(Value::Bool(true)),
@@ -1618,6 +1625,12 @@ pub fn scan(pid: u32, needles: &[&[u8]]) -> Vec<usize> {
         "the scan read each waiting thread's stack: {stacks:x?}"
     );
     found
+}
+
+/// `key` as HMAC pads it for its inner and for its outer hash: whoever finds
+/// either has the key.
+pub fn padded(key: &[u8; 32]) -> [[u8; 32]; 2] {
+    [0x36, 0x5c].map(|pad| key.map(|byte| byte ^ pad))
 }
 
 /// The AES-256 key schedule of `key` as the cipher holds it: its 15

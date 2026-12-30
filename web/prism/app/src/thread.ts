@@ -9,6 +9,8 @@ import { fromBase64, joined } from "./blobs.ts";
 import type { Attachment, MessageAttachmentAnswer, Pointing } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
+import { told } from "./refusals.ts";
+import { stopped } from "./stopped.ts";
 
 /** Something said. */
 export interface Said {
@@ -21,7 +23,7 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of a card that is that it was put there: its canvas draws the card itself. */
+/** What stands at a place in the thread. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
 export type Item = { place: number } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {
@@ -39,7 +41,7 @@ export interface State {
 }
 
 /** What was not done, in a sentence for a person. */
-export const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
+export const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? (told(error.refusal.reason) ?? error.message) : otherwise);
 
 /** The most bytes a file is of that a message carries. */
 export const FILE_BYTES = 344_064;
@@ -218,10 +220,10 @@ export class Thread {
       {
         item: (event, seq) => this.#apply(event, Number(seq)),
         reread: () => this.#set({ items: [], turn: undefined }),
-        end: (reason) => {
+        end: (reason, message) => {
           this.#stop = undefined;
           if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
-          this.#set({ trouble: reason === "revoked" ? "You are in this thread no more." : "This thread cannot be read any further. Open it again." });
+          this.#set({ trouble: stopped(reason, "this thread", message) });
         },
       },
       { retryActivation: false },

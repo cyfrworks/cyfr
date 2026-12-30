@@ -7,19 +7,26 @@
 // address: using one says what its person did, and nothing else. Who drew a
 // node and who sees it stand in a strip outside what the node itself says.
 
+import { type Cards, cardView } from "../cards.ts";
 import { type Child, button, el } from "../dom.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
+import { common, leftOf, onScreen } from "./camera.ts";
 import type { Palette } from "./colours.ts";
 import { pointing } from "./pick.ts";
+import { type Ledger, surfaced, unsurfaced } from "./preflight.ts";
 import { type CanvasStore, type Outcome, type Seen, labelOf } from "./store.ts";
-import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Pointing, Revision, Unit, Value } from "./types.ts";
+import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Placed, Pointing, Revision, Unit, Value } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
 
 /** What the second layer is drawn with. */
 export interface Drawing {
   store: CanvasStore;
+  /** The thread's own cards: a node that shows one draws it as the thread does. */
+  cards: Cards;
   palette: Palette;
+  /** Counts the surface of each chart. */
+  ledger: Ledger;
   /** What a person is called. */
   name(person: string): string;
   /** Whether this is a shared thread: a press there starts nobody's Aqua. */
@@ -29,10 +36,14 @@ export interface Drawing {
   asks: Asks;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with this pointing. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
+  /** Opens a card of the thread whole, over the board: what its node leaves room for may be less than the card says. */
+  showCard(card: string): void;
   /** Shows everyone who used a control. */
   showActs(node: NodeId): void;
-  /** What was last done with a control, once it was read of the home: a node says only how many used it, and at which revision last. */
-  lastAct(view: NodeView): Acted | undefined;
+  /** What was last done with a control, once it was read of the home, or that it could not be read: a node says only how many used it, and at which revision last. */
+  lastAct(view: NodeView): Acted | "unread" | undefined;
+  /** Reads anew what was last done with a control. */
+  readLastAct(node: NodeId): void;
   /** Picks a node out, and a row of it. */
   select(node: NodeId, row?: string): void;
   /** A slider is held at `value`, or let go. */
@@ -60,6 +71,16 @@ export interface Mounted {
   attributed(): void;
   /** Says where someone else holds a slider, before they let go. */
   remote?(says: string): void;
+  /** The drawing of a chart, which is there only while it is on the screen. */
+  plot?: Plot;
+  /** It is drawn no more: the surface of a chart, and what a card hears of the home, are let go of. */
+  end?(): void;
+}
+
+/** What a chart is drawn on. */
+export interface Plot {
+  /** Draws what is within `screen` of it, at `ratio` pixels to one of the screen's, or lets go of its surface where nothing is. */
+  draw(screen: Placed, ratio: number): void;
 }
 
 /** The kinds that are elements. The others are painted. */
@@ -121,11 +142,15 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
     // Who used it last, what they did and when, and how many did: everyone of them is one press away.
     const last = acted && drawing.lastAct(view);
     const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
-    if (acted) parts.push(el("span", { class: "cv-acted" }, last ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
+    const unread = last === "unread";
+    if (acted) parts.push(el("span", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("span", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
+  // The way to all of a card of the thread stands in the strip, which nothing clips, however long the card is.
+  const shows = propsOf(view, "card")?.shows;
+  if (shows !== undefined) parts.push(button("Open card", () => drawing.showCard(shows), { class: "cv-all", "aria-label": `Open the card ${called(view)} shows, to read all of it and answer it` }));
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
-  return el("div", { class: `cv-strip${acted || kind === "form" ? " cv-told" : ""}` }, ...parts);
+  return el("div", { class: `cv-strip${acted || kind === "form" || shows !== undefined ? " cv-told" : ""}` }, ...parts);
 }
 
 /** The control a person has in front of them, as an act names it. */
@@ -136,12 +161,17 @@ function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outco
   return (came) => came === "over" || drawing.said(view.node, view.made, came === "acted" ? (drawing.shared ? "Noted here for everyone. Nobody’s Aqua was started." : tells ? "Told your Aqua." : "Kept.") : came === "changed" ? "This changed while you looked at it. Read it again, then press." : "");
 }
 
-function drawCard(card: Kinds["card"]): Child[] {
-  return [
-    card.title !== undefined && el("h3", {}, card.title),
-    card.text !== undefined && el("p", { class: "cv-text" }, card.text),
-    card.shows !== undefined && el("p", { class: "cv-placeholder" }, "A card of this thread is shown here. Answer it in the thread."),
-  ];
+/** What a person's Aqua is called beside what it put somewhere. */
+export const aquaOf = (drawing: Pick<Drawing, "name">, person: string): string => (drawing.name(person) === "You" ? "Your Aqua" : `${drawing.name(person)}’s Aqua`);
+
+/** A card of the canvas, and the card of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
+function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; end?: () => void } {
+  const { shows } = card;
+  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { aqua: (person) => aquaOf(drawing, person), brief: true });
+  return {
+    content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
+    ...(shown?.end ? { end: shown.end } : {}),
+  };
 }
 
 function drawTable(view: NodeView, table: Kinds["table"], drawing: Drawing): Child[] {
@@ -219,7 +249,7 @@ function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing): Child[
         button("Got it", () => store.dismiss(view.node)),
       )
     : false;
-  return [form.title !== undefined && el("h3", {}, form.title), earlier, ...(form.fields ?? []).map((field) => drawField(view, field, draft?.values[field.key], drawing)), el("p", { class: "trouble", role: "alert" }, draft?.trouble ?? ""), send];
+  return [form.title !== undefined && el("h3", {}, form.title), earlier, ...(form.fields ?? []).map((field) => drawField(view, field, draft?.values.get(field.key), drawing)), el("p", { class: "trouble", role: "alert" }, draft?.trouble ?? ""), send];
 }
 
 /** The model's parameter a control moves, where it moves one. */
@@ -257,23 +287,58 @@ function drawToggle(view: NodeView, toggle: Kinds["toggle"], drawing: Drawing): 
   return [button(toggle.label ?? "", async () => told(await drawing.store.act(view.node, seenOf(view), { switched: !on })), { role: "switch", "aria-checked": String(on), class: "cv-switch" })];
 }
 
-function drawChart(view: NodeView, chart: Kinds["chart"], drawing: Drawing): Child[] {
+/** The longest side of the surface a chart is drawn on, in its own pixels. */
+export const CHART_EDGE = 2048;
+
+function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number], { ledger, palette }: Drawing): { content: Child[]; plot: Plot; end: () => void } {
   const series = drawnSeries(chart);
   const along = chart.along ?? [];
-  const picture = el("canvas", { class: "cv-chart", role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
-  const [width, height] = [Math.max(120, (view.rect?.w ?? 480) - 32), Math.max(80, (view.rect?.h ?? 320) - 96)];
-  picture.width = width * 2;
-  picture.height = height * 2;
-  const ink = (picture as Partial<HTMLCanvasElement>).getContext?.("2d");
-  if (ink) chartInk(ink, chart, width, height, drawing.palette);
-  // What the picture shows, for whoever does not see it.
-  const read = el(
+  const surface = el("canvas", { role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
+  const full = el("p", { class: "cv-placeholder", hidden: "" }, "This chart is not drawn: this screen has no memory left for it. Its figures are below.");
+  // What the chart shows, for whoever does not see it, and for everyone where there is no room to draw it.
+  const figures = el(
     "table",
-    { class: "cv-read" },
+    {},
     el("thead", {}, el("tr", {}, el("th", {}, ""), ...series.map(({ label }) => el("th", { scope: "col" }, label)))),
     el("tbody", {}, ...Array.from({ length: Math.max(along.length, ...series.map(({ values }) => values.length)) }, (_, nth) => el("tr", {}, el("th", { scope: "row" }, along[nth] ?? String(nth + 1)), ...series.map(({ values }) => el("td", {}, values[nth] === undefined ? "" : figure(values[nth], chart.decimals, chart.unit)))))),
   );
-  return [chart.title !== undefined && el("h3", {}, chart.title), picture, read];
+  const ground = el("div", { class: "cv-plot" }, surface, el("div", { class: "cv-read" }, full, figures));
+  // Where nothing else says how high it is, it has the shape it has on the board, `wide` by `high` within its margins and under its title.
+  ground.style.aspectRatio = `${wide} / ${high}`;
+  /** What is drawn on the surface now: which part of the chart, and how large. */
+  let drawn = "";
+  const end = () => {
+    drawn = "";
+    unsurfaced(ledger, surface);
+  };
+  const draw = (screen: Placed, ratio: number) => {
+    const [at, left] = [onScreen(ground), leftOf(ground)];
+    const seen = left && common(left, screen);
+    if (!seen) return end();
+    const dense = Math.min(ratio, CHART_EDGE / seen.w, CHART_EDGE / seen.h);
+    const [width, height] = [Math.max(1, Math.round(seen.w * dense)), Math.max(1, Math.round(seen.h * dense))];
+    const isBlank = surface.width !== width || surface.height !== height;
+    const hasRoom = surfaced(ledger, surface, width, height);
+    ground.classList.toggle("cv-full", !hasRoom);
+    full.hidden = hasRoom;
+    if (!hasRoom) return end();
+    // It is drawn in the units its words are laid in, which the board's zoom makes larger or smaller on the screen.
+    const [across, down] = [ground.offsetWidth, ground.offsetHeight];
+    const part = { x: (seen.x - at.x) / at.w, y: (seen.y - at.y) / at.h, w: seen.w / at.w, h: seen.h / at.h };
+    const now = [across, down, part.x, part.y, part.w, part.h].map((of) => of.toFixed(6)).join(" ");
+    if (!isBlank && now === drawn) return;
+    drawn = now;
+    const share = (of: number) => `${of * 100}%`;
+    Object.assign(surface.style, { left: share(part.x), top: share(part.y), width: share(part.w), height: share(part.h) });
+    const ink = (surface as Partial<HTMLCanvasElement>).getContext?.("2d");
+    if (!ink) return;
+    ink.setTransform(1, 0, 0, 1, 0, 0);
+    ink.clearRect(0, 0, width, height);
+    const [scaleX, scaleY] = [width / (part.w * across), height / (part.h * down)];
+    ink.setTransform(scaleX, 0, 0, scaleY, -part.x * across * scaleX, -part.y * down * scaleY);
+    chartInk(ink, chart, across, down, palette);
+  };
+  return { content: [chart.title !== undefined && el("h3", {}, chart.title), ground], plot: { draw }, end };
 }
 
 /** The series of a chart as they are drawn: each by its label, or its key, with the figures it has. */
@@ -283,7 +348,6 @@ function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: n
   const series = drawnSeries(chart);
   const all = series.flatMap(({ values }) => values);
   const colours = ["blue", "orange", "green", "purple", "teal", "pink", "red", "gray"].map((name) => palette.theme(name));
-  ink.scale(2, 2);
   if (all.length === 0) return;
   if (chart.drawn_as === "pie") {
     const parts = series.map(({ values }) => Math.max(0, values[0] ?? 0));
@@ -352,11 +416,13 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   const held = el("span", { class: "cv-moving" });
   const tone = (propsOf(view, "card") ?? propsOf(view, "button") ?? propsOf(view, "annotation"))?.tone;
   let content: Child[];
+  let plot: Plot | undefined;
+  let end: (() => void) | undefined;
   if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${called(view)} is not drawn: ${placeholder}`)];
   else {
     switch (kind) {
       case "card":
-        content = drawCard(propsOf(view, "card") ?? {});
+        ({ content, end } = drawCard(propsOf(view, "card") ?? {}, drawing));
         break;
       case "table":
         content = drawTable(view, propsOf(view, "table") ?? {}, drawing);
@@ -365,7 +431,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
         content = drawForm(view, propsOf(view, "form") ?? {}, drawing);
         break;
       case "chart":
-        content = drawChart(view, propsOf(view, "chart") ?? {}, drawing);
+        ({ content, plot, end } = drawChart(propsOf(view, "chart") ?? {}, [Math.max(120, (view.rect?.w ?? 480) - 32), Math.max(80, (view.rect?.h ?? 320) - 96)], drawing));
         break;
       case "inspector":
         content = drawInspector(propsOf(view, "inspector") ?? {}, drawing);
@@ -420,5 +486,5 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let composing = false;
   element.addEventListener("compositionstart", () => (composing = true));
   element.addEventListener("compositionend", () => (composing = false));
-  return { element, body, inside, status, attributed, composing: () => composing, ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
+  return { element, body, inside, status, attributed, composing: () => composing, ...(plot ? { plot } : {}), ...(end ? { end } : {}), ...(kind === "slider" ? { remote: (says: string) => void (held.textContent = says) } : {}) };
 }

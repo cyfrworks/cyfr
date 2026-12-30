@@ -159,7 +159,7 @@ function turns() {
 
 /** Says `text` in the application, and answers the number of the turn it begins. */
 async function ask(text) {
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   const before = turns().length;
   await page.call(APP, say, text);
   await until(`a turn for "${text}"`, () => turns().length > before);
@@ -180,7 +180,16 @@ async function askHeld(text, how = "slowly") {
   await until("the model holding its answer", async () => (await model())[before]?.held);
   return { turn, request: before };
 }
-const stop = () => page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Stop").click());
+/** Clicks Stop and waits for that call's reply before another turn can begin. */
+async function stop() {
+  const before = page.carried.length;
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Stop").click());
+  return until("the stop answered", () => {
+    const since = carried().slice(before);
+    const call = since.find(({ sent, op }) => sent && op === "thread.stop");
+    return call && since.find(({ sent, t, id }) => !sent && t === "ret" && id === call.id);
+  });
+}
 
 /** Whether `schema`, as far as those of the tools go, takes `value`. */
 function takes({ type, properties = {}, required = [], additionalProperties, items, enum: one }, value) {
@@ -330,7 +339,7 @@ try {
   await sign();
   const { cookies } = await page.devtools("Network.getCookies", { urls: ["https://home.test/"] });
   assert.deepEqual(cookies.map(({ name, httpOnly, secure, sameSite }) => ({ name, httpOnly, secure, sameSite })), [{ name: "__Host-cyfr_session", httpOnly: true, secure: true, sameSite: "Strict" }]);
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   assert.equal(carried().filter(({ t }) => t === "ready").length, 1);
   step("a passkey sets the home up by its operator's link: the session is a cookie no script reads, /sync says ready, and the application is mounted");
 
@@ -373,11 +382,7 @@ try {
   }
   step("a stop before the answer, with half of it come and with nothing: the model is hung up on, the turn is stopped, its answer never lands, and the next message is answered");
 
-  await stop();
-  const late = await until("the late stop answered", () => {
-    const [, , third] = carried().filter(({ sent, op }) => sent && op === "thread.stop");
-    return third && carried().find(({ sent, t, id }) => !sent && t === "ret" && id === third.id);
-  });
+  const late = await stop();
   assert.deepEqual(late.ok, { idle: {} });
   assert.deepEqual(outcome(turns().at(-1)), answered("You said: And on"));
   assert.deepEqual((await shown()).at(-1), ["theirs", "You said: And on"]);
@@ -428,7 +433,7 @@ try {
   const question = "Which day do we meet?";
   const { put } = await askFor(`Ask me: ${question}`, "put_cards");
   assert.equal(typeof put.cards[0].card, "string");
-  await page.waitFor(APP, "the thread card", says, "li.card strong", question);
+  await page.waitFor(APP, "the thread card", says, "li.card h3", question);
 
   const { applied } = await askFor(`Draw a meeting form: ${question}`, "canvas-apply");
   assert.ok(applied.revision > 0);
@@ -493,7 +498,7 @@ try {
   step("a bot on Discord listens on a socket the teller put its token into; closed, its session goes on where it said to, and what was written meanwhile is answered once");
 
   await store("chat", "WhatsApp bot", WHATSAPP, "graph.facebook.com");
-  await store("signing", "WhatsApp app", SIGNS, "graph.facebook.com");
+  await store("signing", "WhatsApp app", SIGNS);
   const { code, address, word: given } = await pair("WhatsApp", "WhatsApp bot", "WhatsApp app");
   Object.assign(word, inventory({ "verify token": given }));
   assert.match(address, /^https:\/\/home\.test\/chat\/whatsapp\/std_[0-9a-f-]{36}$/);

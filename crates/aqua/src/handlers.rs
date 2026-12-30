@@ -354,14 +354,10 @@ impl ThreadHandlers for Aqua {
                 let _stopping = stopping;
                 let rows = tx.athanor(&call.enter(tx)?);
                 Threads::get(&rows, thread)?;
-                let Some((turn, next)) = engine.turns(tx, &rows).stop(thread, call.standing())?
-                else {
-                    return Ok(ThreadStopAnswer::Idle {});
-                };
-                // A turn its person had said yes to, and that waited for the
-                // thread to be free, goes on.
-                engine.starts_after(tx, next.into_iter().collect());
-                Ok(ThreadStopAnswer::Stopped { turn })
+                let stopped = engine.turns(tx, &rows).stop(thread, call.standing())?;
+                Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
+                    ThreadStopAnswer::Stopped { turn }
+                }))
             });
             stopped.await
         })
@@ -489,7 +485,7 @@ const LISTED: usize = 15;
 
 /// A card as whoever lists it reads it.
 fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
-    let (question, labels) = (card.asks, card.labels());
+    let (asks, labels, question) = (card.asks, card.labels(), card.question());
     Card {
         after: card.follows,
         answer: card.answer.map(|answer| Answered {
@@ -497,7 +493,9 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
             picked: labels,
             words: answer.words,
         }),
-        asks: match question {
+        by: card.person,
+        holds: reach.holds(card.id),
+        asks: match asks {
             Asks::None => CardAsks::None,
             Asks::One => CardAsks::One,
             Asks::Many => CardAsks::Many,
@@ -505,12 +503,13 @@ fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
         },
         card: card.id,
         card_kind: card.kind,
-        choices: question.picks().then_some(card.choices),
+        choices: asks.picks().then_some(card.choices),
         cut: None,
         closed_at: card.closed_at.map(|at| at.0),
         inside: card.inside,
         key: reach.key(stands),
         made_at: card.made_at.0,
+        question,
         mark: match card.mark {
             Mark::Open => CardMark::Open,
             Mark::Done => CardMark::Done,
@@ -570,17 +569,23 @@ fn fitted(mut card: Card) -> Result<Card, Refusal> {
 }
 
 /// The cards of `thread` that `args` ask for, with all they were written
-/// from.
+/// from. A person who asks for one card alone reads it `whole`: a turn is
+/// told no more of a card than one answer to it holds.
 fn list_cards(
     rows: &impl ScopedRead,
     thread: ThreadRef,
     args: &CardListArgs,
+    whole: bool,
 ) -> Result<(CardListAnswer, ScopeSet), Refusal> {
     let reach = Reach::of(rows, thread)?;
     let is_closed = args.closed.unwrap_or(false);
-    let is_asked = |card: &&StandsRow| match args.card {
-        Some(one) => card.id == one,
-        None => (reach.stands(card) != Mark::Open) == is_closed,
+    if args.inside.is_some_and(|outer| reach.get(outer).is_none()) {
+        return Err(NO_CARD);
+    }
+    let is_asked = |card: &&StandsRow| match (args.card, args.inside) {
+        (Some(one), _) => card.id == one,
+        (None, Some(outer)) => reach.is_inside(card, outer) && reach.stands(card) != Mark::Dropped,
+        (None, None) => (reach.stands(card) != Mark::Open) == is_closed,
     };
     let past = match args.after {
         Some(after) => {
@@ -597,7 +602,7 @@ fn list_cards(
         let written_from = card.source_scopes.clone();
         let card = listed(&reach, stands, card);
         // The first is told whatever it holds, so that the next is reached.
-        let card = if cards.is_empty() {
+        let card = if cards.is_empty() && !whole {
             fitted(card)?
         } else {
             card
@@ -665,6 +670,7 @@ impl CardHandlers for Aqua {
                             surface: "card",
                             key: &key,
                             read: &done.read,
+                            asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
                         let next = engine.turns(tx, &rows).begin(thread)?;
@@ -694,12 +700,13 @@ impl CardHandlers for Aqua {
         let sanctum = self.engine.sanctum.clone();
         Box::pin(self.engine.store().read(move |tx| {
             let args = call.args();
+            let whole = args.card.is_some() && call.execution().is_none();
             let (scope, (cards, read)) = match args.thread {
                 Some(at @ ThreadRef::Shared(thread)) => {
                     let seat = call.seat(tx, thread)?;
                     sanctum.shared_threads().hears(tx, &call, &seat)?;
                     let rows = tx.shared(&seat);
-                    (rows.scope(), list_cards(&rows, at, args)?)
+                    (rows.scope(), list_cards(&rows, at, args, whole)?)
                 }
                 own => {
                     let rows = tx.athanor(&call.enter(tx)?);
@@ -710,7 +717,7 @@ impl CardHandlers for Aqua {
                         }
                         (None, _) => return Err(NO_THREAD_NAMED),
                     };
-                    (rows.scope(), list_cards(&rows, thread, args)?)
+                    (rows.scope(), list_cards(&rows, thread, args, whole)?)
                 }
             };
             // Whoever reads a card has read its thread, and all the card was
@@ -843,9 +850,10 @@ mod tests {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
                 let of = thread.to_string();
                 let last: Option<TurnRow> = rows.one(LAST_TURN, [("thread", Value::Text(&of))])?;
-                let open = turns::open(&rows, last.unwrap().id)?.unwrap();
+                let turn = last.unwrap();
+                let open = turns::open(&rows, turn.id)?.unwrap();
                 let said = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
-                engine.turns(tx, &rows).land(&open, vec![said])?;
+                engine.turns(tx, &rows).land(turn, &open, vec![said])?;
                 is_there.send(()).unwrap();
                 goes_on.recv().unwrap();
                 if commits {
@@ -965,14 +973,14 @@ mod tests {
                     TurnEvent::BrainToolCall(call),
                     TurnEvent::BrainDone(BrainEnd::Asked),
                 ];
-                turns.land(&open, calls)?;
+                turns.land(turns.turn(turn.id)?, &open, calls)?;
                 let open = turns::open(&rows, turn.id)?.unwrap();
                 let raised = TurnEvent::CardRaised {
                     call: asked(),
                     card,
                     read: ScopeSet::new(),
                 };
-                turns.land(&open, vec![raised])?;
+                turns.land(turns.turn(turn.id)?, &open, vec![raised])?;
                 assert!(turns::open(&rows, turn.id)?.is_none());
                 Ok::<_, Refusal>(Carrying {
                     turn: turn.id,
@@ -991,7 +999,9 @@ mod tests {
             let of = engine.clone();
             let started = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                let next = of.turns(tx, &rows).card_settled(card, true)?;
+                let next = of
+                    .turns(tx, &rows)
+                    .card_settled(card, true, prima::Seq(1))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());
@@ -1111,7 +1121,9 @@ mod tests {
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
-                turns.land(open, vec![said]).map(drop)
+                turns
+                    .land(turns.turn(open.turn)?, open, vec![said])
+                    .map(drop)
             });
             assert_eq!(answered, None);
             // The turn that answers her next goes on with that session, which
@@ -1227,7 +1239,9 @@ mod tests {
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
-                turns.land(open, vec![said]).map(drop)
+                turns
+                    .land(turns.turn(open.turn)?, open, vec![said])
+                    .map(drop)
             });
             assert_eq!(session, None);
 
@@ -1236,7 +1250,9 @@ mod tests {
             says("Ada lives in Paris").await;
             let (session, ..) = begun!(thread, |turns, open| {
                 let said = TurnEvent::BrainDone(BrainEnd::Said("In Paris, then.".to_owned()));
-                turns.land(open, vec![said]).map(drop)
+                turns
+                    .land(turns.turn(open.turn)?, open, vec![said])
+                    .map(drop)
             });
             assert_eq!(session, None);
 

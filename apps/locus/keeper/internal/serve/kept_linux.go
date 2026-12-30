@@ -461,6 +461,8 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 		}
 		select {
 		case <-retiring:
+		case <-c.gone:
+			return nil, protocol.CodeUIDBusy
 		case <-time.After(time.Until(deadline)):
 			s.log.Warn("spawn %s refused: kept uid %d is still retiring", req.ID, uid)
 			return nil, protocol.CodeUIDBusy
@@ -473,7 +475,7 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 	sp := &spawn{id: randomHex(16), client: c, kept: true, account: acct, keptHome: req.Home, home: at.path, work: at.work, disk: at.disk,
 		reach: reach, limits: limits, retired: make(chan struct{}), groupEnded: make(chan struct{})}
 	if max := req.HomeMaxBytes; max != nil {
-		bytes, err := s.measureHome(acct, at.path)
+		bytes, err := s.measureHome(acct, at.path, true)
 		switch {
 		case err != nil:
 			s.log.Error("spawn %s: measuring kept home %s of uid %d: %v", req.ID, req.Home, uid, err)
@@ -506,7 +508,7 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 		return sp, code
 	}
 	s.log.Info("spawn %s: kept uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
-	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
+	s.announce(sp, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
 	go s.watchLeader(sp)
 	return sp, ""
 }
@@ -854,7 +856,7 @@ func (s *server) handleHome(c *client, req *protocol.Request) {
 	case req.Type == protocol.TypeHomeMeasure:
 		uidLock := s.keptLock(at.uid)
 		uidLock.Lock()
-		bytes, err := s.measureHome(KeptAccount(at.uid), at.path)
+		bytes, err := s.measureHome(KeptAccount(at.uid), at.path, false)
 		uidLock.Unlock()
 		if err != nil {
 			s.log.Error("home_measure %s: uid %d: %v", req.ID, at.uid, err)
@@ -1162,11 +1164,11 @@ func (s *server) handleHomeList(c *client, req *protocol.Request) {
 
 // measureHome answers the bytes allocated under a kept home, measured as
 // its disk's uid; a home not made holds none.
-func (s *server) measureHome(acct Account, path string) (uint64, error) {
+func (s *server) measureHome(acct Account, path string, forStart bool) (uint64, error) {
 	if s.measuring != nil {
 		s.measuring(path)
 	}
-	out, err := s.runHomeHelper(acct, home.HelperSpec{Op: home.OpMeasure, Path: path, UID: acct.UID})
+	out, err := s.runHomeHelper(acct, home.HelperSpec{Op: home.OpMeasure, Path: path, UID: acct.UID, ForStart: forStart})
 	if err != nil {
 		return 0, err
 	}

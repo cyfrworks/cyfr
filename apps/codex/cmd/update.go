@@ -9,7 +9,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,7 +30,6 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
@@ -46,18 +44,6 @@ func init() {
 	// hands over to checks it is (updateProgram).
 	updateCmd.Flags().String("continue-as", "", "")
 	_ = updateCmd.Flags().MarkHidden("continue-as")
-	// The CYFR app's updates (cmd/app_window.go): --offer prints
-	// the change to the CYFR in the directory as JSON and makes none;
-	// --confirmed makes the change only where what it reads is still what
-	// the offer read (confirmation), in place of --yes. Each touches this
-	// CYFR alone, at --version, this program's release. --goes-on prints
-	// why this CYFR cannot go on to release --version, nothing where it can.
-	updateCmd.Flags().Bool("offer", false, "")
-	_ = updateCmd.Flags().MarkHidden("offer")
-	updateCmd.Flags().String("confirmed", "", "")
-	_ = updateCmd.Flags().MarkHidden("confirmed")
-	updateCmd.Flags().Bool("goes-on", false, "")
-	_ = updateCmd.Flags().MarkHidden("goes-on")
 	rootCmd.AddCommand(updateCmd)
 }
 
@@ -74,9 +60,6 @@ var updateCmd = &cobra.Command{
 		o.version, _ = cmd.Flags().GetString("version")
 		o.yes, _ = cmd.Flags().GetBool("yes")
 		o.continueAs, _ = cmd.Flags().GetString("continue-as")
-		o.offer, _ = cmd.Flags().GetBool("offer")
-		o.confirmed, _ = cmd.Flags().GetString("confirmed")
-		o.goesOn, _ = cmd.Flags().GetBool("goes-on")
 		o.noInteractive = flagNoInteractive
 		o.again = continued(cmd, args).typed()
 		return runUpdate(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), o)
@@ -180,35 +163,8 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	switch {
-	case o.goesOn:
-		var cannot noWay
-		err := goesOn(ctx, io.Discard, o.version, false)
-		if errors.As(err, &cannot) {
-			fmt.Fprintln(out, cannot)
-			return nil
-		}
-		return err
-	case o.offer || o.confirmed != "":
-		// The CYFR app's question, and its yes, are the stack's alone,
-		// at this program's release: the program and the app are never
-		// touched. The confirmed change holds cyfr update's lock to its
-		// end, so the app reads that an update runs from that lock alone
-		// (windowUpdateRuns).
-		if o.version != version.Version {
-			return fmt.Errorf("This cyfr is release %s, not release %s, which the CYFR app named; nothing was changed. Press Update CYFR in the app again", version.Version, o.version)
-		}
-		if o.confirmed != "" {
-			unlock, err := lockUpdate()
-			if err != nil {
-				return err
-			}
-			defer unlock()
-		}
-	case o.continueAs == "":
-		if writesTheRecord(out) {
-			return updateAppAlone(ctx, out, o)
-		}
+	switch o.continueAs {
+	case "":
 		if folderHoldsCYFR() {
 			// Whatever the program step is then refused, it leaves no device
 			// setting the stack refuses to start with, as the home step does.
@@ -221,15 +177,10 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 		if finished || err != nil {
 			return err
 		}
-	case o.continueAs != version.Version:
+	case version.Version:
+	default:
 		self, _ := selfExecutable()
 		return fmt.Errorf("The cyfr at %s is %s, not release %s that cyfr update installed; your CYFR was not touched. Run 'cyfr update' again", self, version.Version, o.continueAs)
-	}
-	// This program's own files in the folder for the machine's screen,
-	// whatever release wrote them; an offer reads and writes nothing, and
-	// an update nobody can be asked about, which its offer refuses, none.
-	if !o.offer && folderHoldsCYFR() && unasked(ctx, o, version.Version) == nil {
-		updateScreenFiles(out)
 	}
 	// Where the folder holds no CYFR, the root's step did not enter it
 	// (folderMay), and nothing of the working directory is read.
@@ -279,22 +230,18 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if _, err := exec.LookPath("docker"); err != nil {
 		return fmt.Errorf("cyfr update needs docker on PATH to update the stack; %s", u.unchanged(nothingWasChanged))
 	}
-	if o.offer {
-		return u.showChange()
-	}
 	if plan.onRelease() {
 		// Only an update gives the Locus services the devices first, and it
-		// asks first, as an offered update does; the CYFR app's confirmed
-		// change is made only as its offer read it.
+		// asks first, as any update does.
 		on := u.changes()
-		if on || o.confirmed != "" {
-			if done, err := u.offer(o.yes, o.confirmed); done || err != nil {
+		if on {
+			if done, err := u.offer(o.yes); done || err != nil {
 				return err
 			}
 		}
 		return u.upOnRelease(on)
 	}
-	if done, err := u.offer(o.yes, o.confirmed); done || err != nil {
+	if done, err := u.offer(o.yes); done || err != nil {
 		return err
 	}
 
@@ -369,14 +316,13 @@ func (u *updater) changes() bool {
 }
 
 // unasked is the refusal of an update to release v whose question nobody can
-// be asked, decided before the update replaces anything at all: this program,
-// the app and what shows CYFR on this machine's screen as much as CYFR. It is
-// the update's own plan and its own question's test (refuseUnasked), read
-// through and shown nowhere: nil where it asks nothing, or a person is there or
-// has confirmed it in the CYFR app. Without --yes a plan that cannot be made
-// refuses too; with it, the update says that itself.
+// be asked, decided before the update replaces anything at all, this program
+// as much as CYFR. It is the update's own plan and its own question's test
+// (refuseUnasked), read through and shown nowhere: nil where it asks nothing,
+// or a person is there. Without --yes a plan that cannot be made refuses too;
+// with it, the update says that itself.
 func unasked(ctx context.Context, o updateOptions, v string) error {
-	if o.confirmed != "" || personAtTerminal() || !folderHoldsCYFR() || !release.IsVersion(v) {
+	if personAtTerminal() || !folderHoldsCYFR() || !release.IsVersion(v) {
 		return nil
 	}
 	u := &updater{ctx: ctx, command: "update", version: v, out: io.Discard, errOut: io.Discard, devices: machineDevices()}
@@ -401,8 +347,8 @@ func unasked(ctx context.Context, o updateOptions, v string) error {
 }
 
 // goesOn is whether the CYFR in the folder can go on to release target, asked
-// before the update replaces anything, this program and the app as much as
-// CYFR: the refusal its home step would end on (readSchema), nil where it can
+// before the update replaces anything, this program as much as CYFR: the
+// refusal its home step would end on (readSchema), nil where it can
 // or the folder holds none. A CYFR on a newer release is not refused here:
 // its own older cyfr is put back this way. emptied is whether the update has
 // emptied a device setting already, which the refusal says.
@@ -413,9 +359,6 @@ func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) err
 	u := &updater{ctx: ctx, command: "update", version: target, out: out, errOut: io.Discard, emptied: emptied}
 	return u.readSchema(composeCyfrImage("docker-compose.yml"))
 }
-
-// noWay is the refusal of a release that does not open this CYFR's database.
-type noWay struct{ error }
 
 // refuseUnasked refuses the change where it has to be asked and nobody can
 // be: edits, a compose file the person changed (composeEdits), is asked
@@ -527,12 +470,9 @@ type updater struct {
 	// offer, and left its verified scaffold, whose docker-compose.yml tells
 	// a person's changes apart (composeEdits) and whose .env.example planEnv
 	// reads when the stopped image answers the same release.
-	leaving string
-	left    scaffoldRelease
-	// unmounted are the managed services whose volumes the person's compose
-	// file changes, which the release's file does not mount (composeEdits).
-	unmounted []string
-	snapshot  string
+	leaving  string
+	left     scaffoldRelease
+	snapshot string
 	// snapshotNeedsOldCyfr is whether only the old release's CLI reads the
 	// snapshot's .env because it holds settings this release refuses.
 	snapshotNeedsOldCyfr bool
@@ -762,9 +702,8 @@ func (u *updater) change() (text, edits, none string, err error) {
 	on, off := u.devicesTurn()
 	if plan.onRelease() {
 		// The devices this update would first give are the one change to
-		// such a home, asked as any change is; with none, only --offer
-		// reads this: the run itself starts and waits on such a home with
-		// no question (upOnRelease).
+		// such a home, asked as any change is; with none, the run starts and
+		// waits on such a home with no question (upOnRelease).
 		if on {
 			return fmt.Sprintf("This CYFR is on release %s already, so there is nothing to switch; cyfr update writes this machine's devices to .env, starts it and waits for every service of its stack.\n%s\n", u.version, devicesSignInAgain), "", "", nil
 		}
@@ -827,107 +766,13 @@ func (u *updater) change() (text, edits, none string, err error) {
 	return b.String(), edits, "", nil
 }
 
-// confirmation is what --confirmed names: the digest of the folder, the
-// exact release, the compose file's bytes and the devices, .env's and this
-// machine's (u.devices), as this update read them for the change it shows.
-// A run confirmed with it makes the change only where it reads the same
-// itself, so the change made is worked out from what the person was shown,
-// a changed compose file's differences and the devices it gives or takes
-// among it.
-func (u *updater) confirmation() (string, error) {
-	folder, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("cyfr update could not tell which folder it runs in (%v); nothing was changed", err)
-	}
-	values, _ := access.ReadEnvValues(".env")
-	parts := [][]byte{[]byte(folder), []byte(u.version), u.compose.original}
-	for _, d := range vmDevices {
-		parts = append(parts, []byte(values[d.env]), []byte(u.devices[d.env]))
-	}
-	h := sha256.New()
-	for _, part := range parts {
-		fmt.Fprintf(h, "%d\n", len(part))
-		h.Write(part)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// shownChange is --offer's answer, its output's last line, in JSON: the
-// change and its confirmation, or the sentence for a home with nothing to
-// update.
-type shownChange struct {
-	Change string `json:"change,omitempty"`
-	// Says is the change in the few sentences the app's question says, of
-	// what a person must know before a yes (mustKnow); Change is the whole.
-	Says         []string `json:"says,omitempty"`
-	Confirmation string   `json:"confirmation,omitempty"`
-	Current      string   `json:"current,omitempty"`
-	// OnRelease says the change is to a CYFR on this release already,
-	// which switches nothing: its devices alone (change).
-	OnRelease bool `json:"on_release,omitempty"`
-}
-
-// showChange prints the change as --offer answers it, making none, a
-// changed compose file's differences in it; a refusal is its error, as
-// the update's own would be.
-func (u *updater) showChange() error {
-	text, edits, none, err := u.change()
-	if err != nil {
-		return err
-	}
-	shown := shownChange{Change: text + edits, Current: none, OnRelease: none == "" && u.compose.onRelease()}
-	if none == "" {
-		if shown.Confirmation, err = u.confirmation(); err != nil {
-			return err
-		}
-		shown.Says = u.mustKnow(edits != "")
-	}
-	return json.NewEncoder(u.out).Encode(shown)
-}
-
-// mustKnow is the change shown (change) in the sentences a person must know
-// before the CYFR app's yes, each only where it applies; edited says the
-// compose file is not the one its release shipped.
-func (u *updater) mustKnow(edited bool) []string {
-	says := []string{"Nobody can use it until it has started again. Your threads, files, keys and settings stay."}
-	if !u.compose.onRelease() {
-		says[0] += " A copy is made first, in case you want to go back."
-	}
-	if edited || len(u.compose.overrides) > 0 {
-		says = append(says, "Your own changes to docker-compose.yml are not carried over. The copy keeps them.")
-	}
-	if len(u.unmounted) > 0 {
-		says = append(says, "Folders you mounted there yourself are no longer mounted.")
-	}
-	switch on, off := u.devicesTurn(); {
-	case on:
-		says = append(says, "The folder each program keeps is removed, so each person signs their programs in again.")
-	case off:
-		says = append(says, "Programs set up in a person's own computer stop working, since this computer can no longer run them that way.")
-	}
-	return says
-}
-
-// changedSinceOffer refuses a change the CYFR app confirmed that is not the
-// one its offer read.
-const changedSinceOffer = "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now"
-
 // offer shows what the update changes and asks to make it, answering done
 // when the update ends here (change): a change not confirmed is not made.
 // yes makes the change without asking, but for a compose file the person
-// changed (composeEdits), which is asked at a terminal or refused;
-// confirmed, the confirmation the CYFR app's page showed the change with,
-// its compose differences among it, makes it only where this update read
-// what that offer read, so the change made is the one the person saw and
-// answered there; with no terminal to ask on and neither, the change is
-// shown and not made.
-func (u *updater) offer(yes bool, confirmed string) (bool, error) {
+// changed (composeEdits), which is asked at a terminal or refused; with no
+// terminal to ask on and no yes, the change is shown and not made.
+func (u *updater) offer(yes bool) (bool, error) {
 	text, edits, none, err := u.change()
-	if none != "" && confirmed != "" {
-		// The CYFR app offers only a change: one confirmed where there is
-		// none to make now is not the one it showed.
-		return true, errors.New(changedSinceOffer)
-	}
 	if none != "" {
 		fmt.Fprintln(u.out, none)
 		return true, nil
@@ -936,16 +781,6 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 		return true, err
 	}
 	fmt.Fprint(u.out, text)
-	if confirmed != "" {
-		read, err := u.confirmation()
-		if err != nil {
-			return true, err
-		}
-		if read != confirmed {
-			return true, errors.New(changedSinceOffer)
-		}
-		return false, nil
-	}
 	question := "Update this CYFR? (yes/no)"
 	if edits != "" {
 		fmt.Fprint(u.out, edits)
@@ -1013,8 +848,8 @@ func (u *updater) composeEdits() (string, error) {
 		fmt.Fprintf(&b, "  %s\n", line)
 	}
 	b.WriteString(going)
-	if u.unmounted = volumesDiffer(shipped, u.compose.original); len(u.unmounted) > 0 {
-		fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(u.unmounted, ", "), u.version)
+	if unmounted := volumesDiffer(shipped, u.compose.original); len(unmounted) > 0 {
+		fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(unmounted, ", "), u.version)
 	}
 	return b.String(), nil
 }
@@ -1916,7 +1751,7 @@ func (u *updater) fetchScaffold() error {
 		return fmt.Errorf("%v; %s", err, u.unchanged(nothingWasChanged))
 	}
 	for _, name := range r.Managed() {
-		if info, err := os.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		if info, err := os.Lstat(filepath.FromSlash(name)); err == nil && !info.Mode().IsRegular() {
 			return fmt.Errorf("%s, a scaffold file cyfr update replaces, is not a regular file, so the snapshot cannot hold it; %s", name, u.unchanged(nothingWasChanged))
 		}
 	}
@@ -2426,7 +2261,7 @@ func (u *updater) revertScaffold(reason error) error {
 // CYFR and refuses one other than the release's: the release runs only on
 // a database its own schema built, and there is no upgrade path between
 // schemas. An answer that cannot be read refuses too, never reads as a
-// match. The refusal (noWay) says how to keep this CYFR, where this cyfr is
+// match. The refusal says how to keep this CYFR, where this cyfr is
 // not its own, before how to start over.
 //
 // It is asked by the two commands that put this release's files over a CYFR,
@@ -2501,7 +2336,7 @@ func (u *updater) readSchema(image string) error {
 			}
 			keep += "."
 		}
-		return noWay{fmt.Errorf("%s, so %s.\nThis CYFR works as it did.%s\nThe files in it are on its Files page: download the ones you want before you start over.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), keep, startOver(u.version))}
+		return fmt.Errorf("%s, so %s.\nThis CYFR works as it did.%s\nThe files in it are on its Files page: download the ones you want before you start over.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), keep, startOver(u.version))
 	}
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
@@ -2515,15 +2350,8 @@ func schemasDiffer(built, rel, wants string) string {
 	return fmt.Sprintf("This CYFR's database was built from schema %s, and %s runs only on a database built from schema %s: there is no upgrade path between them", shortFingerprint(built), rel, shortFingerprint(wants))
 }
 
-// putBack is the command that puts release rel's cyfr in this one's place:
-// its own update, or the install script where Homebrew installed it, which
-// installs only the release its tap names (caskRoad).
-func putBack(rel string) string {
-	if caskInstalled() {
-		return installScript + " | CYFR_VERSION=" + rel + " sh"
-	}
-	return "cyfr update --version " + rel
-}
+// putBack is the command that puts release rel's cyfr in this one's place.
+func putBack(rel string) string { return "cyfr update --version " + rel }
 
 // startOver is how a person starts over on release rel.
 func startOver(rel string) string {
@@ -3227,10 +3055,9 @@ func (u *updater) stopFailedStart(ctx context.Context) error {
 	return nil
 }
 
-// runningOn ends an update that left CYFR running, once every service of
-// the stack was seen up (waitStack). It is an ending's last line, and by it
-// the CYFR app knows a run left CYFR running (internal/desktop's cyfrWent).
-const runningOn = desktop.RunningOn + "%s.\n"
+// runningOn is the last line of an update that left CYFR running, once every
+// service of the stack was seen up (waitStack).
+const runningOn = "CYFR is running on release %s.\n"
 
 // restoreCommand is the line a person pastes, now or in a later terminal,
 // to put snapshot back into the CYFR this command acts on. cyfr restore
@@ -3263,15 +3090,13 @@ func (u *updater) restoreInstructions() string {
 }
 
 // report prints the update's outcome: how to go back and what that costs, what
-// backups/ holds, what this computer's update leaves to do on others, and
-// that CYFR runs.
+// backups/ holds, and that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
 	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, u.restoreInstructions())
 	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
 		fmt.Fprintln(u.out, held)
 	}
-	fmt.Fprintln(u.out, "Where the CYFR app on another computer is behind, press Update app at the bottom of its window.")
 	fmt.Fprintf(u.out, runningOn, u.version)
 }
 

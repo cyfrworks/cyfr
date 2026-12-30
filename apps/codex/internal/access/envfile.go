@@ -330,7 +330,7 @@ func EditEnvFile(path string, set map[string]string, unset []string) error {
 	}
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
+		mode = ModeOf(path, info)
 	}
 	out, err := editEnv(data, set, unset)
 	if err == nil {
@@ -365,7 +365,7 @@ func (e *Engine) envPath() string { return e.dir + string(os.PathSeparator) + ".
 // envMode is the mode .env is written back with: its own, else 0600.
 func (e *Engine) envMode() os.FileMode {
 	if info, err := os.Stat(e.envPath()); err == nil {
-		return info.Mode().Perm()
+		return ModeOf(e.envPath(), info)
 	}
 	return 0o600
 }
@@ -507,32 +507,4 @@ func (d *dotenv) singleAssignments(names []string) []string {
 		}
 	}
 	return single
-}
-
-// ReadProjectAlone is one reading of dir's .env from that file alone: its
-// values, the head they name (headOf) and the server's private address.
-// Unlike
-// ReadEnvValues and Engine.Head, which read as compose does under this
-// process's environment, no value is taken or interpolated from the
-// environment, so whoever started this process sets nothing of what is
-// read, and a folder with no .env is refused (fs.ErrNotExist).
-func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, ".env"))
-	if err != nil {
-		return nil, Head{}, "", redactorFor(nil, nil).err(err)
-	}
-	refused := redactorFor(data, nil)
-	d, err := readDotenv(data, func(string) (string, bool) { return "", false })
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
-	}
-	if ref := d.refusal(); ref != nil {
-		return nil, Head{}, "", ref
-	}
-	values := d.values()
-	head, err := headOf(values)
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
-	}
-	return values, head, privateAddress(head.Port), nil
 }

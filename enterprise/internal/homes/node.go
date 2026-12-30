@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -437,18 +438,18 @@ func (n *Node) discard(ctx context.Context, home *Home, row store.Home, disks bo
 	return nil
 }
 
-// Enter is a connection to the home at host. A home that is closed is woken
-// for it, and one that drains is waited for and woken again.
+// Enter is a connection of the client's to the home at host. A home that is
+// closed is woken for it, and one that drains is waited for and woken again.
 // It is ErrUnknown where there is none, and a *Refused where it is not to be
 // reached now, which has the home's id beside it.
-func (n *Node) Enter(ctx context.Context, host string) (Visit, error) {
+func (n *Node) Enter(ctx context.Context, host string, client netip.Addr) (Visit, error) {
 	n.mu.RLock()
 	home := n.byHost[host]
 	n.mu.RUnlock()
 	if home == nil {
 		return Visit{}, ErrUnknown
 	}
-	visit, err := home.enter(ctx)
+	visit, err := home.enter(ctx, client)
 	if err != nil {
 		return Visit{Home: home.row.ID}, err
 	}

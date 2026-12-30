@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { token, destination } from "./home.mjs";
+import { token, destination, confirmed } from "./home.mjs";
 
 const PROBE = {
   caps: {
@@ -40,7 +40,9 @@ export async function install({ alice, hosts }, ...probes) {
     res.writeHead(200, { "docker-content-digest": part.digest, "content-type": part.mediaType, "content-length": part.bytes.length });
     res.end(part.bytes);
   });
-  await alice.call("registry.set", { registries: [{ address: registry, credential }], namespaces: [{ namespace: "proof", registry, signer }] });
+  await confirmed(alice, "registry.add", { address: registry, entry: credential });
+  const { registries: { revision: seen, registries } } = await alice.call("registry.inspect", {});
+  await alice.call("registry.set", { seen, registries, namespaces: [{ namespace: "proof", registry, signer }] });
   for (const probe of probes) {
     const name = probe.replaceAll("_", "-");
     const version = "1.0.0";
@@ -82,6 +84,8 @@ export async function install({ alice, hosts }, ...probes) {
 
 export const sizes = (op) => ({ entry: "r:proof.probe", function: "test:probe/api@0.1.0#sizes", input: { ops: [op] } });
 export const fetchSize = sizes({ fetch: { method: "get", url: "https://recipient.test/read", headers: [], body: "", fill: 0, connection: "bearer", end: true } });
+/** Reads the secret, says once that was answered, and goes on for `ms` more before it answers what it read. */
+export const reads = (ms) => ({ entry: "r:proof.probe", function: "test:probe/api@0.1.0#in-turn", input: { ops: [{ secret: "value" }, { emit: JSON.stringify({ read: true }) }, { sleep: ms }] } });
 
 export async function start({ alice, sync, cards }, args) {
   const from = cards.here;
@@ -92,6 +96,14 @@ export async function start({ alice, sync, cards }, args) {
       const state = await events.until(({ state }) => state?.card || state?.state === "failed" ? state : undefined);
       assert.ok(state.card, state.reason || state.state);
       return cards.until((it) => it.card === state.card ? it : undefined, { from });
+    },
+    /** The first thing the run said that `finds` answers something for. */
+    said(finds) {
+      return events.until(({ said }) => (said === undefined ? undefined : finds(said) || undefined));
+    },
+    /** How the home says the run stands now. */
+    async stands() {
+      return (await alice.call("run.get", { run })).run.run.state;
     },
     async output() {
       const state = await events.until(({ state }) => ["completed", "failed", "stopped", "lapsed", "uncertain"].includes(state?.state) ? state.state : undefined);
