@@ -970,6 +970,44 @@ test("whether one's Aqua listens in a shared thread is one box that shows how it
   assert.deepEqual([stands(), (at.body.classed("manage")[0] as Page).classed("trouble")[0]?.textContent], [[true, false], "No shared_thread.update."]);
 });
 
+test("how the thread that is open stands is read again once a home that was out of reach is back, and nothing is asked of what was said before", async () => {
+  const mine = { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 };
+  const answers: Record<string, unknown> = { ...inGarden(), "thread.list": { threads: { threads: [mine] } } };
+  const at = await opened(1200, answers);
+  const { open } = composer(at);
+  const manage = () => at.body.classed("manage")[0] as Page;
+  const box = () => manage().tagged("input").find((made) => made.getAttribute("type") === "checkbox") as Page & { checked: boolean };
+  const away = () => manage().tagged("button").find(({ textContent }) => textContent === "Put away" || textContent === "Bring back") as Page;
+  for (const [title, op, now, says] of [
+    ["Garden", "shared_thread.list", { threads: { threads: [{ ...garden, title: "Orchard", archived: true, aqua_listens: true }], more: false } }, "Orchard"],
+    ["Move the blog", "thread.list", { threads: { threads: [{ ...mine, title: "Move the shop", archived: true }] } }, "Move the shop"],
+  ] as const) {
+    await open(title);
+    assert.deepEqual([at.heading(), away().textContent, away().disabled], [title, "Put away", false]);
+    at.home("lost");
+    assert.equal(away().disabled, true);
+    // Somebody changes it from another device, and this one is back before the home has answered.
+    const held = later<unknown>();
+    answers[op] = held.promise;
+    at.home("live");
+    await at.turns();
+    assert.deepEqual([at.heading(), away().disabled, op === "shared_thread.list" ? box().disabled : true], [title, true, true]);
+    held.resolve(now);
+    await at.turns();
+    assert.deepEqual([at.heading(), away().textContent, away().disabled], [says, "Bring back", false]);
+    if (op === "shared_thread.list") assert.deepEqual([box().checked, box().disabled], [true, false]);
+  }
+  // Where it could not be read it stays as it was, and is not asked anything of before it was.
+  at.home("lost");
+  answers["thread.list"] = undefined;
+  at.home("live");
+  await at.turns();
+  assert.deepEqual([at.heading(), away().disabled], ["Move the shop", true]);
+  answers["thread.list"] = { threads: { threads: [mine] } };
+  await at.press("Try again", at.body.classed("threads")[0] as Page);
+  assert.deepEqual([at.heading(), away().textContent, away().disabled], ["Move the blog", "Put away", false]);
+});
+
 test("whether one's Aqua listens is not said where it is not known", async () => {
   const listed = later<unknown>();
   const at = await opened(1200, { ...inGarden(), "shared_thread.list": listed.promise, "shared_thread.create": { created: { thread: SHARED } }, "shared_thread.pair": { paired: { thread: SHARED } }, "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }], more: false } } });
