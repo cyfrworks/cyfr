@@ -44,7 +44,9 @@ impl SharedThreadHandlers for Sanctum {
         let threads = self.shared_threads();
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let grant = call.enter(tx)?;
-            let thread = threads.make(tx, &grant, &call.args().title, call.key())?;
+            let args = call.args();
+            let people = args.people.as_deref().unwrap_or_default();
+            let thread = threads.make(tx, &grant, &args.title, people, call.key())?;
             Ok(SharedThreadCreateAnswer::Created { thread })
         }))
     }

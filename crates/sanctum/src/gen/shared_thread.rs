@@ -69,11 +69,17 @@ pub mod shared_thread {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
     }
-    /// Start a shared thread, with you in it.
+    /// Start a shared thread, with you in it and whoever you name.
     pub struct SharedThreadCreate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct SharedThreadCreateArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub people: Option<Vec<::prima::PersonId>>,
         pub title: String,
     }
     ::prima::object_only!(SharedThreadCreateArgs);
@@ -84,6 +90,12 @@ pub mod shared_thread {
     }
     impl ::prima::op::Bounded for SharedThreadCreateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.people {
+                ::prima::op::check_len("people", value.len(), 0, 100)?;
+                for item in value {
+                    ::prima::op::check_written("people", item, 40, 40)?;
+                }
+            }
             ::prima::op::check_text("title", &self.title, 1, 120)?;
             Ok(())
         }
@@ -117,8 +129,8 @@ pub mod shared_thread {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: true,
             resource: None,
-            labels: &[("title", "Title")],
-            summary: "Start a shared thread, with you in it.",
+            labels: &[("people", "People"), ("title", "Title")],
+            summary: "Start a shared thread, with you in it and whoever you name.",
             args_schema: None,
             title: "New shared thread",
             sentence: None,
@@ -611,6 +623,8 @@ pub mod shared_thread {
         pub aqua_listens: bool,
         pub archived: bool,
         pub kind: SittingKind,
+        pub others: Vec<::prima::PersonId>,
+        pub seated: u64,
         pub thread: ::prima::SharedThreadId,
         #[serde(
             default,
@@ -618,12 +632,6 @@ pub mod shared_thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub title: Option<String>,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub with: Option<::prima::PersonId>,
     }
     ::prima::object_only!(Sitting);
     impl ::std::fmt::Debug for Sitting {
@@ -633,12 +641,14 @@ pub mod shared_thread {
     }
     impl ::prima::op::Bounded for Sitting {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_len("others", self.others.len(), 0, 8)?;
+            for item in &self.others {
+                ::prima::op::check_written("others", item, 40, 40)?;
+            }
+            ::prima::op::check_integer("seated", i128::from(self.seated), 1, 1000000)?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             if let Some(value) = &self.title {
                 ::prima::op::check_text("title", value, 1, 120)?;
-            }
-            if let Some(value) = &self.with {
-                ::prima::op::check_written("with", value, 40, 40)?;
             }
             Ok(())
         }
@@ -653,7 +663,7 @@ pub mod shared_thread {
             '_,
             Result<SharedThreadAddAnswer, ::prima::Refusal>,
         >;
-        /// Start a shared thread, with you in it.
+        /// Start a shared thread, with you in it and whoever you name.
         fn create(
             &self,
             call: ::sanctum::Admitted<SharedThreadCreate>,

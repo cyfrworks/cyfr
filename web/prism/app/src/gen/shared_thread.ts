@@ -10,8 +10,9 @@ export interface SharedThreadAddArgs {
 }
 export type SharedThreadAddAnswer = { seated: { person: PersonId; thread: SharedThreadId } };
 
-/** Start a shared thread, with you in it. */
+/** Start a shared thread, with you in it and whoever you name. */
 export interface SharedThreadCreateArgs {
+  people?: Array<PersonId>;
   title: Title;
 }
 export type SharedThreadCreateAnswer = { created: { thread: SharedThreadId } };
@@ -70,9 +71,10 @@ export interface Sitting {
   aqua_listens: boolean;
   archived: boolean;
   kind: "group" | "pair";
+  others: Array<PersonId>;
+  seated: number;
   thread: SharedThreadId;
   title?: Title;
-  with?: PersonId;
 }
 
 export type Title = string;
@@ -107,6 +109,7 @@ export const operations = {
     "replay": "keyed",
     "words": {
       "labels": {
+        "people": "People",
         "title": "Title"
       },
       "title": "New shared thread"

@@ -296,6 +296,7 @@ Shared threads come in two kinds—multi-person groups and two-person pairs—an
 - **Automatic purge:** A closed thread with no remaining readers is erased after the retention period via `sanctum.shared_thread.purging`. A closed pair stays while either member still stands in the home, because it reopens if both become admitted again.
 - **No thread principal:** A shared thread holds no vault entries, standings, schedules, or runs, and no assistant speaks on its behalf. Everything that happens in a shared thread is performed by a seated person or by their own Aqua.
 - **Strict seat enforcement:** `Shared`-scoped rows in every domain are reached exclusively through a `SeatCheck`. There is no administrator bypass and no listed exception.
+- **Made whole, told by id:** `shared_thread.create` seats whoever it names in the commit that makes the thread, or makes none. A row of `shared_thread.list` counts everyone seated and names up to eight of the others (`shared_threads::OTHERS`), by id; of a pair that is the other one.
 - **Capacity caps:** Limits on threads a person may create, seats per thread, and pairs per person are enforced inside the writing transaction against the thread row.
 - **Assistant participation switch:** Each seat carries a boolean switch controlling whether messages posted in the thread are forwarded to that person's Aqua.
 

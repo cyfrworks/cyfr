@@ -14,7 +14,7 @@ import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
 /** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
-export type Shared = { title?: string; with?: string; kind?: "group" | "pair" };
+export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 export class Threads {
@@ -67,8 +67,9 @@ export class Threads {
     const sits = new Map<string, Shared>();
     for (let after: string | undefined, more = true; more; ) {
       const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
-      for (const { thread, title, with: other, ...how } of page.threads) {
-        if (how.archived === archived) sits.set(thread, { kind: how.kind, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
+      for (const { thread, title, others, seated, ...how } of page.threads) {
+        const other = how.kind === "pair" ? others[0] : undefined;
+        if (how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
       }
       after = page.threads.at(-1)?.thread;
       more = page.more && after !== undefined;
@@ -128,12 +129,12 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     this.#focused = undefined;
-    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string) => {
+    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
       const current = (place.thread ?? "today") === this.#here;
       const made = button(label, () => go(place), {
-        class: seat ? "thread-link pair" : "thread-link",
+        class: pair ? "thread-link pair" : "thread-link",
         title: seat && seat !== label ? `${label} · With ${seat}` : label,
-        "aria-description": seat ? `With ${seat} alone` : undefined,
+        "aria-description": seat ? (pair ? `With ${seat} alone` : `With ${seat}`) : undefined,
         "aria-current": current ? "page" : undefined,
       });
       // Of what it says, the title alone is cut short: whom a pair is with always stands.
@@ -142,9 +143,10 @@ export class Threads {
       return made;
     };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
-    const shared = (id: string, { title, with: other }: Shared) => {
-      const seat = other === undefined ? undefined : people.name(other);
-      return open(title ?? seat ?? unnamed(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat);
+    // A group says who else sits there, so that two of one title are told apart.
+    const shared = (id: string, { title, with: other, others = [], seated = 1 }: Shared) => {
+      const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
+      return open(title ?? seat ?? unnamed(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
     };
     const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;

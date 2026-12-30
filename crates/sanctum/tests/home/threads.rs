@@ -359,14 +359,14 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
     let put_away = json!({ "thread": group, "archived": true, "aqua_listens": true });
     answer(home.thread(&carol, "update", raw(put_away)).await);
     let mut hers = [
+        // Each says how many sit there and who else does, by their ids alone.
         json!({
-            "thread": group, "kind": "group", "title": "Garden",
+            "thread": group, "kind": "group", "title": "Garden", "seated": 2, "others": [b],
             "archived": true, "aqua_listens": true,
         }),
-        // Two people's has no title, and is known by the other one, whom it
-        // tells by their id and nothing else.
+        // Two people's has no title, and is known by the other one.
         json!({
-            "thread": pair, "kind": "pair", "with": b,
+            "thread": pair, "kind": "pair", "seated": 2, "others": [b],
             "archived": false, "aqua_listens": false,
         }),
     ];
@@ -421,6 +421,71 @@ async fn where_a_title_stands_a_pair_nobody_titled_says_what_it_is_and_never_who
     let args = json!({ "thread": pair, "title": "Ours" });
     answer(home.thread(&me, "update", raw(args)).await);
     assert_eq!(title(pair).await, "Ours");
+}
+
+#[tokio::test]
+async fn a_thread_is_made_with_everyone_named_in_it_or_not_at_all() {
+    let home = home();
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let [(bob, b), (_, c)] = two(&home).await;
+    let makes = async |people: Vec<PersonId>| {
+        let args = json!({ "title": "Studio", "people": people });
+        home.thread(&me, "create", raw(args)).await
+    };
+    // Whoever makes it sits there once, though they name themselves too.
+    let thread = id_of(&answer(makes(vec![b, a, c, b]).await)["created"]);
+    let kept = home.kept(thread).await;
+    assert_eq!(kept.seats, seated(&[a, b, c]));
+    let people = raw(json!({ "thread": thread }));
+    let there = answer(home.thread(&bob, "people", people).await);
+    let mut all = [a, b, c];
+    all.sort();
+    assert_eq!(there, json!({ "people": { "people": all, "more": false } }));
+
+    // One of them the home lets in no more, and there is no thread.
+    let sits_in = async || {
+        let listed = answer(home.thread(&me, "list", raw(json!({}))).await);
+        listed["threads"]["threads"].as_array().unwrap().len()
+    };
+    let (_, denied) = (testing::deny(&home.sanctum, c).await, c);
+    let nobody = refused_by_owner(Class::NotFound, "person_not_found");
+    assert_eq!(why(makes(vec![b, denied]).await), nobody);
+    // More than a thread seats, and there is none either.
+    let two_at_most = Caps {
+        seats_per_thread: Some(2),
+        ..no_caps()
+    };
+    cap(&home.sanctum, two_at_most).await;
+    let third = neighbour(&home.sanctum, 3).await;
+    let full = refused_by_owner(Class::Conflict, "seats_at_cap");
+    assert_eq!(why(makes(vec![b, third]).await), full);
+    assert_eq!(sits_in().await, 1);
+    answer(makes(vec![b]).await);
+    assert_eq!(sits_in().await, 2);
+}
+
+#[tokio::test]
+async fn a_row_of_the_list_counts_everyone_and_names_the_first_eight_others() {
+    let home = home();
+    let me = home.alice().await;
+    let mut others = Vec::new();
+    for number in 1..=10 {
+        others.push(neighbour(&home.sanctum, number).await);
+    }
+    others.sort();
+    let args = json!({ "title": "Everyone", "people": others });
+    let thread = id_of(&answer(home.thread(&me, "create", raw(args)).await)["created"]);
+    let listed = answer(home.thread(&me, "list", raw(json!({}))).await);
+    let row = json!({
+        "thread": thread, "kind": "group", "title": "Everyone",
+        "seated": 11, "others": others[..8],
+        "archived": false, "aqua_listens": false,
+    });
+    assert_eq!(
+        listed,
+        json!({ "threads": { "threads": [row], "more": false } })
+    );
 }
 
 /// Every seat of a person's at once is what asking for each would answer.

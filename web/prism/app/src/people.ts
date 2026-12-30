@@ -137,6 +137,13 @@ export class People {
     if (!this.#reading && this.#calledOff) this.#again();
   }
 
+  /** `some` of the `all` others who sit somewhere, as one line: none where nobody else does. */
+  among(some: string[], all: number): string | undefined {
+    if (some.length === 0) return undefined;
+    const named = some.map((person) => this.name(person)).join(", ");
+    return all > some.length ? `${named} and ${all - some.length} more` : named;
+  }
+
   /** Who said something. */
   by(author: Author | undefined): string {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";
