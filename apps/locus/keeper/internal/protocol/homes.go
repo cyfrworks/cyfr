@@ -31,7 +31,7 @@ func HomesReply(f locushomes.Folder, id locushomes.Identity, role string, req *R
 	case errors.Is(err, locushomes.ErrUnknownHome):
 		return NewError(req.ID, "", CodeUnknownHome), nil
 	case errors.Is(err, locushomes.ErrUnread):
-		return NewError(req.ID, "", CodeUnknownHome), err
+		return NewError(req.ID, "", CodeUnreadHome), err
 	case err != nil:
 		return NewError(req.ID, "", CodeUnavailable), err
 	}

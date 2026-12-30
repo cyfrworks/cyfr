@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:a3e1e85853ec595d1be685a8bc6298dbdf082659305fa3f0fd47e946b65e1bd4";
+    "sha256:4535bca5d241243f361b5e06264791637d5e0c5bdc0c92b593283808203ed719";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -435,7 +435,31 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Keyed,
     },
     Operation {
+        name: "registry.add",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Keyed,
+    },
+    Operation {
         name: "registry.defaults",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "registry.inspect",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "registry.offer",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Keyed,
+    },
+    Operation {
+        name: "registry.search",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,

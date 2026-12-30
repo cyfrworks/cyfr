@@ -19,6 +19,8 @@ export class Page {
   #isTold = false;
   parentElement: Page | undefined;
   #value = "";
+  selectionStart = 0;
+  selectionEnd = 0;
   disabled = false;
   inert = false;
   checked = false;
@@ -33,19 +35,54 @@ export class Page {
     this.tagName = tagName;
   }
 
-  get value(): string {
-    return this.#value;
-  }
-  /** A line for a text has no breaks, and a longer text has each of its breaks as one character: a browser drops and changes them as they are given. */
-  set value(text: string) {
-    this.#value = this.tagName === "input" ? text.replace(/[\r\n]/g, "") : this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : text;
-  }
-
   get innerHTML(): string {
     throw new Error("no HTML is read here");
   }
   set innerHTML(_: string) {
     throw new Error("no HTML is written here");
+  }
+
+  get value(): string {
+    return this.#value;
+  }
+  /** A line for a text has no breaks, and a longer text has each of its breaks as one character: a browser drops and changes them as they are given. The caret is left at its end. */
+  set value(text: string) {
+    this.#value = this.tagName === "input" ? text.replace(/[\r\n]/g, "") : this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : text;
+    this.selectionStart = this.selectionEnd = this.#value.length;
+  }
+  setRangeText(text: string, from: number, to: number, _: "preserve"): void {
+    const [start, end] = [this.selectionStart, this.selectionEnd].map((at) => (at <= from ? at : at < to ? from : at - (to - from) + text.length)) as [number, number];
+    this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
+    [this.selectionStart, this.selectionEnd] = [start, end];
+  }
+  /** A person selects from `from` to `to`, or puts the caret there. */
+  selects(from: number, to = from): void {
+    [this.selectionStart, this.selectionEnd] = [from, to];
+  }
+  /** A person puts `text` where the caret is, over what is selected. */
+  types(text: string): void {
+    const how = { inputType: text === "" ? "deleteContentBackward" : "insertText" };
+    this.dispatch("beforeinput", how);
+    const [from, to] = [this.selectionStart, this.selectionEnd];
+    this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
+    this.selects(from + text.length);
+    this.dispatch("input", how);
+  }
+  /** A person deletes the letter before the caret. */
+  deletes(): void {
+    const how = { inputType: "deleteContentBackward" };
+    this.dispatch("beforeinput", how);
+    const at = this.selectionStart;
+    this.#value = this.#value.slice(0, Math.max(0, at - 1)) + this.#value.slice(at);
+    this.selects(Math.max(0, at - 1));
+    this.dispatch("input", how);
+  }
+  /** A person presses Undo or Redo: the field says `text` again, with what came back selected or the caret behind it. */
+  brings(back: "historyUndo" | "historyRedo", text: string, from: number, to = from): void {
+    this.dispatch("beforeinput", { inputType: back });
+    this.#value = text;
+    this.selects(from, to);
+    this.dispatch("input", { inputType: back });
   }
 
   setAttribute(name: string, value: string): void {
@@ -186,6 +223,9 @@ export class Page {
   addEventListener(type: string, run: Listener): void {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), run]);
   }
+  removeEventListener(type: string, run: Listener): void {
+    this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
+  }
   dispatch(type: string, more: object = {}): void {
     for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
@@ -195,21 +235,38 @@ export class Page {
     // A browser opens and closes what is folded once its summary was heard.
     if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;
   }
+  /** Tells whoever listens of an event, as a page's own script may. */
+  dispatchEvent(event: { type: string }): void {
+    this.dispatch(event.type);
+  }
   focus(): void {
     Object.assign(document, { activeElement: this });
   }
   scrollIntoView(): void {}
   setPointerCapture(): void {}
+  get offsetWidth(): number {
+    return this.rect.width;
+  }
+  get offsetHeight(): number {
+    return this.rect.height;
+  }
   getBoundingClientRect(): object {
     return this.rect;
   }
 }
 
-/** Makes `document` one of these, and resolves to its body. */
+/** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const body = new Page("body");
-  Object.assign(globalThis, { document: { body, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) } });
+  const [body, defaultView] = [new Page("body"), new Page("window")];
+  Object.assign(globalThis, {
+    addEventListener: defaultView.addEventListener.bind(defaultView),
+    removeEventListener: defaultView.removeEventListener.bind(defaultView),
+    document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) },
+  });
   return body;
 }
+
+/** Something happens to the window: it is made another size, or a key is pressed. */
+export const happens = (type: string, more: object = {}): void => (document.defaultView as unknown as Page).dispatch(type, more);
 
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));

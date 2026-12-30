@@ -187,6 +187,26 @@ operations:
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
+    refuses:
+      - credentials_unavailable
+      - local_stays_home
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_digest_wrong
+      - registry_has_none
+      - registry_image_invalid
+      - registry_missing
+      - registry_not_chosen
+      - registry_refused
+      - registry_took_down
+      - registry_unavailable
+      - registry_unreachable
+      - signature_missing
+      - signature_refused
     args:
       type: object
       additionalProperties: false
@@ -194,7 +214,8 @@ operations:
       properties:
         # Without a version, the latest release the registry has.
         entry: { $ref: "#/$defs/Entry" }
-        # Another registry than the one its namespace comes from.
+        # Another registry than the one its namespace comes from, of those
+        # you use or this CYFR has for everyone.
         registry: { $ref: "#/$defs/Address" }
     answers:
       pulled:
@@ -216,6 +237,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
       sentence: It is stored and does not run until you choose it.
@@ -277,6 +299,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { unpublished: nothing, published: done, asked: asked }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
@@ -325,6 +348,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
@@ -367,6 +391,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
       sentence: It is not used until you choose a version again. Every version stays.
@@ -406,6 +431,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { removed: done, asked: asked }
     words:
       title: Remove this
       sentence: Its versions, its source and what it kept are gone for good.
@@ -450,6 +476,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { forked: done, asked: asked }
     words:
       title: Make your own
       labels: { entry: From, into: Yours }
@@ -485,9 +512,10 @@ $defs:
   Found:
     type: object
     additionalProperties: false
-    required: [entry, origin, description]
+    required: [entry, description]
     properties:
       entry: { $ref: "#/$defs/Entry" }
+      # None where it has a source alone, and was never built.
       origin: { $ref: "#/$defs/Origin" }
       description: { type: string, maxLength: 2048 }
       active: { $ref: "#/$defs/Version" }
@@ -542,6 +570,44 @@ $defs:
     properties:
       path: { $ref: "#/$defs/Path" }
       bytes: { type: integer, minimum: 0, maximum: 1048576 }
+  # Why a build made no version. Whoever is shown one is told what they can do
+  # about it.
+  Why:
+    type: string
+    enum:
+      # The source does not build. The log says why.
+      - failed
+      # What it made, or the source as it is, is not what an entry may be.
+      - reagent_invalid
+      - reagent_feature_refused
+      - reagent_import_refused
+      - wit_invalid
+      - wit_mismatch
+      - tincture_invalid
+      - scroll_empty
+      - scroll_path_invalid
+      - scroll_name_reserved
+      - entry_too_large
+      # Such a version is stored already, or a library is there no more.
+      - version_immutable
+      - library_invalid
+      # There is no room for what it made.
+      - storage_depleted
+      - storage_quota_reached
+      # The builder did not build it.
+      - capacity
+      - timeout
+      - memory
+      - no_memory
+      - unavailable
+      - unauthorized
+      - malformed
+      - protocol_mismatch
+      - output_invalid
+      # Whoever ordered it may not be here any more.
+      - abandoned
+      # Anything else.
+      - other
   Build:
     type: object
     additionalProperties: false
@@ -551,8 +617,8 @@ $defs:
       # The version it makes.
       entry: { $ref: "#/$defs/Entry" }
       state: { type: string, enum: [queued, running, built, refused] }
-      # Why there is no version, by its name.
-      reason: { type: string, minLength: 1, maxLength: 64 }
+      # Why there is no version.
+      reason: { $ref: "#/$defs/Why" }
   # Where the piece after this one begins, when there is one.
   Next: { type: integer, minimum: 1, maximum: 1048576 }
   # A piece of a file's, as text where the file is text.

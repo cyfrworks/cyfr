@@ -12,6 +12,7 @@ import type { Reagent, When } from "../src/gen/schedule.ts";
 import { type Control, type Ground, Missing } from "../src/parts.ts";
 import { type Starting, clock, often, reagentChoices, target, timed, zone } from "../src/starting.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel } from "./home.ts";
 import { type Page, page, settle } from "./page.ts";
 
@@ -247,7 +248,7 @@ test("what is there already and cannot be read, or is given what it does not tak
 });
 
 test("a new feed takes anything its function returns, and nothing too, unless its person says what it has to be", async () => {
-  const { kernel, ground } = setup({ "feed.set": { set: { feed: "std", name: "w", revision: 1 } } });
+  const { kernel, ground } = setup({ "feed.set": { set: { feed: fixtureId("std", 1), name: "w", revision: 1 } } });
   const made = automation(ground).element as unknown as Page;
   await rest();
   const form = made.tagged("details").find((one) => one.tagged("summary")[0]?.textContent === "New feed") as Page;

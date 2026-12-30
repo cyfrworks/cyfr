@@ -60,6 +60,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { set: done, asked: asked }
     words:
       title: Keep this fresh
       sentence: It runs under your name until you end it, whether you are here or not.
@@ -185,6 +186,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { paused: done, asked: asked }
     words:
       title: Pause this feed
       sentence: It runs no more until you resume it. What it last returned stays.
@@ -227,6 +229,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { resumed: done, asked: asked }
     words:
       title: Resume this feed
       sentence: It runs now, and goes on under your name until you pause or end it, whether you are here or not.
@@ -268,6 +271,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deleted: done, asked: asked }
     words:
       title: End this feed
       sentence: It runs no more, and its pages have nothing of it to read.

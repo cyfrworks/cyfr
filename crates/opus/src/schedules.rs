@@ -93,7 +93,7 @@ pub(crate) struct Schedule {
     /// When its row has it due: none for one that is over, and nothing of one
     /// that is paused (`Schedule::next`).
     pub(crate) next: Option<u64>,
-    last: Option<Last>,
+    pub(crate) last: Option<Last>,
 }
 
 impl Record for Schedule {
@@ -121,19 +121,30 @@ impl Schedule {
     }
 
     /// The same before it is paused in `tx`.
-    fn pausing(&self, tx: &WriteTx<'_>) -> Result<About, arca::StoreError> {
+    pub(crate) fn pausing(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
         let facts = vec![
             Fact::written("Called", &self.title),
             Fact::written("Starts", triggers::named(&self.starts)),
         ];
-        triggers::turning(tx, (self.id, self.id.to_string()), self.revision, facts)
+        triggers::turning(
+            opus,
+            tx,
+            (self.id, self.id.to_string()),
+            self.revision,
+            facts,
+        )
     }
 
     /// The same before it goes on: all that it then does.
-    fn resuming(&self, tx: &WriteTx<'_>, is_by_a_turn: bool) -> Result<About, Refusal> {
+    pub(crate) fn resuming(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'_>,
+        is_by_a_turn: bool,
+    ) -> Result<About, Refusal> {
         let facts = does(&self.title, &self.when, &self.starts, is_by_a_turn)?;
         let of = (self.id, self.id.to_string());
-        Ok(triggers::turning(tx, of, self.revision, facts)?)
+        triggers::turning(opus, tx, of, self.revision, facts)
     }
 
     /// Whether it is as `args` say already.
@@ -576,7 +587,7 @@ impl Schedules<'_> {
             if triggers::stands(&opus, tx, &rows, it.id)? == Stands::Paused {
                 return Ok(paused);
             }
-            let about = it.pausing(tx)?;
+            let about = it.pausing(&opus, tx)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(SchedulePauseAnswer::Asked { card });
             }
@@ -607,7 +618,7 @@ impl Schedules<'_> {
                 return Ok(ScheduleResumeAnswer::Resumed { schedule: id, next });
             }
             triggers::reagent(&opus, &rows, &it.starts)?;
-            let about = it.resuming(tx, op.is_by_a_turn())?;
+            let about = it.resuming(&opus, tx, op.is_by_a_turn())?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleResumeAnswer::Asked { card });
             }

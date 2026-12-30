@@ -227,7 +227,7 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 			out, err := r.restore(false)
 			got := read(t, own)
 			if c.refused {
-				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "the seccomp profiles are as they were") {
+				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every file of CYFR's folder is as it was") {
 					t.Fatalf("restore answered %v\n%s", err, out)
 				}
 				if !c.projectHas && got != "<absent>" {
@@ -614,7 +614,7 @@ func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testin
 }
 
 // A file set compose would not load as the restore reads it refuses before
-// anything lands: another main file name beside docker-compose.yml, or more
+// anything stops: another main file name beside docker-compose.yml, or more
 // than one override file.
 func TestRestoreRefusesAComposeFileSetItCannotStage(t *testing.T) {
 	compose := shippedCompose(t)
@@ -630,10 +630,10 @@ func TestRestoreRefusesAComposeFileSetItCannotStage(t *testing.T) {
 			r.edit("data/home/blobs/ab/x", "rewritten")
 			before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), files[0]) || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+			if err == nil || !strings.Contains(err.Error(), files[0]) || !strings.HasSuffix(err.Error(), "; nothing was changed") {
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
-			r.stoppedUndeclared()
+			r.nothingStopped()
 			r.configAsBefore(before, string(r.live))
 			if slices.ContainsFunc(r.log(), func(line string) bool { return strings.Contains(line, " config ") }) {
 				t.Errorf("the restore read a configuration it cannot stage:\n%s", strings.Join(r.log(), "\n"))
@@ -648,9 +648,10 @@ func TestRestoreRefusesAComposeFileSetItCannotStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "the project's compose file is compose.yaml") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+	if err == nil || !strings.Contains(err.Error(), "the project's compose file is compose.yaml") || !strings.HasSuffix(err.Error(), "; nothing was changed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
+	r.nothingStopped()
 	if slices.ContainsFunc(r.log(), func(line string) bool { return strings.Contains(line, " config ") }) {
 		t.Errorf("the restore read a configuration it cannot stage:\n%s", strings.Join(r.log(), "\n"))
 	}

@@ -17,7 +17,9 @@ use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use prima::{AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ThreadId};
 use sanctum::authority::StandingKind;
-use sanctum::testing::{AllowGate, NoQuota, Parts, Rights, athanor_of, people, person, resident};
+use sanctum::testing::{
+    AllowGate, NoQuota, Outside, Parts, Rights, athanor_of, people, person, resident,
+};
 use sanctum::{
     Admitted, Execution, ExecutionFences, Foundation, RawCall, STANDING_CHANGED, Sanctum,
     StandingChange, StandingChanged,
@@ -107,7 +109,13 @@ impl Home {
     async fn of(sanctum: Sanctum, clock: Clock, rights: Rights, fill: bool) -> Self {
         let (sanctum, me) = (Arc::new(sanctum), people().seated[0]);
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         if fill {
             let filled = compendium::testkit::fill(&compendium, athanor_of(me), shipped());
@@ -147,7 +155,7 @@ impl Home {
     }
 
     /// The home in `folder`, which decides by its own rows.
-    async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
+    pub(crate) async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
         let parts = parts(clock);
         let opening = opening_in(folder, None, &parts.domains(), clock);
         let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
@@ -161,7 +169,7 @@ impl Home {
     }
 
     /// The same home as another of its people has it.
-    async fn beside(&self) -> Self {
+    pub(crate) async fn beside(&self) -> Self {
         let me = people().seated[1];
         resident(&self.sanctum, me).await;
         let home = self.clone();
@@ -1335,6 +1343,81 @@ async fn a_single_time_that_fired_before_its_return_was_heard_of_is_fired_once()
     assert_eq!(home.next(id).await, None);
     assert!(home.claims().await.is_empty());
     assert_eq!(home.state(run).await, RunState::Admitted);
+}
+
+/// What a turn's person is asked before one is paused or goes on is the same
+/// question for as long as nothing of it changed, though the home has deleted
+/// what it told of that right by then, and another after every turn of it. So a
+/// yes to one pause is to no other.
+#[tokio::test]
+async fn a_question_outlives_the_records_of_the_right_it_is_of() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, mut lease) = Home::in_folder(&folder.0, &clock).await;
+    let schedule = home.places(StandingKind::Schedule, fetching()).await;
+    let feed = home.places(StandingKind::Feed, fetching()).await;
+    // Both questions of each, as they would be asked now.
+    let asks = async || {
+        let opus = home.opus.clone();
+        let athanor = home.athanor();
+        let asked = home.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            let (schedule, feed) = (
+                schedules::find(&rows, schedule)?.unwrap(),
+                feeds::find(&rows, feed)?.unwrap(),
+            );
+            let all = [
+                schedule.pausing(&opus, tx)?,
+                schedule.resuming(&opus, tx, true)?,
+                feed.pausing(&opus, tx)?,
+                feed.resuming(&opus, tx, true)?,
+            ];
+            Ok::<_, Refusal>(all.map(|about| about.digest))
+        });
+        asked.await.unwrap()
+    };
+    let told = async || {
+        let told = home.store().write(Lane::Control, move |tx| {
+            let told = [schedule, feed].map(|id| tx.last_told::<Changes>(&id.to_string()));
+            Ok::<_, Refusal>(told.map(|told| told.unwrap().is_some()))
+        });
+        told.await.unwrap()
+    };
+    // The week after which nobody is owed what was told, and whoever keeps the
+    // lease has the writer look.
+    let mut a_week_goes_by = async || {
+        home.hears_all().await;
+        home.delivers(crate::standing::Endings(home.opus.clone()))
+            .await;
+        clock.advance_ms(arca::RECORDS_KEPT.as_millis() as u64 + MINUTE);
+        while told().await != [false, false] {
+            clock.pass_ms(5_000);
+            lease.renew().await.unwrap();
+        }
+    };
+    let mut before: Vec<[Digest; 4]> = Vec::new();
+    for _ in 0..2 {
+        for id in [schedule, feed] {
+            home.turns(id, StandingChange::Suspended).await;
+        }
+        let paused = asks().await;
+        assert_eq!(told().await, [true, true]);
+        a_week_goes_by().await;
+        assert_eq!(asks().await, paused, "the same pause");
+        for id in [schedule, feed] {
+            home.turns(id, StandingChange::Reenabled).await;
+        }
+        let resumed = asks().await;
+        a_week_goes_by().await;
+        assert_eq!(asks().await, resumed, "the same return");
+        for now in [paused, resumed] {
+            for was in &before {
+                for (now, was) in now.iter().zip(was) {
+                    assert_ne!(now, was, "another pause or return");
+                }
+            }
+            before.push(now);
+        }
+    }
 }
 
 /// Lost, given back, lost again and given back before anybody hears: what

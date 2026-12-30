@@ -603,14 +603,15 @@ pub(crate) fn ending(
 /// way since, what they said is not of it. An answer for good is for `on`, which
 /// names this one and no other.
 pub(crate) fn turning(
+    opus: &Opus,
     tx: &WriteTx<'_>,
     (id, on): (StandingId, String),
     revision: u64,
     facts: Vec<Fact>,
-) -> Read<About> {
-    let turned = tx.last_told::<Changes>(&id.to_string())?;
-    let turned = turned.map(|told| told.revision.0);
-    about(on, None, (id, revision, turned), facts)
+) -> Result<About, Refusal> {
+    let turned = opus.sanctum.standings().revision(tx, id)?;
+    let turned = turned.map(|by| by.0);
+    Ok(about(on, None, (id, revision, turned), facts)?)
 }
 
 /// What a card shows of `text`, all of it: nobody is asked about what they are

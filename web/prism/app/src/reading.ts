@@ -20,7 +20,7 @@ export interface Shows<Item> {
 }
 
 /** Reads `stream`, which a person knows as `what`, until `end` is called, and from its beginning each time `again` is. `element` says why it stopped, and is empty while it goes on. */
-export function reading<Name extends keyof Streams>(kernel: Kernel, what: string, stream: Name, subject: Streams[Name]["subject"], on: Shows<Streams[Name]["item"]>): { element: HTMLElement; again(): void; end(): void } {
+export function reading<Name extends keyof Streams>(kernel: Pick<Kernel, "follow">, what: string, stream: Name, subject: Streams[Name]["subject"], on: Shows<Streams[Name]["item"]>): { element: HTMLElement; again(): void; end(): void } {
   const element = el("div", { class: "acts", role: "status" });
   /** Whether what was read before is still shown: it stays until something comes in its place. */
   let stale = false;

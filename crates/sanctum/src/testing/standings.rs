@@ -80,6 +80,12 @@ impl Acting for Allow {
         Ok((found, held.kind))
     }
 
+    fn revision(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        let taken = lock(&self.rights.0);
+        let held = taken.standings.get(&id);
+        Ok(Some(Revision(held.map_or(1, |held| held.rev))))
+    }
+
     /// One that no test has said anything of acts, as it was made.
     fn acting(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
         let taken = lock(&self.rights.0);
