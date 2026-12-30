@@ -148,7 +148,7 @@ pub(crate) fn until_now(parts: &[Was], room: usize) -> Option<Also> {
         let most = (MAX_LINE_CHARS + BETWEEN.len()) / on_each - BETWEEN.len();
         lines = packed(parts, most);
     }
-    (!lines.is_empty()).then(|| Also {
+    (!lines.is_empty()).then_some(Also {
         name: "until_now",
         label: "Until now",
         value: Detail::List(lines),

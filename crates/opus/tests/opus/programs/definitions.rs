@@ -638,8 +638,8 @@ async fn the_longest_change_of_a_program_is_shown_whole() {
     let whole = |label: &str| facts.iter().filter(|(of, _)| of == label).count();
     assert_eq!(whole("New in its environment"), environment.len());
     assert_eq!(whole("May reach from now on"), 12);
-    // All of that takes 29 facts with its command, its folder and its name.
-    assert_eq!(whole("Until now"), 3);
+    // With its command, that it has no key, its folder and its name that is 30.
+    assert_eq!(whole("Until now"), 2);
 }
 
 /// A program that was signed for once can be signed for as it is once more,
