@@ -11,17 +11,30 @@ import { preview } from "./files.ts";
 import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
 import { type Inspected, find, source, write } from "./source.ts";
 import { starter } from "./starters.ts";
+import { starting } from "./starts.ts";
 
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
-const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const SWITCHED_OFF = "It is not used until you choose a version again, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+/** What goes with an entry that is removed. */
+const REMOVED = "Removes every stored version of this entry, its source and every approval you gave for it. What starts it by itself is paused.";
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
 /** What a copy of an entry is, by the kind of entry. */
 const COPIED = "It has a name of your own and stays as it is until you change it.";
 const COPIED_REAGENT = "It has a name of your own and does what this one does. A copy brings no source: to change what it does, you write its source.";
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
+
+/** What of `defaults` may be changed, and how that is written. */
+function changeable(defaults: Record<string, unknown>): string {
+  const short = (value: unknown) => {
+    const text = JSON.stringify(value);
+    return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+  };
+  const each = Object.entries(defaults).map(([name, value]) => `${name} (${short(value)})`);
+  return `What it has: ${each.join(", ")}. Write only what you change, each by its name. The rest stays as it ships.`;
+}
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
@@ -160,8 +173,8 @@ export function entry(ground: Ground, named: string): View {
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
-    // A scroll has no defaults, and nothing runs one.
-    if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));
+    const { defaults = {} } = (described?.manifest ?? {}) as { defaults?: Record<string, unknown> };
+    if (using && Object.keys(defaults).length > 0) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults)));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF));
     if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run })));
@@ -175,8 +188,19 @@ export function entry(ground: Ground, named: string): View {
     const copied = using ?? (versions[0] && at(entry, versions[0].version));
     if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: copied, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT));
     parts.push(...written.draw(inspected));
-    parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? "Removes its source." : "Removes every stored version of this entry."), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
+    parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? "Removes its source." : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
+  }
+
+  /** Names what is paused as `entry` is removed, once that is read. */
+  function started(entry: string): HTMLElement {
+    const said = el("p", { class: "quiet", role: "status" });
+    const says = (sentence: string) => void (said.textContent = sentence);
+    starting(kernel, entry).then(
+      (names) => says(names.length === 0 ? "Nothing starts it by itself now." : `Paused with it: ${names.join(", ")}.`),
+      () => says("What starts it could not be read. Automation lists it."),
+    );
+    return said;
   }
 
   /** The picture that is open, if one is. */

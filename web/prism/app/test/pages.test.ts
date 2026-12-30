@@ -542,6 +542,54 @@ test("each entry is called what it is, and scrolls are found by their kind", asy
   assert.deepEqual(listed(), [["s:local.cyfr", "Scroll"]]);
 });
 
+test("the defaults that may be changed are named, and none are offered where there are none", async () => {
+  let defaults: Json | undefined = { days: 3, base_url: "https://a.example", prompt: "x".repeat(200) };
+  const { ground: on } = await ground({
+    "entry.inspect": (args: Json) => {
+      const { entry: held } = reads("entry.inspect", args) as Json;
+      return { entry: { ...held, active: "0.5.0", described: { ...held.described, manifest: { title: "One", ...(defaults ? { defaults } : {}) } } } };
+    },
+  });
+  const said = form(await shown(entry(on, "r:local.http")), "Change its defaults").classed("quiet")[0]?.textContent ?? "";
+  assert.ok(said.startsWith('What it has: days (3), base_url ("https://a.example"), prompt ("xxx'), said);
+  assert.ok(said.includes("x…). Write only what you change, each by its name."), said);
+  assert.ok(said.length < 260, said);
+  for (defaults of [{}, undefined]) assert.equal(form(await shown(entry(on, "r:local.http")), "Change its defaults"), undefined);
+});
+
+test("removing an entry names what is paused with it", async () => {
+  const std = (n: number) => `std_01a09fee-07cc-791f-a598-e7f90608c9e${n}`;
+  const at = { cron: { expression: "0 8 * * *", zone: 0 } };
+  const schedule = (n: number, title: string, starts: Json, state = "active") => ({ schedule: std(n), title, state, starts, when: at });
+  const answers: Record<string, (args: Json) => Json> = {
+    // In two pages, the one that counts in the second.
+    "schedule.list": ({ after }) => ({
+      schedules: after
+        ? { schedules: [schedule(2, "Morning", { reagent: "r:local.http:2.0.4" }), schedule(3, "Paused", { reagent: "r:local.http" }, "paused")] }
+        : { schedules: [schedule(0, "Another", { reagent: "r:local.https" }), schedule(1, "A note", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" })], next: std(1) },
+    }),
+    "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: "Rain", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
+    "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: "Pushed", state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
+  };
+  const removal = async (named: string) => {
+    const { ground: on, kernel } = await ground(answers);
+    const made = await shown(entry(on, named));
+    await settle();
+    const removes = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Remove entry") as Page;
+    return { said: removes.classed("quiet").map((line) => line.textContent), kernel };
+  };
+  const { said, kernel } = await removal("r:local.http");
+  assert.match(said[0] ?? "", /every approval you gave for it. What starts it by itself is paused/);
+  assert.equal(said[1], "Paused with it: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
+  assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
+
+  assert.equal((await removal("r:local.other")).said[1], "Nothing starts it by itself now.");
+  answers["feed.list"] = () => {
+    throw new Error("away");
+  };
+  assert.equal((await removal("r:local.http")).said[1], "What starts it could not be read. Automation lists it.");
+});
+
 test("an entry in use is switched off, and a scroll has no defaults to change and nothing to run", async () => {
   const defaults = "Change its defaults";
   for (const [named, has, not] of [
@@ -553,7 +601,8 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     const { ground: on, kernel } = await ground({
       "entry.inspect": (args: Json) => {
         const { entry: held } = reads("entry.inspect", args) as Json;
-        return { entry: { ...held, active } };
+        const { defaults: _, ...manifest } = held.described.manifest;
+        return { entry: { ...held, active, ...(named.startsWith("s:") ? { described: { ...held.described, manifest } } : {}) } };
       },
       "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
     });
