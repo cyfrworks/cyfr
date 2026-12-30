@@ -223,11 +223,11 @@ pub enum Policy { Never, OnFault { max: u32, within: Duration }, Always { backof
 All workspace crates wire together in one straight-line function (~1 page) matching [Architecture](../ARCHITECTURE.md) §4.2, with nothing initialized lazily afterward:
 
 ```rust
-fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
+fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home, Stop> {
     let quota   = base.quota();
     let custody = Custody::new(&d.teller);
     let locus   = Arc::new(LocusClient::new(d.locus));          // its `LocusDial` is `locus::Dial` (§4.10)
-    let outward = Arc::new(Outward::new(d.egress.clone()));     // implements `opus::OutwardHttp`
+    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `opus::OutwardHttp`
     let (sending, receiving) = mailbox();                       // the two halves of `Handlers`
 
     let sanctum = Arc::new(base.open(Ports {
@@ -236,17 +236,17 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Home {
         tools:     Arc::new(opus::ports::ToolTable),            // the same
         fences:    Arc::new(OwnersFences),                      // opus::ports::Fences and aqua::ports::Fences
         handlers:  Arc::new(sending),
-        directory: Arc::new(PinnedDirectory::new(&d.directory)),
+        directory: Arc::new(PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?),
         custody, tasks: tasks.clone(),
     }));
     let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
-    let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone())); // `outward` implements `opus::OutwardHttp`
+    let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
     let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
     let aqua_memory = Arc::new(AquaMemory::new(sanctum.clone(), opus.clone(), Arc::new(CaptureBridge)));
     let roster      = Roster::new(receiving, &sanctum, &compendium, &opus, &canvas, &aqua, &aqua_memory);
     let emissary    = Emissary::new(sanctum, opus, bridges(), tasks);
-    Home { roster, emissary, /* … */ }
+    Ok(Home { roster, emissary, /* … */ })
 }
 ```
 
