@@ -1472,7 +1472,7 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
 
@@ -1516,7 +1516,7 @@ async fn a_program_is_told_what_another_said_whose_session_is_called_the_same() 
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
 
@@ -1578,7 +1578,7 @@ async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhi
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
     let waits = *turns_of(&home, thread).await.last().unwrap();
@@ -1606,7 +1606,7 @@ async fn a_turn_that_goes_on_from_a_card_goes_on_with_no_session_that_was_said_t
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     let waits = *turns_of(&home, thread).await.last().unwrap();
     hears_of_the_studio(&home, &program, thread).await;
