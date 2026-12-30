@@ -8,6 +8,7 @@
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, sure } from "./dom.ts";
+import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
 import type { Asks } from "./markdown.ts";
@@ -194,21 +195,30 @@ export class Page implements View {
   readonly element: HTMLElement;
   readonly ground: Ground;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
+  readonly #help = el("div", { class: "page-help", hidden: "" });
   readonly #body = el("div", { class: "body" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
   readonly #feedback = el("p", { class: "feedback", role: "status" });
 
-  constructor(ground: Ground, title: string, sentence = "") {
+  /** `helps` says what to do there first, on a page that does not say it by itself. */
+  constructor(ground: Ground, title: string, sentence = "", helps?: string) {
     this.ground = ground;
     this.element = el("section", { class: "sheet" },
       el("header", { class: "page-head" },
-        el("div", { class: "page-title" }, el("h1", {}, title), sentence !== "" && el("p", { class: "quiet" }, sentence)),
+        el("div", { class: "page-title" }, el("h1", {}, title), this.#help, sentence !== "" && el("p", { class: "quiet" }, sentence)),
         this.#actions,
       ),
       this.#trouble,
       this.#feedback,
       this.#body,
     );
+    this.helps(helps);
+  }
+
+  /** Says behind the mark at the title what to do here first, or has none there. */
+  helps(says: string | undefined): void {
+    this.#help.hidden = says === undefined;
+    this.#help.replaceChildren(...(says === undefined ? [] : [help(this.ground, says)]));
   }
 
   add(...parts: Child[]): this {

@@ -6,8 +6,8 @@
 
 import assert from "node:assert/strict";
 import { checkedCall } from "../../test/checked-calls.ts";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fixtureId } from "../../test/fixture-names.ts";
 
 import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
@@ -146,20 +146,46 @@ test("each page is a press away, and what one read is read no more once another 
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.events", shown]]);
 });
 
-test("help is a press away on every page, and opens the guide where it is about that page", async () => {
-  const { posted, press, body } = await opened();
-  const rail = body.classed("rail")[0] as Page;
-  const opens = async () => {
-    await press("Help", rail);
-    return posted.findLast(({ act }) => act === "open_link")?.arg;
-  };
-  const guide = readFileSync(new URL("../../../../README.md", import.meta.url), "utf8");
-  const headings = new Set([...guide.matchAll(/^#+ (.+)$/gm)].map(([, heading]) => heading?.toLowerCase().replace(/[^a-z0-9 -]/g, "").replaceAll(" ", "-")));
-  for (const [label, heading] of [["Threads", "in-prism"], ["Entries", "reagents"], ["Automation", "programs"], ["Files", "in-prism"], ["Settings", "4-give-aqua-a-model"], ["Devices", "reaching-it-from-other-devices"], ["Appearance", "in-prism"], ["People", "letting-people-in"]] as const) {
-    await press(label, label === "Devices" || label === "Appearance" || label === "People" ? body.classed("page")[0] : rail);
-    assert.equal(await opens(), `https://github.com/cyfrworks/cyfr/blob/main/README.md#${heading}`, label);
-    assert.ok(headings.has(heading), `the guide has no heading ${heading}`);
+test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do", async () => {
+  const none = { threads: { threads: [] } };
+  const key = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false };
+  const vault = (...entries: Json[]) => ({ entries: { entries, more: false } });
+  const lent = (...offered: Json[]) => ({ shares: { yours: [], offered, more: false } });
+  const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
+  const KEY = "It begins on an OpenAI model. Add your key for it, or choose something else. Then write below.";
+  for (const [runs, entries, offered, says, offers] of [
+    [true, [], [], KEY, ["Add a credential", "Open Your Aqua", "People", "Limits"]],
+    [false, [], [], KEY, ["Add a credential", "Open Your Aqua"]],
+    [false, [key], [], "Write to it below.", []],
+    [false, [{ ...key, state: "revoked" }], [], KEY, ["Add a credential", "Open Your Aqua"]],
+    // Somebody else's may be what it needs.
+    [true, [], [{ share: fixtureId("shr", 1), subject: key.entry, owner: OTHER_PERSON }], "Write to it below.", ["People", "Limits"]],
+  ] as const) {
+    const answers: Record<string, unknown> = { "thread.list": none, "athanor.get": me(runs), "vault.list": vault(...entries), "share.list": lent(...offered), "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
+    const at = await opened(1200, answers);
+    const blank = () => at.body.classed("message-empty")[0] as Page;
+    const told = blank().classed("first")[0] as Page;
+    assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", ["Today is your thread with your Aqua, a new one each day.", says, ...(runs ? ["You let people in, and set what each may take up."] : [])]]);
+    assert.deepEqual(told.tagged("button").map(({ textContent }) => textContent), offers);
+    // Once there is a key it is asked for no more, and once something was said none of it is.
+    if (says === KEY) {
+      answers["vault.list"] = vault(key);
+      await at.press("Add a credential", told);
+      assert.equal(told.tagged("p")[1]?.textContent, "Write to it below.");
+    }
+    composer(at).type("hello");
+    await at.press("Send");
+    assert.equal(blank().hidden, true);
   }
+});
+
+test("a day nothing was said on yet begins with nothing to learn again", async () => {
+  const { body } = await opened(1200, { "thread.list": { threads: { threads: [{ id: THREAD, kind: "daily", day: day - 1, title: "", archived: false, at: 1 }] } } });
+  const blank = body.classed("message-empty")[0] as Page;
+  assert.deepEqual([blank.hidden, blank.classed("first").length, blank.textContent], [false, 0, "No messages yetSend a message to start working with your Aqua."]);
+  // What today's thread is stands behind the mark at its title.
+  const mark = (body.classed("thread-head")[0] as Page).classed("help")[0] as Page;
+  assert.deepEqual([mark.hidden, mark.tagged("p")[0]?.textContent], [false, "Today is your thread with your Aqua, a new one each day. Write to it below."]);
 });
 
 test("that a card is open is said, with how many wait, and nothing of what it says", async () => {

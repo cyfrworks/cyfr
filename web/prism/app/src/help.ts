@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Where help is: the guide, at the part that is about what is on the screen.
+// Help, where a page needs any: a mark at its title, and behind it what to
+// do there first. The words are the page's own, and stand where its others
+// do. The one way out is to the guide of the very release that runs.
 
-import type { Place, Section } from "./places.ts";
+import { type View, button, el, floating } from "./dom.ts";
+import type { Ground } from "./parts.ts";
 
-const GUIDE = "https://github.com/cyfrworks/cyfr/blob/main/README.md";
+/** The release this application was built as, which the build gives it. */
+declare const CYFR_RELEASE: string;
 
-/** The heading of the guide about a section of the settings, where one is about it alone. */
-const SETTINGS: Partial<Record<Section, string>> = {
-  aqua: "4-give-aqua-a-model",
-  credentials: "4-give-aqua-a-model",
-  devices: "reaching-it-from-other-devices",
-  home: "running-it",
-  people: "letting-people-in",
-  servers: "tool-servers",
-};
-const PAGES: Partial<Record<Place["page"], string>> = { entries: "reagents", automation: "programs" };
-
-export const help = (place: Place): string => `${GUIDE}#${(place.page === "settings" ? SETTINGS[place.section] : PAGES[place.page]) ?? "in-prism"}`;
+export function help({ asks }: Pick<Ground, "asks">, says: string): View["element"] {
+  return floating(el("details", { class: "help" },
+    el("summary", { title: "Help", "aria-label": "Help" }, "?"),
+    el("div", { class: "form-panel", tabindex: "-1" },
+      el("p", {}, says),
+      el("div", { class: "acts" }, button("The whole guide", () => asks.open(`https://github.com/cyfrworks/cyfr/blob/${CYFR_RELEASE}/README.md`))),
+    ),
+  ));
+}

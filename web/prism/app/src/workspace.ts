@@ -11,7 +11,6 @@ import { type View, button, el } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
-import { help } from "./help.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
 import { Kernel } from "./kernel.ts";
 import { posture } from "./layout.ts";
@@ -99,11 +98,7 @@ export function workspace(transport: Transport): void {
     element.replaceChildren(symbol(picture), label);
     return { place, element };
   });
-  /** What is on the screen. */
-  let here: Place = { page: "thread" };
-  const helps = button("Help", () => ground.asks.open(help(here)), { title: "The guide, about what is on this screen" });
-  helps.replaceChildren(symbol("help"), "Help");
-  const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element), helps);
+  const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
   const strip = el("div", { class: "strip" }, brand, listed, threads.element, rail);
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
@@ -114,7 +109,6 @@ export function workspace(transport: Transport): void {
   let today: ThreadView | undefined;
 
   function go(place: Place, focus = false): void {
-    here = place;
     shown?.end?.();
     today = undefined;
     threadShown = threadHere = undefined;
@@ -202,7 +196,7 @@ export function workspace(transport: Transport): void {
     drafts.keeps((thread) => threads.sits(thread));
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
-    if (threadHere !== undefined) threadShown?.stands(threads.stands(threadHere));
+    threadShown?.stands(threads.stands(threadHere));
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */

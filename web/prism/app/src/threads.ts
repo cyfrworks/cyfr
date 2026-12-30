@@ -35,6 +35,8 @@ export interface Stands {
   aqua_listens?: boolean;
   /** A change of it is on its way. */
   asks?: true;
+  /** Of today's, while there is none: whether that is because the person has said nothing here yet at all, or nothing today. */
+  empty?: "first" | "day";
   /** Of the one that is open: whether it is known who answers there. */
   answers?: Answers;
 }
@@ -130,6 +132,8 @@ export class Threads {
   #next: string | undefined;
   /** All of the person's own that are in use were listed. */
   #isWhole = false;
+  /** There were none. */
+  #isNew = false;
   /** Whether those that were put away are listed, in place of those that are not. */
   #archived = false;
   readonly #put = button("Show those put away", () => {
@@ -179,7 +183,7 @@ export class Threads {
 
   /** How `thread` stands. */
   stands(thread: string | undefined): Stands {
-    if (thread === undefined) return {};
+    if (thread === undefined) return this.daily(day()) === null ? { empty: this.#isNew ? "first" : "day" } : {};
     return { ...this.#said.get(thread), ...(this.#asks.has(thread) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
   }
 
@@ -238,7 +242,7 @@ export class Threads {
       for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#said.set(listed.id, own(listed));
       this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
       this.#next = threads.next;
-      if (!this.#archived) this.#isWhole = this.#next === undefined;
+      if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
     } catch (error) {

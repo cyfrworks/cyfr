@@ -22,6 +22,8 @@ import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
+import { TODAY, first } from "./first.ts";
+import { help } from "./help.ts";
 import type { Change, Stands } from "./threads.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
@@ -65,6 +67,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const blank = el("div", { class: "message-empty", hidden: "" }, symbol("threads"), el("strong", {}, "No messages yet"),
     el("p", {}, isShared(named) ? "Send the first message to everyone here." : "Send a message to start working with your Aqua."),
   );
+  /** In its place, for whoever has said nothing here at all. */
+  let begins: HTMLElement | undefined;
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
   // The journal has no end-of-replay notice. Only a fresh create confirms an empty thread.
   let empty = kept.fresh === true;
@@ -477,10 +481,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
   const crew = el("p", { class: "quiet" });
+  const helps = help(ground, `${TODAY} Write to it below.`);
   function head(): void {
     const other = is.with === undefined ? undefined : people.name(is.with);
     const called = isToday() ? "Today" : (is.title ?? other ?? (is.listed ? "No title" : shared ? "Shared thread" : "Thread"));
     heading.textContent = called;
+    helps.hidden = !isToday();
     if (isToday()) heading.removeAttribute("title");
     else heading.setAttribute("title", called);
     // With whom of the crew it is, whether or not that one is there still.
@@ -499,7 +505,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew, presence,
+      shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew, helps, presence,
       tools?.element, panel,
     ),
     tabs,
@@ -547,6 +553,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     adopt: (of) => thread.adopt(of),
     stands(now) {
       is = now;
+      // Today's is empty for as long as there is none.
+      if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
+      if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)));
       head();
       tools?.stands(now);
       wait();

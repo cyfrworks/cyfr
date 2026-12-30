@@ -31,7 +31,7 @@ export function files(ground: Ground, at = ROOT): View {
 
 function folder(ground: Ground, at: string): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.");
+  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
   const list = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
