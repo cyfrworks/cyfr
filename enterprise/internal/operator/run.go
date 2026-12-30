@@ -319,7 +319,13 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range all {
 			if one.ID == c.Transfer {
-				answer := said(fmt.Sprintf("abandoned %s: %s %s stays here\n", one.ID, one.Home, one.Host), node.Abandon(ctx, one.ID))
+				came := "stays here"
+				if own, err := node.Identity(); err != nil {
+					return Refusal(err), nil
+				} else if one.To == own.ID {
+					came = "does not come here"
+				}
+				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, came), node.Abandon(ctx, one.ID))
 				answer.Err += rests(node)
 				return answer, []string{one.Home}
 			}

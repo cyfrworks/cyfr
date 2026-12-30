@@ -818,7 +818,7 @@ func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
 		held := store.Home{ID: "one", Host: host, State: store.Moving, Held: true}
 		b := with(t, []store.Home{held}, lives)
 		to := store.State("")
-		if err := b.node.Reclaim(t.Context(), "one", func(is store.State) error { to = is; return nil }); err != nil || to != store.Barred {
+		if err := b.node.Reclaim(t.Context(), "one", false, func(is store.State) error { to = is; return nil }); err != nil || to != store.Barred {
 			t.Errorf("it is written down as %q, %v", to, err)
 		}
 		b.is(store.Barred)
@@ -830,10 +830,10 @@ func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
 
 		b = with(t, []store.Home{held}, lives)
 		broken := errors.New("the disk says no")
-		if err := b.node.Waives(t.Context(), "one", func() error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
+		if err := b.node.Gone(t.Context(), "one", func(store.State) error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
 			t.Errorf("it is held no more, and that is not written down: %v", err)
 		}
-		if err := b.node.Waives(t.Context(), "one", func() error { return nil }); err != nil {
+		if err := b.node.Gone(t.Context(), "one", func(store.State) error { return nil }); err != nil {
 			t.Error(err)
 		}
 		b.is(store.Moving)
@@ -901,7 +901,7 @@ func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 		if _, _, err := b.node.Unbar(t.Context(), "six"); !errors.Is(err, errMoving) {
 			t.Errorf("it is declared twice: %v", err)
 		}
-		if err := b.node.Reclaim(t.Context(), "six", func(store.State) error { return nil }); err != nil {
+		if err := b.node.Reclaim(t.Context(), "six", false, func(store.State) error { return nil }); err != nil {
 			t.Error(err)
 		}
 		six.mu.Lock()

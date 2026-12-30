@@ -530,6 +530,146 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 	}
 }
 
+// copied is a backup of the machine at the root as README has one made, and puts has the machine
+// be as that was, as README has one put back.
+func copied(t *testing.T, root string) (puts func()) {
+	t.Helper()
+	snapshot := t.TempDir()
+	runs := func(name string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	runs("cp", append([]string{"-a", "--parents", "-t", snapshot}, paths(t, root, "node", "parts")...)...)
+	return func() {
+		t.Helper()
+		for _, path := range paths(t, root, "node", "parts", "--on-disk") {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runs("cp", "-a", filepath.Join(snapshot, root)+"/.", root)
+	}
+}
+
+// All of a machine is put back that a home was leaving as the backup was made, and that home is
+// the other node's since. README's steps are done as for any restore, and whether or not that
+// node is trusted again the home is let go of once cyfr-hostd is started anew: its name is free,
+// and nothing of it opens here.
+func TestAHomeThatLeftSinceTheBackupIsLetGoOfByTheUsualSteps(t *testing.T) {
+	t.Parallel()
+	for what, out := range map[string]bool{"the other node is trusted again": false, "it is trusted no more": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			does(t, first, "home", "replicate", home)
+			to := knows(t, first, second)
+			knows(t, second, first)
+			bucket.Breaks(func(r *http.Request) int {
+				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+					return http.StatusServiceUnavailable
+				}
+				return 0
+			})
+			id := transfers(t, first, home, to)
+			comes(t, first, id, "draining")
+			a.ends(a.terminate)
+			puts := copied(t, first)
+			bucket.Breaks(nil)
+			a = must(t, first, args...)
+			comes(t, first, id, "done")
+			if out {
+				does(t, first, "node", "untrust", to)
+			}
+			a.ends(a.terminate)
+			puts()
+			a = must(t, first, args...)
+			if out {
+				does(t, first, "node", "untrust", to)
+			}
+			if printed := does(t, first, "node", "unbar"); !strings.HasSuffix(printed, "CYFR_RESTORE_DECLARED=1\n") {
+				t.Errorf("it printed %q", printed)
+			}
+			if _, status := a.ask("home.example"); status == http.StatusOK {
+				t.Error("it opens where it was")
+			}
+			a.ends(a.terminate)
+			a = must(t, first, args...)
+			comes(t, first, id, "done")
+			if is := stateOf(t, first, home); is != "" {
+				t.Errorf("it is %s here still", is)
+			}
+			creates(t, first, "home.example")
+			if !out {
+				does(t, first, "node", "untrust", to)
+			}
+			if is, status := b.ask("home.example"); status != http.StatusOK || is.Home != home {
+				t.Errorf("it answers %d as %+v where it is", status, is)
+			}
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
+}
+
+// All of a machine is put back that a home was to come to as the backup was made. Both nodes gave
+// that up since, and the other is trusted no more: nothing that it could say is heard. The
+// operator has the home not come, by its claim, and its name is free. It is where it was.
+func TestAHomeThatWasToComeAsTheBackupWasMadeIsLetGoOf(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	from := knows(t, second, first)
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	id := transfers(t, first, home, to)
+	comes(t, first, id, "draining")
+	comes(t, second, id, "preparing")
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	does(t, first, "transfer", "abandon", id)
+	bucket.Breaks(nil)
+	b = must(t, second, others...)
+	comes(t, second, id, "abandoned")
+	does(t, second, "node", "untrust", from)
+	b.ends(b.terminate)
+	puts()
+	b = must(t, second, others...)
+	does(t, second, "node", "untrust", from)
+	b.ends(b.terminate)
+	b = must(t, second, others...)
+	eventually(t, "it says what to do", func() bool { _, why := state(t, second, id); return strings.Contains(why, "transfer abandon "+id) })
+	if out := does(t, second, "transfer", "abandon", id); !strings.Contains(out, "does not come here") {
+		t.Errorf("it printed %q", out)
+	}
+	if is := stateOf(t, second, home); is != "" {
+		t.Errorf("it is %s here still", is)
+	}
+	creates(t, second, "home.example")
+	if is, _ := state(t, first, id); is != "abandoned" {
+		t.Errorf("where the home is the transfer is %s", is)
+	}
+	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v where it is", status, is)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
 // As the backup was made a node stood by for a home, or was about to be handed one. The operator
 // trusts it no more since, and says so again while all is held. It gets neither: the home stays,
 // the claim names that node no more, and nothing is offered to it.

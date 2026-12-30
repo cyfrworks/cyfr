@@ -454,9 +454,13 @@ in Unix milliseconds, and why.`,
 is asked for, and the other node deletes what it made for it. It is typed on the
 node that the home was to leave.
 
+On the node that the home was to come to it is typed only where the other one is
+trusted no more, since nothing that one says is heard then. What was made here for
+the home is deleted, unless the home's claim says that it was handed to this node.
+
 TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. Once
-the home was handed over it is refused, whatever became of the other node: that
-node alone may open the home by then. It takes a cyfr-hostd that serves the
+the home was handed over it is refused, whatever became of the other node: the
+node that it went to alone may open the home by then. It takes a cyfr-hostd that serves the
 homes, and object storage that answers. While a restore is under way too: the home is held
 as before then, or, where it was handed over, waited for no more.`,
 	},

@@ -422,3 +422,23 @@ func (b *Book) Handovers(ctx context.Context, home string) ([][]byte, error) {
 	}
 	return p.Handovers, nil
 }
+
+// Passed is the opening after which this node signed the home over, the last time that it did,
+// and 0 where it did not or something is there that is no page. Nobody else can have it be there,
+// whoever has the storage's key: at the most one that was signed before it.
+func (b *Book) Passed(ctx context.Context, home string) (opening int64, err error) {
+	p, _, err := b.read(ctx, home)
+	if errors.Is(err, ErrNoPage) || err == nil && p == nil {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	for _, text := range p.Handovers {
+		is, err := identity.ReadHandover(text, func(from string) (ed25519.PublicKey, bool) { return b.Key.Public(), from == b.self() })
+		if err == nil && is.Home == home {
+			opening = max(opening, is.Opening)
+		}
+	}
+	return opening, nil
+}
