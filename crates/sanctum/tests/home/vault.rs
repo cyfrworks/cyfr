@@ -93,8 +93,8 @@ fn to_send(person: PersonId, number: u64) -> Line {
     }
 }
 
-/// A list says a credential's name, its hosts and how it stands; one entry
-/// says all that is known of it. Neither says what it holds, sealed or not.
+/// A list says a credential's name, its hosts, where in a request it goes and
+/// how it stands; one entry says all that is known of it. Neither says what it holds, sealed or not.
 #[tokio::test]
 async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
     let home = home();
@@ -119,13 +119,13 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
         known(KEY, 1, "OpenAI", "live"),
         known(BOT, 3, "Work", "suspended"),
     );
-    let hosts = || json!(["api.example.com"]);
+    let goes = |said: Value| {
+        let said = with(said, "hosts", json!(["api.example.com"]));
+        with(said, "placement", json!("authorization: Bearer {}"))
+    };
     let listed = answer(home.vault_list(&me, json!({})).await);
     let expected = json!({ "entries": {
-        "entries": [
-            with(key.clone(), "hosts", hosts()),
-            with(work.clone(), "hosts", hosts()),
-        ],
+        "entries": [goes(key.clone()), goes(work.clone())],
         "more": false,
     } });
     assert_eq!(listed, expected);

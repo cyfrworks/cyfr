@@ -452,11 +452,11 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
     for (kind, paths, placement, disclosable, lent) in [
         ("api_key", &["/v1"][..], bearer, false, true),
         ("api_key", &["/v1/chat"], bearer, false, true),
-        ("bundle", &["/v1"], bearer, false, true),
         ("api_key", &["/v1", "/v2"], bearer, false, false),
         ("api_key", &[], bearer, false, false),
         ("api_key", &["/v1"], Some("x-api-key: {}"), false, false),
         ("api_key", &["/v1"], bearer, true, false),
+        ("bundle", &["/v1"], None, true, false),
         ("signing", &["/v1"], None, false, false),
     ] {
         let rows = Rows::new().await;
@@ -484,10 +484,10 @@ async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
     let put = |kind: &str| {
         let mut put = json!({
             "entry": KEY, "revision": 1, "name": "It", "kind": kind,
-            "destination": to(&["/v1"]), "disclosable": false,
+            "destination": to(&["/v1"]), "disclosable": kind == "bundle",
             "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
         });
-        if kind != "signing" {
+        if !["bundle", "signing"].contains(&kind) {
             put["placement"] = json!("authorization: Bearer {}");
         }
         put
