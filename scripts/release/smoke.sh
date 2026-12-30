@@ -307,7 +307,7 @@ by=$new
 echo "$new" >"$releases/latest"
 does 'an update' update --yes --continue-as "$new"
 grep -q "image: ghcr.io/cyfrworks/cyfr:$new@" "$home/docker-compose.yml" || fail 'the stack does not name the new release'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$new" ] || fail 'the new release does not run'
+[ "$(of cyfrd '{{.Image}}')" = "$(docker image inspect --format '{{.Id}}' "$image")" ] || fail 'what runs is not the image of the new release'
 answers || fail 'the updated home does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the updated home has other keys'
 [ "$(find "$home/backups" -mindepth 2 -maxdepth 2 -name snapshot.json | wc -l)" = 2 ] || fail 'the update took no snapshot'
@@ -322,6 +322,6 @@ docker volume rm "${name}_homes" >/dev/null
 does 'putting it back over nothing' restore "$work/snapshot"
 answers || fail 'the home restored over nothing does not answer'
 [ "$(keys_of)" = "$keys" ] || fail 'the home restored over nothing has other keys'
-[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" != "$new" ] || fail 'the restored home runs another release than its snapshot'
+[ "$(of cyfrd '{{index .Config.Labels "run.cyfr.smoke"}}')" = "$old" ] || fail 'the restored home runs another release than its snapshot'
 ok 'and the first snapshot brings the release before back, over nothing'
 does 'the end of it' down
