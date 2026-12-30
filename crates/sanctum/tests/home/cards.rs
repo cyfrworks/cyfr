@@ -669,7 +669,8 @@ async fn a_yes_to_show_a_secret_is_over_once_it_may_be_sent_elsewhere() {
     asked_card(home.checks(to(1, &[one])).await);
     let cards = home.waiting(&me).await;
     let told = cards[0].facts.iter();
-    let told = told.filter(|fact| fact.label == "It may send it to");
+    let told =
+        told.filter(|fact| fact.label.trim_end_matches(", continued") == "It may send it to");
     let told: Vec<_> = told.map(|fact| fact.value.as_str()).collect();
     assert_eq!(told, [one]);
     home.asked_and(&me, to(2, &[one]), "allow_always").await;
@@ -846,7 +847,10 @@ async fn a_card_no_message_holds_whole_is_not_allowed_from_its_chat() {
         let card = asked_card(home.checks(line).await);
         let hers = home.card(&me, card).await;
         let with = |shown: &Card| -> String {
-            let with = shown.facts.iter().filter(|fact| fact.label == "With");
+            let with = shown
+                .facts
+                .iter()
+                .filter(|fact| fact.label.trim_end_matches(", continued") == "With");
             with.map(|fact| fact.value.as_str()).collect()
         };
         assert_eq!(with(&hers), text);
@@ -889,7 +893,7 @@ async fn what_a_chat_was_told_of_a_card_is_all_it_ever_answers() {
     home.begins_by(BegunBy::Standing(standing));
     let mut cards = Vec::new();
     // Beside this many, and no more, its message holds what is asked.
-    const FITS: usize = 3_832;
+    const FITS: usize = 3_755;
     let lengths = (3_600..4_100).step_by(20).chain([FITS, FITS + 1]);
     let lengths: Vec<_> = lengths.collect();
     for (number, letters) in (1..).zip(lengths.iter().copied()) {
@@ -916,7 +920,10 @@ async fn what_a_chat_was_told_of_a_card_is_all_it_ever_answers() {
     };
     let first = shown().await;
     for (letters, card) in lengths.iter().zip(&first) {
-        let with = card.facts.iter().filter(|fact| fact.label == "With");
+        let with = card
+            .facts
+            .iter()
+            .filter(|fact| fact.label.trim_end_matches(", continued") == "With");
         let with: usize = with.map(|fact| fact.value.len()).sum();
         assert_eq!(with, if *letters <= FITS { *letters } else { 0 });
         assert_eq!(said(card, "More").is_none(), *letters <= FITS, "{letters}");
@@ -1422,7 +1429,10 @@ async fn an_answer_ends_at_its_time() {
 async fn whatever_a_file_or_a_tool_may_be_called_is_shown_whole() {
     let (home, me) = home_that_asks().await;
     let whole = |card: &sanctum::ops::system::Card, label: &str| {
-        let facts = card.facts.iter().filter(|it| it.label == label);
+        let facts = card
+            .facts
+            .iter()
+            .filter(|it| it.label.trim_end_matches(", continued") == label);
         facts.map(|it| &*it.value).collect::<String>()
     };
     let folder = |end: &str| format!("data/{}{end}/", "f".repeat(1_000));

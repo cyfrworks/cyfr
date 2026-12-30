@@ -246,7 +246,10 @@ async fn a_card_shows_all_of_a_call_or_nobody_is_asked() {
         .is_asked(&step, get(long.clone(), Some(&declared)))
         .await;
     let shown = raised(&home.sanctum, &who, card).await;
-    let with = shown.facts.iter().filter(|fact| fact.label == "With");
+    let with = shown
+        .facts
+        .iter()
+        .filter(|fact| fact.label.trim_end_matches(", continued") == "With");
     let with: String = with.map(|fact| fact.value.as_str()).collect();
     assert_eq!(with, long.to_string());
 
@@ -548,7 +551,9 @@ async fn a_tool_is_used_by_the_name_its_server_gave_it() {
         let step = turn(&home, at, Generation::new(1).unwrap());
         let card = home.is_asked(&step, raw(None, &args)).await;
         let facts = raised(&home.sanctum, &who, card).await.facts;
-        let said = facts.iter().filter(|fact| fact.label == "Tool");
+        let said = facts
+            .iter()
+            .filter(|fact| fact.label.trim_end_matches(", continued") == "Tool");
         shown.push(said.map(|fact| &*fact.value).collect::<String>());
         settles(&home.sanctum, &who, card, "allow_once").await;
         home.is_done(&step, raw(None, &args)).await;

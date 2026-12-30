@@ -33,7 +33,8 @@ use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
     Definition, Disclosure, Fact, Lent, Line, LineKind, MAX_PATH_BYTES, Program, ProgramKey,
-    StorageAction, ToolServer, Withdrawal, pieces, preview, spelled, spelled_but, unshowable,
+    StorageAction, ToolServer, Withdrawal, is_of, pieces, preview, spelled, spelled_but,
+    unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -365,9 +366,9 @@ impl Surface {
     ) -> Vec<ShownFact> {
         let mut told = Vec::new();
         while let Some(first) = facts.first() {
-            // The pieces of one text have one label, and stand together.
+            // The pieces of one text stand together, and what has one label does.
             let label = first.label.clone();
-            let rest = facts.iter().position(|it| it.label != label);
+            let rest = facts.iter().position(|it| !is_of(&it.label, &label));
             let rest = facts.split_off(rest.unwrap_or(facts.len()));
             let next = [&told[..], &facts, &[longer()]].concat();
             let on = |platform: Platform| {
@@ -896,8 +897,9 @@ pub(crate) fn item(
             let mut facts: Vec<_> = facts.collect();
             // Said where it can be answered so, and nowhere else.
             if let Some(always) = shown.always.filter(|_| may.contains(&Verdict::AllowAlways)) {
-                let about = always.about.iter().flat_map(|it| pieces(it));
-                facts.extend(about.map(|it| fact("Always allows", it)));
+                let about = always.about.iter();
+                let about = about.flat_map(|it| pieces("Always allows", it));
+                facts.extend(about.map(|(label, it)| fact(&label, it)));
             }
             payload = shown.payload.filter(|_| waiting);
             let kind = match row.kind {
@@ -2571,7 +2573,7 @@ fn shown(
         (1..=MAX_LABEL_CHARS).contains(&label) && fact.value.chars().count() <= MAX_VALUE_CHARS
     };
     // One more for each thing that allowing it always would allow.
-    let about = best.about.iter().map(|it| pieces(it).len());
+    let about = best.about.iter().map(|it| pieces("", it).count());
     if facts.len() + about.sum::<usize>() > MAX_FACTS || !facts.iter().all(bounded) {
         return Err(MORE_THAN_A_CARD);
     }

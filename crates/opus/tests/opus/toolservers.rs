@@ -1315,7 +1315,9 @@ async fn has_room_for(tools: Vec<String>) {
         };
         let card = asked.unwrap_err().card().expect("a card has room for it");
         let facts = raised(&home.sanctum, &browser, card).await.facts;
-        let named = facts.iter().filter(|fact| fact.label == "Tool");
+        let named = facts
+            .iter()
+            .filter(|fact| fact.label.trim_end_matches(", continued") == "Tool");
         assert_eq!(named.count(), tools.len(), "each is a fact of its own");
         signs(&home.sanctum, &browser, card).await;
         let signed = RawCall {

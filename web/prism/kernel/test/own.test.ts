@@ -5,6 +5,7 @@
 // acts for its person.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { GUARD_MS, Guard } from "../src/cards.ts";
@@ -12,6 +13,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
+import { titled } from "../../shared/src/names.ts";
 import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
@@ -267,7 +269,7 @@ test("no two things of the page are called the same, and each button is of what 
       "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
       // One that asks to come in and one that is here are told apart as well.
       "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
-      "system.answers": { ok: { answers: { more: false, answers: listed(names).map((about) => ({ answer: `a${names.indexOf(about)}`, line: "ask", verdict: "allow", caller: "Your Aqua", about, may_be_for_any: false })) } } },
+      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", verdict: "allow", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
       "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
       "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
       "pairing.settle": refusal, "pairing.readmit": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
@@ -289,4 +291,15 @@ test("no two things of the page are called the same, and each button is of what 
       assert.deepEqual(await does(`Your Aqua always allowed: ${name}`, "", "Forget"), { answer: `a${nth}` });
     }
   }
+});
+
+test("what is allowed for good is said to the last space, as the card said it", async () => {
+  const about = ["Write data/a b.md", "Write data/a  b.md", "Write data/a b.md"];
+  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", verdict: "allow", caller: "Your Aqua", about, may_be_for_any: false }));
+  const { rows } = await shown({ "system.answers": { ok: { answers: { more: false, answers } } } });
+  const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => words?.includes("data/a"));
+  assert.deepEqual(said, ["Write data/a b.md (1 of 2)", "Write data/a  b.md", "Write data/a b.md (2 of 2)"].map((it) => `Your Aqua always allowed: ${it}`));
+  // A browser folds spaces wherever its style does not keep them.
+  const style = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
+  assert.match(style, /(^|, )\.row p[^{]*\{ white-space: pre-wrap; \}/m);
 });

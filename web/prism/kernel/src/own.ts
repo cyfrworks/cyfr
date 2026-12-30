@@ -39,9 +39,9 @@ function turns(channel: unknown, state: unknown, reason: unknown, paired: boolea
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
 type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement };
 
-/** What there is under `title`, each called so that whoever lets one in or ends it knows which. */
-function part(title: string, rows: readonly Row[], none: string): HTMLElement[] {
-  const names = apart(rows.map(({ of, name }) => [String(of), String(name)]));
+/** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. */
+function part(title: string, rows: readonly Row[], none: string, seen?: (words: string) => string): HTMLElement[] {
+  const names = apart(rows.map(({ of, name }) => [String(of), String(name)]), [], seen);
   return [el("h3", {}, title), ...(rows.length > 0 ? rows.map(({ made }, nth) => made(names[nth]?.[1] ?? "")) : [el("p", {}, none)])];
 }
 
@@ -103,7 +103,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
-    ...part("Answered for good", answered, "Nothing: you are asked each time."),
+    // The home spells out what an answer is about, as on the card: every space of it counts.
+    ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
     ...part("Chats", reaching, "None reaches your Aqua."),
     ...part("Credentials a restore suspended", suspended, "None."),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),

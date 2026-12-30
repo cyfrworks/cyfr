@@ -987,7 +987,8 @@ async fn a_device_that_came_by_no_installation_waits_after_a_restore_as_any_othe
     let mut facts = told.facts.iter();
     let fact = facts.find(|fact| fact.label == "Suspended devices");
     let fact = fact.expect("she is told of it");
-    assert_eq!(json!(fact.value), device["name"]);
+    let name = device["name"].as_str().unwrap();
+    assert_eq!(fact.value, format!("“{name}”"));
 
     let unread = (Class::Unavailable, "account_unread_since".to_owned());
     let comes = async || home.says_hello(&alice(), ORIGIN, None).await;

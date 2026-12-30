@@ -1035,8 +1035,8 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   for (const { state, ...set } of cases) {
     const { change, made, presses } = await automated({ schedule: { schedule: STD, revision: 7, state, ...set } });
     const same = { schedule: STD, seen: 7, seen_paused: state === "paused", ...set };
-    assert.deepEqual(await change(`Change ${set.title}`, {}, "schedule.set"), same);
-    assert.deepEqual(await change(`Change ${set.title}`, { Called: "Evenings" }, "schedule.set"), { ...same, title: "Evenings" });
+    assert.deepEqual(await change(`Change ${titled(set.title)}`, {}, "schedule.set"), same);
+    assert.deepEqual(await change(`Change ${titled(set.title)}`, { Called: "Evenings" }, "schedule.set"), { ...same, title: "Evenings" });
     // It is paused and goes on as the one that is shown, and nothing is read or said of what it does.
     const [goes, other, op] = state === "active" ? ["Pause", "Resume", "schedule.pause"] : ["Resume", "Pause", "schedule.resume"];
     assert.throws(() => made.button(other as string));
@@ -3364,7 +3364,7 @@ const KINDS: Record<string, Kind> = {
   chats: { view: (on) => settings(on, "chats"), reads: "channel.list", ids: "std", isPaged: true, answers: (all, more) => ({ channels: { more, channels: all.map(({ id, name }) => ({ channel: id, label: name, platform: "telegram", chat: id, state: "active", allow_once: false, made_at: 1 })) } }), ends: "channel.revoke", by: "channel" },
   credentials: { view: (on) => settings(on, "credentials"), reads: "vault.list", ids: "ent", isPaged: true, answers: (all, more) => ({ entries: { more, entries: all.map(({ id, name }) => ({ entry: id, name, kind: "api_key", hosts: ["a.example"], placement: "?k={}", state: "live", default: false, disclosable: false, revision: 1 })) } }), ends: "vault.revoke", by: "entry" },
   schedules: { view: (on) => automation(on), reads: "schedule.list", ids: "std", isPaged: true, answers: (all, more) => ({ schedules: { schedules: all.map(({ id, name }, at) => ({ schedule: id, title: name, state: "active", starts: { reagent: "r:local.http" }, when: { at } })), ...(more && { next: all.at(-1)?.id }) } }), ends: "schedule.delete", by: "schedule" },
-  feeds: { view: (on) => automation(on), reads: "feed.list", ids: "std", isPaged: true, answers: (all, more) => ({ feeds: { feeds: all.map(({ id, name }) => ({ name: id, label: name, state: "active", entry: "r:local.http", function: "f", every_minutes: 1 })), ...(more && { next: all.at(-1)?.id }) } }), ends: "feed.delete", by: "name" },
+  feeds: { view: (on) => automation(on), reads: "feed.list", ids: "std", isPaged: true, answers: (all, more) => ({ feeds: { feeds: all.map(({ id, name }) => ({ name: id, revision: 1, label: name, state: "active", entry: "r:local.http", function: "f", every_minutes: 1 })), ...(more && { next: all.at(-1)?.id }) } }), ends: "feed.delete", by: "name" },
   webhooks: { view: (on) => automation(on), reads: "webhook.list", ids: "std", isPaged: true, answers: (all, more) => ({ webhooks: { webhooks: all.map(({ id, name }) => ({ webhook: id, title: name, state: "active", path: `/w/${id}`, starts: { reagent: "r:local.http" } })), ...(more && { next: all.at(-1)?.id }) } }), ends: "webhook.delete", by: "webhook" },
   invitations: { view: (on) => settings(on, "people"), reads: "door.list", ids: "number", answers: (all, _, { show }) => ({ [show]: { more: false, [show]: show === "invitations" ? all.map(({ id, name }) => ({ invitation: id, label: name, expires_at: 1 })) : [] } }), ends: "invitation.revoke", by: "invitation" },
   notes: { view: (on) => settings(on, "aqua"), reads: "note.list", ids: "number", isPaged: true, answers: (all, more) => ({ notes: { notes: all.map(({ id, name }, at) => ({ note: id, body: name, by: "aqua", at })), ...(more && { next: all.at(-1)?.id }) } }), ends: "note.remove", by: "note" },

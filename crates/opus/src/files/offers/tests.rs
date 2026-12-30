@@ -676,7 +676,9 @@ async fn every_file_offered_is_shown_whole_by_itself_and_whom_it_is_to() {
         let cards = home.cards().await;
         let facts = &cards.iter().find(|it| it.card == id).unwrap().facts;
         let said = |label: &str| -> Vec<_> {
-            let facts = facts.iter().filter(|fact| fact.label == label);
+            let facts = facts
+                .iter()
+                .filter(|fact| fact.label.trim_end_matches(", continued") == label);
             facts.map(|fact| &*fact.value).collect()
         };
         assert_eq!(said("File"), shown);
@@ -740,4 +742,36 @@ async fn a_file_beside_a_folder_named_from_elsewhere_is_offered_as_its_persons_o
         home.deletes(me, &draft).await;
         offer("notes/mine.txt").await.made();
     }
+}
+
+/// A file whose path takes two facts reads as one file, and never as the two that
+/// its halves would be.
+#[tokio::test]
+async fn one_long_path_never_reads_as_two_files() {
+    let home = live_home().await;
+    let caller = home.turn_beside(home.sender, Some(home.thread));
+    let first = format!(
+        "{}/{}/{}",
+        "a".repeat(200),
+        "b".repeat(200),
+        "c".repeat(105)
+    );
+    let long = format!("{first}data/notes.md");
+    let mut shown = Vec::new();
+    for names in [vec![&*long], vec![&*first, "notes.md"]] {
+        for name in &names {
+            home.puts(home.sender, &format!("data/{name}"), TEN).await;
+        }
+        let call = home.offering(&caller, &names).await;
+        let id = home.files().offer(call).await.unwrap().asked();
+        let cards = home.cards().await;
+        let facts = cards.into_iter().find(|it| it.card == id).unwrap().facts;
+        let of_files = facts.into_iter().filter(|it| it.label.starts_with("File"));
+        shown.push(of_files.map(|it| (it.label, it.value)).collect::<Vec<_>>());
+    }
+    let labels = |at: usize| shown[at].iter().map(|it| &*it.0).collect::<Vec<_>>();
+    assert_eq!(labels(0), ["File", "File, continued"]);
+    assert_eq!(labels(1), ["File", "File"]);
+    let values = |at: usize| shown[at].iter().map(|it| &*it.1).collect::<Vec<_>>();
+    assert_eq!(values(0), values(1));
 }

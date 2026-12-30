@@ -117,10 +117,11 @@ const NAMELESS = "No name";
  * change with the list's. No number is one that something else is called by, of
  * them or of what a picker says of itself, `own`. A row, an option, a button or
  * what is said aloud of one is made with that, and never with the name it was
- * given: so no two of them are told apart by something nobody sees.
+ * given: so no two of them are told apart by something nobody sees. What a home
+ * has spelled out already is `seen` as it is.
  */
-export function apart(choices: readonly Choice[], own: readonly string[] = []): readonly Choice[] {
-  const read = choices.map(([of, words]): Choice => [of, titled(words) ?? NAMELESS]);
+export function apart(choices: readonly Choice[], own: readonly string[] = [], seen: (words: string) => string = (words) => titled(words) ?? NAMELESS): readonly Choice[] {
+  const read = choices.map(([of, words]): Choice => [of, seen(words)]);
   const alike = new Map<string, string[]>();
   for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
   /** Every label there is: a number is given only where nobody else is called just that. */

@@ -229,22 +229,36 @@ impl Fact {
     /// no room for them all is not raised.
     pub fn whole(label: &str, text: &str) -> Vec<Self> {
         // It is spelled out already.
-        let written = |value| Self {
+        let written = |(label, value): (String, String)| Self {
             untrusted: true,
-            ..Self::said(label, value)
+            ..Self::said(&label, value)
         };
-        pieces(&spelled(text)).into_iter().map(written).collect()
+        pieces(label, &spelled(text)).map(written).collect()
     }
 }
 
-/// `text` in as many pieces as facts it takes.
-pub(crate) fn pieces(text: &str) -> Vec<String> {
+/// What stands behind the label of a fact that goes on from the one before it.
+const GOES_ON: &str = ", continued";
+
+/// `text` in as many facts as it takes, each with its label: `label` for the
+/// first, and for every one that goes on from it a label that says so. So one
+/// long text never reads as two.
+pub(crate) fn pieces(label: &str, text: &str) -> impl Iterator<Item = (String, String)> {
     let mut left = text.chars();
-    let pieces = std::iter::from_fn(|| {
+    let pieces = std::iter::from_fn(move || {
         let piece: String = left.by_ref().take(PIECE_CHARS).collect();
         (!piece.is_empty()).then_some(piece)
     });
-    pieces.collect()
+    pieces.enumerate().map(move |(at, piece)| {
+        let goes_on = if at == 0 { "" } else { GOES_ON };
+        (format!("{label}{goes_on}"), piece)
+    })
+}
+
+/// Whether a fact labelled `label` is of the text or the list whose first is
+/// labelled `first`.
+pub(crate) fn is_of(label: &str, first: &str) -> bool {
+    label.strip_suffix(GOES_ON).unwrap_or(label) == first
 }
 
 impl Fact {
