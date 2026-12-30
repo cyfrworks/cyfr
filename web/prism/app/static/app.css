@@ -583,15 +583,17 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* The panel, its head over the messages and the composer at their foot, stands
  * flush beside the strip, and the canvas has all the rest. Pinned, the panel
  * has a place of its own; not pinned it lies over the canvas. */
-.thread { display: grid; grid-template: minmax(var(--head), auto) minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 20rem; }
+.thread { display: grid; grid-template: var(--head) minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 20rem; }
 .thread-head { grid-area: 1 / 1; position: relative; display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding-inline: var(--space-4) var(--space-2); border-block-end: var(--rule) var(--border-default); }
 .thread-head > h1 { flex: 1; min-width: 0; }
 .thread-head > :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-head > p { flex: none; max-width: 40%; margin-inline-end: var(--space-1); font-size: 13px; }
-/* Whom a pair is with is never cut short: it wraps, the title gives way first, and what is pressed beside them keeps its place. */
-.thread-head > p.pair { flex: 0 1 auto; min-width: 0; max-width: none; padding-block: 2px; overflow: visible; overflow-wrap: anywhere; white-space: normal; line-height: 1.15; }
-.thread-head:has(> p.pair) > h1 { flex: 1 1 0; }
-.thread-head:has(> p.pair) > :not(h1, p) { flex: none; }
+/* A shared thread's title and what it is, a pair with whom, stand one under the other in what the controls leave: each on one line, cut at its end with the whole of it in its hint, and neither ever gone. */
+.thread-called { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; }
+.thread-called > :is(h1, p) { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-called > h1 { font-size: 1rem; line-height: 1.25; }
+.thread-called > p { font-size: 12px; line-height: 1.25; }
+.thread-head:has(> .thread-called) > :not(.thread-called) { flex: none; }
 .thread-head .icon { border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .thread-head .icon:hover, .thread-head .icon[aria-pressed="true"], .manage[open] > summary { background: var(--surface-subtle); color: var(--ink-primary); }
 .seated { flex: none; background: var(--accent-soft); color: var(--accent-strong); }
@@ -1159,7 +1161,7 @@ summary::-webkit-details-marker { display: none; }
   .drawer-shade { grid-area: page; z-index: 5; display: block; background: var(--surface-scrim); }
 
   /* One of the two is shown at a time, under the one head. */
-  .thread { grid-template: minmax(var(--head), auto) auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .thread { grid-template: var(--head) auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .thread > .thread-head, .thread:not(.drawn) > .thread-head { padding-inline: 144px var(--space-1); }
   .thread .manage .form-panel { inset-inline-end: var(--space-1); }
   .pane-tools { display: none; }

@@ -417,17 +417,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   // What someone titled it, which is never what the other of a pair is called.
   let titled = isToday ? undefined : (kept.listed?.title ?? kept.title);
   const heading = el("h1", {});
-  // A shared one says beside its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Whom a pair is with is never cut short: the title gives way first.
+  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
   const isPair = kept.with !== undefined || kept.kind === "pair";
-  const whom = el("span", { class: "person" });
   const kind = !isPair && kept.kind !== "group" ? undefined : el("p", { class: isPair ? "quiet with pair" : "quiet with" });
   function head(): void {
     const other = kept.with === undefined ? undefined : people.name(kept.with);
     const called = isToday ? "Today" : (titled ?? other ?? "Shared thread");
     heading.textContent = called;
     if (!isToday) heading.setAttribute("title", called);
-    whom.textContent = other ?? "";
-    if (kind) kind.replaceChildren(...(isPair ? (other === undefined ? ["Two people"] : ["With ", whom]) : ["Group"]));
+    if (!kind) return;
+    kind.textContent = isPair ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
+    kind.setAttribute("title", kind.textContent);
   }
   people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
@@ -437,7 +437,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      heading, kind, crew && el("p", { class: "quiet" }, crew), presence,
+      kind ? el("div", { class: "thread-called" }, heading, kind) : heading, crew && el("p", { class: "quiet" }, crew), presence,
       tools?.element, panel,
     ),
     tabs,
