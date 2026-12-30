@@ -112,7 +112,8 @@ type ToHost =
   | { t: "asset"; id: number; thread: string; blob: string }
   | { t: "cancel"; id: number }                          // an `asset` or `host` request still waiting
   | { t: "draft"; draft: string }                        // what the person has not sent yet, for the host to hold (§4.12)
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "secret_form"; arg?: string }   // with a credential's ID: for what it holds instead
+  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
@@ -144,7 +145,7 @@ type ToApp =
 | `call(op, args)` | `op` | Carried as a `/sync` `call`. Refused when the catalog marks the operation `kernel_only`, and refused for one that declares `door: http`, as `canvas.asset` does: only the broker reads it (§4.11). | The operation's answer |
 | `sub`, `follow` | `sub`, `unsub`, `credit` | Carried on the stream's declared lane against the application's credit. A `kernel_only` stream is ended `refused`. `follow` rereads after `gap`. | — |
 | `asset(thread, blob)` | `asset` | §4.11 | `{media: string; size: number; bytes: ArrayBuffer}` |
-| `form(act)` | `host` | Opens one of the host's own pages on the system surface | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
+| `form(act)`, `replace(entry)` | `host` | Opens one of the host's own pages on the system surface. For a credential that is there, the host reads what is known of it itself: the application names it and says nothing else of it | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
 | `openLink(url)` | `host` | §4.10 | `{opened: {}}` or `{cancelled: {}}` |
 | `copy(text)` | `host` | §4.10 | `{copied: {}}` or `{cancelled: {}}` |
 | `download(saved)` | `host` | §4.10 | `{saved: {}}` or `{cancelled: {}}` |
@@ -409,6 +410,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 - **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
 - **The page asks for what the home uses of a kind**, and says what becomes of it ([sanctum.md](sanctum.md) §4.9): no addresses for a `bundle` or a `signing` secret, whether code may see it for an `api_key` alone, and whom an `oauth_client` serves. What the kind's document cannot hold (a space in a key) is said before anything is sent.
 - **One submission is of one moment.** Nothing on the page can be changed while its call is on its way, and only Cancel can be pressed. A `vault.put` refused before a card is raised leaves the page open with what was typed. Once there is a card, what was typed is gone, also where the host could not keep the call the card is for.
+- **Replacing.** For a credential its person has, the page opens on all that `vault.list` says of it, asks for the secret alone, and stores it under the same entry at its next revision, so whatever names the credential goes on with it. Its kind is fixed. An account is connected again (§4.8).
 - **Rotation.** A message is sealed once, to the key asked for as the page is sent. [Teller](teller.md) §4.3 says how long it opens and what becomes of one that comes too late.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.

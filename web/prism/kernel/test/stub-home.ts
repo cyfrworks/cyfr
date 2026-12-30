@@ -345,13 +345,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
+        const { provider } = args;
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
       case "vault.providers":
         return { ok: { providers: { providers: [], more: false } } };
       case "vault.list":
-        return { ok: { entries: { entries: [...entries.values()], more: false } } };
+        if (args.entry) {
+          const held = entries.get(args.entry);
+          const { hosts: _, ...entry } = held ?? {};
+          return held ? { ok: { entry: { entry } } } : { refusal: refusal("not_found", "credential_not_found", "There is no such credential in your vault.", "handler") };
+        }
+        return { ok: { entries: { entries: [...entries.values()].map(({ destination: _, client: __, ...listed }) => listed), more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };

@@ -69,6 +69,9 @@ export function tradedAt(address: string): Destination | undefined {
   return { hosts: [url.hostname], scheme: "https", port: Number(url.port) || 443, methods: ["POST"], paths: [bare(url.pathname)] };
 }
 
+/** A credential that is there, as `vault.list` says it. */
+export type Held = Omit<Credential, "kind"> & { entry: string; revision: number; kind: Credential["kind"] | "oauth"; scopes?: string[] };
+
 /** `answer` as the intake it names, or nothing. */
 export function readIntake(answer: unknown): Intake | undefined {
   const intake = isObject(answer) ? answer.intake : undefined;
@@ -111,11 +114,12 @@ export function unfit(kind: Credential["kind"], document: Record<string, string>
 /**
  * The arguments of `vault.put` for `document`: sealed to the intake key under
  * `cyfr-teller/v1/intake` and the key's id, with the canonical form of the
- * binding these very arguments spell as its associated data.
+ * binding these very arguments spell as its associated data. It is a new
+ * entry's first revision, unless `as` says which it is.
  */
-export async function sealedPut(intake: Intake, typed: Credential, document: Record<string, string>, entry: string = newEntry()) {
+export async function sealedPut(intake: Intake, typed: Credential, document: Record<string, string>, as = { entry: newEntry(), revision: 1 }) {
   const { name, provider, client, kind, destination, disclosable } = typed;
-  const fixed = { entry, revision: 1, kind, disclosable };
+  const fixed = { ...as, kind, disclosable };
   const oauth = client && { client_id: client.id, token_endpoint: client.exchange_url };
   const binding = { home: intake.home, athanor: intake.athanor, ...fixed, destination: destination ?? NOWHERE, ...(oauth ? { oauth } : {}) };
   const { enc, ciphertext } = await seal(

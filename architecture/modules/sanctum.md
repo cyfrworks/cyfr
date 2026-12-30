@@ -360,16 +360,16 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 | `vault.put` | Takes `{entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` in one call; creates an entry or a new revision, committing the envelope and row together | `seal` | `credential_entry` |
 | `vault.providers` | The providers the home has a client at, which is where an account can be connected | None | No |
 | `vault.authorize` | Takes `returns` (`browser` or `native`) beside the entry it connects, and answers `authorizing {entry, url, expires_at}`. Starts a provider grant, which the callback completes to create or update an OAuth entry (below) | `exchange` | `credential_entry` |
-| `vault.update` | Renames an entry, sets a default, or **narrows** its destination | `rewrap` when narrowing | No |
+| `vault.update` | Renames an entry, sets a default, or **narrows** what it is bound to: its destination, or whether code may see it, which it only turns off | `rewrap` when narrowing | No |
 | `vault.revoke` | Ends the entry, its shares, and all standing answers naming it | None | No (`reduces_authority`) |
-| `vault.list` | Returns vault entry metadata; no plaintext read-back operation exists | None | No |
+| `vault.list` | Returns vault entry metadata, and of one entry all of it: a client's ID and addresses and an account's scopes too; no plaintext read-back operation exists | None | No |
 
 `vault.intake`, `vault.put`, and `vault.authorize` are `kernel_only`: only a trusted host's own code calls them, from its secret page ([Prism](prism.md) §4.7).
 
 - **Either trusted host seals.** The browser host's kernel document and the native host build the same message for every kind a person can enter, and `teller_intake.json` holds both to it ([Teller](teller.md) §4.3). The host generates the entry ID upfront so it knows the complete binding before sealing.
 - **The binding is not the arguments.** `vault.put` rebuilds the binding **from the call's own arguments**—`entry`, `revision`, `kind`, `destination`, and `disclosable`, with `home` and `athanor` as the home itself knows them, `Destination::nowhere()` for what is sent nowhere, and `oauth` from `client` for an `oauth_client` alone—and sends both to Teller. `name`, `provider`, and `client` are arguments alone. If what the host sealed for and what was sent differ by a single byte, Teller refuses to open it.
 - The confirmation preview carries the binding digest, ensuring what the person signs, what they saw, and what Sanctum stores are identical.
-- Replacing a secret creates a new revision of the same entry under the same binding, unless the person also changed where it may be sent.
+- Replacing a secret creates a new revision of the same entry under the same binding, unless the person also changed what it is bound to. An `oauth` account is replaced by no `vault.put`, which is refused before its person is asked to sign and again in the commit: it is connected again.
 - **A rotated intake key.** `vault.intake` asks Teller each time and keeps no answer. Sanctum decides nothing by `kid` itself: it hands every `vault.put` to `seal`, and [Teller](teller.md) §4.3 says how long a message opens and what becomes of one that comes too late.
 - **An `oauth` entry is never sealed by a host.** Teller seals what it redeemed.
 - **What each kind is for** decides what is stored of it. Anything else is refused before its person is asked to sign:

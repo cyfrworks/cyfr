@@ -6,7 +6,7 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import { type Ground, type Page, asks, part, row, several } from "../parts.ts";
+import { type Ground, type Page, asks, fills, part, row, several } from "../parts.ts";
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
@@ -23,6 +23,7 @@ export function credentials(ground: Ground, page: Page): void {
         name,
         [kind.replace("_", " "), provider, state !== "live" && state, hosts.length > 0 && `sent to ${hosts.join(", ")}`, first && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
         button("Change", () => change(entry, again)),
+        state !== "revoked" && button(kind === "oauth" ? "Connect again" : "Replace", () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
       ),
     "You stored none.",
@@ -30,14 +31,14 @@ export function credentials(ground: Ground, page: Page): void {
   const change = async (entry: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));
     if (!answer || !("entry" in answer)) return;
-    const { name, destination, default: first } = answer.entry.entry;
+    const { name, kind, destination, disclosable, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, { name: "default", kind: "check", label: "Used first, in the place of any other that fits the same", value: first }, ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") } as const] : [])],
+      [{ name: "name", value: name }, { name: "default", kind: "check", label: "Used first, in the place of any other that fits the same", value: first }, ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
       (filled) => {
         const narrowed = destination && { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
-        return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }) };
+        return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }), ...(filled.disclosable === false ? { disclosable: false } : {}) };
       },
       () => (details.replaceChildren(), again()),
       `Change ${name}`,

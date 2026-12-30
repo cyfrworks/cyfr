@@ -480,7 +480,7 @@ pub mod vault {
             None
         }
     }
-    /// Rename a credential, make it the one used first, or narrow where it may be sent.
+    /// Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
     pub struct VaultUpdate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -497,6 +497,12 @@ pub mod vault {
             skip_serializing_if = "Option::is_none"
         )]
         pub destination: Option<::prima::dest::Destination>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub disclosable: Option<bool>,
         pub entry: ::prima::EntryId,
         #[serde(
             default,
@@ -558,10 +564,11 @@ pub mod vault {
             labels: &[
                 ("default", "Used first"),
                 ("destination", "Where it may be sent"),
+                ("disclosable", "Whether code may see it"),
                 ("entry", "Credential"),
                 ("name", "Name"),
             ],
-            summary: "Rename a credential, make it the one used first, or narrow where it may be sent.",
+            summary: "Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.",
             args_schema: None,
             title: "Change this credential",
             sentence: None,
@@ -621,6 +628,12 @@ pub mod vault {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Entry {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub client: Option<Client>,
         pub default: bool,
         #[serde(
             default,
@@ -639,6 +652,12 @@ pub mod vault {
         )]
         pub provider: Option<String>,
         pub revision: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub scopes: Option<Vec<String>>,
         pub state: EntryState,
     }
     ::prima::object_only!(Entry);
@@ -649,6 +668,9 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for Entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.client {
+                ::prima::op::Bounded::check(value)?;
+            }
             if let Some(value) = &self.destination {
                 ::prima::op::Bounded::check(value)?;
             }
@@ -663,6 +685,12 @@ pub mod vault {
                 1,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.scopes {
+                ::prima::op::check_len("scopes", value.len(), 0, 64)?;
+                for item in value {
+                    ::prima::op::check_text("scopes", item, 1, 255)?;
+                }
+            }
             Ok(())
         }
     }
@@ -837,7 +865,7 @@ pub mod vault {
             &self,
             call: ::sanctum::Admitted<VaultRevoke>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultRevokeAnswer, ::prima::Refusal>>;
-        /// Rename a credential, make it the one used first, or narrow where it may be sent.
+        /// Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
         fn update(
             &self,
             call: ::sanctum::Admitted<VaultUpdate>,

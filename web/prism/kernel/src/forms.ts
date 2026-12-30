@@ -10,7 +10,7 @@
 import type { Guard } from "./cards.ts";
 import { type Asked, type Confirmations, NOT_KEPT } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { type Credential, type Held, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
@@ -88,8 +88,18 @@ export class Forms {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. */
-  secret(called?: AbortSignal): Promise<Filled> {
+  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. */
+  async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
+    let held: Held | undefined;
+    if (entry !== undefined) {
+      const before = this.#open;
+      const answer = await this.#confirmations.call("vault.list", { entry });
+      // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+      if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+      const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.entry) ? answer.ok.entry.entry : undefined;
+      if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
+      held = said as Held;
+    }
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
@@ -122,7 +132,7 @@ export class Forms {
     };
     const more = button("Add another", another);
     const rest = el("div");
-    const chosen = () => kind.value as keyof typeof KINDS;
+    const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
     const asks = () => {
       const of = chosen();
@@ -143,29 +153,42 @@ export class Forms {
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
-      if (of === "oauth") void this.#providers(at, () => chosen() === "oauth");
+      if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
+    };
+    /** Has the form say what is so of a credential that is there: all of it but what it holds. */
+    const opens = ({ destination, client, ...its }: Held) => {
+      [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
+      if (destination) [hosts.value, paths.value, methods.value] = [destination.hosts, destination.paths, destination.methods].map((said) => said.join(", ")) as [string, string, string];
+      [id.value, page.value, exchange.value] = [client?.id ?? "", client?.sign_in_url ?? "", client?.exchange_url ?? ""];
+      scopes.value = (its.scopes ?? []).join(" ");
+      at.replaceChildren(el("option", { value: provider.value }, provider.value));
+      says();
     };
     seen.addEventListener("change", says);
     kind.addEventListener("change", asks);
     /** The destination as it is bound: the form says it so, and what is sealed or signed is what is shown. */
     const said = () => {
-      const destination = destinationOf(hosts.value, paths.value, methods.value);
+      const { scheme, port } = held?.destination ?? { scheme: "https", port: 443 };
+      const destination = { ...destinationOf(hosts.value, paths.value, methods.value), scheme, port };
       hosts.value = destination.hosts.join(", ");
       paths.value = destination.paths.join(", ");
       methods.value = destination.methods.join(", ");
       return destination;
     };
+    const as = held ? { entry: held.entry, revision: held.revision + 1 } : { entry: newEntry(), revision: 1 };
     const filled = this.ask(
-      "Add a credential",
-      "It is sealed here, before it leaves this page.",
-      [field("Name", name), field("Kind", kind), rest],
+      !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${held.name} again` : `Replace ${held.name}`,
+      held
+        ? "What it holds now is gone once this is done. What uses it goes on with the new one, and whatever you allowed the old one asks you again."
+        : "It is sealed here, before it leaves this page.",
+      [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
         const of = chosen();
         const named = name.value.trim();
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = list(scopes.value);
-          return this.#confirmations.call("vault.authorize", { entry: newEntry(), revision: 1, name: named, provider: at.value, destination: said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, destination: said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: id.value.trim(), sign_in_url: page.value.trim(), exchange_url: exchange.value.trim() } : undefined;
         const destination = client ? tradedAt(client.exchange_url) : KINDS[of][1] ? said() : undefined;
@@ -180,7 +203,7 @@ export class Forms {
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: unreadable() };
-        const args = await sealedPut(intake, typed, document);
+        const args = await sealedPut(intake, typed, document, as);
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
         return this.#confirmations.call("vault.put", args);
@@ -188,6 +211,7 @@ export class Forms {
       called,
     );
     asks();
+    if (held) opens(held);
     return filled;
   }
 
@@ -254,7 +278,7 @@ export class Forms {
   done(asked: Asked | undefined, outcome: Outcome): void {
     if ("refusal" in outcome) {
       // What is answered once and whose answer was lost is not asked for twice: its person starts it again.
-      const anew = { "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret() }[asked?.op ?? ""];
+      const anew = { "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       const again = outcome.refusal.class === "uncertain" && anew;
       return void this.ask("That was not done", outcome.refusal.message, [], undefined, undefined, again ? ["Start again", again] : undefined);
     }

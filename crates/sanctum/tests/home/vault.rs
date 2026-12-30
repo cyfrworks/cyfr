@@ -678,6 +678,57 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     assert_eq!(refused(sent), "no_credential_fits");
 }
 
+/// A secret that code may see is seen by none from the moment its person says
+/// so: it is sealed again for what it was, less that, on a home without room
+/// too. Letting code see one is entering it again.
+#[tokio::test]
+async fn code_is_kept_from_a_secret_in_place_and_let_see_none() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["disclosable"] = json!(true);
+    home.stores(&me, key).await;
+    let before = home.whole(&me, KEY).await;
+    let to = |disclosable: bool| json!({ "entry": KEY, "disclosable": disclosable });
+    let updated = |revision: u64| json!({ "updated": { "entry": KEY, "revision": revision } });
+    // What it is already changes nothing.
+    assert_eq!(answer(home.update(&me, to(true)).await), updated(1));
+    home.depletes();
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    let mut named = to(false);
+    named["name"] = json!("Work");
+    for gives in [named, to(true)] {
+        assert_eq!(why(home.update(&me, gives).await), no_room);
+    }
+    home.seals();
+    assert_eq!(answer(home.update(&me, to(false)).await), updated(2));
+    let mut expected = before;
+    (expected["revision"], expected["disclosable"]) = (json!(2), json!(false));
+    assert_eq!(home.whole(&me, KEY).await, expected);
+    let asked = home.teller.asked();
+    let Some((
+        Job::Rewrap {
+            binding, narrower, ..
+        },
+        _,
+    )) = asked.last()
+    else {
+        panic!("it was sealed again")
+    };
+    let mut bound = binding.clone();
+    (bound.revision, bound.disclosable) = (2, false);
+    assert_eq!(*narrower, bound);
+
+    home.has_room(true);
+    let widened = at(Class::Forbidden, "binding_widened", Stage::Handler);
+    let mut wider = to(true);
+    wider["destination"] = to_paths(&["/v1"]);
+    for change in [to(true), wider] {
+        assert_eq!(why(home.update(&me, change).await), widened);
+    }
+    assert_eq!(home.whole(&me, KEY).await, expected);
+}
+
 /// A home without room narrows where a credential may be sent, which only
 /// takes away, and ends one. It gives none a new name and offers none
 /// first, whatever the same call narrows.

@@ -600,6 +600,43 @@ async fn only_an_account_of_the_same_provider_is_authorized_again() {
     assert_eq!(asks(SECOND, 1, "Nobody").await, nowhere);
 }
 
+/// No secret is stored in the place of an account, which stays as it is. Nobody
+/// is asked to sign for that, and one who signed before it was connected is
+/// refused.
+#[tokio::test]
+async fn an_account_is_replaced_by_no_secret() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let early = a_key("Mail", "api_key", ACCOUNT, 2);
+    let card = asked(home.put(&me, raw(early.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    home.tells(tokens("tokens 1", None, None));
+    home.back(&me, &state).await.unwrap();
+    let is_one = |stage| at(Class::Conflict, "account_connected", stage);
+    let late = why(home.put(&me, with(card, early)).await);
+    assert_eq!(late, is_one(Stage::Handler));
+    let before = home.whole(&me, ACCOUNT).await;
+    let instead = a_key("Mail", "api_key", ACCOUNT, 2);
+    assert_eq!(why(home.put(&me, raw(instead)).await), is_one(Stage::Fresh));
+    assert_eq!(home.whole(&me, ACCOUNT).await, before);
+}
+
+/// Of one entry its person is told what it takes to enter it again: what a
+/// client is beside its secret, and what an account may do.
+#[tokio::test]
+async fn an_entry_says_all_that_is_entered_beside_a_secret() {
+    let home = home();
+    let me = home.connected(None).await;
+    let client = home.whole(&me, CLIENT).await;
+    assert_eq!(client["client"], a_client(1)["client"]);
+    assert_eq!(client.get("scopes"), None);
+    let account = home.whole(&me, ACCOUNT).await;
+    assert_eq!(account["scopes"], json!(["mail.read", "mail.send"]));
+    assert_eq!(account.get("client"), None);
+}
+
 /// Everyone here is told where an account can be connected: each provider that
 /// an administrator's client is at, once, and nothing of the client. What one
 /// who administers the home no more keeps is told to nobody.

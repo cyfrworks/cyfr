@@ -146,10 +146,7 @@ operations:
         name: { type: string, minLength: 1, maxLength: 80 }
         provider: { $ref: "#/$defs/Provider" }
         destination: { $ref: "#/$defs/Destination" }
-        scopes:
-          type: array
-          maxItems: 64
-          items: { type: string, minLength: 1, maxLength: 255 }
+        scopes: { $ref: "#/$defs/Scopes" }
     answers:
       authorizing:
         type: object
@@ -169,13 +166,13 @@ operations:
         destination: Where it may be sent
         scopes: What it asks the provider for
 
-  # A destination is only ever narrowed. Sending a secret anywhere else is
-  # entering it again.
-  # A call that names only where it may be sent, narrower than it is, takes
-  # authority away; a new name and being offered first give, and a call that
-  # narrows nothing takes nothing away.
+  # What a secret is bound to is only ever narrowed. Sending it anywhere else,
+  # or letting code see it, is entering it again.
+  # A call that names only where it may be sent, narrower than it is, or that
+  # code may see it no more, takes authority away; a new name and being offered
+  # first give, and a call that narrows nothing takes nothing away.
   vault.update:
-    summary: Rename a credential, make it the one used first, or narrow where it may be sent.
+    summary: Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it.
     effect: write
     planes: [external]
     caller: person
@@ -196,6 +193,8 @@ operations:
         # in its place is offered first no more.
         default: { type: boolean }
         destination: { $ref: "#/$defs/Destination" }
+        # Only turned off here.
+        disclosable: { type: boolean }
     answers:
       updated:
         type: object
@@ -206,7 +205,7 @@ operations:
           revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
     words:
       title: Change this credential
-      labels: { entry: Credential, name: Name, default: Used first, destination: Where it may be sent }
+      labels: { entry: Credential, name: Name, default: Used first, destination: Where it may be sent, disclosable: Whether code may see it }
 
   # Ends the entry, its shares and every standing answer that names it.
   vault.revoke:
@@ -305,6 +304,11 @@ $defs:
   CredentialKind:
     { type: string, enum: [api_key, bundle, oauth_client, registry, chat, signing] }
   Provider: { type: string, minLength: 1, maxLength: 80 }
+  # What an account may do, each in the provider's own word.
+  Scopes:
+    type: array
+    maxItems: 64
+    items: { type: string, minLength: 1, maxLength: 255 }
   # A provider the home has a client at.
   ProviderHere:
     type: object
@@ -357,6 +361,11 @@ $defs:
       name: { type: string, minLength: 1, maxLength: 80 }
       kind: { $ref: "#/$defs/EntryKind" }
       provider: { $ref: "#/$defs/Provider" }
+      # Of a client: what it is beside its secret.
+      client: { $ref: "#/$defs/Client" }
+      # Of an account: what its provider allows it, where that can be asked for
+      # again as it is.
+      scopes: { $ref: "#/$defs/Scopes" }
       # None for one that is sent nowhere.
       destination: { $ref: "#/$defs/Destination" }
       disclosable: { type: boolean }

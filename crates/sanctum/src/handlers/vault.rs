@@ -19,7 +19,7 @@ use crate::custody::refusal;
 use crate::deck::inert;
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
-use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed, ProviderHere};
+use crate::ops::vault::{Client, Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
     VaultListAnswer, VaultProviders, VaultProvidersAnswer, VaultPut, VaultPutAnswer, VaultPutArgs,
@@ -49,6 +49,17 @@ const SENT_OR_NOT: Refusal = Refusal::new(
     Reason::new("destination_unfit"),
     "A bundle and a signing secret are sent nowhere. Everything else says where it may be sent.",
 );
+
+const AN_ACCOUNT: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("account_connected"),
+    "This is an account at a provider. Connect it again instead.",
+);
+
+/// The most scopes an account is asked for with, and the most characters of
+/// one, as `vault.authorize` takes them.
+const MAX_SCOPES: usize = 64;
+const MAX_SCOPE_CHARS: usize = 255;
 
 const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
     match kind {
@@ -116,12 +127,25 @@ fn page(held: Vec<EntryRow>, after: Option<EntryId>) -> VaultListAnswer {
 /// All that is known of a credential.
 fn whole(row: EntryRow) -> Option<Entry> {
     let state = state_said(row.state)?;
+    let client = row
+        .oauth
+        .zip(row.sign_in_url)
+        .map(|(oauth, sign_in_url)| Client {
+            id: oauth.client_id,
+            sign_in_url,
+            exchange_url: oauth.token_endpoint,
+        });
+    let is_asked = |scope: &String| (1..=MAX_SCOPE_CHARS).contains(&scope.chars().count());
+    let again = row.scopes.len() <= MAX_SCOPES && row.scopes.iter().all(is_asked);
+    let scopes = (row.kind == CredentialKind::Oauth && again).then_some(row.scopes);
     Some(Entry {
         entry: row.id,
         revision: row.revision,
         name: row.name,
         kind: kind_said(row.kind),
         provider: row.provider,
+        client,
+        scopes,
         destination: Some(row.destination).filter(|it| !it.hosts.is_empty()),
         disclosable: row.disclosable,
         default: row.preferred,
@@ -202,60 +226,99 @@ fn own(rows: &Rows<'_, '_>, athanor: AthanorId, entry: EntryId) -> Result<EntryR
     rows.entry(entry)?.filter(there).ok_or(NO_ENTRY)
 }
 
-/// Whether `to` is narrower than where `entry` may be sent now, a credential
-/// `athanor` has. Anyone else's is narrowed no more than one that never was
-/// or has ended.
+/// What a secret may be used for, of what it is bound to: where it is sent,
+/// and whether code may see it.
+struct Bounds {
+    destination: Destination,
+    disclosable: bool,
+}
+
+/// What `row` is bound to once it is narrowed to `destination` and to
+/// `disclosable`, each where it is said, or none where that is what it is
+/// bound to already. Anything it may not do now is refused: that is entering
+/// it again.
+fn narrower(
+    row: &EntryRow,
+    destination: Option<&Destination>,
+    disclosable: Option<bool>,
+) -> Result<Option<Bounds>, Refusal> {
+    let destination = destination.filter(|to| !row.destination.is_within(to));
+    let disclosable = disclosable.unwrap_or(row.disclosable);
+    let is_less = destination.is_none_or(|to| to.is_within(&row.destination));
+    if !is_less || disclosable && !row.disclosable {
+        return Err(refusal(TellerRefusal::BindingWidened, false));
+    }
+    let changes = destination.is_some() || disclosable != row.disclosable;
+    Ok(changes.then(|| Bounds {
+        destination: destination.unwrap_or(&row.destination).clone(),
+        disclosable,
+    }))
+}
+
+/// Whether a call narrows `entry`, a credential `athanor` has, by what it says
+/// of `destination` and `disclosable`. Anyone else's is narrowed no more than
+/// one that never was or has ended.
 pub(crate) fn narrows(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     entry: EntryId,
-    to: &Destination,
+    destination: Option<&Destination>,
+    disclosable: Option<bool>,
 ) -> Result<bool, Refusal> {
     match own(rows, athanor, entry) {
-        Ok(row) => Ok(to.is_within(&row.destination) && !row.destination.is_within(to)),
+        Ok(row) => Ok(matches!(
+            narrower(&row, destination, disclosable),
+            Ok(Some(_))
+        )),
         Err(why) if why == NO_ENTRY => Ok(false),
         Err(why) => Err(why),
     }
 }
 
-/// The secret of `call`'s entry sealed again for `to` alone, as its next
-/// revision, or none where that is what it is bound to already. Anywhere it
-/// may not be sent now is refused: that is entering it again.
+/// The secret of `call`'s entry sealed again for no more than the call says,
+/// as its next revision, or none where that is what it is bound to already.
 async fn narrowed(
     core: &Arc<Core>,
     call: &Arc<Admitted<VaultUpdate>>,
-    to: Destination,
 ) -> Result<Option<Held>, Refusal> {
     let looked = core.store.read({
-        let (core, call, to) = (core.clone(), call.clone(), to.clone());
+        let (core, call) = (core.clone(), call.clone());
         move |tx| {
             let athanor = call.enter(tx)?.athanor();
-            let rows = core.rows(tx);
-            let row = own(&rows, athanor, call.args().entry)?;
-            if !to.is_within(&row.destination) {
-                return Err(refusal(TellerRefusal::BindingWidened, false));
-            }
-            if row.destination.is_within(&to) {
+            let (rows, args) = (core.rows(tx), call.args());
+            let row = own(&rows, athanor, args.entry)?;
+            let less = narrower(&row, args.destination.as_ref(), args.disclosable)?;
+            let Some(less) = less else {
                 return Ok(None);
-            }
+            };
             // A client that may no longer be sent where it is of use is none.
             if let (CredentialKind::OauthClient, Some(oauth)) = (row.kind, &row.oauth) {
-                grants::trades_at(&to, &oauth.token_endpoint)?;
+                grants::trades_at(&less.destination, &oauth.token_endpoint)?;
             }
             let held = rows.envelope(row.id, row.revision)?;
-            held.map(Some).ok_or(NO_ENTRY)
+            Ok(Some((held.ok_or(NO_ENTRY)?, less)))
         }
     });
-    let Some(held) = looked.await? else {
+    let Some((held, less)) = looked.await? else {
         return Ok(None);
     };
     let mut binding = held.binding.clone();
-    (binding.revision, binding.destination) = (binding.revision + 1, to);
+    binding.revision += 1;
+    (binding.destination, binding.disclosable) = (less.destination, less.disclosable);
     let rewrapped = core
         .custody
         .rewrap(core.store.generation(), held, (*binding).clone());
     let envelope = rewrapped.await?;
     Ok(Some(Held { binding, envelope }))
+}
+
+/// Fails for what is stored in the place of an account: its tokens are the
+/// teller's to seal, and its person connects it again. One whose person has
+/// not come back from its provider is no account yet.
+fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
+    let made = held.filter(|row| row.state != EntryState::Authorizing);
+    let is_one = made.is_some_and(|row| row.kind == CredentialKind::Oauth);
+    (!is_one).then_some(()).ok_or(AN_ACCOUNT)
 }
 
 /// The arguments that are a credential's id, of each operation that shows its
@@ -363,7 +426,9 @@ pub(crate) fn shown_too(
 
 /// Fails where `athanor` may not store what `args` say as the rows stand.
 fn may_store(rows: &Rows<'_, '_>, athanor: AthanorId, args: &VaultPutArgs) -> Result<(), Refusal> {
-    vault::next(rows.entry(args.entry)?.as_ref(), athanor, args.revision)?;
+    let held = rows.entry(args.entry)?;
+    vault::next(held.as_ref(), athanor, args.revision)?;
+    is_no_account(held.as_ref())?;
     vault::free(rows, athanor, args.entry, &args.name)?;
     // A client serves everyone.
     let is_client = kind_of(args.kind) == CredentialKind::OauthClient;
@@ -455,13 +520,12 @@ impl VaultHandlers for Sanctum {
             let (args, lane) = (call.args(), call.lane());
             // An account is not renewed while its secret is sealed again.
             let turn = core.renewals.of(args.entry);
-            let _turn = match &args.destination {
-                Some(_) => Some(turn.lock().await),
-                None => None,
-            };
-            let sealed = match &args.destination {
-                Some(to) => narrowed(&core, &call, to.clone()).await?,
-                None => None,
+            let is_bound = args.destination.is_some() || args.disclosable.is_some();
+            let (_turn, sealed) = if is_bound {
+                let turn = turn.lock().await;
+                (Some(turn), narrowed(&core, &call).await?)
+            } else {
+                (None, None)
             };
             let updated = core.store.write(lane, {
                 let (core, call) = (core.clone(), call.clone());
@@ -483,6 +547,7 @@ impl VaultHandlers for Sanctum {
                         row.revision = sealed.binding.revision;
                         row.entered = row.revision;
                         row.destination.clone_from(&sealed.binding.destination);
+                        row.disclosable = sealed.binding.disclosable;
                         // Whoever is at its provider's page asked for what it
                         // was bound to before.
                         row.grant = None;
