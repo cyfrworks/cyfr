@@ -310,7 +310,7 @@ $defs:
     x-rust: prima::StandingId
     examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Name: { type: string, minLength: 1, maxLength: 64 }
-  Label: { type: string, minLength: 1, maxLength: 120 }
+  Label: { type: string, minLength: 1, maxLength: 80 }
   Entry:
     type: string
     minLength: 5

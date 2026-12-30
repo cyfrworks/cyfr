@@ -6,7 +6,9 @@
 import { words } from "../catalog.ts";
 import { button, el, sure } from "../dom.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
-import { type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
+import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
+import { programChoices } from "../programs.ts";
+import { usedReagents } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
 
 /** Where something remembered was learned. */
@@ -60,12 +62,12 @@ function whose(name: string, label: string, own: string, held: { label: string; 
   return { name, label, make };
 }
 
-/** What someone thinks with, field by field. `named` is told that its person wrote which model. */
-const thinking = (release: string, brain?: Brain, named?: () => void): Field[] => [
+/** What someone thinks with, field by field. `named` is told that its person wrote which model. The reagent and the program are chosen `from` what there is, or typed where one version of a reagent may be named. */
+const thinking = (release: string, brain?: Brain, named?: () => void, from?: { reagents: Choices; programs: Choices }): Field[] => [
   { name: "thinks", kind: "choice", label: words("crew.set").labels.brain ?? "", options: [["release", release], ["model", "A model"], ["program", "A program of yours"]], value: !brain ? "release" : "model" in brain ? "model" : "program" },
-  { name: "reagent", label: "For a model: the reagent that asks it", optional: true, like: "r:local.openai", ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
+  { name: "reagent", label: "For a model: the reagent that asks it", optional: true, ...(from ? { kind: "pick", choices: from.reagents } : { like: "r:local.openai" }), ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
   { name: "model", label: "Which model", optional: true, like: "gpt-5.2", ...(named && { wrote: named }), ...(brain ? { value: ("model" in brain ? brain.model.model : brain.program.model) ?? "" } : {}) },
-  { name: "program", label: "For a program: its name", optional: true, like: "claude", ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
+  { name: "program", label: "For a program: its name", optional: true, ...(from ? { kind: "pick", choices: from.programs } : { like: "claude" }), ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
 ];
 /** What was filled in of a brain, and whether its person wrote which model, or left the one that stood there. None is what CYFR comes with. What was filled in for another than the one that is chosen is asked about, and never dropped. */
 function chosen({ thinks, reagent, model, program }: Record<string, any>, isWritten = true, was?: Brain, now = was): { brain?: Brain } {
@@ -314,7 +316,9 @@ export function aqua(ground: Ground, page: Page): void {
     ({ offered }, again) => row("What they are all told", offered && pill("New words", "good"), button("Change the rules", () => change(RULES, again))),
     "There are no rules.",
   );
-  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, ...thinking(AS_IT_COMES), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...chosen(filled), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
+  const [reagents, programs] = [usedReagents(ground), new Choices("You added no program that thinks")];
+  void programs.offer(() => programChoices(ground, "brain"));
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, ...thinking(AS_IT_COMES, undefined, undefined, { reagents, programs }), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...chosen(filled), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});

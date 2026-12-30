@@ -433,7 +433,7 @@ pub mod entry {
             revision: u64,
         },
         #[serde(rename = "functions")]
-        Functions { document: ::prima::json::Document, version: String },
+        Functions { digest: String, document: ::prima::json::Document, version: String },
         #[serde(rename = "held")]
         Held {
             content: Content,
@@ -468,6 +468,12 @@ pub mod entry {
             digest: Option<String>,
             fills: String,
             is: EntryInspectWebhookIs,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
             others: Vec<String>,
         },
     }

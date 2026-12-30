@@ -58,6 +58,7 @@ async fn told(
         is,
         digest,
         others,
+        ..
     } = answer.unwrap()
     else {
         panic!("of a webhook")
@@ -160,6 +161,62 @@ async fn a_webhook_is_not_made_of_another_reagent_than_was_looked_at() {
     removes_hook(&home).await;
     hook::held(&home, hook::LEAST).await;
     makes(&first).await.unwrap();
+}
+
+/// A person chooses among all of them, whichever answer they are in.
+#[tokio::test]
+async fn every_function_that_a_webhook_may_start_is_told_some_at_a_time() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let push = "push: func(webhook: webhook-request, branch: string) -> string;";
+    let more = |n| format!("    push-n{n}: func(webhook: webhook-request) -> string;\n");
+    let all: String = (0..129).map(more).collect();
+    let wit = hook::WIT.replacen(push, &format!("{push}\n{all}"), 1);
+    home.holds_component("hook", hook::LEAST, &wit).await;
+    let page = async |from: Option<u64>| {
+        let mut args = json!({ "entry": "r:local.hook", "webhook": "none" });
+        if let Some(from) = from {
+            args["from"] = json!(from);
+        }
+        let (me, gate) = (me(&home), home.sanctum.gate());
+        let call = gate.admit(&me, RawCall::new(to_raw_value(&args).unwrap().into()));
+        let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+        let EntryInspectAnswer::Webhook { others, next, .. } = answer.unwrap() else {
+            panic!("of a webhook")
+        };
+        (others, next)
+    };
+    let (mut found, mut pages, mut from) = (BTreeSet::new(), Vec::new(), None);
+    loop {
+        let (others, next) = page(from).await;
+        pages.push(others.len());
+        found.extend(others);
+        from = next;
+        if from.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages, [64, 64, 2]);
+    assert_eq!(found.len(), 130);
+    for named in ["push", "push-n0", "push-n128"] {
+        assert!(
+            found.contains(&format!("local:hook/api#{named}")),
+            "{named}"
+        );
+    }
+    // What each of them takes is told of the very same.
+    let (_, digest, _) = told(&home, "r:local.hook", "none").await;
+    let args = to_raw_value(&json!({ "entry": "r:local.hook", "functions": true })).unwrap();
+    let (me, gate) = (me(&home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+    let EntryInspectAnswer::Functions { digest: of, .. } = answer.unwrap() else {
+        panic!("its functions")
+    };
+    assert_eq!(digest, Some(of));
+    // The very last of a page is the last there is.
+    assert_eq!(page(Some(66)).await.0.len(), 64);
+    assert_eq!(page(Some(66)).await.1, None);
+    assert_eq!(page(Some(500)).await, (Vec::new(), None));
 }
 
 /// Removes every version of the reagent, as its person does.

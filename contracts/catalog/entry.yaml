@@ -68,8 +68,8 @@ operations:
         entry: { $ref: "#/$defs/Entry" }
         file: { $ref: "#/$defs/Path" }
         log: { $ref: "#/$defs/BuildId" }
-        # Where a piece of the file or the log begins: the `next` of the one
-        # before.
+        # Where a piece of the file or the log begins, or of those a webhook may
+        # start: the `next` of the one before.
         from: { type: integer, minimum: 0, maximum: 1048576 }
         # The last file of the page before: of the source, or, with a scroll's
         # version, of that version's files.
@@ -131,9 +131,12 @@ operations:
       functions:
         type: object
         additionalProperties: false
-        required: [version, document]
+        required: [version, digest, document]
         properties:
           version: { $ref: "#/$defs/Version" }
+          # Of all of that version, as `webhook` says it of what it looked at:
+          # two answers with the same one are of the same functions.
+          digest: { $ref: "#/$defs/Digest" }
           # `functions` of the document.
           document: { x-document: { maxBytes: 229376 } }
       webhook:
@@ -151,11 +154,13 @@ operations:
           # The argument it is given the delivery in, which the webhook's own
           # input leaves out.
           fills: { type: string, maxLength: 200 }
-          # Some of those a webhook may start, by a name it can be asked for by.
+          # Those a webhook may start, by a name it can be asked for by: what a
+          # person chooses among.
           others:
             type: array
-            maxItems: 8
+            maxItems: 64
             items: { type: string, maxLength: 200 }
+          next: { $ref: "#/$defs/Next" }
       log:
         type: object
         additionalProperties: false

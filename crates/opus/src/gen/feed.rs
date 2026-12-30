@@ -456,7 +456,7 @@ pub mod feed {
             )?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
             ::prima::op::check_document("input", &self.input, 4096)?;
-            ::prima::op::check_text("label", &self.label, 1, 120)?;
+            ::prima::op::check_text("label", &self.label, 1, 80)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             if let Some(value) = &self.seen {
                 ::prima::op::check_integer(
@@ -518,7 +518,7 @@ pub mod feed {
             as_written: &["input", "shape"],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":80,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
             ),
             title: "Keep this fresh",
             sentence: Some(
@@ -626,7 +626,7 @@ pub mod feed {
             )?;
             ::prima::op::check_written("feed", &self.feed, 40, 40)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
-            ::prima::op::check_text("label", &self.label, 1, 120)?;
+            ::prima::op::check_text("label", &self.label, 1, 80)?;
             if let Some(value) = &self.last {
                 ::prima::op::check_within("last", value)?;
             }
@@ -711,7 +711,7 @@ pub mod feed {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             ::prima::op::check_written("feed", &self.feed, 40, 40)?;
-            ::prima::op::check_text("label", &self.label, 1, 120)?;
+            ::prima::op::check_text("label", &self.label, 1, 80)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             ::prima::op::check_document("result", &self.result, 65552)?;
             ::prima::op::check_integer(

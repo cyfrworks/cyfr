@@ -612,6 +612,26 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
     assert_eq!(said.map(|(_, note)| note.len()).sum::<usize>(), 4_096);
 }
 
+/// What a feed is shown as is as long as Opus keeps it, by the shape of the
+/// call: a longer one is refused before anybody is asked.
+#[tokio::test]
+async fn a_feed_is_shown_as_no_more_than_the_catalog_says_that_it_may_be() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let shown_as = |long: usize| {
+        let mut args = counts("many", 5);
+        args["label"] = json!("é".repeat(long));
+        args
+    };
+    for who in [&turn, &me] {
+        let refused = home.is_refused(who, "feed.set", shown_as(81)).await;
+        assert_eq!(refused, "argument_out_of_bounds");
+    }
+    assert_eq!(home.cards().await.len(), 0);
+    home.is_asked(&turn, "feed.set", shown_as(80)).await;
+    home.does(&me, "feed.set", shown_as(80)).await.unwrap();
+}
+
 /// Whoever says again what is so already changes nothing, also of when it next
 /// starts: one whose time has come, and that nobody has started yet, still
 /// starts for it.

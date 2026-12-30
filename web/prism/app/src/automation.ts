@@ -12,31 +12,18 @@ import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
 import { credentialChoices } from "./settings/credentials.ts";
+import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
 import { ownChoices } from "./threads.ts";
 
-const json = { kind: "json", value: "{}" } as const;
-/** A cron line says a clock's time, and this is how far this screen's clock is from UTC. */
-const zone = () => -new Date().getTimezoneOffset();
-/** How far a clock is from UTC, as a person reads it. */
-const clock = (zone: number) => `UTC${zone < 0 ? "-" : "+"}${[Math.trunc(Math.abs(zone) / 60), Math.abs(zone) % 60].map((part) => String(part).padStart(2, "0")).join(":")}`;
-/** A time as it is typed, by this screen's clock. */
-function typed(at: number): string {
-  const [day, hour] = new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().split("T") as [string, string];
-  return `${day} ${hour.slice(0, 5)}`;
-}
-/** A time as a person typed it, by this screen's clock. */
-function time(typed = ""): number {
-  const at = Date.parse(typed);
-  if (Number.isNaN(at)) throw new Missing("When it starts is missing, or cannot be read.");
-  return at;
-}
+/** What a feed's result has to be, for whoever writes that down. */
+const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nullable": true} takes anything. {"type": "object", "fields": {"n": {"type": "integer"}}} takes {"n": 1} and no other field. There are string, number, integer, boolean, time, enum, list, object and json.';
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
 async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ digest?: string }> {
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
   if (!("webhook" in answer)) return {};
   const { is, digest, fills, others } = answer.webhook;
-  const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
+  const instead = others.length > 0 ? `Choose one that does: ${others.slice(0, 8).join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
@@ -58,23 +45,18 @@ export function automation(ground: Ground): View {
   const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
   void threads.offer(() => ownChoices(ground));
   void secrets.offer(() => credentialChoices(ground, "signing"));
-  /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. */
-  const starting: Field[] = [
-    { name: "entry", label: "Reagent", optional: true, like: "r:local.http" },
-    { name: "function", label: "Function", optional: true, like: "api#fetch" },
-    { name: "input", label: "With", optional: true, ...json },
+  const used = usedReagents(ground);
+  /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. A webhook's function is given what was sent. */
+  const starting = (is?: Reagent, more: Partial<Starting> = {}): Field[] => [
+    target(ground, { used, optional: true, ...more }, is),
     { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: threads },
     { name: "note", label: "Which says", optional: true, kind: "long" },
   ];
-  /** The same of a webhook, whose function is given what was sent. */
-  const receiving = starting.map((field): Field => (field.name === "entry" ? { ...field, like: "r:local.mine" } : field.name === "function" ? { ...field, label: "Function that takes the delivery", like: "api#push" } : field));
   /** What it is to start, which is one of the two and all of it. */
-  const started = ({ entry, function: called, input, thread, note }: Record<string, any>): Starts => {
-    if ((entry || called) && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
-    if (entry && called && !input) throw new Missing("What the function is started with is missing. {} is nothing.");
-    if (entry && called) return { reagent: { entry, function: called, input } };
+  const started = ({ reagent, thread, note }: Record<string, any>): Starts => {
+    if (reagent && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
+    if (reagent) return { reagent };
     if (thread && note) return { thread: { thread, note } };
-    if (entry || called) throw new Missing(entry ? "Which function of the reagent it starts is missing." : "Which reagent the function is of is missing.");
     if (thread || note) throw new Missing(thread ? "What the note says is missing." : "Which thread the note goes to is missing.");
     throw new Missing("What it starts is missing: a reagent and its function, or a thread and what the note says.");
   };
@@ -91,7 +73,6 @@ export function automation(ground: Ground): View {
     return is;
   };
 
-  const timed: Field[] = [{ name: "title" }, { name: "cron", label: "At (minute hour day month weekday)", optional: true, like: "0 8 * * 1-5" }, { name: "at", label: "Or once, at", optional: true, like: "2027-01-31 08:00" }];
   const changing = page.detail();
   schedules = page.list(
     async (after) => {
@@ -103,23 +84,13 @@ export function automation(ground: Ground): View {
         const { shows, says } = changing.chooses();
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
-        const [cron, once] = "cron" in is.when ? [is.when.cron, undefined] : [undefined, is.when.at];
-        const day = once === undefined ? undefined : typed(once);
-        const filled = { title: is.title, ...(cron ? { cron: cron.expression } : { at: day }), ...("reagent" in is.starts ? is.starts.reagent : is.starts.thread) };
-        const zones = [...new Set([cron?.zone ?? zone(), zone()])];
-        const clocks: Field = { name: "zone", label: "By the clock of", kind: "choice", options: zones.map((of) => [String(of), of === zone() ? `${clock(of)}, this screen's` : clock(of)]) };
-        const form = page.form("schedule.set", [...filledIn(timed, filled), ...(cron ? [clocks] : []), ...filledIn(starting, filled)], ({ title, cron: line, at, zone: of, ...rest }) => {
-          if (line && at) throw new Missing("It starts again and again, or once: clear the other.");
-          // What was not touched is what it was, to the millisecond.
-          const when = line ? { cron: { expression: line, zone: Number(of ?? zone()) } } : { at: once !== undefined && at === day ? once : time(at) };
-          return { schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) };
-        }, () => (shows(), again()), `Change ${is.title}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
+        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(), { ...is.starts.thread }))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${is.title}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
       };
       return row(
         title,
-        metadata(statePill(state), starts(what), "at" in at ? "Once" : el("code", {}, at.cron.expression), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`),
+        metadata(statePill(state), starts(what), often(at), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" && page.act("schedule.pause", { schedule, seen: revision }, again, "Pause"),
@@ -131,13 +102,15 @@ export function automation(ground: Ground): View {
   );
   const schedule = page.form(
     "schedule.set",
-    [...timed, ...starting],
-    ({ title, cron, at, ...rest }) => ({ title, when: cron ? { cron: { expression: cron, zone: zone() } } : { at: time(at) }, starts: started(rest) }),
+    [{ name: "title" }, timed(), ...starting()],
+    ({ title, when, ...rest }) => ({ title, when, starts: started(rest) }),
     () => schedules?.again(),
     "New schedule",
   );
 
-  const kept: Field[] = [{ name: "label" }, { name: "entry", like: "r:local.http" }, { name: "function", like: "api#fetch" }, { name: "input", ...json }, { name: "shape", ...json }, { name: "every_minutes", kind: "number", value: 60 }];
+  const kept = (is?: Reagent): Field[] => [{ name: "label", most: 80 }, target(ground, { used, pins: true }, is), { name: "shape", kind: "json", value: '{"type": "json", "nullable": true}', about: SHAPES }, { name: "every_minutes", label: "How often", kind: "choice", options: MINUTES, value: 60 }];
+  /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
+  const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
   const feeds = page.list(
     async (after) => {
@@ -150,7 +123,7 @@ export function automation(ground: Ground): View {
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
         const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
-        const form = page.form("feed.set", filledIn(kept, { ...is }), (filled) => ({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }) as never, () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
+        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }), () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -168,7 +141,7 @@ export function automation(ground: Ground): View {
   const held = new Map<string, HTMLElement>();
   const results = reading(kernel, "your feeds", "feed.values", {}, {
     item({ name, label, at, result }) {
-      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
+      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value))));
       values.replaceChildren(...held.values());
       values.hidden = false;
     },
@@ -181,8 +154,8 @@ export function automation(ground: Ground): View {
   ends.push(() => results.end());
   const feed = page.form(
     "feed.set",
-    [{ name: "name", like: "weather", names: true }, ...kept],
-    (filled) => filled as never,
+    [{ name: "name", like: "weather", names: true }, ...kept()],
+    fed,
     () => feeds.again(),
     "New feed",
     undefined,
@@ -204,7 +177,7 @@ export function automation(ground: Ground): View {
   );
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
+    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting(undefined, { receives: true })],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
       const starts = started(rest);
       const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};

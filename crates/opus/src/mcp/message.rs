@@ -38,8 +38,14 @@ pub(crate) const NO_ANSWER: Refusal = Refusal::new(
     Reason::new("tool_server_answer_unknown"),
     "The server answered something CYFR does not read.",
 );
-/// It answered in more bytes, more values or more depth.
-pub(crate) const TOO_LONG: Refusal = Refusal::new(
+/// It answered in more bytes, however little is in them.
+pub(crate) const TOO_LARGE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("tool_server_answer_too_large"),
+    "The server answered in more bytes than CYFR reads.",
+);
+/// It answered in more values or more depth, in however few bytes.
+pub(crate) const TOO_MUCH: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_answer_too_long"),
     "The server answered more than CYFR reads.",
@@ -224,7 +230,7 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
 /// Why an answer that is not read for `why` is not passed on.
 pub(crate) fn unread(why: Unreadable) -> Refusal {
     match why {
-        Unreadable::TooMany | Unreadable::TooDeep => TOO_LONG,
+        Unreadable::TooMany | Unreadable::TooDeep => TOO_MUCH,
         Unreadable::NotUtf8
         | Unreadable::Syntax(_)
         | Unreadable::Number
