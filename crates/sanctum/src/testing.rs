@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::testkit::{Clock, clock, opening_of};
 use arca::{
-    AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev, WallTime,
-    WriteTx,
+    AthanorRead, Delivery, DomainSpec, Lane, Quota, ReadTx, ScopedRead, StandingRev,
+    StorageCeiling, WallTime, WriteTx,
 };
 use prima::chat::Platform;
 use prima::confirm::Preview;
@@ -1518,8 +1518,8 @@ impl Witness for FakeWitness {
 pub struct NoQuota;
 
 impl Quota for NoQuota {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
     }
 }
 
