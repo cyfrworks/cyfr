@@ -7,9 +7,11 @@
 #[path = "server/declared.rs"]
 mod declared;
 
+use std::cell::Cell;
 use std::pin::pin;
 use std::sync::Mutex;
 
+use arca::testkit::read_by_hand;
 use opus::ops::{
     ProgramErrors, ToolserverCall, ToolserverCheck, ToolserverCreate, ToolserverDelete,
     ToolserverHandlers, ToolserverInspect, ToolserverList, ToolserverUpdate,
@@ -351,6 +353,12 @@ async fn a_server_that_is_disconnected_stops_its_program() {
     home.uses(json!({ "a": 1 })).await.unwrap();
 }
 
+/// How often somebody began to ask a server of the home in `folder`.
+fn begun(folder: &Path) -> u64 {
+    let looks = read_by_hand(folder, "SELECT sum(looks) FROM opus_tool_asks");
+    looks[0][0].1.parse().unwrap()
+}
+
 /// Two ask a server what it offers: one who has waited `waits` times as its
 /// program is changed, and then one who asks it as it is since. The second is
 /// told how it stands. It answers whether the first was told that it changed.
@@ -364,20 +372,31 @@ async fn asked_across_a_change(waits: usize) -> bool {
     let made = home.signs_for(&server(), false).await;
     home.connects().await.unwrap();
     let mut later = pin!(home.checks());
+    let (at_change, has_left) = (Cell::new(None), Cell::new(false));
     let first = held(home.checks(), waits, async {
         let changed = json!({ "program": "tools", "seen": made["created"]["revision"],
             "command": "the-server", "folder": { "scratch": {} },
             "environment": [{ "name": "TZ", "is": { "text": "UTC" } }] });
         home.signs_for(&changed, true).await;
+        at_change.set(Some(begun(&folder)));
         let before = told.greeted();
         tokio::select! {
             _ = &mut later => panic!("it is not greeted yet"),
             () = told.until(|told| told.greeted() > before) => {}
         }
     });
-    // The program answers once the first of them would have left.
+    let first = async {
+        let first = first.await;
+        has_left.set(true);
+        first
+    };
+    // The program answers once the first of them has left, who began before it
+    // was changed, or asks it as it is as well.
     let answers = async {
-        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        let both = || at_change.get().is_some_and(|at| begun(&folder) == at + 2);
+        while !has_left.get() && !both() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         told.greets_with(Greets::Well);
         for (process, _) in home.backends.running() {
             home.backends.has(&process, vec![told.greets_at_last()]);
