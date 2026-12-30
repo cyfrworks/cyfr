@@ -368,6 +368,8 @@ async function slice() {
     assert.deepEqual(await page.call(KERNEL, beside), { out: [], scrolls: false, half: true }, `${width} wide`);
   }
   await page.resize(1280, 900);
+  await page.waitFor(KERNEL, "the card at its width", (wide) => innerWidth === wide, 1280);
+  await sleep(GUARD_MS + 50);
   await page.call(KERNEL, click, "dialog.system button", "Deny");
   assert.equal(await within(named, "the card's answer at the home"), "deny");
   await page.waitFor(KERNEL, "the card with long names answered", () => !document.querySelector("dialog.system").open);

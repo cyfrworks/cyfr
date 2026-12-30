@@ -153,7 +153,7 @@ pub(super) fn is_here(home: &impl HomeRows, athanor: AthanorId) -> Result<Own, S
 
 /// Writes down, before anything of `athanor` runs on `node`, that its disk is
 /// there from now on. False where whatever it keeps is somewhere else.
-pub(super) fn is_on(
+pub(crate) fn is_on(
     home: &impl HomeRows,
     athanor: AthanorId,
     node: &str,

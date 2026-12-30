@@ -1669,7 +1669,7 @@
     const link2 = $(doc, ids.link);
     const box = $(doc, ids.box);
     link2.href = policy.url;
-    $(doc, ids.version).textContent = `, version ${policy.version}`;
+    $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`;
     box.hidden = true;
     try {
       const { title, markdown: text2 } = await readTerms(policy.url, env2.fetch);

@@ -112,6 +112,11 @@ const BAD_BRAIN: Refusal = Refusal::new(
     Reason::new("crew_brain_malformed"),
     "That is no reagent to ask a model through.",
 );
+const NOT_FOLLOWED: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("crew_follows_nothing"),
+    "Only a reagent that is named without a version goes by the one in use.",
+);
 const NEEDS_TEXT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_member_needs_text"),
@@ -549,7 +554,12 @@ impl Crew {
     /// Adds one to the crew, or replaces the whole of one: each change is a
     /// revision of its own. What `args` leaves out is chosen by nobody, and is
     /// as the release has it.
-    pub fn set(rows: &AthanorTx<'_, '_>, args: &CrewSetArgs) -> Result<CrewSetAnswer, Refusal> {
+    /// `used` says of an entry which version of it is in use.
+    pub fn set(
+        rows: &AthanorTx<'_, '_>,
+        args: &CrewSetArgs,
+        used: impl FnOnce(&EntryRef) -> Result<Option<Digest>, Refusal>,
+    ) -> Result<CrewSetAnswer, Refusal> {
         let name = args.name.as_str();
         if !is_name(name) {
             return Err(BAD_NAME);
@@ -561,14 +571,24 @@ impl Crew {
         if name == SOUL && retired {
             return Err(NOT_RETIRED);
         }
-        if let Some(Brain::Model(model)) = &args.brain
-            && EntryRef::parse(&model.reagent).is_err()
-        {
-            return Err(BAD_BRAIN);
-        }
+        let reagent = match &args.brain {
+            Some(Brain::Model(it)) => Some(EntryRef::parse(&it.reagent).map_err(|_| BAD_BRAIN)?),
+            Some(Brain::Program(_)) | None => None,
+        };
+        let follows = match (&args.in_use, reagent) {
+            (None, _) => None,
+            (Some(seen), Some(it)) if it.version().is_none() => Some((seen, it)),
+            (Some(_), _) => return Err(NOT_FOLLOWED),
+        };
         let stands = one(rows, name)?;
         let at = stands.as_ref().map_or(0, |row| row.revision);
         if args.seen != at {
+            return Ok(CrewSetAnswer::Changed { revision: at });
+        }
+        // Whoever went over to the version they were shown goes to no other.
+        if let Some((seen, reagent)) = follows
+            && used(&reagent)?.is_none_or(|it| it.to_string() != *seen)
+        {
             return Ok(CrewSetAnswer::Changed { revision: at });
         }
         let release = brought(rows, name, stands.as_ref())?;

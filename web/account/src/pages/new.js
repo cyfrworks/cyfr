@@ -62,7 +62,8 @@ async function showTerms(doc, env, policy, ids) {
   const link = $(doc, ids.link)
   const box = $(doc, ids.box)
   link.href = policy.url
-  $(doc, ids.version).textContent = `, version ${policy.version}`
+  // A version ends in its text's SHA-256, whose first 8 digits are enough to see.
+  $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`
   box.hidden = true
   try {
     const {title, markdown: text} = await readTerms(policy.url, env.fetch)

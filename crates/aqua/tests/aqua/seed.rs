@@ -219,7 +219,7 @@ async fn what_a_person_changed_is_kept_and_what_is_beside_it_follows_the_release
     // They change those as well, and only the next release is beside them.
     let kind = json!({ "name": RULES, "seen": 3, "text": "Be kind." });
     let kind: CrewSetArgs = serde_json::from_value(kind).unwrap();
-    writes(&home, move |rows| Crew::set(rows, &kind)).await;
+    writes(&home, move |rows| Crew::set(rows, &kind, |_| Ok(None))).await;
     brings(&home, &Release::of("v3")).await;
     let rules = stands_at(&home, RULES).await;
     assert_eq!((&*rules.content, rules.offered), ("Be kind.", None));
@@ -505,7 +505,7 @@ async fn words_of_a_release_are_taken_as_they_were_shown_or_not_at_all() {
                 args["release"] = release.into();
             }
             let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-            writes(&home, move |rows| Crew::set(rows, &args)).await
+            writes(&home, move |rows| Crew::set(rows, &args, |_| Ok(None))).await
         };
         for old in [Some(shown.release.revision), None] {
             let answer = takes(old).await;
@@ -567,7 +567,7 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program()
             let brain = json!({ "program": { "name": program } });
             let args = json!({ "name": name, "seen": seen, "text": "You count.", "brain": brain });
             let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-            Crew::set(rows, &args)?;
+            Crew::set(rows, &args, |_| Ok(None))?;
         }
         Ok(())
     })
@@ -638,7 +638,7 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
             json!({ "name": "bob", "seen": 0, "text": "You write.", "retired": true }),
         ] {
             let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-            Crew::set(rows, &args)?;
+            Crew::set(rows, &args, |_| Ok(None))?;
         }
         Ok(())
     })
@@ -720,7 +720,7 @@ async fn a_brain_that_was_chosen_stays_and_a_save_is_compared_with_what_stands()
         let seen = looks_at(home, name).await.map_or(0, |it| it.revision);
         let args = json!({ "name": name, "seen": seen, "text": "Mine.", "brain": old });
         let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-        match writes(home, move |rows| Crew::set(rows, &args)).await {
+        match writes(home, move |rows| Crew::set(rows, &args, |_| Ok(None))).await {
             CrewSetAnswer::Set { revision } => revision,
             answer => panic!("{answer:?}"),
         }

@@ -305,17 +305,19 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 ### 4.11 Locus wires
 
-`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). It asks the other two roles over HTTP. A Locus may be other homes' too, so whatever is asked is asked as this home:
+`opus::locus` is the sole Locus wire implementation, verified against shared vector files read by both ends. The home dials its Locus's runtime and keeps one authenticated stream to it; nothing of Locus ever connects to a home ([ARCHITECTURE.md](../ARCHITECTURE.md) §5.7). It asks the other two roles over HTTP, one connection for each question. A Locus may be other homes' too, so whatever is asked is asked as this home:
 
 | Role | Connection | Vectors |
 |---|---|---|
 | Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
-| Builds | Client | `locus_builds.json` |
-| Backends | Client | `locus_backends.json`, `program_logins.json` |
+| Builds | Client, over TLS | `locus_builds.json` |
+| Backends | Client, over TLS | `locus_backends.json`, `program_logins.json` |
 
 A home running without Locus starts normally and refuses `run`, `build`, and `program` operations.
 
 **One secret, one key for each role.** Everything is signed under a key made from the home's one secret for the role that is asked (`prima::locus::worker::Root`, `locus_homes.json`). The header of each request over HTTP names the home first, and a body names an athanor as the home knows it: the role puts the home before it. A Locus that does not know the home, or cannot say, is an unavailable one, and is asked again.
+
+**Whom it asks.** Neither of the other two roles holds a key of its Locus's. Each shows a certificate that the Locus made for that role, and the home takes a connection to it by nothing else ([SECURITY.md](../SECURITY.md) §11). Each question has a connection of its own and none is kept: on one machine a handshake takes some 0.8 ms of both ends' processors together (a question of 300 bytes: 0.17 ms in the clear, 0.95 ms with it, 0.055 ms on a connection that is kept), and between two it adds one round trip. Who answers and does not prove to be the role puts the home's place there in doubt (§4.16).
 
 **The stream.** Opus speaks TLS to nobody: `ports::LocusDial`, which `cyfrd` implements ([cyfr-host.md](cyfr-host.md) §4.10), makes the connection and hands over its bytes and the 32 bytes TLS exports for it alone. `locus::keep` says hello under the home's runtime key and those bytes, and `locus::stream` carries the stream on:
 
@@ -368,6 +370,8 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 
 A report names each counter's home and athanor. One that has anything of another home's, or of an athanor by no id of one, is read as none at all: nothing of it is kept, and the same page is asked for again.
 
+**Each node has its own.** What a node of the hosting group counted is kept under the role and the node (`backends@<node_id>`), as is how far its report was read: two that call their starts by one name have two rows, and what one says raises nothing of another's. A node is heard only on athanors whose disk is on it (§4.16), which is written down before anything of them runs there and stays so once the place is let go of. The most counters a day has of a role, 16,384, is for each node by itself, so none can fill the day of another. The home's own Locus is heard on everybody of the home. Each is read on beside the others, and one that is slow to answer keeps none waiting.
+
 The platform administrator reads aggregate usage by person, kind, program name, and day, never content; a person sees others' usage only as a single combined total.
 
 ### 4.15 Generators
@@ -390,9 +394,9 @@ A home has a Locus of its own, or none. A home whose description has a `place` i
 - **A disk is on one node, and its athanor goes nowhere else.** The node is written to `opus_disks` before anything of the athanor runs there, and is named in every later question. If that node is full, is not to be had, or is no longer placed on, the program is refused, as `no_place` where it is only full, and nothing is begun elsewhere: there it would find an empty disk. An athanor whose folders the home's own Locus keeps stays with that one.
 - **Nobody is named.** The handle a place is asked for by is `h_` and random digits, drawn for each. Whose it is, only this process knows.
 - **A place is held while it is used.** It is let go of 60 seconds after the last of the athanor's programs, runs, and builds there ended, and so is one where nothing began. The last of a node's goes with `last`, which ends what the home is known by there. A home that closes lets go of them all, within 2 seconds. A place that was had for nobody, since its athanor was erased meanwhile or the answer was not heard, goes back at once. Where neither the answer nor the node is known, it lasts until the home closes.
-- **A place is asked for again where its node may know the home no more.** A node that lost what it knew the home by, or was given another secret for it, refuses what the home signs. Whichever role says so puts every place there in doubt: the programs' service with `unauthorized`, the builds role with `unknown_home` or `bad_mac`, and the stream with the same two. So does a greeting that comes to nothing. The next use of a place in doubt asks for it first, and one where something goes on is asked for within 10 seconds. Behind another secret is another part of the node's Locus, which runs nothing the home began before: as the home greets the programs' service there, its sessions on that node end as `restarted`, whether or not the service itself did, and its runs there end as those do that a returning Locus no longer has (§4.11).
+- **A place is asked for again where its node may know the home no more.** A node that lost what it knew the home by, or was given another secret for it, refuses what the home signs. Whichever role says so puts every place there in doubt: the programs' service with `unauthorized`, the builds role with `unknown_home` or `bad_mac`, and the stream with the same two. So does a greeting that comes to nothing. The next use of a place in doubt asks for it first, and one where something goes on is asked for within 10 seconds. Behind another secret is another part of the node's Locus, which runs nothing the home began before: the home greets the programs' service there before it asks it for anything, and its sessions on that node end as `restarted` with that, whether or not the service itself did, and its runs there end as those do that a returning Locus no longer has (§4.11).
 - **A home's own node is one of them** where that runs VMs. The home is known there by its own secret, so it is the home's own Locus, on the one stream there is to it, which no end of a place ends.
-- **Each node has its own of everything.** Its own keys, stream, greeting, leases, and usage. One that is lost takes nothing of another's with it, and a Locus speaks only for the runs and the programs of athanors that are placed with it. That holds of its service's starts too: two that call theirs by one name are two, and what one says of its own ends nothing at the other.
+- **Each node has its own of everything.** Its own keys, stream, greeting, leases, and usage. One that is lost takes nothing of another's with it, and a Locus speaks only for the runs, the programs, and the usage of athanors that are placed with it. That holds of its service's starts too: two that call theirs by one name are two, and what one says of its own ends nothing at the other.
 - **What is nobody's is removed where it is.** A program that is deleted and an athanor that is erased leave their node in `opus_disks_left`, in the transaction that drops their rows. The home takes a place there and has the node remove it, again until the node has none. What is left there meanwhile raises the row's revision, and the row goes only at the revision it was read at.
 
 ### 4.17 A program whose VM slept

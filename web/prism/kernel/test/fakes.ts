@@ -137,6 +137,9 @@ export class FakeStore {
   removeItem = (key: string) => void this.held.delete(key);
 }
 
+/** Whether the tab keeps a call for `card`, to make again once the card is signed. */
+export const keeps = (store: FakeStore, card: string): boolean => Object.hasOwn(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), card);
+
 /** Sends the form open in `dialog` as its person does: by a press of its key. */
 export function send(dialog: FakeElement): void {
   const key = dialog.querySelectorAll("button").find((made) => made.getAttribute("type") === "submit");
@@ -340,6 +343,15 @@ export class FakeElement {
 
 export class FakeDocument {
   activeElement: FakeElement | undefined;
+  /** Whether the window has the focus: the page, or a frame of the page's. */
+  focused = true;
+  hasFocus = () => this.focused;
+  /** What listens to the window itself. */
+  readonly heard: [type: string, run: Listener][] = [];
+  /** Tells the window's listeners of something of the window's own. */
+  tell(type: string): void {
+    for (const [heard, run] of this.heard) if (heard === type) run({ type, target: globalThis });
+  }
   readonly body = new FakeElement(this, "body");
   /** Every element ever made, mounted or not. */
   readonly made: FakeElement[] = [];
@@ -414,6 +426,7 @@ export function fakeDocument(): FakeDocument {
   const document = new FakeDocument();
   (globalThis as Json).location = { origin: "https://home.example" };
   (globalThis as Json).document = document;
+  (globalThis as Json).addEventListener = (type: string, run: Listener) => void document.heard.push([type, run]);
   (globalThis as Json).requestAnimationFrame = (run: () => void) => setImmediate(run);
   return document;
 }

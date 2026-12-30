@@ -11,7 +11,7 @@
 //	cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept|:floor] [--role …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] [--homes <role>:<dir>] --guard <socket> [--resolver <ipv4>:<port>] [--self-role <name> …] [-- <command> [args…]]
 //	cyfr-locus guard-control
 //	cyfr-locus guard-check
-//	cyfr-locus stream-check <address>:<port>
+//	cyfr-locus role-check runtime|builds|backends <address>:<port>
 //	cyfr-locus guest-check --kept-root <dir> [--kernel-reporting] [--beside] [-- <command> [args…]]
 //	cyfr-locus image-digest
 //	cyfr-locus wall
@@ -21,8 +21,9 @@
 // `serve` is the only subcommand an operator runs; `guard-control` is an
 // island's egress guard, which installs its rules and serves the keeper its
 // control, and `guard-check` that guard's health probe (package guard).
-// `stream-check` is the health probe of the role that serves homes: it makes
-// the connection a home makes, but for the hello (package role).
+// `role-check` is the health probe of a role: it makes the connection a home
+// makes, by what the homes know this Locus by, and asks what anybody may
+// (package role).
 // `serve` needs exactly the
 // capabilities SETUID, SETGID and KILL and refuses to start with any other,
 // as does `guest-check`, which boots one person's machine as the keeper
@@ -83,8 +84,8 @@ func main() {
 		os.Exit(guard.Main(os.Args[2:]))
 	case "guard-check":
 		os.Exit(guard.CheckMain(os.Args[2:]))
-	case "stream-check":
-		os.Exit(role.StreamCheckMain(os.Args[2:], os.Stderr))
+	case "role-check":
+		os.Exit(role.CheckMain(os.Args[2:], os.Stderr))
 	case "guest-check":
 		os.Exit(vm.CheckMain(os.Args[2:]))
 	case "image-digest":

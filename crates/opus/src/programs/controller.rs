@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::future::poll_fn;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
@@ -36,6 +36,7 @@ use super::{BROKEN, UNANSWERED};
 use crate::Opus;
 use crate::core::program::PROGRAM;
 use crate::core::session::Over;
+use crate::loci::rows::Left;
 use crate::loci::{self, At};
 use crate::locus::LocusClient;
 use crate::locus::backends::answer::{DiskState, Greeting, OwnerState};
@@ -155,6 +156,16 @@ impl Opus {
         let greeting = locus.greeting();
         let greeted = greeting.get_or_try_init(|| self.greets(locus)).await;
         greeted.cloned()
+    }
+
+    /// Where the programs of `athanor` are that run, for whoever asks the service
+    /// there about one of them. It is greeted before that: a service the home did
+    /// not greet runs none of them, and what it would say of one is not why that
+    /// ended.
+    pub(super) async fn programs_of(&self, athanor: AthanorId) -> Result<At, Refusal> {
+        let locus = self.loci.programs_now(athanor)?;
+        self.greeted(&locus).await?;
+        Ok(locus)
     }
 
     /// Whether the programs of whoever `enter`s their rows can be run just now.
@@ -339,28 +350,20 @@ impl Opus {
         by_start
     }
 
-    /// The Locus whose service runs `owners` at one start of it.
-    pub(super) fn locus_of(&self, owners: &[Arc<Owner>]) -> Option<At> {
-        let athanor = owners.first()?.of.athanor;
-        self.loci.programs_now(athanor).ok()
-    }
-
     /// Renews the leases of `owners`, which the start `start` runs, once, and
     /// answers those that it still runs. A program the service runs no more takes
     /// its sessions with it.
     async fn renews_leases(&self, start: Start, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
-        let Some(locus) = self.locus_of(&owners) else {
+        let Some(first) = owners.first() else {
+            return Vec::new();
+        };
+        let Ok(locus) = self.programs_of(first.of.athanor).await else {
+            self.lost_sight(&start, &owners);
             return Vec::new();
         };
         let Ok(backends) = locus.backends() else {
             return Vec::new();
         };
-        // One the home has not greeted yet runs none of them, which the greeting
-        // finds.
-        if self.greeted(&locus).await.is_err() {
-            self.lost_sight(&start, &owners);
-            return Vec::new();
-        }
         let by = self.controller(&start.boot);
         let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
         let renewal = match backends.renew(&by, LEASE_MS, named).await {
@@ -554,28 +557,43 @@ impl Opus {
             return false;
         };
         let erased = self.held.erased();
-        let mut is_clear = true;
-        if self.locus.backends().is_ok() {
-            is_clear &= self.clears_at(&self.locus, &erased).await;
-        }
-        for left in left {
-            let is_node_clear = match self.loci.node(&left.node).await {
-                Ok(at) => self.clears_at(&at, &erased).await,
-                Err(_) => false,
-            };
-            is_clear &= is_node_clear;
-            if is_node_clear {
-                let told = store.write(Lane::Control, move |tx| {
-                    loci::rows::is_clear(&tx.home::<OpusTables>(), &left)
-                });
-                is_clear &= told.await.is_ok_and(|is_all| is_all);
+        let is_clear = AtomicBool::new(true);
+        // One that is slow to answer keeps none of the others waiting.
+        let own = async {
+            if self.locus.backends().is_ok() && !self.clears_at(&self.locus, &erased).await {
+                is_clear.store(false, Ordering::Relaxed);
             }
+        };
+        let mut each: Vec<BoxFuture<'_, ()>> = vec![Box::pin(own)];
+        for left in left {
+            let (is_clear, erased) = (&is_clear, &erased);
+            each.push(Box::pin(async move {
+                if !self.clears_node(left, erased).await {
+                    is_clear.store(false, Ordering::Relaxed);
+                }
+            }));
         }
+        loci::all(each).await;
+        let is_clear = is_clear.into_inner();
         // A disk is with one of them, and nothing says any more with which.
         if is_clear {
             erased.into_iter().for_each(|it| self.held.is_removed(it));
         }
         is_clear
+    }
+
+    /// The same at the node that `left` names. True once nothing is left there.
+    async fn clears_node(&self, left: Left, erased: &[AthanorId]) -> bool {
+        let Ok(at) = self.loci.node(&left.node).await else {
+            return false;
+        };
+        if !self.clears_at(&at, erased).await {
+            return false;
+        }
+        let told = self.sanctum.store().write(Lane::Control, move |tx| {
+            loci::rows::is_clear(&tx.home::<OpusTables>(), &left)
+        });
+        told.await.is_ok_and(|is_all| is_all)
     }
 
     async fn clears_at(&self, at: &LocusClient, erased: &[AthanorId]) -> bool {

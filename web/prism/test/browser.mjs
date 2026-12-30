@@ -157,6 +157,8 @@ async function opened(profile, isOver, ends) {
   const troubles = [];
   /** What the page's own sockets carried, in order: which way, and the text. */
   const carried = [];
+  /** The requests that are under way, by their ids: the address each asks. */
+  const under = new Map();
   /** What each origin that no server has answers with. */
   const served = new Map();
   const send = (method, params = {}, sessionId) =>
@@ -201,6 +203,8 @@ async function opened(profile, isOver, ends) {
       const responseHeaders = [{ name: "content-type", value: "text/html; charset=utf-8" }];
       send("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200, responseHeaders, body }, sessionId).catch(() => {});
     }
+    else if (method === "Network.requestWillBeSent") under.set(params.requestId, params.request.url);
+    else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") under.delete(params.requestId);
     else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
     else if (method === "Network.webSocketFrameReceived") carried.push({ sent: false, text: params.response.payloadData });
     else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
@@ -238,6 +242,8 @@ async function opened(profile, isOver, ends) {
   return {
     troubles,
     carried,
+    /** How many requests to `path` are under way. */
+    asking: (path) => [...under.values()].filter((url) => new URL(url).pathname === path).length,
     /** Asks the browser itself something of the page. */
     devtools: (method, params) => send(method, params, page),
     /** Answers every request of the page's to `origin`, an https one that no server has, with the page `html`. */
@@ -259,6 +265,20 @@ async function opened(profile, isOver, ends) {
         const found = await frame(where);
         return found ? run(found.sessionId, found.contextId, fn, args).catch(() => false) : false;
       });
+    },
+    /** One press of the mouse at a place of the page's window. */
+    async press(x, y) {
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, page);
+    },
+    /** Types `text` as its person would, a letter at a time, to whatever has the keyboard. */
+    async type(text) {
+      for (const letter of text) {
+        // A new line is Enter.
+        const key = letter === "\n" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } : { key: letter, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0) };
+        await send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: letter === "\n" ? "\r" : letter }, page);
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...key }, page);
+        await sleep(40);
+      }
     },
     /** The page as it is drawn now, as PNG bytes. */
     async screenshot() {
