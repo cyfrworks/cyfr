@@ -18,8 +18,7 @@
 //   - whitespace is space, tab, line feed and carriage return, before and
 //     after the value; nothing else may follow it;
 //   - a document nested deeper than MaxDepth arrays and objects is refused
-//     before it is parsed (ErrTooDeep); ReadTo reads to a depth its wire
-//     names.
+//     before it is parsed (ErrTooDeep).
 //
 // Read bounds the depth it parses to; the size of what it reads is its
 // caller's bound, set before the bytes are read (a body's, at most
@@ -37,9 +36,8 @@ import (
 )
 
 // MaxDepth is the deepest nesting of arrays and objects a document is
-// read to, as the runner's reader bounds it. No document of a wire comes
-// near it.
-const MaxDepth = 4096
+// read to, by every reader of the wires (prima::json::MAX_DEPTH).
+const MaxDepth = 128
 
 // maxIntegerText is the longest integer Prima's reader reads, its sign
 // included.
@@ -53,7 +51,7 @@ var (
 	// ErrMalformed is a document that is not one JSON value as Prima
 	// reads one.
 	ErrMalformed = errors.New("malformed")
-	// ErrTooDeep is a document nested deeper than its reader reads.
+	// ErrTooDeep is a document nested deeper than MaxDepth.
 	ErrTooDeep = errors.New("too_deep")
 	// ErrUnwritable is a value Write does not write as Prima would: text
 	// that is no UTF-8, a map of more than 32 members, whose order Prima's
@@ -140,14 +138,8 @@ func Depth(data []byte) int {
 
 // Read reads the one JSON value data spells: nil, a bool, a string, a
 // Number, a []any or a map[string]any.
-func Read(data []byte) (any, error) { return ReadTo(data, MaxDepth) }
-
-// ReadTo is Read to depth, for a wire whose documents may nest past
-// MaxDepth by a figure of its own (a host call's body, which carries a
-// guest's document: runnerwire.MaxCallDepth); one nested deeper is refused
-// before it is parsed.
-func ReadTo(data []byte, depth int) (any, error) {
-	if Depth(data) > depth {
+func Read(data []byte) (any, error) {
+	if Depth(data) > MaxDepth {
 		return nil, ErrTooDeep
 	}
 	p := parser{data: data}

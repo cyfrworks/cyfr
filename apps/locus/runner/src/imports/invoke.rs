@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use prima::digest::Digest;
-use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::envelope::{MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES, MAX_BODY_BYTES};
 use prima::locus::host_api::Callback;
 use prima::locus::worker::{Assignment, Token, open_attempt_keys};
 use serde_json::{Map, Value};
@@ -54,7 +54,7 @@ use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Keyed, Outcome, Reading, nonce};
 use crate::subtree::{Stop, StopOnDrop, Unstarted};
-use crate::wire::{Json, Unread, read};
+use crate::wire::{Json, parse, read, scan};
 use crate::words;
 
 impl invoke::Host for Guest {}
@@ -100,16 +100,22 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
     }
 }
 
-/// A guest's JSON document, depth-counted before it is parsed: an object,
-/// or the refusal naming `what`.
+/// A guest's JSON document that a call carries among its arguments: an
+/// object, or the refusal naming `what`. It is measured before it is parsed,
+/// so what CYFR would not read of the call is never sent.
 fn object(text: &str, what: &str) -> Result<Map<String, Value>, Error> {
-    match read(text.as_bytes()) {
-        Ok(mut json) => match json.take_value() {
-            Value::Object(members) => Ok(members),
-            _ => Err(refused(words::INVALID_KIND, words::not_object(what))),
-        },
-        Err(Unread::TooDeep) => Err(refused(words::INVALID_KIND, words::request_too_deep())),
-        Err(Unread::Malformed) => Err(refused(words::INVALID_KIND, words::not_json(what))),
+    let invalid = |why| Err(refused(words::INVALID_KIND, why));
+    let scanned = scan(text.as_bytes());
+    if scanned.depth > MAX_ARGUMENT_DEPTH {
+        return invalid(words::request_too_deep());
+    }
+    if scanned.values > MAX_ARGUMENT_VALUES {
+        return invalid(words::request_too_many());
+    }
+    match parse(text.as_bytes()).map(|mut json| json.take_value()) {
+        Some(Value::Object(members)) => Ok(members),
+        Some(_) => invalid(words::not_object(what)),
+        None => invalid(words::not_json(what)),
     }
 }
 

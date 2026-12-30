@@ -641,27 +641,23 @@ func nestedArray(levels int) string {
 	return strings.Repeat("[", levels) + strings.Repeat("]", levels)
 }
 
-// A body as deep as a runner sends one is posted: a guest's output at the
-// runner's own bound, three levels into complete's body, and a tool's args
-// at a guest request's, two levels into tool_call's; one level past the
-// relay's bound closes the channel, nothing of it posted.
+// A body as deep as CYFR reads one is posted, a guest's output three levels
+// into complete's and a tool's args two levels into tool_call's; one level
+// past that closes the channel, nothing of it posted.
 func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testing.T) {
-	output := runnerwire.MaxInputDepth - 1
-	for _, c := range []struct {
-		op, body string
-		depth    int
-	}{
-		{"complete", `{"v":5,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`, output + 3},
-		{"tool_call", `{"v":5,"op":"tool_call","args":{"action":"read","args":{"items":` + nestedArray(runnerwire.MaxInputDepth-2) + `},"name":"t"}}`,
-			runnerwire.MaxInputDepth + 1},
+	output := wirejson.MaxDepth - 3
+	for _, c := range []struct{ op, body string }{
+		{"complete", `{"v":5,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`},
+		{"tool_call", `{"v":5,"op":"tool_call","args":{"action":"read","args":{"items":` + nestedArray(wirejson.MaxDepth-3) + `},"name":"t"}}`},
 	} {
-		if got := wirejson.Depth([]byte(c.body)); got != c.depth || got > runnerwire.MaxCallDepth {
-			t.Fatalf("%s's body nests %d, the case says %d", c.op, got, c.depth)
+		depth := wirejson.Depth([]byte(c.body))
+		if depth != wirejson.MaxDepth {
+			t.Fatalf("%s's body nests %d", c.op, depth)
 		}
 		r := newRelayRig(t)
 		r.send(call{op: c.op, plaintext: []byte(c.body)})
 		if f := r.until("the answer or the close", func(f runnerwire.Frame) bool { return isClose(f) || answerTo(0)(f) }); f.Kind != runnerwire.KindHostAnswer || f.Status == 0 {
-			t.Fatalf("a %s %d deep was answered %s %q, status %d", c.op, c.depth, f.Kind, f.Reason, f.Status)
+			t.Fatalf("a %s %d deep was answered %s %q, status %d", c.op, depth, f.Kind, f.Reason, f.Status)
 		}
 		if n := len(r.host.Requests(c.op)); n != 1 {
 			t.Fatalf("CYFR saw %d %s calls", n, c.op)

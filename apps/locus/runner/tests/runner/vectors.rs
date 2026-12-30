@@ -32,7 +32,7 @@ use std::time::Duration;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::MAX_INTEGER_CHARS;
-use prima::locus::envelope::{self, Retry};
+use prima::locus::envelope::{self, MAX_ARGUMENT_DEPTH, Retry};
 use prima::locus::host_api::{self, CallFields, Callback, Half};
 use prima::locus::worker::{
     ASSIGNMENT_VERSION, Assignment, Attempt, AttemptKeys, MAX_LIBRARIES, MAX_NEEDS, Token,
@@ -355,9 +355,6 @@ fn control_bounds_are_the_vectors() {
     assert_eq!(control::VERSION, n(&v["version"]));
     assert_eq!(control::MAX_LINE_BYTES as u64, n(&v["max_line_bytes"]));
     assert_eq!(control::MAX_INPUT_BYTES as u64, n(&v["max_input_bytes"]));
-    // The depth an assign's input is read to (`crate::subtree`), which CYFR
-    // admits no input past.
-    assert_eq!(wire::MAX_DEPTH as u64, n(&v["max_input_depth"]));
     assert_eq!(control::MAX_OPEN as u64, n(&v["max_open"]));
 }
 
@@ -1966,27 +1963,8 @@ fn discloses(v: &Value, name: &str, fields: &CallFields, case: &Value) {
     }
 }
 
-// The cases nest an answer 2,000 arrays deep: read whole, as Prima reads
-// it, on a stack deep enough for it (the crate's `wire` description says
-// what a shallower one meets).
-#[test]
-fn host_every_answer_outcome_is_the_calls() {
-    let outcomes = std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-                .expect("a runtime")
-                .block_on(every_answer_outcome())
-        })
-        .expect("a thread");
-    if let Err(panic) = outcomes.join() {
-        std::panic::resume_unwind(panic);
-    }
-}
-
-async fn every_answer_outcome() {
+#[tokio::test]
+async fn host_every_answer_outcome_is_the_calls() {
     let v = fixture("host_api.json");
     let caller = caller(&v);
     let outcomes = cases(&v["answer_outcomes"], "answer_outcomes");
@@ -2266,18 +2244,6 @@ fn reads_as(read: &Value, expected: &Value) -> bool {
     }
 }
 
-#[test]
-fn wire_every_document_reads_as_prima_reads_it_and_every_one_it_refuses_is_refused() {
-    // The vector file holds a value 4,097 arrays deep: it is read, and
-    // dropped, on a stack of its own.
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(every_document_reads_as_prima_reads_it)
-        .expect("a thread")
-        .join()
-        .expect("the test passes");
-}
-
 /// The vector file's value as it is written. serde_json's own `Value`
 /// reads an object whose first member is named
 /// `$serde_json::private::Number`, the name its parser hands a number to a
@@ -2376,7 +2342,8 @@ impl<'de> serde::de::Visitor<'de> for NameVisitor {
     }
 }
 
-fn every_document_reads_as_prima_reads_it() {
+#[test]
+fn wire_every_document_reads_as_prima_reads_it_and_every_one_it_refuses_is_refused() {
     // The one reader of every JSON document the runner takes, a guest's
     // bound for CYFR among them (its output, a child's call, a
     // storage or HTTP request), held to the documents Prima's reader is.
@@ -2418,16 +2385,6 @@ fn every_document_reads_as_prima_reads_it() {
     for case in cases(&v["reads"], "reads") {
         let why = s(&case["why"]);
         let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
-        // The crate's own depth bound, which CYFR's admission holds every
-        // input to: the Go reader's stated difference, the crate's too.
-        if case["go"] == "too_deep" {
-            assert_eq!(
-                wire::read(&document).err(),
-                Some(wire::Unread::TooDeep),
-                "{why}"
-            );
-            continue;
-        }
         let read = wire::read(&document).unwrap_or_else(|why_not| panic!("{why}: {why_not:?}"));
         assert!(
             reads_as(read.value(), &case["value"]),
@@ -2435,19 +2392,31 @@ fn every_document_reads_as_prima_reads_it() {
             read.value(),
             case["value"]
         );
+        // The runner counts its values as CYFR's reader does.
+        let values = wire::scan(&document).values;
+        assert!(
+            prima::json::read_carried(&document, values).is_ok(),
+            "{why}"
+        );
+        assert_eq!(
+            prima::json::read_carried(&document, values - 1),
+            Err(prima::json::Unreadable::TooMany),
+            "{why}"
+        );
         // What the crate hands on reads as what it read.
         let handed_on = wire::to_bytes(read.value());
         let again = wire::read(&handed_on).expect("handed on, it reads");
         assert!(reads_as(again.value(), &case["value"]), "{why}: handed on");
     }
-    for case in cases(&v["refused"], "refused") {
-        let why = s(&case["why"]);
-        let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
-        assert_eq!(
-            wire::read(&document).err(),
-            Some(wire::Unread::Malformed),
-            "{why}"
-        );
+    for (section, refusal) in [
+        ("refused", wire::Unread::Malformed),
+        ("too_deep", wire::Unread::TooDeep),
+    ] {
+        for case in cases(&v[section], section) {
+            let why = s(&case["why"]);
+            let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
+            assert_eq!(wire::read(&document).err(), Some(refusal), "{why}");
+        }
     }
     // A raw control byte in a member's name, which the scan refuses and the
     // parser does not.
@@ -2528,22 +2497,18 @@ fn exact(number: &str) -> (bool, String, i64) {
     (negative, trimmed.to_owned(), scale)
 }
 
-/// The deepest body a runner sends is the deepest a service reads: a
-/// guest's document a call carries, a child's or a tool's args, read to
-/// `MAX_DEPTH`, sits two levels into its body (`crate::imports::invoke`);
-/// a reagent's output, the boundary's own text, nests no deeper than the
-/// component model's types, so the relay's bound is the input's and two.
+/// The deepest body a runner sends is the deepest that is read: a guest's
+/// document a call carries, a child's or a tool's args, sits two levels into
+/// its body (`crate::imports::invoke`), and a reagent's output, the
+/// boundary's own text, nests no deeper than the component model's types.
 #[test]
-fn relay_the_deepest_body_a_runner_sends_is_the_services_bound() {
-    let v = fixture("runner_relay.json");
-    let max = n(&v["max_call_depth"]) as usize;
-    assert_eq!(max, wire::MAX_DEPTH + 2);
+fn relay_the_deepest_body_a_runner_sends_is_the_deepest_that_is_read() {
     let mut args = Map::new();
     args.insert("action".to_owned(), serde_json::json!("search"));
     args.insert("args".to_owned(), Value::Object(Map::new()));
     args.insert("name".to_owned(), serde_json::json!("entry"));
     let around = wire::scan(wire::request_body("tool_call", &args).as_bytes()).depth - 1;
-    assert_eq!(wire::MAX_DEPTH + around, max);
+    assert_eq!(MAX_ARGUMENT_DEPTH + around, prima::json::MAX_DEPTH);
 }
 
 #[test]

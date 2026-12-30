@@ -12,7 +12,7 @@
 //! `never`, when the call is uncertain at once, its effect perhaps done; a
 //! second loss is lost. A `413` is final, too large: the same body is
 //! refused again. An answer that opens and is nested past
-//! `crate::wire::MAX_DEPTH` is final, too deep: the same answer comes
+//! `prima::json::MAX_DEPTH` is final, too deep: the same answer comes
 //! again. A refusal naming `unknown_version`, plain at any version
 //! or sealed, is a host at another version, final and lost. CYFR's own
 //! answers are never asked again. A body past the host's bound is too
@@ -272,7 +272,7 @@ pub enum Outcome {
     Uncertain,
     /// The body is past the host's bound, refused before it was read.
     TooLarge,
-    /// The answer opened, and is nested past `crate::wire::MAX_DEPTH`: the
+    /// The answer opened, and is nested past `prima::json::MAX_DEPTH`: the
     /// same answer comes again, so the call is not asked again, and its
     /// attempt ends.
     TooDeep,
@@ -432,7 +432,7 @@ pub enum Unanswered {
     Lost,
     /// It is a host's at another version of the wire.
     OtherVersion,
-    /// It is nested past `crate::wire::MAX_DEPTH`.
+    /// It is nested past `prima::json::MAX_DEPTH`.
     TooDeep,
 }
 

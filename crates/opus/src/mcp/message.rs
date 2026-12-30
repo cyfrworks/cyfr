@@ -27,6 +27,9 @@ pub(crate) const ARGUMENT_HEADER: &str = "mcp-param-";
 const ENCODED: &str = "=?base64?";
 const ENCODED_END: &str = "?=";
 
+/// The most values of a message a server sends.
+pub(crate) const MAX_VALUES: usize = 1 << 18;
+
 pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
 pub(crate) const INVALID_PARAMS: i64 = -32602;
 /// The codes the current revision has for itself (MCP 2026-07-28, Basic, Error
@@ -166,7 +169,7 @@ pub(crate) fn as_header(value: &str) -> String {
 /// this protocol, and says what came of a request or why nothing did, never
 /// both.
 pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
-    let said = json::read(bytes).ok()?;
+    let said = json::read_within(bytes, MAX_VALUES).ok()?;
     let members = said.as_object()?;
     if members.get("jsonrpc").and_then(Value::as_text) != Some("2.0") {
         return None;
@@ -204,7 +207,7 @@ fn code(error: &Value) -> i64 {
 /// Whether `bytes`, which came with a request turned away, are what only a
 /// server of the current revision says.
 pub(crate) fn is_current(bytes: &[u8]) -> bool {
-    let said = json::read(bytes).ok();
+    let said = json::read_within(bytes, MAX_VALUES).ok();
     said.is_some_and(|said| {
         let code = said.get("error").map(code);
         code.is_some_and(|code| CURRENT_ALONE.contains(&code))

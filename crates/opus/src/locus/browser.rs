@@ -29,6 +29,8 @@ pub(crate) const MAX_TO_HOST: usize = 131_072;
 pub(crate) const MAX_TO_DRIVER: usize = 8_388_608;
 /// The most bytes of an answer, its chunks put together.
 pub(crate) const MAX_RESPONSE: usize = 16_777_216;
+/// The most values of a body the driver sends, and of an answer.
+const MAX_VALUES: usize = 1 << 18;
 /// How long the driver may take to end once it is told to: it says its
 /// windows' tabs a last time, and its Chrome writes what it holds, a
 /// sign-in just made among it.

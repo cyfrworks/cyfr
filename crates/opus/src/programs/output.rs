@@ -261,6 +261,10 @@ impl Written {
     pub(super) async fn line(&mut self) -> Line {
         loop {
             let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
+            // Masked, a line may be longer than it was.
+            if ends.map_or(self.begun.len(), |at| self.looked + at) > 2 * MAX_LINE_BYTES {
+                return self.breaks(Over::driver("too_large"));
+            }
             if let Some(at) = ends {
                 let rest = self.begun.split_off(self.looked + at + 1);
                 let mut line = std::mem::replace(&mut self.begun, rest);
@@ -269,10 +273,6 @@ impl Written {
                 return Line::Said(line);
             }
             self.looked = self.begun.len();
-            // Masked, a line may be longer than it was.
-            if self.begun.len() > 2 * MAX_LINE_BYTES {
-                return self.breaks(Over::driver("too_large"));
-            }
             match self.next().await {
                 Next::Wrote(bytes) => self.begun.extend(bytes),
                 Next::Missed(_) => return self.breaks(Over::driver("dropped")),

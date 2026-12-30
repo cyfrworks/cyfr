@@ -5,7 +5,9 @@
 
 use prima::json::{self, Members, Value};
 
-use super::{MAX_DETAIL_BYTES, MAX_ID_BYTES, MAX_LINE_BYTES, MAX_QUESTION_BYTES, Unread};
+use super::{
+    MAX_DETAIL_BYTES, MAX_ID_BYTES, MAX_LINE_BYTES, MAX_LINE_VALUES, MAX_QUESTION_BYTES, Unread,
+};
 use crate::locus::members::{Taken, Typed, texts};
 
 /// The most bytes of a program's version.
@@ -77,7 +79,9 @@ pub(super) fn message(line: &[u8]) -> Result<(String, Taken), Unread> {
     if line.len() > MAX_LINE_BYTES {
         return Err(Unread::TooLarge);
     }
-    let read = json::read(line).ok().and_then(Members::read);
+    let read = json::read_within(line, MAX_LINE_VALUES)
+        .ok()
+        .and_then(Members::read);
     let mut members = read.map(Taken::of).ok_or(Unread::Unreadable)?;
     let name = members.take("t").ok_or(Unread::Unreadable)?;
     Ok((name, members))

@@ -226,7 +226,7 @@ pub(super) fn environment(
     plain: &[u8],
     programs: &[Program],
 ) -> Option<BTreeMap<String, Variables>> {
-    let whole = json::read_carried(plain).ok()?;
+    let whole = json::read_carried(plain, json::MAX_VALUES).ok()?;
     let whole = whole.as_object().filter(|it| it.len() == programs.len())?;
     let variables = |program: &Program| {
         let given = whole.get(&program.name)?.as_object()?;

@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use cyfr_runner::boundary::{
     self, COUNT_BYTES, Export, Fault, FaultKind, STRING_BYTES, VAL_BYTES, held,
 };
+use prima::json::MAX_DEPTH;
 use serde_json::Value as Json;
 use wasmtime::component::{Component, Val};
 use wasmtime::{Config, Engine};
@@ -584,7 +585,7 @@ fn a_call_nested_past_the_depth_is_refused_before_it_is_read() {
             &format!(r#"{{"v":{}{}}}"#, "[".repeat(levels), "]".repeat(levels)),
         )
     };
-    let within = nested(boundary::MAX_DEPTH - 2);
+    let within = nested(MAX_DEPTH - 2);
     assert_eq!(
         boundary::function_name(within.as_bytes()).as_deref(),
         Ok("t14")
@@ -595,7 +596,7 @@ fn a_call_nested_past_the_depth_is_refused_before_it_is_read() {
         (fault.kind, fault.path.as_str()),
         (FaultKind::Invalid, "/v/0")
     );
-    let past = nested(boundary::MAX_DEPTH - 1);
+    let past = nested(MAX_DEPTH - 1);
     for fault in [
         boundary::function_name(past.as_bytes()).expect_err("too deep"),
         boundary::arguments(&names, past.as_bytes(), u64::MAX).expect_err("too deep"),
@@ -605,7 +606,7 @@ fn a_call_nested_past_the_depth_is_refused_before_it_is_read() {
             (FaultKind::Invalid, ""),
             "{fault:?}"
         );
-        assert!(fault.sentence.contains("4096"), "{fault:?}");
+        assert!(fault.sentence.contains(&MAX_DEPTH.to_string()), "{fault:?}");
     }
 }
 

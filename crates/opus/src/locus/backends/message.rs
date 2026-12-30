@@ -190,7 +190,7 @@ pub(super) fn document(body: &[u8], most: usize, what: &'static str) -> Read<Val
     if body.len() > most {
         return Err(Unread::new(Why::TooLarge, what));
     }
-    json::read_carried(body).map_err(|_| Unread::new(Why::NotJson, "body"))
+    json::read_carried(body, super::MAX_VALUES).map_err(|_| Unread::new(Why::NotJson, "body"))
 }
 
 pub(super) fn text(value: &Value) -> Option<String> {

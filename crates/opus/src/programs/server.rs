@@ -158,7 +158,7 @@ impl Drop for Guest {
 /// What a request of a program's own is answered with: nothing of it is done
 /// here. None for what asks for nothing.
 fn turned_down(line: &[u8]) -> Option<String> {
-    let said = json::read(line).ok()?;
+    let said = json::read_within(line, message::MAX_VALUES).ok()?;
     let asks = said.get("method").is_some();
     let id = said.get("id").filter(|id| asks && **id != Value::Null)?;
     let code = json::read(METHOD_NOT_FOUND.to_string().as_bytes()).ok()?;

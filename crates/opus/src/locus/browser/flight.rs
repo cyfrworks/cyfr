@@ -24,7 +24,7 @@ use super::message::{
     RunEvent, Size, Tabs, ToDriver,
 };
 use super::put::{Frames, Put};
-use super::{MAX_RESPONSE, MAX_TO_HOST, SCREEN_IN_FLIGHT, SCREEN_PART_BYTES, VERSION};
+use super::{MAX_RESPONSE, MAX_TO_HOST, MAX_VALUES, SCREEN_IN_FLIGHT, SCREEN_PART_BYTES, VERSION};
 use crate::locus::members::{Typed, unsaid};
 
 /// The most messages of the screen on their way to whoever sees it, which
@@ -625,7 +625,9 @@ impl Flight {
 
 /// What an answer's text says, or why there is none.
 fn read_answer(text: &[u8]) -> Result<Members, Failed> {
-    let answer = json::read(text).ok().and_then(Members::read);
+    let answer = json::read_within(text, MAX_VALUES)
+        .ok()
+        .and_then(Members::read);
     let mut answer = answer.ok_or(Failed::Lost)?;
     if let Some(Value::Object(done)) = answer.remove("ok") {
         return Ok(done);

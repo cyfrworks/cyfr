@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use prima::digest::Digest;
+use prima::locus::envelope::{self, MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES};
 use prima::locus::host_api::Callback;
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Token};
 use serde_json::{Value, json};
@@ -717,7 +718,7 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
         Reply::Plain(
             format!(
                 r#"{{"v":5,"ok":{}}}"#,
-                support::nested(cyfr_runner::wire::MAX_DEPTH)
+                support::nested(prima::json::MAX_DEPTH)
             )
             .into_bytes(),
         )
@@ -737,7 +738,7 @@ fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_run
     // words, and what CYFR did for the call is not known.
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     let mut service = Service::start();
     let job = probe(
@@ -1040,9 +1041,61 @@ fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_a
 // ============================================================================
 
 #[test]
+fn whatever_args_the_runner_sends_cyfr_reads() {
+    // At each bound the call reaches CYFR, whose own reader takes its body.
+    // One past it, which that reader would take for no call at all, the guest
+    // is told so and nobody is asked.
+    let deep = |levels: usize| format!(r#"{{"a":{}}}"#, support::nested(levels - 1));
+    let many = |values: usize| format!(r#"{{"a":[{}]}}"#, vec!["0"; values - 2].join(","));
+    let job = probe(
+        "in-turn",
+        json!({"ops": [
+            tool_text("entry", "search", &deep(MAX_ARGUMENT_DEPTH)),
+            tool_text("entry", "search", &deep(MAX_ARGUMENT_DEPTH + 1)),
+            run_text(REFERENCE, &deep(MAX_ARGUMENT_DEPTH + 1)),
+            tool_text("entry", "search", &many(MAX_ARGUMENT_VALUES)),
+            tool_text("entry", "search", &many(MAX_ARGUMENT_VALUES + 1)),
+            run_text(REFERENCE, &many(MAX_ARGUMENT_VALUES + 1)),
+        ]}),
+    );
+    let mut service = Service::start();
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let last = service.frame(SOON);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let too_deep = refused(words::INVALID_KIND, &words::request_too_deep());
+    let too_many = refused(words::INVALID_KIND, &words::request_too_many());
+    let done = json!({"ok": {"text": "true"}});
+    assert_eq!(
+        results(&service, &job),
+        [
+            done.clone(),
+            too_deep.clone(),
+            too_deep,
+            done,
+            too_many.clone(),
+            too_many
+        ]
+    );
+    let sent = calls(&service, "tool_call", &job);
+    assert_eq!(sent.len(), 2);
+    for call in sent {
+        let args = call.args.as_object().expect("the args");
+        let body = cyfr_runner::wire::request_body("tool_call", args);
+        let read = envelope::read_request(body.as_bytes());
+        assert_eq!(read.map(|(op, _)| op).as_deref(), Ok("tool_call"));
+    }
+}
+
+#[test]
 fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobody() {
     let bound = 10_000;
-    let deep = support::nested(cyfr_runner::wire::MAX_DEPTH + 1);
+    let deep = support::nested(MAX_ARGUMENT_DEPTH + 1);
     assert!(
         deep.len() <= bound,
         "the deep args are within the size bound"

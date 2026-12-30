@@ -7,10 +7,9 @@
 //! or a guest's own names (backtraces are off, `engine`). A feature's
 //! refusal is the contract's sentence (`crate::engine::unadmitted`).
 
-use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::json::MAX_DEPTH;
+use prima::locus::envelope::{MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES, MAX_BODY_BYTES};
 use prima::locus::host_api::Callback;
-
-use crate::wire::MAX_DEPTH;
 
 /// An attempt whose lease CYFR no longer holds for it.
 pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this attempt's to finish";
@@ -131,6 +130,11 @@ pub fn output_too_large() -> String {
     )
 }
 
+/// A guest's output of more values than CYFR records.
+pub fn output_too_many() -> String {
+    format!("Reagent returned more to record than {MAX_ARGUMENT_VALUES} values")
+}
+
 /// CYFR's answer to `op` nested past the depth a document is read to: the
 /// attempt ends, whatever its guest makes of it.
 pub fn answer_too_deep(op: Callback) -> String {
@@ -138,9 +142,14 @@ pub fn answer_too_deep(op: Callback) -> String {
     format!("Execution error: CYFR's answer to {op} is nested deeper than {MAX_DEPTH} levels")
 }
 
-/// A guest's request nested past the depth a document is read to.
+/// A guest's request nested past the depth CYFR reads of one.
 pub fn request_too_deep() -> String {
-    format!("Request is nested deeper than {MAX_DEPTH} levels")
+    format!("Request is nested deeper than {MAX_ARGUMENT_DEPTH} levels")
+}
+
+/// A guest's request of more values than CYFR reads of one.
+pub fn request_too_many() -> String {
+    format!("Request holds more than {MAX_ARGUMENT_VALUES} values")
 }
 
 // ============================================================================

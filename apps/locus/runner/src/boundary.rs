@@ -59,6 +59,7 @@
 use std::fmt::{self, Write as _};
 
 use prima::b64;
+use prima::json::MAX_DEPTH;
 use prima::locus::envelope::MAX_BODY_BYTES;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use wasmtime::Engine;
@@ -74,9 +75,6 @@ pub const STRING_BYTES: u64 = 24;
 
 /// The bytes the scan keeps for each array in a call: its element count.
 pub const COUNT_BYTES: u64 = 4;
-
-/// The deepest nesting of arrays and objects a call is read to.
-pub const MAX_DEPTH: usize = crate::wire::MAX_DEPTH;
 
 const _: () = assert!(size_of::<Val>() as u64 == VAL_BYTES);
 const _: () = assert!(size_of::<String>() as u64 == STRING_BYTES);

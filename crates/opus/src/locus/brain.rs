@@ -30,6 +30,8 @@ pub(crate) mod value;
 pub(crate) const VERSION: u64 = 21;
 /// The most bytes of one line, either way.
 pub(crate) const MAX_LINE_BYTES: usize = 1_048_576;
+/// The most values of a line of the driver's.
+const MAX_LINE_VALUES: usize = 1 << 16;
 pub(crate) const MAX_ID_BYTES: usize = 256;
 /// The most bytes of what a run of the program's own tool does, and of a
 /// program's words for why it stopped.

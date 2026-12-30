@@ -57,7 +57,7 @@ use std::time::Duration;
 use prima::b64;
 use prima::digest::Digest;
 use prima::locus::authority::Authority;
-use prima::locus::envelope::Retry;
+use prima::locus::envelope::{MAX_ARGUMENT_VALUES, Retry};
 use prima::locus::host_api::Callback;
 use prima::locus::worker::{Assignment, Token};
 use serde_json::{Map, Value};
@@ -69,7 +69,7 @@ use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
 use crate::imports::{Run, Ticket};
 use crate::recipient::Recipient;
 use crate::relay::Relay;
-use crate::wire::{Json, read};
+use crate::wire::{Json, read, scan};
 use crate::words;
 
 /// How often a running attempt renews its lease.
@@ -784,12 +784,9 @@ async fn execute(
     };
     drop(turn);
     match engine.run(&component, imports, input).await {
-        // The result's text is the boundary's own JSON (`crate::boundary`):
-        // nested no deeper than the component model's types, far under the
-        // depth a document is read to, and no integer past 20 digits.
-        Ok(output) => match read(output.as_bytes()) {
+        Ok(output) => match recorded(&output) {
             Ok(json) => Run_::Output(json),
-            Err(_) => unreachable!("the boundary writes JSON a reader reads"),
+            Err(sentence) => Run_::Failed(sentence),
         },
         Err(Failure::Ended(sentence)) => Run_::Failed(sentence),
         // A call its stop kept from being sent: closed as the stop closes
@@ -798,6 +795,18 @@ async fn execute(
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
         Err(Failure::Call(sentence)) => Run_::CallRefused(sentence),
     }
+}
+
+/// A reagent's result `output` as its attempt records it, or the sentence
+/// that says why CYFR would read none of it. Its text is the boundary's own
+/// JSON (`crate::boundary`): nested no deeper than the component model's
+/// types, far under the depth a document is read to, and no integer past 20
+/// digits.
+pub fn recorded(output: &str) -> Result<Json, String> {
+    if scan(output.as_bytes()).values > MAX_ARGUMENT_VALUES {
+        return Err(words::output_too_many());
+    }
+    Ok(read(output.as_bytes()).expect("the boundary writes JSON a reader reads"))
 }
 
 // The reagent's bytes, by its digest, only when they hash to it.

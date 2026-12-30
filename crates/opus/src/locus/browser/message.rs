@@ -12,7 +12,7 @@ use prima::b64;
 use prima::json::{self, Members, Value};
 
 use super::frame;
-use super::{CALL_MAX_BODY, MAX_TO_DRIVER};
+use super::{CALL_MAX_BODY, MAX_TO_DRIVER, MAX_VALUES};
 use crate::locus::members::{Made, Record, Taken, Typed, records, unsaid, words};
 
 /// Bytes, which the wire carries in base64.
@@ -343,6 +343,6 @@ impl ToDriver {
 }
 
 fn message(body: &[u8]) -> Option<(String, Taken)> {
-    let mut members = Taken::of(Members::read(json::read(body).ok()?)?);
+    let mut members = Taken::of(Members::read(json::read_within(body, MAX_VALUES).ok()?)?);
     Some((members.take("t")?, members))
 }

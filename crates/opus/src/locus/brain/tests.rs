@@ -531,6 +531,15 @@ fn every_line_the_vectors_refuse_is_refused_for_its_reason() {
     }
     // One of the most bytes reads.
     assert!(read("driver", &long_line(MAX_LINE_BYTES)).is_ok());
+    // One may say as much in few bytes, up to the most values there are in a
+    // line: the line itself, its members and what is in them.
+    let asks = |values: usize| {
+        let much = vec!["0"; values - 7].join(",");
+        format!(r#"{{"t":"ask","gen":0,"ask":"a","name":"n","arguments":{{"a":[{much}]}}}}"#)
+    };
+    assert!(read("driver", &asks(MAX_LINE_VALUES)).is_ok());
+    let refused = read("driver", &asks(MAX_LINE_VALUES + 1));
+    assert_eq!(refused, Err(Unread::Unreadable));
 }
 
 /// A line of `bytes` that says something.
