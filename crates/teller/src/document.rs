@@ -206,10 +206,19 @@ impl Document {
         found.map(|(_, text)| text.as_str())
     }
 
-    /// Whether this is what a browser may seal: a client's attempt is the
-    /// teller's own to draw a verifier for.
+    /// Whether this is what a browser may seal. An account's tokens are what
+    /// the teller redeemed itself, and a client's attempt is its own to draw a
+    /// verifier for.
     pub(crate) fn is_a_persons(&self) -> bool {
-        self.kind != CredentialKind::OauthClient || self.field(CODE_VERIFIER).is_none()
+        match self.kind {
+            CredentialKind::Oauth => false,
+            CredentialKind::OauthClient => self.field(CODE_VERIFIER).is_none(),
+            CredentialKind::ApiKey
+            | CredentialKind::Bundle
+            | CredentialKind::Registry
+            | CredentialKind::Chat
+            | CredentialKind::Signing => true,
+        }
     }
 
     /// The one text that a request is given or checked with. A bundle has
@@ -374,9 +383,12 @@ mod tests {
         assert!(fields(&document, 2_000, |name| name != "f1999").is_none());
     }
 
-    /// The name is a client's attempt's, and any other's own to use.
+    /// An account's tokens are redeemed here. The verifier's name is a
+    /// client's attempt's, and any other's own to use.
     #[test]
-    fn a_verifier_is_drawn_here_for_a_client_alone() {
+    fn an_account_and_a_client_s_verifier_are_nothing_a_person_seals() {
+        let account = read(CredentialKind::Oauth, r#"{"access_token":"ya29.a"}"#);
+        assert!(!account.unwrap().is_a_persons());
         let document = r#"{"code_verifier":"sample"}"#;
         assert!(
             read(CredentialKind::Bundle, document)

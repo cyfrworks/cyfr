@@ -106,8 +106,6 @@ test("every kind a person enters is sealed as the vectors have it: its document,
   const { cases } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8")) as { cases: Json[] };
   const kinds = new Set<string>();
   for (const { why, binding, aad, document } of cases) {
-    // An account's tokens are typed by nobody.
-    if (binding.kind === "oauth") continue;
     kinds.add(binding.kind);
     const { kind, disclosable, oauth } = binding;
     const destination = kind === "signing" || kind === "bundle" ? undefined : binding.destination;

@@ -88,7 +88,7 @@ The wire protocol defines nine job kinds:
 
 | Job | Refused when |
 |---|---|
-| `seal` | Message names a `kid` that is not an intake key Teller holds; message fails to open under this binding (`binding_mismatch`); or it opens to what is not the kind's own document (`kind_refused`, §4.3) |
+| `seal` | Message names a `kid` that is not an intake key Teller holds; message fails to open under this binding (`binding_mismatch`); or it opens to what is not the kind's own document, or the kind is `oauth`, which Teller alone seals (`kind_refused`, §4.3) |
 | `rewrap` | New binding widens any field—a host, method, path, or turning `disclosable` on (`binding_widened`)—lowers `revision` (raising `revision` is allowed), or changes `home`, `athanor`, `entry`, `kind`, or `placement` |
 | `send` | The binding has no `placement`; kind is `oauth_client`, `signing`, or `bundle` (none attaches to HTTP requests); the placement is in the path or a socket and kind is not `chat` (`kind_refused`); or any rule in §4.4 fails |
 | `exchange` | Kind is not `oauth` paired with an `oauth_client`, the client's destination does not cover the token endpoint, or the endpoint or client ID does not match the binding (`client` and `account` may belong to two athanors of the same home; Sanctum enforces client access) |
