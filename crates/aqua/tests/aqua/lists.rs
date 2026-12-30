@@ -65,7 +65,10 @@ async fn rose(changes: &mut Changes, mark: &mut String) -> bool {
 /// What `$who` is answered as they call `$op`.
 macro_rules! done {
     ($home:ident.$owner:ident, $who:expr, $handlers:ident :: $method:ident, $op:ty, $args:expr) => {{
-        let call = $home.sanctum.gate().admit::<$op>($who, raw(&$args, "k"));
+        let call = $home
+            .sanctum
+            .gate()
+            .admit::<$op>($who, raw(&$args, stringify!($op)));
         let call = call.await.unwrap();
         $handlers::$method(&*$home.$owner, call).await.unwrap()
     }};
@@ -114,7 +117,7 @@ async fn each_hears_of_a_change_in_their_own_lists_and_of_no_other() {
             assert_eq!(told().await, [false, is_other]);
         }
     }
-    let retired = json!({ "name": "ada", "seen": 1, "retired": true });
+    let retired = json!({ "name": "ada", "seen": 1, "text": "You count.", "retired": true });
     done!(home.aqua, &bob, CrewHandlers::set, CrewSet, retired);
     assert_eq!(told().await, [false, true]);
     // The first words of a day make its thread, and the next ones none.
