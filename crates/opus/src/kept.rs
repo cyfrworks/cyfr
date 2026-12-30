@@ -51,7 +51,7 @@ use crate::tables::{
     DROP_ITS_OCCURRENCES, DROP_KEPT, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_RUN,
     DUE_TREE, ENDED_AT, EVENT_BYTES, FORGOTTEN, GIVES_WAY, HISTORY, HISTORY_STANDS, HISTORY_WAITS,
     KEPT, KEPT_UNTIL, KEPT_YIELDS, OpusTables, RUN_BYTES, TENDED, TENDS, TREE_ENDS, TREE_ROW,
-    TREE_SAID, TREE_STANDS, TREE_TOLD, TREE_WAITS, TREES_AHEAD, TURNS,
+    TREE_SAID, TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
 };
 
 /// How long a tree is kept once nobody has its end to read any more: no
@@ -908,11 +908,7 @@ impl Opus {
         let waits = store.write(Lane::Control, move |tx| {
             let (home, at) = (tx.home::<OpusTables>(), tx.now().0 + wait);
             match &of.due {
-                Due::Tree { root, .. } => {
-                    let root = root.to_string();
-                    let waits = [("due_at", stored(at)), ("root_id", Value::Text(&root))];
-                    home.run(TREE_WAITS, waits)?;
-                }
+                Due::Tree { root, stage } => stands(&home, *root, *stage, at)?,
                 Due::History { .. } => {
                     let athanor = of.athanor.to_string();
                     let athanor = ("athanor_id", Value::Text(&athanor));
@@ -953,24 +949,22 @@ impl Opus {
 
     /// Takes back so many of the times a clock that was ahead gave a tree: none
     /// is looked at later than what comes to the same now, nor kept longer than
-    /// one that was read now. What could not be done waits longest, and is tried
-    /// at once then. Says whether there may be more.
+    /// one that was read now. Says whether there may be more.
     async fn sets_back(&self) -> Result<bool, Refusal> {
         let set = self.sanctum.store().write(Lane::Control, |tx| {
             let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
             let mut more = false;
-            let all = Stage::ALL.into_iter();
-            for (stage, retries) in all.flat_map(|stage| [(stage, false), (stage, true)]) {
+            for stage in Stage::ALL {
                 // How long each waits at the most, and until when it does now.
                 let (latest, due_at) = match stage {
-                    _ if retries => (now + NOT_IN_MS, AT_ONCE),
-                    Stage::Over | Stage::Going => (now + UNREAD_MS, AT_ONCE),
+                    Stage::Over | Stage::Going => (now + NOT_IN_MS, AT_ONCE),
+                    // Whatever put it off: one that ended before others goes
+                    // no later than they do.
                     Stage::Told => (now + LATELY_MS, now + LATELY_MS),
                     Stage::Read => (now + KEPT_MS, now + KEPT_MS),
                 };
                 let ahead = [
                     ("state", Value::Text(stage.name())),
-                    ("retries", stored(u64::from(retries))),
                     ("latest", stored(latest)),
                     ("due_at", stored(due_at)),
                     ("kept_until", stored(now + KEPT_MS)),

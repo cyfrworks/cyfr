@@ -994,25 +994,63 @@ async fn runs_whose_ends_were_kept_for_them_go_in_the_order_of_those() {
     }
 }
 
-/// What could not be done of a tree is tried again after its longer wait, which
-/// a clock that was set right by less leaves as it is.
+/// Nobody can say whether something waits for a run.
+struct Unsure;
+
+impl RunReaders for Unsure {
+    fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
+        Err(StoreError::Timeout.into())
+    }
+}
+
+/// What could not be done of a run by a clock that was ahead is done no sooner
+/// for that: one that was told of has its ten minutes from when the clock was set
+/// right, whatever its person stores.
 #[tokio::test]
-async fn what_could_not_be_done_waits_its_own_time() {
-    let kept = Kept::open().await;
-    let root = kept.begins().await;
-    kept.ends(root).await;
-    kept.heard().await;
-    kept.looks().await;
-    let due = kept.clock.now().0 + NOT_IN_MS;
-    let retries =
-        format!("UPDATE opus_trees SET due_at = {due}, retries = 1 WHERE root_id = '{root}'");
-    by_hand(&kept.folder.0, &retries);
-    kept.looks().await;
-    assert_eq!(kept.stage(root), Some(("told".to_owned(), due)));
-    kept.clock.set_back_ms(1);
-    kept.looks().await;
-    let due = kept.clock.now().0 + KEPT_MS;
-    assert_eq!(kept.stage(root), Some(("read".to_owned(), due)));
+async fn a_run_that_was_told_of_keeps_its_ten_minutes_as_the_clock_is_set_right() {
+    let mut full = Full::new([], 1).await;
+    let told = full.kept.begins().await;
+    full.kept.ends(told).await;
+    full.kept.heard().await;
+    full.kept.looks().await;
+    full.runs.push(told);
+    let due = full.kept.clock.now().0 + LATELY_MS;
+    assert_eq!(full.kept.stage(told), Some(("told".to_owned(), due)));
+    full.kept.clock.advance_ms(HELD_MS);
+    full.kept.home.opus.readers = Arc::new(Unsure);
+    full.kept.looks().await;
+    let due = full.kept.clock.now().0 + TROUBLE_MS;
+    assert_eq!(full.kept.stage(told), Some(("told".to_owned(), due)));
+
+    full.kept.home.opus.readers = full.waits.clone();
+    full.kept.clock.set_back_ms(HELD_MS);
+    full.may(0);
+    for (after, left) in [(0, "told"), (LATELY_MS - 1, "told"), (1, "gone")] {
+        full.kept.clock.advance_ms(after);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", left], "{after}");
+    }
+}
+
+/// Nor is one that is kept looked at before the rest of its thirty days is over.
+#[tokio::test]
+async fn a_run_that_is_kept_has_the_rest_of_its_time_as_the_clock_is_set_right() {
+    let mut full = Full::new([], 1).await;
+    let root = full.runs[0];
+    let up = full.kept.stage(root).unwrap().1;
+    full.kept.clock.advance_ms(up - full.kept.clock.now().0);
+    full.kept.home.opus.readers = Arc::new(Unsure);
+    full.kept.looks().await;
+    let due = up + TROUBLE_MS;
+    assert_eq!(full.kept.stage(root), Some(("read".to_owned(), due)));
+
+    full.kept.home.opus.readers = full.waits.clone();
+    full.kept.clock.set_back_ms(DAY_MS);
+    full.kept.looks().await;
+    assert_eq!(full.kept.stage(root), Some(("read".to_owned(), due)));
+    full.kept.clock.advance_ms(DAY_MS + TROUBLE_MS);
+    full.kept.looks().await;
+    assert_eq!(full.stages(), ["gone"]);
 }
 
 /// One that waited long enough for whoever was told of it goes before a newer
@@ -1052,8 +1090,6 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
         of.unwrap().sql
     };
     let (list, _) = named("kept_runs").split_once("-- `history` is").unwrap();
-    let since = named("order_of_ends").split_once("-- For the last of them.");
-    let (_, since) = since.unwrap();
     let before = [
         "DROP TABLE opus_trees; DROP TABLE opus_kept;".to_owned(),
         list.to_owned(),
@@ -1063,7 +1099,6 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
              ('{open}', '{athanor}', 0, 'open', NULL)"
         ),
         named("charged_runs").to_owned(),
-        since.to_owned(),
     ];
     let kept = kept.off_for(0, &before).await;
     let ended = "SELECT 1 FROM opus_trees t JOIN opus_runs r ON r.run_id = t.root_id

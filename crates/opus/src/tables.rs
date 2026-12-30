@@ -296,9 +296,7 @@ arca::statements! { OpusTables;
     TREE_ENDS = update opus_trees set "state = 'over', due_at = :due_at, ended_at = :ended_at"
         where "root_id = :root_id AND state = 'open'";
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
-    TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at, retries = 0" where "root_id = :root_id";
-    // What could not be done of it is tried again then.
-    TREE_WAITS = update opus_trees set "due_at = :due_at, retries = 1" where "root_id = :root_id";
+    TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
     COUNTING = query "SELECT t.counted, t.at_run, t.at_seq FROM opus_trees t WHERE t.root_id = :root_id";
     COUNTS_ON = update opus_trees set "counted = :counted, at_run = :at_run, at_seq = :at_seq"
@@ -315,7 +313,7 @@ arca::statements! { OpusTables;
             CASE WHEN a.history_at <= :now OR a.history_at > :latest THEN a.history END AS history
         FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
     // Nobody has its end to read from now on, and it is kept until then.
-    TREE_TOLD = update opus_trees set "state = 'told', due_at = :due_at, kept_until = :kept_until, retries = 0"
+    TREE_TOLD = update opus_trees set "state = 'told', due_at = :due_at, kept_until = :kept_until"
         where "root_id = :root_id";
     KEPT_UNTIL = query "SELECT coalesce(t.kept_until, 0) AS n FROM opus_trees t WHERE t.root_id = :root_id";
     DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
@@ -329,7 +327,7 @@ arca::statements! { OpusTables;
         ORDER BY t.ended_at, t.root_id LIMIT :most";
     // So many of the times that a clock which was ahead gave.
     TREES_AHEAD = update opus_trees set "due_at = :due_at, kept_until = min(kept_until, :kept_until)" where "rowid IN
-        (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.retries = :retries AND t.due_at > :latest LIMIT :most)";
+        (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
     HISTORY_STANDS = update opus_usage_athanors set "history = :history, history_at = 0" where "athanor_id = :athanor_id";
     HISTORY_WAITS = update opus_usage_athanors set "history_at = :history_at" where "athanor_id = :athanor_id";
     TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
