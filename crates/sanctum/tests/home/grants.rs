@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use sanctum::ops::{VaultAuthorize, VaultProviders};
-use sanctum::testing::{answers_kept, enters_anew, renews};
+use sanctum::testing::{answers_kept, enters_anew, holds_back, renews};
 use sanctum::{Addresses, CameBack};
 
 use super::accounts::goes_and_is_back;
@@ -58,6 +58,20 @@ impl Addresses for Late {
     fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
         self.0.advance_ms(GRANT_MS);
         Box::pin(async { Ok(address()) })
+    }
+}
+
+/// Alice's account is called otherwise while the provider's host is being
+/// found.
+struct Renames<'a>(&'a Home, &'a Caller);
+
+impl Addresses for Renames<'_> {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        Box::pin(async {
+            let renamed = json!({ "entry": ACCOUNT, "name": "Renamed" });
+            answer(self.0.update(self.1, renamed).await);
+            Ok(address())
+        })
     }
 }
 
@@ -115,6 +129,12 @@ fn an_account(entry: &str, revision: u64) -> Value {
         "destination": a_key("It", "api_key", KEY, 1)["destination"],
         "scopes": ["mail.read", "mail.send"],
     })
+}
+
+fn an_account_called(entry: &str, name: &str) -> Value {
+    let mut args = an_account(entry, 1);
+    args["name"] = json!(name);
+    args
 }
 
 /// The tokens the teller seals next, good until `expires_at`.
@@ -848,7 +868,7 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
     );
     let stays = ("Takes the place of".to_owned(), stays);
     let same = an_account(ACCOUNT, 2);
-    assert_eq!(says(same.clone()).await, [stays.clone()]);
+    assert_eq!(says(same.clone()).await, std::slice::from_ref(&stays));
 
     let mut client = a_client(2);
     client["client"]["id"] = json!("client-2");
@@ -858,6 +878,12 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
     other["destination"]["hosts"] = json!(["elsewhere.example"]);
     other["scopes"] = json!(["mail.read"]);
     let of = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+    let mut facts = {
+        let card = asked(home.authorize(&me, raw(other.clone())).await);
+        home.card(&me, card).await.facts.into_iter()
+    };
+    let known_as = facts.find(|it| it.label == "This CYFR is known there as");
+    assert_eq!(known_as.unwrap().value, "client-2");
     let expected = [
         stays,
         of("Until now: client", "client-1"),
@@ -865,6 +891,149 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
         of("Until now: what it asked for", "mail.read, mail.send"),
     ];
     assert_eq!(says(other).await, expected);
+}
+
+/// An account that was called otherwise while its person was at the provider's
+/// page is not the one they signed for in its place, whether that was before
+/// they were back or while the provider was asked. It keeps its new name and
+/// what it was connected as.
+#[tokio::test]
+async fn an_account_that_was_renamed_meanwhile_keeps_its_name() {
+    for is_before in [true, false] {
+        let home = home();
+        let me = home.connected(None).await;
+        let state = home.sent(&me, an_account(ACCOUNT, 2)).await;
+        let renamed = json!({ "entry": ACCOUNT, "name": "Renamed" });
+        let traded = home.grants().len();
+        let came = if is_before {
+            answer(home.update(&me, renamed).await);
+            home.back(&me, &state).await
+        } else {
+            home.tells(tokens("tokens 2", None, None));
+            let during = Renames(&home, &me);
+            let vault = home.sanctum.vault();
+            let came = CameBack {
+                state,
+                code: GrantCode(CODE.to_owned()),
+            };
+            vault.connect(&me, came, &during).await
+        };
+        let refused = came.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "revision_not_next");
+        assert_eq!(home.grants().len() > traded, !is_before);
+        let account = home.whole(&me, ACCOUNT).await;
+        assert_eq!(
+            (&account["name"], &account["revision"]),
+            (&json!("Renamed"), &json!(1))
+        );
+        assert_eq!(
+            home.sends(home.attaches(&me, 1).await).await.envelope.0,
+            "tokens 1"
+        );
+    }
+}
+
+/// Whoever puts another client in the place of one is told how many accounts
+/// have to be connected again: those of its ID at its token address, whoever's
+/// they are. Another secret of the same client cuts nobody off.
+#[tokio::test]
+async fn a_client_that_is_replaced_says_which_accounts_it_cuts_off() {
+    let home = home();
+    let me = home.connected(None).await;
+    let through = async |client: Value| {
+        let card = asked(home.put(&me, raw(client)).await);
+        let facts = home.card(&me, card).await.facts;
+        let mut facts = facts.into_iter();
+        let of = facts.find(|it| it.label == "Accounts connected through it");
+        of.map(|it| it.value)
+    };
+    assert_eq!(through(a_client(2)).await, None);
+    let another = |member: &str, value: &str| {
+        let mut client = a_client(2);
+        client["client"][member] = json!(value);
+        client
+    };
+    let one = Some("1. It has to be connected again.".to_owned());
+    assert_eq!(through(another("id", "client-2")).await, one);
+    let address = "https://id.example/token/of/another";
+    assert_eq!(through(another("exchange_url", address)).await, one);
+    let page = "https://id.example/another/page";
+    assert_eq!(through(another("sign_in_url", page)).await, None);
+
+    let state = home.sent(&me, an_account_called(SECOND, "Second")).await;
+    home.tells(tokens("tokens of the second", None, None));
+    home.back(&me, &state).await.unwrap();
+    let two = Some("2. Each has to be connected again.".to_owned());
+    assert_eq!(through(another("id", "client-2")).await, two);
+}
+
+/// An account is kept with no more scopes than it could be asked for with, so
+/// that it can be connected again whatever its provider says: more than that
+/// is refused as it is connected, and says nothing as it is renewed.
+#[tokio::test]
+async fn an_account_has_no_more_scopes_than_a_card_names() {
+    let many: Vec<_> = (0..65).map(|nth| format!("s{nth}")).collect();
+    let many: Vec<_> = many.iter().map(String::as_str).collect();
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    home.tells(tokens("tokens 1", None, Some(&many)));
+    let refused = home.back(&me, &state).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "scopes_not_kept");
+    assert_eq!(home.known(&me, ACCOUNT).await.1, None);
+
+    let state = home.sent(&me, an_account(ACCOUNT, 1)).await;
+    let ends = home.now() + 30_000;
+    home.tells(tokens("tokens 1", Some(ends), Some(&many[..64])));
+    home.back(&me, &state).await.unwrap();
+    assert_eq!(
+        home.whole(&me, ACCOUNT).await["scopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        64
+    );
+    let leave = home.attaches(&me, 1).await;
+    home.tells(tokens("tokens 2", None, Some(&many)));
+    drop(
+        home.sanctum
+            .vault()
+            .renewed(leave, &Pins::default())
+            .await
+            .unwrap(),
+    );
+    let account = home.whole(&me, ACCOUNT).await;
+    assert_eq!(account["scopes"].as_array().unwrap().len(), 64);
+    // All of them go on the card that asks for them again, and for others.
+    let mut again = an_account(ACCOUNT, 3);
+    again["scopes"] = account["scopes"].clone();
+    asked(home.authorize(&me, raw(again.clone())).await);
+    let others: Vec<_> = (0..64).map(|nth| format!("another{nth}")).collect();
+    again["scopes"] = json!(others);
+    asked(home.authorize(&me, raw(again)).await);
+}
+
+/// An account that a restore holds back is put in use as it is connected
+/// again, and its card says so.
+#[tokio::test]
+async fn an_account_held_back_is_said_to_be_put_in_use() {
+    let home = home();
+    let me = home.connected(None).await;
+    let says = async || {
+        let card = asked(home.authorize(&me, raw(an_account(ACCOUNT, 2))).await);
+        let facts = home.card(&me, card).await.facts;
+        facts.iter().any(|it| it.label == "Until now: in use")
+    };
+    holds_back(&home.sanctum, EntryId::parse(ACCOUNT).unwrap()).await;
+    assert!(says().await);
+    let state = home.sent(&me, an_account(ACCOUNT, 2)).await;
+    // Held back again, or given back, while its person is at the page.
+    let item = ACCOUNT.to_owned();
+    answer(door::gives_back(&home, &me, &alice(), item).await);
+    let refused = home.back(&me, &state).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "revision_not_next");
+    assert_eq!(home.whole(&me, ACCOUNT).await["revision"], 1);
 }
 
 /// What is signed is for the one client that was shown. Another that says the

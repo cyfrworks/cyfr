@@ -15,6 +15,7 @@ use prima::teller::Held;
 use prima::{AthanorId, Class, EntryId, Reason, Refusal};
 
 use crate::Core;
+use crate::deck;
 use crate::grants;
 use crate::live::Live;
 use crate::rows::{AskedGrant, EntryRow, EntryState, Kept, Subject};
@@ -188,7 +189,8 @@ impl Vault {
     }
 
     /// Ends the entry for good, with its shares, every standing answer that
-    /// names it and all that was sealed of it: nothing the home keeps opens
+    /// names it, every card that waits for leave to use it, a borrower's too,
+    /// and all that was sealed of it: nothing the home keeps opens
     /// it again. One that ended already stays so.
     pub fn revoke<'x>(
         &self,
@@ -296,6 +298,7 @@ impl Keeping for Live {
         rows.drop_envelopes(entry)?;
         self.end_of(rows, athanor, &Subject::Entry(entry))?;
         rows.drop_answers_by_entry(entry)?;
+        deck::withdraw_of(rows, entry)?;
         rows.signal(VAULT);
         Ok(())
     }

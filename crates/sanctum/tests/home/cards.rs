@@ -12,7 +12,7 @@ use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
     allows_once, answers_kept, by_device, chat_of, denies, disclosed, ends_at, enters_anew,
-    gives_more, lets, lets_in, makes, neighbour, renews, revokes,
+    gives_more, lets, lets_in, makes, may_do, neighbour, renews, revokes,
 };
 
 use super::*;
@@ -1081,6 +1081,46 @@ async fn leave_for_one_use_ends_with_the_credential_it_was_given_for() {
     home.asked_and(&me, line(5), "allow_once").await;
     enters_anew(&home.sanctum, id(KEY)).await;
     assert_eq!(refused(home.checks(line(5)).await), changed);
+    // An account that may do something else since it was renewed is held to
+    // what it could do, as an answer for good is.
+    home.asked_and(&me, line(6), "allow_once").await;
+    may_do(&home.sanctum, id(KEY), &["mail.send"]).await;
+    assert_eq!(refused(home.checks(line(6)).await), changed);
+}
+
+/// A card that waits for leave to use a credential ends with it, whether it is
+/// open or was left for its person, and one of somebody it is shared with too:
+/// whoever asked is told.
+#[tokio::test]
+async fn a_card_ends_with_the_credential_it_asks_about() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let mut key = a_key("Key", "api_key", KEY, 1);
+    key["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, key).await;
+    home.stores(&me, a_key("Other", "api_key", BOT, 1)).await;
+    home.lends(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let line = |of: &Caller, number| asks(of, number, "code", credential("openai"));
+    let mut cards = Vec::new();
+    for (of, number) in [(&me, 1), (&me, 2), (&him, 1)] {
+        cards.push(asked_card(home.checks(line(of, number)).await));
+    }
+    let left = home.sanctum.store().write(Lane::Normal, {
+        let (sanctum, card) = (home.sanctum.clone(), cards[1]);
+        move |tx| sanctum.cards().leave(tx, card)
+    });
+    left.await.unwrap();
+    let owed = home.owed();
+    answer(home.revoke(&me, KEY).await);
+    assert!(home.waiting(&me).await.is_empty() && home.waiting(&him).await.is_empty());
+    assert!(home.owed() > owed, "whoever asked is told");
+    for (of, card) in [(&me, cards[0]), (&him, cards[2])] {
+        let args = json!({ "card": card, "revision": 0, "verdict": "allow_once" });
+        assert_eq!(why(home.settle(of, raw(args)).await).1, "card_settled");
+    }
 }
 
 /// An answer that ends at a time ends there: the call asks again, and the
