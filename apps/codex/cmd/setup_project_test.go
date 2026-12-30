@@ -89,7 +89,7 @@ const (
 	// workRealEngine names the real docker whose Compose resolves the
 	// folder's configuration, for a run whose start goes through the real
 	// engine (workDocker hands it compose config).
-	workRealEngine = "CYFR_CMD_TEST_REAL_DOCKER"
+	workRealEngine = "CODEX_TEST_REAL_DOCKER"
 )
 
 // workSeesDocker has setup's work, a process of its own, reach the docker
@@ -105,7 +105,7 @@ func workSeesDocker(t *testing.T, dir string) {
 func keepStandInControls() {
 	keeps := workKeeps
 	workKeeps = func(name string) bool {
-		return keeps(name) || name == "FAKE_DOCKER_DIR" || name == "GORACE" || strings.HasPrefix(name, "CYFR_CMD_TEST_")
+		return keeps(name) || name == "FAKE_DOCKER_DIR" || name == "GORACE" || strings.HasPrefix(name, "CYFR_CMD_TEST_") || strings.HasPrefix(name, "CODEX_TEST_")
 	}
 }
 

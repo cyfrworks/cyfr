@@ -244,7 +244,7 @@ const fakeGroupDump = "CYFR_CMD_TEST_GROUP_DUMP"
 // scenario's fakeDocker does, a call's <key>.out on stdout, <key>.err on
 // stderr and <key>.exit its status, its argv appended to log, and runs
 // nothing.
-const fakeDockerAnswers = "CYFR_CMD_TEST_FAKE_DOCKER"
+const fakeDockerAnswers = "CODEX_TEST_FAKE_DOCKER"
 
 // fakeRecord marks a run of this test binary as a curl or an sh a test put
 // on PATH only to see that nothing runs it, or as the installed CYFR app

@@ -54,7 +54,7 @@ fi
 # The stack's containers, where stack.out says them.
 case " $* " in *"label=com.docker.compose.project="*) [ -f "$d/stack.out" ] && exec cat "$d/stack.out" ;; esac
 # Under the real engine, the real Compose resolves the configuration.
-[ "$h" = config ] && [ -n "$CYFR_CMD_TEST_REAL_DOCKER" ] && exec "$CYFR_CMD_TEST_REAL_DOCKER" "$@"
+[ "$h" = config ] && [ -n "$CODEX_TEST_REAL_DOCKER" ] && exec "$CODEX_TEST_REAL_DOCKER" "$@"
 [ -f "$d/$k.out" ] && cat "$d/$k.out"
 [ -f "$d/$k.exit" ] && exit "$(cat "$d/$k.exit")"
 exit 0

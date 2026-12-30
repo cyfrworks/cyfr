@@ -196,6 +196,9 @@ type updateScenario struct {
 	// composes are the docker-compose.yml each release's scaffold ships,
 	// by version; a release with none ships the repository's.
 	composes map[string]string
+	// caddyfiles are the Caddyfile each release's scaffold ships, by
+	// version; a release with none ships none.
+	caddyfiles map[string]string
 }
 
 // The scaffold files the scenarios' release manages: two the project
@@ -226,6 +229,12 @@ func (f fakeScaffold) File(name string) ([]byte, bool) {
 			return []byte(compose), true
 		}
 		return shippedCompose(f.s.t), true
+	}
+	if name == "Caddyfile" {
+		if caddy, ok := f.s.caddyfiles[f.v]; ok {
+			return []byte(caddy), true
+		}
+		return nil, false
 	}
 	example, ok := f.s.examples[f.v]
 	if name != ".env.example" || !ok {

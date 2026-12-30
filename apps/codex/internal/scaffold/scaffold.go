@@ -306,9 +306,10 @@ const (
 var SeccompProfiles = []string{KeeperProfile, ContainerProfile}
 
 // IsManaged is whether path is a file that is CYFR's own, which an update
-// writes over: a seccomp profile, and everything under wit/. It is the one
-// policy for what `cyfr update` overwrites, snapshots and `cyfr restore` puts
-// back.
+// writes over directly: a seccomp profile, and everything under wit/.
+// docker-compose.yml and Caddyfile are not managed here because `cyfr update`
+// compares them against the previous release, shows any operator edits, and
+// replaces them at the switch while keeping the old files in the snapshot.
 func IsManaged(path string) bool {
 	return slices.Contains(SeccompProfiles, path) || path == "wit" || strings.HasPrefix(path, "wit/")
 }
