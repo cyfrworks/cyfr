@@ -1545,6 +1545,19 @@ async fn what_is_copied_of_a_built_tincture_is_part_of_what_was_allowed() {
     assert_eq!(home.state(card).await, "settled");
     home.says(anew, "allow_once").await.unwrap();
     assert_eq!(copied(&home).await, pages);
+
+    // A copy of a reagent is of its version, whatever its source is by then.
+    let home = Turned::new().await;
+    home.does("build.compile", json!({ "entry": "r:local.made" }))
+        .await;
+    home.home.tasks.settle().await;
+    let forks = json!({ "entry": "r:local.made:1.0.0", "into": "r:local.mine" });
+    let card = home.asked("entry.fork", &forks).await;
+    home.says(card, "allow_once").await.unwrap();
+    let content = json!({ "text": "another" });
+    let file = json!({ "entry": "r:local.made", "at": NOW, "path": "notes", "content": content });
+    home.does("source.write", file).await;
+    home.goes("entry.fork", &forks).await;
 }
 
 #[tokio::test]

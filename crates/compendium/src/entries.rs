@@ -348,7 +348,11 @@ impl Entries {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let held = core.held(&rows, &from)?;
                 let blob = held.blob(&rows);
-                let source = built_from(&rows, &held)?;
+                // Any other copy is of the version alone.
+                let source = match from.kind {
+                    EntryKind::Tincture => built_from(&rows, &held)?,
+                    EntryKind::Reagent | EntryKind::Scroll => None,
+                };
                 Ok::<_, Refusal>((held, blob, source))
             }
         });
