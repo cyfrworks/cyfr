@@ -375,9 +375,11 @@ here, is that node's which has it, and is made no other's before that is over.
 
 If the home is known here by the old node's word still, all that it runs here ends
 first, which takes a few seconds. Nothing that the old node says of it is heeded after, and
-nothing that it said before is in the way of NODE. Typed with the node that has the home
-here already it changes nothing, but where that one is told to: what it said was counted
-as far as it goes, and is counted anew by this.`,
+nothing that it said before is in the way of NODE.
+
+Typed with the node that places the home here already it changes nothing. The one exception
+is where that node says to type it: what it says of the home is numbered, no number is left
+after the last, and this has it begin anew.`,
 	},
 	{
 		name: "node list", typed: "node list [--json]", asked: true,
