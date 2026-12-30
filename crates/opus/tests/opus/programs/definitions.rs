@@ -598,6 +598,10 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let fact = |label: &str, value: String| (label.to_owned(), value);
     let runs = fact("Command", "cyfr-claude-code claude".to_owned());
     let reach = fact("May reach", "a.example".to_owned());
+    let folder = fact(
+        "Folder",
+        "None: what it writes is gone as each session ends".to_owned(),
+    );
 
     let (moved, renewed) = (key(model, far), holds("TOKEN", other));
     let shown = shows(json!([zone("CET"), renewed]), json!([moved])).await;
@@ -610,6 +614,7 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         fact("New provider keys", row(moved.clone())),
         runs.clone(),
         reach.clone(),
+        folder.clone(),
         fact("Until now", was),
     ];
     assert_eq!(shown, expected);
@@ -631,6 +636,7 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         runs.clone(),
         fact("Environment", row(zone("UTC"))),
         reach.clone(),
+        folder.clone(),
         fact(
             "Until now",
             format!("Also in its environment: TOKEN; The key for anthropic: {model} at {near}"),
@@ -645,6 +651,7 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         fact("Environment", row(zone("UTC"))),
         fact("Provider keys", "None".to_owned()),
         reach,
+        folder,
         fact(
             "Until now",
             "Also in its environment: TOKEN; Also a key for: anthropic".to_owned(),
