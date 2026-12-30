@@ -36,6 +36,13 @@ pub use outside::Outside;
 /// and in order: Opus's own, and the one below it that its tables name.
 pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
+/// Speaks for the programs of `opus`'s people to the service that runs them, as
+/// a home that is started does: a process whose session is over is ended by
+/// nobody else.
+pub fn speaks(opus: &Opus) -> prima::task::Work {
+    opus.speaks_for_programs()
+}
+
 /// A run a test's Opus was asked to start.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Started {
