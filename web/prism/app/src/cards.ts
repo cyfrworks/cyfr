@@ -321,16 +321,18 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   }
 
   /** What is said of a question stands beside that question alone, and that it was answered beside none that waits. */
+  const isPast = (at: HTMLElement, of?: string) => of !== undefined && (shown?.question !== of || (at === said && shown.waits));
+
   function keep(): void {
-    if (word?.of !== undefined && (shown?.question !== word.of || (word.at === said && shown.waits))) hush();
+    if (word && isPast(word.at, word.of)) hush();
   }
 
-  /** Says something under the card, in place of what was said there. */
+  /** Says something under the card, in place of what was said there, unless it is of a question that is past. */
   function tell(at: HTMLElement, words: string, of?: string): void {
+    if (isPast(at, of)) return;
     hush();
     word = { at, of };
     at.textContent = words;
-    keep();
   }
 
   /** Does something with the card, or with the question `of` that it asks, and says beside it what came of that. */

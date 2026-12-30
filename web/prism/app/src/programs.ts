@@ -123,6 +123,12 @@ const NOT_DONE = {
   unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
 };
 
+/** How much of its folder a program fills, in the megabytes its limit is said in: something is never said to be nothing. */
+function filled(count: number): string {
+  const [megabytes, least] = [count / 2 ** 20, 0.1];
+  return count > 0 && megabytes < least ? `less than ${least.toLocaleString()}` : megabytes.toLocaleString(undefined, { maximumFractionDigits: 1 });
+}
+
 /** What is said of a folder once it was emptied. */
 const GONE = "What was in it is gone.";
 
@@ -133,7 +139,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   let close = () => {};
   /** Turns at what is shown of one program, below the list. */
   const turn = turns();
-  ends.push(() => close());
+  // What was asked for and opens after that is shown nowhere.
+  ends.push(() => (turn(), close()));
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   /** Ends a session of a program that is at no terminal. */
   const ending = (program: string, session: string, again: () => unknown) => sure(`End ${session}`, async () => {
@@ -171,8 +178,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (isWanted() && page.say(sentence)));
     if (!answer || !isWanted()) return;
     const { megabytes, folder, bytes: count } = answer.folder;
-    // In the megabytes the limit is said in.
-    const held = count === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${(count / 2 ** 20).toLocaleString(undefined, { maximumFractionDigits: 1 })} of them.`;
+    const held = count === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${filled(count)} of them.`;
     const closes = button("Close", () => (turn(), terminal.replaceChildren()));
     /** What was read of it until now is of before, and is said no more. */
     const emptied = () => {
