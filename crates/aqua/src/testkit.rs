@@ -55,6 +55,7 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
 /// What makes the file of a closed home one that was left before a message and
 /// a turn said by which right they were asked for.
 pub const BEFORE_RIGHTS: &str = "
+    DROP TABLE aqua_seen;
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN began_after;
