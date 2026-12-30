@@ -75,23 +75,78 @@ type Group struct {
 	// and unheld that it does not, which nothing here changes.
 	held   bool
 	unheld error
+	// trial is the one that is under way, or nil.
+	trial *trial
+}
+
+// trial is the storage being asked whether it holds a write to its condition,
+// once for all who wait to know.
+type trial struct {
+	// over is closed once err is what came of it.
+	over chan struct{}
+	err  error
+	// waits is how many wait for it, which is the group's mu's. ends ends it once
+	// nobody does.
+	waits int
+	ends  context.CancelFunc
 }
 
 // Ready fails unless the storage answers, and holds a write to what is to be
-// so for it. That it does is asked until it was once.
+// so for it. That it does is asked until it was once, for all who wait for it
+// together. Each of them waits as long as it has itself.
 func (g *Group) Ready(ctx context.Context) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.held || g.unheld != nil {
+		defer g.mu.Unlock()
 		return g.unheld
 	}
-	ctx, done := context.WithTimeout(ctx, 2*smallWithin)
-	defer done()
-	err := Probe(ctx, prefixed{g.Storage, g.Prefix}, g.Node)
-	if g.held = err == nil; errors.Is(err, ErrUnheld) {
-		g.unheld = err
+	if ctx.Err() != nil {
+		defer g.mu.Unlock()
+		return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx))
 	}
-	return err
+	if g.trial == nil {
+		g.trial = g.tries()
+	}
+	now := g.trial
+	now.waits++
+	g.mu.Unlock()
+	select {
+	case <-now.over:
+		return now.err
+	case <-ctx.Done():
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if now.waits--; now.waits == 0 {
+		now.ends()
+		if g.trial == now {
+			g.trial = nil // Whoever asks next has one that goes on.
+		}
+	}
+	return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx))
+}
+
+// tries begins a trial.
+func (g *Group) tries() *trial {
+	ctx, ends := context.WithTimeout(context.Background(), 2*smallWithin)
+	now := &trial{over: make(chan struct{}), ends: ends}
+	go func() {
+		defer ends()
+		now.err = Probe(ctx, prefixed{g.Storage, g.Prefix}, g.Node)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		switch {
+		case now.err == nil:
+			g.held = true
+		case errors.Is(now.err, ErrUnheld):
+			g.unheld = now.err
+		}
+		if g.trial == now {
+			g.trial = nil
+		}
+		close(now.over)
+	}()
+	return now
 }
 
 // of is what is the home's own.
