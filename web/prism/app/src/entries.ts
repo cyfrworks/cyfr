@@ -15,7 +15,7 @@ type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
-const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 const kindOf = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "list" : typeof value);
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";

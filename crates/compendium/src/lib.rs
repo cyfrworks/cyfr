@@ -164,16 +164,6 @@ impl Core {
         Ok(rows::last(rows, entry, active.as_ref())?.changes)
     }
 
-    /// What the version of `entry` that runs says of itself, where one does.
-    fn active(
-        &self,
-        rows: &impl arca::ScopedRead,
-        entry: &EntryRef,
-    ) -> Result<Option<Manifest>, Refusal> {
-        let active = rows::find(rows, &entry.unversioned())?;
-        Ok(active.map(|it| it.manifest))
-    }
-
     /// The bytes some row of this crate's said it holds.
     async fn bytes(&self, blob: &BlobRef) -> Result<Vec<u8>, Refusal> {
         #[cfg(feature = "testkit")]

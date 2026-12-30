@@ -229,6 +229,27 @@ impl Fact {
 }
 
 impl Fact {
+    /// The same of a list, every item of it whole. A card has no room for more
+    /// than it shows, and is not raised.
+    pub fn whole<'t>(label: &str, items: impl IntoIterator<Item = &'t String>) -> Vec<Self> {
+        let mut pieces: Vec<String> = Vec::new();
+        for item in items {
+            let item = spelled(item);
+            match pieces.last_mut() {
+                Some(piece) if piece.chars().count() + 2 + item.chars().count() <= PIECE_CHARS => {
+                    piece.push_str(", ");
+                    piece.push_str(&item);
+                }
+                _ => pieces.push(item),
+            }
+        }
+        let written = |value| Self {
+            untrusted: true,
+            ..Self::said(label, value)
+        };
+        pieces.into_iter().map(written).collect()
+    }
+
     /// Names that a model or an outsider wrote: how many there are, as many of
     /// them as there is room for, and how many are not shown. None of them is
     /// shown in part, but for one that is longer than a fact by itself.
