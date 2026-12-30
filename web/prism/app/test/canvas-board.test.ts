@@ -1025,6 +1025,58 @@ test("a material's picture is charged once for each way it is read, and again as
   assert.deepEqual([made.viewports.ledger.total, drawing.count("picture"), home.asked("asset").length], [3 * solid + picture, 1, 1]);
 });
 
+/** What a person sees of the yard's one material, and what it holds: the file asked for last, the picture made last, what is said beside the scene, and the ledger. */
+const dressed = ({ home, drawing, node, made }: Opened) => ({
+  file: home.asked("asset").at(-1),
+  picture: drawing.did.filter(([what]) => what === "picture").at(-1),
+  says: words(node("yard"), "cv-scene-note"),
+  held: made.viewports.ledger.total,
+});
+
+for (const was of ["picture", "refusal"]) {
+  test(`a material whose picture's name comes to stand for another file is drawn with that file, whatever the last one's ${was} was`, async () => {
+    const before = wood(1, 21_846);
+    const now: Asset = { ...wood(2, 5_462), asset: before.asset, width: 32, height: 32 };
+    const files: Record<string, ArrayBuffer> = { [now.blob]: png(32, 32).buffer as ArrayBuffer, ...(was === "picture" ? { [before.blob]: png(64, 64).buffer as ArrayBuffer } : {}) };
+    const scene = yard()[0] as NodeView;
+    const opened = await canvas([scene, box(1)], { assets: [before], files });
+    await settle(8);
+    assert.deepEqual([opened.home.asked("asset"), opened.drawing.count("picture")], [[{ blob: before.blob }], was === "picture" ? 1 : 0]);
+    // The name was let go of and taken again in between: both changes tell the box as it is now.
+    const current = { ...box(1), changed: 6 };
+    opened.drawing.did.length = 0;
+    for (const revision of [5, 6]) {
+      opened.home.says("canvas.changes", batch(revision, [current], [], [now]));
+      await settle(8);
+    }
+    // The last picture goes once nothing is drawn with it.
+    assert.deepEqual(opened.drawing.did.map(([what]) => what).filter((what) => what !== "frame" && what !== "resize"), ["picture", "set", ...(was === "picture" ? ["picture let go"] : [])]);
+    const fresh = await canvas([scene, current], { assets: [now], files });
+    await settle(8);
+    assert.deepEqual(dressed(opened), dressed(fresh));
+    assert.deepEqual([fresh.home.asked("asset"), dressed(fresh).picture, dressed(fresh).says], [[{ blob: now.blob }], ["picture", 32, 32, 1], [""]]);
+  });
+}
+
+test("one file is one picture of a scene by whatever names its materials have for it: it is read once, held once, and said to be missing by the name it has now", async () => {
+  const file = wood(1, 21_846);
+  const oak: Asset = { ...file, asset: "oak" };
+  const named = (node: string, texture: string, changed = 1) => ({ ...view(node, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture } } }, { inside: "yard" }), changed });
+  const [solid, held] = [12 * 96 + 64, Math.ceil((64 * 64 * 4 * 4) / 3)];
+  for (const absent of [false, true]) {
+    const { home, made, drawing, node } = await canvas([yard()[0] as NodeView, named("a", "wood_1"), named("b", "oak")], { assets: [file, oak], files: absent ? {} : { [file.blob]: png(64, 64).buffer as ArrayBuffer } });
+    await settle(8);
+    const missing = (...names: string[]) => [absent ? names.map((name) => `A material's picture is not drawn: ${name} could not be read.`).join(" ") : ""];
+    const seen = () => [home.asked("asset").length, drawing.count("picture"), made.viewports.ledger.total, drawing.live.get("yard")?.size, words(node("yard"), "cv-scene-note")];
+    const once = [1, absent ? 0 : 1, 2 * solid + (absent ? 0 : held), absent ? 0 : 1];
+    assert.deepEqual(seen(), [...once, missing("wood_1", "oak")]);
+    // Its first name goes: what was made of the file stays, or what was said of it.
+    home.says("canvas.changes", batch(6, [named("a", "oak", 6)], [], [oak]));
+    await settle(8);
+    assert.deepEqual([...seen(), drawing.count("picture let go")], [...once, missing("oak"), 0]);
+  }
+});
+
 /** The scenes `yard` and `hall`, each a box with a picture of its own, on a screen that gives room for `room` such scenes. What is asked for of `slow` comes when the test has it come. */
 async function twoScenes(room: number, slow: Asset) {
   const [box_bytes, picture_bytes] = [12 * 96 + 64, Math.ceil((64 * 64 * 4 * 4) / 3)];
