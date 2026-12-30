@@ -427,7 +427,7 @@ mod tests {
             manifest: None,
             line: None,
             entry: None,
-            entry_bound: None,
+            stood: None,
             shown: "{}".to_owned(),
             thread: None,
             audience_rev: None,

@@ -12,7 +12,7 @@ use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::teller::Held;
-use prima::{AthanorId, Class, EntryId, Reason, Refusal};
+use prima::{AthanorId, Class, EntryId, Reason, Refusal, SessionId};
 
 use crate::Core;
 use crate::deck;
@@ -228,13 +228,15 @@ pub(crate) trait Keeping: Send + Sync {
         entry: EntryId,
     ) -> Result<(), Refusal>;
 
-    /// The account of `athanor` that waits at `now` for what hashes to
-    /// `brought`, and what its person asked for (`Vault::connect`).
-    /// Whatever waits for nobody, or for somebody else, is refused alike.
+    /// The account of `athanor` that waits at `now` for `session` to bring
+    /// what hashes to `brought`, and what its person asked for
+    /// (`Vault::connect`). Whatever waits for nobody, for somebody else or
+    /// for another session is refused alike.
     fn waiting(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
+        session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal>;
@@ -307,9 +309,10 @@ impl Keeping for Live {
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
+        session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
-        grants::waiting(rows, athanor, brought, now)
+        grants::waiting(rows, athanor, session, brought, now)
     }
 }

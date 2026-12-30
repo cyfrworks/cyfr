@@ -40,7 +40,8 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::BROKEN;
 use super::held::{Live, lock};
-use super::output::{Line, Written};
+use super::output::{LONGEST_LINE_BYTES, Line, Written};
+use super::queue;
 use super::rows::CORRUPT;
 use super::sessions::{Enter, SESSION_OVER, entering, stands};
 use crate::Opus;
@@ -83,10 +84,12 @@ const RETRY_EVERY: Duration = Duration::from_secs(1);
 const FOUND_WITHIN: Duration = Duration::from_secs(10);
 /// The most bytes of an answer that wait here for the driver to take them.
 const MAX_WAITING_BYTES: usize = 256 << 10;
-/// The most bytes of what a program says itself that are kept while nobody
-/// asks for it. Past them no more is read, of its requests either, until
-/// somebody does.
+/// The most bytes that what a program says itself is kept in while nobody
+/// asks for it, and what keeping a line takes beside its own bytes and its
+/// place. While its longest line might go past them no more is read, of its
+/// requests either.
 const MAX_KEPT_BYTES: usize = 8 << 20;
+const LINE_BYTES: usize = 32;
 
 /// The room the bodies of requests have at once: the home's, and each
 /// person's share of it.
@@ -138,11 +141,37 @@ pub(super) struct Kept {
 
 #[derive(Default)]
 struct Lines {
-    next: VecDeque<Vec<u8>>,
-    bytes: usize,
+    /// Each in no more than its own bytes take.
+    next: VecDeque<Box<[u8]>>,
+    /// What they are kept in beside their places.
+    beside: usize,
     over: Option<Over>,
     /// Whether somebody reads for whoever has the session.
     is_read: bool,
+}
+
+impl Lines {
+    fn keeps(&mut self, line: Vec<u8>) {
+        self.beside += line.len() + LINE_BYTES;
+        queue::keeps(&mut self.next, line.into());
+    }
+
+    /// Whether the longest line there is would still fit, with the place it
+    /// takes.
+    fn has_room(&self) -> bool {
+        let places = queue::places(&self.next) * size_of::<Box<[u8]>>();
+        places + self.beside + LONGEST_LINE_BYTES + LINE_BYTES <= MAX_KEPT_BYTES
+    }
+
+    fn takes(&mut self) -> Option<Vec<u8>> {
+        let line = self.next.pop_front()?;
+        self.beside -= line.len() + LINE_BYTES;
+        // The places go with the last that was in one.
+        if self.next.is_empty() {
+            self.next = VecDeque::new();
+        }
+        Some(line.into())
+    }
 }
 
 impl Kept {
@@ -153,8 +182,7 @@ impl Kept {
             let more = self.more.notified();
             {
                 let mut lines = lock(&self.lines);
-                if let Some(line) = lines.next.pop_front() {
-                    lines.bytes -= line.len();
+                if let Some(line) = lines.takes() {
                     self.taken.notify_one();
                     return Line::Said(line);
                 }
@@ -169,10 +197,7 @@ impl Kept {
     fn keeps(&self, line: Line) {
         let mut lines = lock(&self.lines);
         match line {
-            Line::Said(line) => {
-                lines.bytes += line.len();
-                lines.next.push_back(line);
-            }
+            Line::Said(line) => lines.keeps(line),
             Line::Over(over) => {
                 lines.over.get_or_insert(over);
             }
@@ -180,11 +205,12 @@ impl Kept {
         self.more.notify_one();
     }
 
-    /// Once there is room for more.
+    /// Once there is room for whatever comes next. Nothing is lost by the wait:
+    /// the process is not read meanwhile, and waits as well.
     async fn has_room(&self) {
         loop {
             let taken = self.taken.notified();
-            if lock(&self.lines).bytes <= MAX_KEPT_BYTES {
+            if lock(&self.lines).has_room() {
                 return;
             }
             taken.await;
@@ -738,4 +764,60 @@ async fn any(each: &mut Vec<BoxFuture<'static, Id>>) -> Id {
         Poll::Pending
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl Lines {
+        /// What they are kept in, with the places nothing is in.
+        fn held_bytes(&self) -> usize {
+            self.next.capacity() * size_of::<Box<[u8]>>() + self.beside
+        }
+    }
+
+    /// Whether `kept` has room for more just now.
+    async fn has_room(kept: &Kept) -> bool {
+        tokio::select! {
+            biased;
+            () = kept.has_room() => true,
+            () = std::future::ready(()) => false,
+        }
+    }
+
+    /// Lines that say nothing are kept in as much as any, and the last that
+    /// there is room for may be the longest there is.
+    #[tokio::test]
+    async fn what_waits_for_its_reader_is_held_to_the_byte() {
+        let longest = LONGEST_LINE_BYTES;
+        for bytes in [0, 100, 1 << 20, longest] {
+            let kept = Kept::default();
+            let says = |bytes| kept.keeps(Line::Said(vec![b'x'; bytes]));
+            let held = || lock(&kept.lines).held_bytes();
+            let mut lines = 0;
+            while has_room(&kept).await {
+                says(bytes);
+                lines += 1;
+                assert!(held() <= MAX_KEPT_BYTES, "{lines} of {bytes}");
+            }
+            // It waits for the first that is taken away, or for as many as
+            // make room for the longest.
+            let waits = async {
+                kept.has_room().await;
+                says(longest);
+                assert!(held() <= MAX_KEPT_BYTES, "{lines} of {bytes}");
+            };
+            let reads = async {
+                for _ in 0..=lines {
+                    assert!(matches!(kept.line().await, Line::Said(_)));
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::join!(waits, reads);
+            // Once somebody read them there is all of it again.
+            assert!(has_room(&kept).await);
+            assert_eq!(held(), 0);
+        }
+    }
 }

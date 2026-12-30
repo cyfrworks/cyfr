@@ -83,21 +83,6 @@ pub(crate) fn is_nothing(value: &Value) -> bool {
     value.as_object().is_some_and(Members::is_empty)
 }
 
-/// How many lists and objects of `value` are in one another.
-pub(crate) fn depth(value: &Value) -> usize {
-    match value {
-        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) | Value::Text(_) => 0,
-        Value::List(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
-        Value::Object(members) => {
-            1 + members
-                .iter()
-                .map(|(_, value)| depth(value))
-                .max()
-                .unwrap_or(0)
-        }
-    }
-}
-
 /// A document that may hold what a person typed: every text of it is
 /// overwritten when it is dropped.
 #[derive(Clone, PartialEq)]

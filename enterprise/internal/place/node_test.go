@@ -25,6 +25,9 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -125,6 +128,52 @@ type node struct {
 	// that asks at the last socket.
 	dials  string
 	ending func() error
+	// wraps has something be done as its rows are written, or is nil.
+	wraps func(*store.Store) Rows
+}
+
+// buckets are the object storage of each test, which all its nodes share.
+var buckets sync.Map
+
+func bucketOf(t *testing.T) *replicatest.Bucket {
+	t.Helper()
+	is, had := buckets.Load(t)
+	if !had {
+		is, _ = buckets.LoadOrStore(t, replicatest.New(t))
+	}
+	return is.(*replicatest.Bucket)
+}
+
+// books is the node's part of the storage, as cyfr-hostd has it.
+func (n *node) books(says *slog.Logger) *places.Book {
+	n.Helper()
+	path := filepath.Join(n.root, "bucket.env")
+	must(n.T, os.WriteFile(path, []byte(replicatest.KeyFile()), 0o600))
+	key, err := replica.ReadKey(path)
+	must(n.T, err)
+	return &places.Book{Key: n.key, Rows: n.rows, Log: says, Group: &replica.Group{
+		Storage: &replica.S3{Bucket: replicatest.Name, Region: replicatest.Region, Endpoint: bucketOf(n.T).URL, Key: key, Client: replica.NewClient(), Now: time.Now},
+		Node:    n.key.ID(), Prefix: "group/", Log: says,
+	}}
+}
+
+// claims has the home be kept in the storage, and be the node's by its claim since that
+// opening, offered to another or to none.
+func (n *node) claims(home string, opening int64, offered string) {
+	n.Helper()
+	text, err := json.Marshal(replica.Claim{Home: home, Owner: n.self, OfferedTo: offered, Generation: opening, Runs: []replica.Run{}, Write: "a-write"})
+	must(n.T, err)
+	bucketOf(n.T).Put("group/homes/"+home+"/claim", text)
+	_, err = n.rows.Witness(home, store.Mark{Generation: opening})
+	must(n.T, errors.Join(err, n.rows.Replicate(home, true)))
+}
+
+// lastOf is the last opening of the home by its claim.
+func (n *node) lastOf(home string) int64 {
+	n.Helper()
+	claim, err := replica.ReadClaim(bucketOf(n.T).Get("group/homes/" + home + "/claim"))
+	must(n.T, err)
+	return claim.Generation
 }
 
 // begins is a new node, which runs virtual machines where it has memory for some.
@@ -154,9 +203,12 @@ func (n *node) opens() {
 	must(n.T, err)
 	says := slog.New(slog.NewTextHandler(n.log, nil))
 	n.locus = &locusdir.Locus{At: n.locus.At, Folder: n.locus.Folder, Log: says}
-	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now}
+	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now, Book: n.books(says)}
 	if n.gauge != nil {
 		config.Gauge = n.gauge
+	}
+	if n.wraps != nil {
+		config.Rows = n.wraps(n.rows)
 	}
 	must(n.T, Hold(n.rows, n.locus))
 	n.Pool, err = New(config)

@@ -211,7 +211,7 @@ Once connected, request and response bodies stream both ways within the job's li
 | Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
-| Upstream never ends | The job's deadline and byte limit terminate it |
+| Upstream never ends | The job's deadline and byte limit terminate it; the home marks the call `uncertain`, and says of the limit that the answer went past it |
 
 ### 4.5 Exchange
 

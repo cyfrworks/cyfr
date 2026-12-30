@@ -30956,6 +30956,7 @@
                       "height": 4096,
                       "media": "ktx2",
                       "model": {
+                        "drawn": 1000000,
                         "geometry_bytes": 9007199254740991,
                         "high": {
                           "x": 10000000000,
@@ -30974,7 +30975,6 @@
                         "parts": 1000000,
                         "plays": 1000000,
                         "surfaces": true,
-                        "triangles": 1000000,
                         "vertices": 1000000
                       },
                       "size": 9007199254740991,
@@ -31145,6 +31145,7 @@
                 "height": 4096,
                 "media": "ktx2",
                 "model": {
+                  "drawn": 1000000,
                   "geometry_bytes": 9007199254740991,
                   "high": {
                     "x": 10000000000,
@@ -31163,7 +31164,6 @@
                   "parts": 1000000,
                   "plays": 1000000,
                   "surfaces": true,
-                  "triangles": 1000000,
                   "vertices": 1000000
                 },
                 "size": 9007199254740991,

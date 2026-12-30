@@ -2,10 +2,17 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
+import { text } from "node:stream/consumers";
 import { model } from "../../tests/slice-proof/model.mjs";
 import { asked } from "../../tests/slice-proof/asked.mjs";
-import { proof, refused, login, asChannel, confirmed, authority, destination, settle, token, until } from "../teller-proof/home.mjs";
+import { proof, refused, login, asChannel, cell, confirmed, authority, destination, settle, token, until, work } from "../teller-proof/home.mjs";
 import { channels, pair } from "./bridges.mjs";
+
+/** The script the README gives for a token of one's own, as it stands there. */
+const SCRIPT = readFileSync("README.md", "utf8").split("**A script of yours.**")[1].match(/^```js\n(.*?)^```$/ms)[1];
 
 const inventory = async (who) => Promise.all(["thread.list", "crew.list"].map((op) => who.call(op, {})));
 
@@ -104,6 +111,25 @@ async function exercise(ctx, platform) {
   return bot;
 }
 
+// The README's script, run as it says, asks and prints what the Aqua answers.
+// The key its turn needs is allowed by its person, whom it told to.
+async function script({ alice, cards }, secret) {
+  const file = work + "/ask.mjs";
+  writeFileSync(file, SCRIPT);
+  const from = cards.here;
+  const calls = asked.length;
+  const env = { CYFR: cell.home("loopback").origin, TOKEN: secret };
+  const asks = spawn(process.execPath, [file, "Hello from a script"], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
+  const [out, err, ended] = [text(asks.stdout), text(asks.stderr), once(asks, "close")];
+  const card = await cards.until((it) => it.line === "credential" && it.state === "open" ? it : undefined, { from });
+  await settle(alice, card, "allow_once");
+  const [status] = await ended;
+  assert.deepEqual([status, await out], [0, "You said: Hello from a script\n"], await err);
+  assert.equal(await err, `Waits for your answer in CYFR: ${card.title}\n`);
+  assert.equal(asked.length, calls + 1);
+  console.log("ok  the README's script asks by its token and hears the answer");
+}
+
 await proof(async (ctx) => {
   const { alice, hosts, cards } = ctx;
   const ceiling = authority.ceilings.find((it) => it.standing === "channel");
@@ -117,6 +143,7 @@ await proof(async (ctx) => {
   hosts.set("api.openai.com", model);
   await alice.stores({ name: "OpenAI", fields: { value: token() }, destination: destination(["api.openai.com"]) });
   const bots = [];
+  await script(ctx, created.token);
   for (const platform of ["telegram", "slack", "discord", "whatsapp"]) bots.push(await exercise(ctx, platform));
   await resume(alice, cards, bots, "pause");
   const admin = await login("admin");

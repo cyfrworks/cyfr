@@ -30,7 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
-use crate::wire::{Fields, Raw, Text, Unfit, depth, text, written};
+use crate::wire::{Fields, Raw, Text, Unfit, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
@@ -517,7 +517,7 @@ fn envelope_of(message: &str) -> Result<(u64, Value), Fault> {
         return Err(Fault::TooLarge);
     }
     let value = match json::read(message.as_bytes()) {
-        Ok(value) if depth(&value) <= MAX_MESSAGE_DEPTH => value,
+        Ok(value) if value.depth() <= MAX_MESSAGE_DEPTH => value,
         Ok(_) | Err(json::Unreadable::TooDeep) => return Err(Fault::Unsendable),
         Err(_) => return Err(Fault::Malformed),
     };

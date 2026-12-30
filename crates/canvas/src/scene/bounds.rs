@@ -36,7 +36,7 @@ const MAX_COPIES: u64 = 10_000;
 const MAX_SCENE_COPIES: u64 = 50_000;
 pub(crate) const MAX_ASSETS: usize = 64;
 pub(crate) const MAX_ASSET_BYTES: u64 = 200_000_000;
-const MAX_SCENE_TRIANGLES: u64 = 1_500_000;
+const MAX_SCENE_DRAWN: u64 = 3_000_000;
 const MAX_SCENE_TEXTURES: u64 = 256 * MIB;
 const MAX_SCENE_GEOMETRY: u64 = 256 * MIB;
 
@@ -208,7 +208,7 @@ struct Scene<'d> {
     nodes: usize,
     lights: usize,
     copies: u64,
-    triangles: u64,
+    drawn: u64,
     memory: u64,
     /// Each file once, however often it is shown.
     files: BTreeMap<[u8; 32], &'d Asset>,
@@ -219,11 +219,11 @@ impl<'d> Scene<'d> {
         self.nodes += 1;
         self.lights += usize::from(node.kind == OutlinedKind::Light);
         self.copies += node.weight.copies;
-        self.triangles += node.weight.triangles;
+        self.drawn += node.weight.triangles * 2;
         self.memory += node.weight.memory;
         for asset in node.assets.iter().filter_map(|it| doc.assets.get(it)) {
             // Every use of a model is drawn.
-            self.triangles += asset.model.as_ref().map_or(0, |it| it.triangles);
+            self.drawn += asset.model.as_ref().map_or(0, |it| it.drawn);
             self.files.insert(*asset.blob.as_bytes(), asset);
         }
     }
@@ -232,7 +232,7 @@ impl<'d> Scene<'d> {
         within(self.nodes <= MAX_SCENE_NODES, no::SCENE_NODES)?;
         within(self.lights <= MAX_LIGHTS, no::LIGHTS)?;
         within(self.copies <= MAX_SCENE_COPIES, no::SCENE_COPIES)?;
-        within(self.triangles <= MAX_SCENE_TRIANGLES, no::SCENE_TRIANGLES)?;
+        within(self.drawn <= MAX_SCENE_DRAWN, no::SCENE_DRAWN)?;
         let textures: u64 = self.files.values().map(|it| it.texture_bytes).sum();
         within(textures <= MAX_SCENE_TEXTURES, no::SCENE_TEXTURES)?;
         let geometry = self.files.values().filter_map(|it| it.model.as_ref());

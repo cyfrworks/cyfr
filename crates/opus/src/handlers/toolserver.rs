@@ -7,8 +7,9 @@ use sanctum::{Admitted, Repeat};
 
 use crate::ops::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateAnswer,
-    ToolserverDelete, ToolserverDeleteAnswer, ToolserverHandlers, ToolserverList,
-    ToolserverListAnswer, ToolserverUpdate, ToolserverUpdateAnswer,
+    ToolserverDelete, ToolserverDeleteAnswer, ToolserverHandlers, ToolserverInspect,
+    ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer, ToolserverUpdate,
+    ToolserverUpdateAnswer,
 };
 use crate::{Opus, ToolServers};
 
@@ -57,6 +58,16 @@ impl ToolserverHandlers for Opus {
             let server = self.tool_servers().delete(call).await?;
             Ok(ToolserverDeleteAnswer::Deleted { server })
         })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<ToolserverInspect>,
+    ) -> BoxFuture<'_, Result<ToolserverInspectAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            ToolServers::inspected(&rows, &call)
+        }))
     }
 
     fn list(

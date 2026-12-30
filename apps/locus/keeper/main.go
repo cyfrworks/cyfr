@@ -14,6 +14,7 @@
 //	cyfr-locus stream-check <address>:<port>
 //	cyfr-locus guest-check --kept-root <dir> [--kernel-reporting] [--beside] [-- <command> [args…]]
 //	cyfr-locus image-digest
+//	cyfr-locus wall
 //	cyfr-locus role runtime|builds|backends
 //	cyfr-locus builds-sources [PATH]
 //
@@ -27,7 +28,8 @@
 // as does `guest-check`, which boots one person's machine as the keeper
 // does, has the machine's keeper make and end one space, and reports
 // (package vm). `image-digest` prints the image's identity, which its build
-// writes last (package vm). `role` is a role's process, which serve
+// writes last (package vm). `wall` prints the running keeper's wall decision
+// (given, no_room or lacking) in one word (package serve). `role` is a role's process, which serve
 // starts in its space with its channel on fd 3 for each --self-role
 // (package role). `builds-sources` prints the files the builds role gives
 // a build whose sources carry none, which the image's Cargo seed reads
@@ -87,6 +89,8 @@ func main() {
 		os.Exit(vm.CheckMain(os.Args[2:]))
 	case "image-digest":
 		os.Exit(vm.DigestMain(os.Args[2:]))
+	case "wall":
+		os.Exit(serve.WallMain(os.Args[2:], os.Stdout, os.Stderr))
 	case "role":
 		os.Exit(role.Main(os.Args[2:]))
 	case "builds-sources":
