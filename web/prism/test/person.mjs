@@ -42,12 +42,17 @@ async function watched(ms) {
   return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: dialog.contains(document.elementFromPoint(x + 4, y + 4)) };
 }
 
-/** In the kernel: presses the first `selector` whose text is `text` as its guard begins, and says whether it found one. The guard begins anew as the window is told of its size: a busy machine takes longer than a guard to get here. */
+/** In the kernel: presses the first `selector` whose text is `text` the moment its card is there, and says whether it found one. The card is closed as Escape closes it, and is back at once: a busy machine takes longer than a guard to get here. */
 function soon(selector, text) {
-  dispatchEvent(new Event("resize"));
-  const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
-  found?.click();
-  return Boolean(found);
+  const dialog = document.querySelector("dialog.system");
+  return new Promise((pressed) => {
+    dialog.addEventListener("close", () => setTimeout(() => {
+      const found = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim() === text);
+      found?.click();
+      pressed(Boolean(found));
+    }), { once: true });
+    dialog.close();
+  });
 }
 
 /** In the kernel: presses the open form's key once the form has stood for `ms`, as its person does who has read it. */
