@@ -202,9 +202,15 @@ arca::statements! { Older;
 /// This crate's domain as those migrations leave it.
 pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
-    // Its threads do not say where they were stopped, nor its turns after what
-    // they began.
-    let later = ["ADD_TURN", "SAVE_TURN", "STOP_THREAD", "WAITING_THREADS"];
+    // Its threads do not say where they were stopped, its turns after what they
+    // began, nor its messages by which right they were said.
+    let later = [
+        "ADD_MESSAGE",
+        "ADD_TURN",
+        "SAVE_TURN",
+        "STOP_THREAD",
+        "WAITING_THREADS",
+    ];
     let is_later = |it: &&arca::Statement| later.contains(&it.name);
     let fits = now.statements.iter().filter(|it| !is_later(it));
     let fits: Vec<_> = fits.copied().collect();
