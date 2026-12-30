@@ -219,7 +219,7 @@ func TestATellerIsNotAskedInTheMiddleOfARestore(t *testing.T) {
 		b.is(store.Barred)
 		b.did()
 		b.machine.asks = func(context.Context, store.Home) (string, error) { return "rst", nil }
-		if _, _, err := b.node.Unbar(b.Context(), "one"); err != nil {
+		if _, err := b.node.Unbar(b.Context(), "one"); err != nil {
 			t.Fatal(err)
 		}
 		b.is(store.Closed)

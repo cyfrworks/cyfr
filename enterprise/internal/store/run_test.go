@@ -546,3 +546,41 @@ func TestAHomeThatIsHandedOverIsHeldNoMoreByThat(t *testing.T) {
 	}
 	must(t, s.Close())
 }
+
+// A hostd.db that was put back is to be looked through once for what is on the wrong one of two
+// nodes, however often it is opened before that. And a home that no restore waits for any more
+// stays barred.
+func TestWhatIsMissedIsLookedForOnce(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	is := func(s *Store, want bool) {
+		t.Helper()
+		if got, err := s.Misses(); err != nil || got != want {
+			t.Errorf("it is to be looked for: %v, %v", got, err)
+		}
+	}
+	s := open(t, path)
+	is(s, false)
+	one := home(1)
+	must(t, errors.Join(s.Add(one), s.Close()))
+	was, err := os.ReadFile(path)
+	must(t, err)
+	s = open(t, path)
+	is(s, false)
+	must(t, errors.Join(s.Close(), os.WriteFile(path, was, 0o600)))
+	for range 2 {
+		s = open(t, path)
+		is(s, true)
+		must(t, s.Close())
+	}
+	s = open(t, path)
+	must(t, s.LetsGo(one.ID))
+	if held, err := s.Held(); err != nil || held.Homes != 0 {
+		t.Errorf("a restore waits for %+v, %v", held, err)
+	}
+	if rows, err := s.Homes(); err != nil || len(rows) != 1 || rows[0].State != Barred || rows[0].Declared {
+		t.Errorf("it is %+v, %v", rows, err)
+	}
+	must(t, errors.Join(s.Missed(), s.Close()))
+	is(open(t, path), false)
+}

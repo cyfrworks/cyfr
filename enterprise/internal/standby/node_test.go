@@ -30,6 +30,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 	witnesses "github.com/cyfrworks/cyfr/enterprise/internal/witness"
 )
 
@@ -93,6 +94,9 @@ type side struct {
 	// wraps has something be done as its homes are asked, or is nil.
 	wraps func(Homes) Homes
 	runs  bool
+	// moves has the node's transfers go on too, as cyfr-hostd does.
+	moves     bool
+	transfers *transfer.Transfers
 	// rests has no standby go on while hostd.db holds something for a restore, as is so of
 	// cyfr-hostd.
 	rests bool
@@ -158,6 +162,11 @@ func (s *side) starts() {
 		s.Standbys = still(stands)
 	} else if s.Standbys, err = Start(stands); err != nil {
 		s.Fatal(err)
+	} else if s.moves {
+		s.transfers, err = transfer.Start(transfer.Config{Key: s.key, Homes: s.Node, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+		if err != nil {
+			s.Fatal(err)
+		}
 	}
 	s.runs = true
 }
@@ -169,6 +178,10 @@ func (s *side) stops() {
 	}
 	s.runs = false
 	s.Standbys.Stop()
+	if s.transfers != nil {
+		s.transfers.Stop()
+		s.transfers = nil
+	}
 	within, done := context.WithTimeout(context.Background(), time.Minute)
 	defer done()
 	if err := errors.Join(s.Node.Stop(within), s.rows.Close()); err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/place"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
@@ -38,7 +39,7 @@ type Node interface {
 	Status() Status
 	Stop(ctx context.Context) error
 	Bar(ctx context.Context, ids ...string) (held []string, err error)
-	Unbar(ctx context.Context, ids ...string) (declared []homes.Declared, skipped []string, err error)
+	Unbar(ctx context.Context, ids ...string) (homes.Unbarred, error)
 	// Trusts has the other nodes be trusted again that are held since hostd.db was put
 	// back, once no home is, and is their ids.
 	Trusts() (nodes []string, err error)
@@ -158,6 +159,8 @@ const (
 // that cannot be undone.
 const (
 	barsFor     = "a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost"
+	elsewhere   = "the home %s does not open here, and no restore of it is declared: %s. " + restored.Removes
+	unasked     = "this cyfr-hostd has no object storage to ask whether a home went to another node since the backup. If one was kept in a bucket by then, type `cyfr-hostd node bar` with it before it opens, start `cyfr-hostd serve` with `--replica-bucket`, and type `cyfr-hostd node unbar` again"
 	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
 	trusts      = "trusted again, as when the backup was made: %s. `cyfr-hostd node untrust` takes out one that is not to be"
 	distrusts   = "no other node is trusted yet, since hostd.db was put back: `cyfr-hostd node list` shows them, `cyfr-hostd node untrust` takes out one that is not to be trusted again, and `cyfr-hostd node unbar`, with no home named, has the others be"
@@ -267,7 +270,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node unbar":
 		// Those that were declared are said, and with how many only where that
 		// is all: whoever reads it takes nothing else for a restore.
-		declared, skipped, err := node.Unbar(ctx, of...)
+		is, err := node.Unbar(ctx, of...)
 		var nodes []string
 		if len(of) == 0 && (err == nil || errors.Is(err, homes.ErrNoneHeld)) {
 			again, failed := node.Trusts()
@@ -275,13 +278,19 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 				err = failed
 			}
 		}
-		answer := Answer{Out: homes.WriteDeclared(declared)}
+		answer := Answer{Out: homes.WriteDeclared(is.Declared)}
 		if err != nil {
 			answer = Refusal(err)
-			answer.Out = homes.WriteDeclaredSoFar(declared)
+			answer.Out = homes.WriteDeclaredSoFar(is.Declared)
 		}
-		if len(skipped) > 0 {
-			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(skipped, " ") + "\n"
+		for _, one := range is.Elsewhere {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+elsewhere+"\n", one.Home, one.Why)
+		}
+		if is.Unasked && len(is.Declared) > 0 {
+			answer.Err += "cyfr-hostd: " + unasked + "\n"
+		}
+		if len(is.Skipped) > 0 {
+			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(is.Skipped, " ") + "\n"
 		}
 		if len(nodes) > 0 {
 			answer.Err += fmt.Sprintf("cyfr-hostd: "+trusts+"\n", strings.Join(nodes, " "))
@@ -290,7 +299,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 			answer.Err += rests(node)
 		}
 		if len(of) == 0 {
-			for _, one := range declared {
+			for _, one := range is.Declared {
 				of = append(of, one.Home)
 			}
 		}

@@ -357,6 +357,8 @@ cyfr-hostd node parts --null | xargs -0 cp -a --parents -t /backup
 )
 ```
 
+**A CYFR that came here from another machine since the backup is not in it,** and the steps below delete it. If the machine still works, look at `cyfr-hostd home list` first, and move such a one away with `cyfr-hostd home transfer`.
+
 To restore, on the same machine or on a new one that has the same `--root`. This works after a crash too, and where `hostd.db` is damaged or gone. A new machine has nothing to stop or to delete, so leave the lines with `node stop` and `node parts` out there:
 
 ```bash
@@ -372,7 +374,7 @@ cyfr-hostd node list    # the other machines, if there are any
 cyfr-hostd node unbar
 ```
 
-`cyfr-hostd` finds out by itself that its database was put back, and says so. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. Leave `hostd.run` in `--root` out of your backups: it is how that is found out.
+`cyfr-hostd` finds out by itself that its database was put back, and says so. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. If you keep CYFRs in a bucket, `node unbar` asks the bucket first which machine each one is on by now, and has to reach it. One that went to another machine since the backup does not open here, and `node unbar` names it. `cyfr-hostd transfer list` then says whether that machine has it. If it does not, as where you restored both, `cyfr-hostd transfer abandon` has it open here again. Leave `hostd.run` in `--root` out of your backups: it is how that is found out.
 
 Other machines are not trusted before `node unbar` either. If you have stopped trusting one since the backup, type `cyfr-hostd node untrust` with its id first: `node unbar` has all the others be trusted again. Then start `cyfr-hostd` once more.
 

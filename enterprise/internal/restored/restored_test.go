@@ -29,6 +29,8 @@ var (
 		"X":                                    {{Owner: x, Generation: 13}},
 		"X, or a node after it":                {{Owner: x, Generation: 13}, {Owner: z, Generation: 40}, {Owner: other, Generation: 40}, {Owner: x, Generation: 13, OfferedTo: z}},
 		"nobody":                               {nil, {Owner: self, Generation: 12, Retired: true}, {Owner: x, Generation: 13, Retired: true}},
+		"there is none":                        {nil},
+		"it is removed":                        {{Owner: self, Generation: 12, Retired: true}, {Owner: x, Generation: 13, Retired: true}},
 		"the other node":                       {{Owner: other, Generation: last}, {Owner: other, Generation: 13, OfferedTo: x}, {Owner: other, Generation: 13, Standby: x}},
 		"the other node, and offers it to this one":    {{Owner: other, Generation: last, OfferedTo: self}},
 		"the other node, for which this one stands by": {{Owner: other, Generation: last, Standby: self}, {Owner: other, Generation: 13, Standby: self, Open: true}},
@@ -39,7 +41,7 @@ var (
 		"X":       {{To: x, Opening: last}, {To: x, Opening: 12}},
 		"another": {{To: z, Opening: last}, {To: z, Opening: 12}},
 	}
-	rows = map[string]Was{"was here": Had, "was to come": Came, "was stood by for": Stood}
+	rows = map[string]Was{"was here": Had, "was to come": Came, "was stood by for": Stood, "was here alone": Alone}
 	is   = map[string]What{
 		"this node's": Ours, "X's": Theirs, "offered to X": Offered, "another's by the claim alone": Elsewhere, "not to be told": Unclear, "coming here": Coming, "stood by for": Stands,
 	}
@@ -53,7 +55,7 @@ func TestAHomeIsWhatTheTableSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := regexp.MustCompile(`(?m)^\| (\d+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$`).FindAllStringSubmatch(string(text), -1)
-	if len(lines) != 13 {
+	if len(lines) != 16 {
 		t.Fatalf("the table has %d lines", len(lines))
 	}
 	said, tried := map[string]bool{}, map[string]int{}

@@ -691,7 +691,7 @@ func TestWhoMayStandByAndForWhat(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("a home that is barred", home, b.key.ID(), "barred")
-	if _, _, err := a.Unbar(t.Context(), home); err != nil {
+	if _, err := a.Unbar(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	changes(t, bucket, home, func(c *replica.Claim) { c.Owner = b.key.ID() })

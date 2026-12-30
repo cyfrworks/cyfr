@@ -277,6 +277,31 @@ func (g *Group) Turn(ctx context.Context, home string, text []byte, version stri
 	}
 }
 
+// Paged are the homes that have a page.
+func (g *Group) Paged(ctx context.Context) (homes []string, err error) {
+	if err := g.Ready(ctx); err != nil {
+		return nil, err
+	}
+	for after := ""; ; {
+		listing, done := context.WithTimeout(ctx, smallWithin)
+		is, page, more := g.pages().List(listing, "", after)
+		done()
+		if is != Done {
+			return nil, failed("a list of the homes that keep something", is)
+		}
+		if more && (len(page) == 0 || page[len(page)-1].Key <= after) {
+			return nil, fmt.Errorf("%w: a list of the homes that keep something does not go on", ErrSilent)
+		}
+		for _, one := range page {
+			after = one.Key
+			homes = append(homes, one.Key)
+		}
+		if !more {
+			return homes, nil
+		}
+	}
+}
+
 func (g *Group) pages() prefixed { return prefixed{g.Storage, g.Prefix + places} }
 
 // mostLetter is the longest that a node says.

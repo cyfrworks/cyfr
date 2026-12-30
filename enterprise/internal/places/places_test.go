@@ -434,8 +434,8 @@ func TestNothingLessIsSignedInThePlaceOfTheLastHandover(t *testing.T) {
 	}
 }
 
-// A home is handed over once after one opening of it. Asked again to another node, as by one
-// whose hostd.db was put back, nothing is signed: who has it stays. What somebody else put there
+// A home is handed over once after one opening of it. Asked again to another node than the one
+// that has it, as by one whose hostd.db was put back, nothing is signed: who has it stays. What somebody else put there
 // in this node's name is no such thing.
 func TestAHomeIsSignedOverOnceAfterAnOpening(t *testing.T) {
 	t.Parallel()
@@ -520,4 +520,70 @@ func TestWhatStandsThereIsWhatIsWrittenDown(t *testing.T) {
 	if got := stands(); !slices.Equal(got, []string{one, two}) {
 		t.Errorf("it has %v", got)
 	}
+}
+
+// A node that a home was signed over to does not take it. As the home stays that is undone. And
+// where it is offered to another before that, or that one has it by then, the last is signed, in
+// the place of the first: nobody is heeded who never had it.
+func TestNobodyIsSignedForWhoDidNotTakeTheHome(t *testing.T) {
+	t.Parallel()
+	in, all := nodes(t, 3)
+	a, b, c := all[0], all[1], all[2]
+	a.has(7, nil)
+	must(t, a.Adds(t.Context(), home, one))
+	a.has(7, offers(b))
+	must(t, a.Passes(t.Context(), home, b.self(), 7))
+	// Not while it is offered.
+	was := bytes.Clone(in.Get(at))
+	must(t, a.Stays(t.Context(), home))
+	if !bytes.Equal(in.Get(at), was) {
+		t.Error("it is undone while the home is offered")
+	}
+	a.has(7, nil)
+	must(t, a.Stays(t.Context(), home))
+	if got := a.signed(); len(got) != 0 {
+		t.Errorf("it stays, and is signed over by %+v", got)
+	}
+	for name, now := range map[string]func(){"it is offered to": func() { a.has(7, offers(c)) }, "it is had by": func() { c.has(8, nil) }} {
+		a.has(7, offers(b))
+		must(t, a.Passes(t.Context(), home, b.self(), 7))
+		now()
+		must(t, a.Passes(t.Context(), home, c.self(), 7))
+		if got := a.signed(); !slices.Equal(got, []identity.Handover{a.over(c, 7)}) {
+			t.Errorf("%s the third, and is signed over by %+v", name, got)
+		}
+		a.has(7, nil)
+		must(t, a.Stays(t.Context(), home))
+	}
+}
+
+// Whom a node tells that a home of its own is missing there: the one that it came from, and those
+// that signed it over, and the one that says where it keeps something. No page is nobody.
+func TestWhoHadAHomeBefore(t *testing.T) {
+	t.Parallel()
+	in, all := nodes(t, 3)
+	a, b, c := all[0], all[1], all[2]
+	had := func(what string, by *side, want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		if got, err := by.Had(t.Context(), home); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %v, %v, and not %v", what, got, err, want)
+		}
+	}
+	had("without a page", b)
+	a.has(4, nil)
+	must(t, a.Adds(t.Context(), home, one))
+	had("of the first, which says where it keeps something", b, a.self())
+	had("by the first itself", a)
+	// Taken over, and the first has signed nothing yet.
+	b.has(5, nil)
+	must(t, b.Takes(t.Context(), home, a.self(), 4, false))
+	had("once it was taken over", b, a.self())
+	must(t, a.Passes(t.Context(), home, b.self(), 4))
+	b.goes(c, 5)
+	c.has(6, nil)
+	must(t, c.Takes(t.Context(), home, b.self(), 5, true))
+	had("by the third", c, a.self(), b.self())
+	in.Put(at, []byte("what is no page"))
+	had("of what is no page", c)
 }

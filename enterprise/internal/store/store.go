@@ -189,9 +189,10 @@ CREATE TABLE pool (
 INSERT INTO pool VALUES (1, 'ready', 0);
 CREATE TABLE run (
 	one INTEGER PRIMARY KEY CHECK (one = 1),
-	number TEXT NOT NULL
+	number TEXT NOT NULL,
+	misses INTEGER NOT NULL DEFAULT 0 CHECK (misses IN (0, 1))
 ) STRICT;
-INSERT INTO run VALUES (1, '');
+INSERT INTO run (one, number) VALUES (1, '');
 PRAGMA user_version = 9;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.

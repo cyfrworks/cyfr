@@ -30,7 +30,9 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -492,6 +494,34 @@ func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error
 		return is, err
 	}
 	return Stored{Claimed: true, Copied: claim.Base != nil, Settled: h.Group.Settled(claim)}, nil
+}
+
+// Whose asks the object storage for the home's claim: hostd.db may be from before the home was
+// kept there, or went to another node, and says neither then.
+func (h *Host) Whose(ctx context.Context, row store.Home) (is restored.Is, unasked bool, err error) {
+	if h.Group == nil {
+		if row.Replicated {
+			return is, false, errNoGroup
+		}
+		return restored.Of(h.Node, restored.Alone, "", 0, nil, identity.Handover{}), true, nil
+	}
+	claim, _, err := h.Group.Claim(ctx, row.ID)
+	if err != nil {
+		return is, false, err
+	}
+	return restored.Of(h.Node, restored.Alone, "", 0, claim, identity.Handover{}), false, nil
+}
+
+// Empties has the folder of the home's own files be as it was made.
+func (h *Host) Empties(row store.Home) error {
+	at, by := place(row.Folder), h.owners(row)
+	if err := os.RemoveAll(at.home()); err != nil {
+		return err
+	}
+	if err := os.Mkdir(at.home(), 0o700); err != nil {
+		return err
+	}
+	return errors.Join(at.own(by).give(by.machine), syncFolder(string(at)))
 }
 
 // Teller starts the home's teller, as its own user.

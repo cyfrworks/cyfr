@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -36,6 +37,8 @@ type Rows interface {
 	// that, and Opened of one that is open, and has run it if there was one.
 	Declared(id string) error
 	Opened(id, activation string) error
+	// LetsGo is of one that no restore waits for, and of which none is declared.
+	LetsGo(id string) error
 	// Closed is of one of which nothing runs any more, and that is in the state
 	// to by that: closed, or moving where it was to arrive.
 	Closed(id string, to store.State, said store.Said) error
@@ -75,6 +78,12 @@ type Machine interface {
 	// Stored is what object storage has of the home. It fails where there is
 	// none that a home may be kept in.
 	Stored(context.Context, store.Home) (Stored, error)
+	// Whose is what a home that was put back is by its claim in the object storage, whatever
+	// its row says of that, and unasked where this node has none to ask. It fails where that
+	// does not answer, or where there is none and the row says that the home is kept there.
+	Whose(context.Context, store.Home) (is restored.Is, unasked bool, err error)
+	// Empties takes the home's own files away, and leaves its teller's.
+	Empties(store.Home) error
 	// Lacks is whether there is no file of the home's here.
 	Lacks(store.Home) bool
 	// Usage is how many bytes the home's folders have on the disk, and Part
