@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use super::turns::{Home, home_with_programs, lines, me, raw, turn};
 
 const COMMAND: &str = "cyfr-claude-code";
-const DENIED: &str = "The program asked for permission. CYFR does not grant it during a turn.";
+const DENIED: &str =
+    "The program asked for input or permission that CYFR cannot provide during a turn.";
 
 fn permission() -> Value {
     json!({ "t": "question", "question": "q", "kind": "permission", "text": "Private command",
@@ -213,12 +214,75 @@ async fn program_permission_withdrawal_does_not_fail_the_turn() {
 }
 
 #[tokio::test]
+async fn program_permission_notices_are_once_per_kind_across_a_turns_steps() {
+    let post = Mutex::new(Value::Null);
+    let (home, program, _service) = thinking(move |told| {
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let question = |id: &str, kind: &str| {
+            let mut q = permission();
+            q["question"] = json!(id);
+            q["about"]["kind"] = json!(kind);
+            q
+        };
+        Some(match told["t"].as_str()? {
+            "post" => {
+                *post.lock().unwrap() = told["id"].clone();
+                vec![accepted, question("q1", "run")]
+            }
+            "answer" => vec![accepted, question("q3", "run")],
+            "reply" => match told["question"].as_str()? {
+                "q1" => vec![accepted, question("q2", "run")],
+                "q2" => vec![
+                    accepted,
+                    json!({ "t": "ask", "ask": "k", "name": "note-list", "arguments": {} }),
+                ],
+                "q3" => vec![accepted, question("q4", "edit")],
+                "q4" => vec![
+                    accepted,
+                    json!({ "t": "said", "message": "m1", "text": "I can continue." }),
+                    json!({ "t": "idle", "answered": [post.lock().unwrap().clone()], "stop": "end_turn" }),
+                ],
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }).await;
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    let thread = home.say("k1", "Go on.").await;
+    tokio::time::timeout(Duration::from_secs(5), home.carry())
+        .await
+        .unwrap();
+    assert_eq!(program.heard("reply").len(), 4);
+    assert_eq!(program.heard("answer").len(), 1);
+    let read = home.read(me(), thread).await;
+    let notices: Vec<_> = read
+        .iter()
+        .filter_map(|(_, text)| {
+            text.starts_with("aqua: CYFR turned down")
+                .then_some(text.as_str())
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            "aqua: CYFR turned down the program’s request to run a command.",
+            "aqua: CYFR turned down the program’s request to edit a file.",
+        ]
+    );
+    assert_eq!(read.last().unwrap().1, "Answered");
+}
+
+#[tokio::test]
 async fn program_permission_denial_has_one_reason() {
-    for uncarried in [false, true] {
+    for prompt in ["permission", "form", "uncarried"] {
         let (home, _, _service) = thinking(move |told| {
             let accepted = json!({ "t": "accepted", "id": told["id"] });
             Some(match told["t"].as_str()? {
-                "post" if uncarried => vec![accepted, json!({ "t": "ending", "why": "asked" })],
+                "post" if prompt == "uncarried" => vec![accepted, json!({ "t": "ending", "why": "asked" })],
+                "post" if prompt == "form" => vec![accepted, json!({
+                    "t": "question", "question": "q", "kind": "form", "decline": true,
+                    "form": { "fields": [{ "name": "color", "title": "Pick a colour", "type": "string" }] },
+                })],
                 "post" => vec![accepted, permission()],
                 "reply" => vec![
                     accepted,

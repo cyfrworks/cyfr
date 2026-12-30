@@ -678,15 +678,10 @@ impl Turns<'_, '_, '_> {
         })
     }
 
-    /// Records a program prompt's outcome in the turn's own thread.
-    pub(crate) fn program_notice(
-        &self,
-        of: &Open,
-        prompt: &str,
-        body: &str,
-    ) -> Result<(), Refusal> {
-        let turn = self.turn(of.turn)?;
-        let key = format!("{}:prompt:{}", of.idem, Digest::of(prompt.as_bytes()));
+    /// Records each kind of program prompt denial once in the turn's own thread.
+    pub(crate) fn program_notice(&self, id: TurnId, body: &str) -> Result<(), Refusal> {
+        let turn = self.turn(id)?;
+        let key = format!("{id}:prompt:{}", Digest::of(body.as_bytes()));
         let by = By::Aqua {
             person: turn.person,
             turn: turn.id,

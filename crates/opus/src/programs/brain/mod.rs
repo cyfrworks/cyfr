@@ -61,11 +61,11 @@ const TOO_MANY_TOOLS: Refusal = invalid(
     "These are more tools than the program takes.",
 );
 
-/// A turn cannot grant the leave its program asks for.
+/// A turn cannot provide the input or permission its program asks for.
 pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("program_permission_denied"),
-    "The program asked for permission. CYFR does not grant it during a turn.",
+    "The program asked for input or permission that CYFR cannot provide during a turn.",
 );
 
 /// The generation a driver is told each start is of. A process holds one

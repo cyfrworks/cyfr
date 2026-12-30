@@ -656,7 +656,7 @@ impl Engine {
         (request, program, who, tools): (&BrainRequest, &Program, &Crewed, &[Tool]),
         mind: &mut Option<Mind>,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
-        let failed = |why| self.program_failed(turn, open, why);
+        let failed = |why| self.program_failed(turn, why);
         if mind.is_none() {
             let goes_on = open.session.clone().map(|name| BrainSession {
                 name,
@@ -828,12 +828,8 @@ impl Engine {
             at.has_it = false;
         }
         loop {
-            if let Some((prompt, body)) = &at.notice {
-                if self
-                    .program_notice(turn, open, prompt.clone(), body)
-                    .await?
-                    .is_none()
-                {
+            if let Some(body) = at.notice {
+                if self.program_notice(turn, body).await?.is_none() {
                     return Ok(None);
                 }
                 at.notice = None;
@@ -852,10 +848,7 @@ impl Engine {
                     match replied {
                         Ok(BrainReplied::Withdrawn) => continue,
                         Ok(replied) => {
-                            at.notice = Some((
-                                format!("question:{}", question.question),
-                                brain::prompt_notice(&question),
-                            ));
+                            at.notice = Some(brain::prompt_notice(&question));
                             mind.denied = replied == BrainReplied::Taken;
                             (!mind.denied).then(|| brain_failed(PROGRAM_PERMISSION_DENIED))
                         }
@@ -863,7 +856,7 @@ impl Engine {
                     }
                 }
                 Some(BrainSaid::Over(ended)) if ended.asked => {
-                    at.notice = Some(("driver:asked".to_owned(), brain::UNANSWERABLE_PROMPT));
+                    at.notice = Some(brain::UNANSWERABLE_PROMPT);
                     Some(brain_failed(PROGRAM_PERMISSION_DENIED))
                 }
                 Some(said) => {
@@ -896,17 +889,11 @@ impl Engine {
     async fn program_failed(
         &self,
         turn: &Arc<Carrying>,
-        open: &Arc<Open>,
         why: Refusal,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
         if why.reason == PROGRAM_PERMISSION_DENIED.reason
             && self
-                .program_notice(
-                    turn,
-                    open,
-                    "driver:asked".to_owned(),
-                    brain::UNANSWERABLE_PROMPT,
-                )
+                .program_notice(turn, brain::UNANSWERABLE_PROMPT)
                 .await?
                 .is_none()
         {
@@ -918,15 +905,11 @@ impl Engine {
     async fn program_notice(
         &self,
         turn: &Arc<Carrying>,
-        open: &Arc<Open>,
-        prompt: String,
         body: &'static str,
     ) -> Result<Option<()>, Refusal> {
-        let of = open.clone();
-        self.write(turn, move |_, _, turns| {
-            turns.program_notice(&of, &prompt, body)
-        })
-        .await
+        let id = turn.turn;
+        self.write(turn, move |_, _, turns| turns.program_notice(id, body))
+            .await
     }
 
     /// Shows the program the picture of `look` in a post of its own, before
@@ -1274,7 +1257,7 @@ struct Thinking {
     /// be written down.
     has_it: bool,
     /// A turned-down prompt that still needs to be written to the thread.
-    notice: Option<(String, &'static str)>,
+    notice: Option<&'static str>,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
 }
