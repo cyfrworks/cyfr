@@ -10,7 +10,7 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
-import { type View, button, el } from "../dom.ts";
+import { type View, button, el, floating } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -90,6 +90,9 @@ export interface CanvasView extends View {
 
 /** How far past the view a node is still mounted, in pixels of the screen. */
 const NEAR = 240;
+/** The side of a note a hand adds, in units of the board, and the most letters it says. */
+const NOTE_SIDE = 200;
+const NOTE_CHARS = 2000;
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
@@ -175,7 +178,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** What of those a world has no use for: it has no scale, and nobody follows a walk. */
   const flat = [zoomed, looks[4] as HTMLElement];
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, flip);
+  /** A note of a person's own hand: their words, put on the board where they look. */
+  const words = el("textarea", { rows: "3", maxlength: String(NOTE_CHARS), "aria-label": "What the note says", placeholder: "Write a note" });
+  const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, el("div", { class: "form-actions" }, button("Add", addNote, { class: "send" })))));
+  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, flip);
 
   const store = new CanvasStore(port, thread, notice);
   const presence = new Presence(
@@ -350,6 +356,16 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     faces: (blob, node_index) => viewports.faces(blob, node_index),
   });
+
+  /** Puts what was written on the board as a note, in the middle of what is looked at. What its home makes of it is told as any change is. */
+  function addNote(): void {
+    const text = words.value.trim();
+    if (text === "") return words.focus();
+    const rect = { x: Math.round(camera.x - NOTE_SIDE / 2), y: Math.round(camera.y - NOTE_SIDE / 2), w: NOTE_SIDE, h: NOTE_SIDE };
+    store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect } }]);
+    words.value = "";
+    adding.open = false;
+  }
 
   /** Begins the reading again, where it ended and nothing reads it. */
   const again = button("Read it again", () => store.open(), { class: "cv-again", hidden: "" });

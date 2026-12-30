@@ -914,6 +914,12 @@ summary::-webkit-details-marker { display: none; }
 .cv-bar button { min-width: 32px; min-height: 32px; padding: 2px 10px; border-color: transparent; background: transparent; font-size: 13px; }
 .cv-bar button:is(:hover, [aria-expanded="true"]):not(.pane-toggle), .cv-bar .pane-toggle { background: var(--surface-subtle); }
 .cv-bar .pane-toggle { margin-inline-end: var(--space-1); }
+/* The way to put a note of one's own on the board: a small word in the bar, and what it opens floats under it. */
+.cv-add { position: relative; }
+.cv-add > summary { min-height: 32px; padding: 2px 10px; border-radius: var(--radius-pill); font-size: 13px; cursor: pointer; list-style: none; }
+.cv-add:is(:hover, [open]) > summary { background: var(--surface-subtle); }
+.cv-add > .form-panel { position: absolute; z-index: 4; inset-block-start: 100%; inset-inline-start: 0; width: min(18rem, 80vw); margin-top: var(--space-1); padding: var(--space-3); background: var(--surface-overlay); box-shadow: var(--overlay-shadow); }
+.cv-add textarea { width: 100%; }
 .cv-standing { margin: 0; font-size: 13px; }
 .outline-toggle .glyph { display: none; }
 .cv-follow input { margin: 0; }

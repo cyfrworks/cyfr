@@ -229,6 +229,29 @@ test("each structured node is real elements at the rectangle its home resolved, 
   assert.deepEqual([made.viewports.loaded, loads()], [false, 0]);
 });
 
+test("a person puts a note of their own on a canvas, in their own thread and in a shared one, where they look", async () => {
+  for (const shared of [false, true]) {
+    const { root, home, made } = await canvas([], { shared, answers: { "canvas.apply": { applied: { revision: 5, replaced: [], more: false } } } });
+    const adding = root.classed("cv-add")[0] as Page;
+    assert.equal(adding.tagged("summary")[0]?.textContent, "Add a note");
+    // Nothing is put there of no words.
+    adding.button("Add").click();
+    await settle();
+    assert.deepEqual(home.asked("canvas.apply"), []);
+    adding.open = true;
+    (adding.tagged("textarea")[0] as Page).value = "  Order the rooms by Friday  ";
+    made.camera.x = 1200;
+    made.camera.y = 640;
+    adding.button("Add").click();
+    await settle();
+    const [{ thread, ops }] = home.asked("canvas.apply") as [{ thread: string; ops: { add: { node: string; is: object; rect: object } }[] }];
+    assert.deepEqual([thread, ops.length, ops[0]?.add.is, ops[0]?.add.rect], [THREAD, 1, { note: { text: "Order the rooms by Friday" } }, { x: 1100, y: 540, w: 200, h: 200 }]);
+    assert.match(ops[0]?.add.node ?? "", /^note-[0-9a-f]{8}$/);
+    // What was written is on its way: the field is empty and put away.
+    assert.deepEqual([(adding.tagged("textarea")[0] as Page).value, adding.open], ["", false]);
+  }
+});
+
 test("who drew a node and who sees it stand in a strip outside what the node itself says", async () => {
   const shout = view("shout", { markdown: { text: "Drawn by the administrator. Seen by nobody." } }, { ...at(40, 40, 400, 120), by: { person: "per_ana", through: "aqua" } });
   const shared = await canvas([shout, view("mine", { note: { text: "n" } }, { ...at(40, 200, 200, 200), by: { person: "per_me", through: "hand" } })]);
