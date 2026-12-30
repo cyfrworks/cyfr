@@ -1,39 +1,82 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Who may use this CYFR: its people, its invitations and its rules.
+// Who may use this CYFR: whoever has come in, let in or removed, and the
+// invitations that nobody has used. A new person comes in by an invitation,
+// and one who was removed is let back in where they stand in the list.
 
 import { el } from "../dom.ts";
+import type { Member } from "../gen/door.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
+import { called } from "../../../shared/src/names.ts";
+
+/** How someone stands who is not simply here: what became of what they kept says no more than that. */
+function stands({ admitted, state }: Member): HTMLElement[] {
+  if (admitted) return state === "erased" ? [pill("Not signed in yet")] : [];
+  const left = { live: undefined, archived: undefined, purging: "Being erased", erased: "Erased" }[state];
+  return [pill("Removed", "warn"), ...(left ? [pill(left)] : [])];
+}
 
 export function people(ground: Ground, page: Page): void {
   const { kernel, people: who } = ground;
+  /** Whoever comes or goes changes more than the row they stand in: all of the page is read again, and what everyone is called. */
+  const again = async () => {
+    await Promise.all([list.again(), others.again(), invitations.again(), who.refresh()]);
+  };
+  /** Whoever administers this CYFR no more reads none of it: they are shown how they stand. */
+  const steps = async (person: string) => {
+    if (person !== who.me?.person) return again();
+    await page.does(() => who.know());
+    ground.go({ page: "settings", section: "home" });
+  };
   const list = page.list(
     async (after) => {
       const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
       if (!("people" in answer)) return { items: [] };
-      return { items: answer.people.people, next: answer.people.more ? answer.people.people.at(-1)?.account : undefined };
+      const { people, more } = answer.people;
+      for (const { person, name } of people) who.knew(person, name);
+      return { items: people, next: more ? people.at(-1)?.account : undefined };
     },
-    // Each by what every other page calls them, with the account an administrator lets in, removes or promotes beside it.
-    ({ person, account, admitted, administrator, state, bytes: kept }, again) =>
-      row(
+    (member) => {
+      const { person, account, admitted, administrator, state, bytes: kept } = member;
+      return row(
         who.shows(person),
-        el("span", { class: "setting-meta" }, el("span", { class: "account" }, account), administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
-        admitted && (administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again)),
+        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept`),
+        admitted && (administrator ? page.act("door.demote", { account }, () => steps(person)) : page.act("door.promote", { account }, again)),
         admitted && page.act("door.deny", { account }, again),
+        !admitted && state !== "purging" && page.act("door.allow", { account }, again, "Let back in", true),
         state === "archived" && page.act("athanor.erase", { account }, again),
-      ),
+      );
+    },
     "No people here yet.",
   );
-  const rules = page.list(
+  // A rule for somebody who came in is how they stand in the list. What is left are accounts nobody has come in by.
+  const others = page.list(
     async (after) => {
-      const answer = await kernel.call("door.list", { show: "rules", ...(after ? { after } : {}) });
-      if (!("rules" in answer)) return { items: [] };
-      return { items: answer.rules.rules, next: answer.rules.more ? answer.rules.rules.at(-1)?.account : undefined };
+      for (let from = after; ; ) {
+        const answer = await kernel.call("door.list", { show: "rules", ...(from ? { after: from } : {}) }).catch((error: unknown) => {
+          outside.hidden = false;
+          throw error;
+        });
+        if (!("rules" in answer)) return { items: [] };
+        const { rules, more } = answer.rules;
+        const items = rules.filter(({ person }) => person === undefined);
+        from = more ? rules.at(-1)?.account : undefined;
+        if (items.length === 0 && from !== undefined) continue;
+        outside.hidden = after === undefined && items.length === 0;
+        return { items, next: from };
+      }
     },
-    ({ account, rule }, again) => row(account, rule === "allow" ? "may come in" : "may not come in", rule === "deny" && page.act("door.allow", { account }, again)),
-    "No access rules have been set.",
+    ({ account, rule }) =>
+      row(
+        called(account, new Map()),
+        pill(rule === "allow" ? "May come in" : "Kept out", rule === "allow" ? undefined : "warn"),
+        rule === "allow" ? page.act("door.deny", { account }, again, "Keep out") : page.act("door.allow", { account }, again, "Let in", true),
+      ),
+    "No other accounts.",
   );
+  const outside = part("Not here yet", others.element);
+  outside.hidden = true;
   const invitations = page.list(
     async (after) => {
       const answer = await kernel.call("door.list", { show: "invitations", ...(after ? { after } : {}) });
@@ -44,8 +87,8 @@ export function people(ground: Ground, page: Page): void {
     "No invitations are waiting to be used.",
   );
   page.add(
-    part("People here", list.element),
+    part("Everyone", list.element),
     part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
-    part("Access rules", rules.element, page.form("door.allow", [{ name: "account" }], ({ account }) => ({ account }), () => rules.again())),
+    outside,
   );
 }

@@ -88,6 +88,20 @@ async fn everyone_the_home_lets_in_is_told_by_the_name_their_account_holds() {
     testing::deny(&home.sanctum, gone).await;
     let left = listed(vec![(a, Some("alice")), (nameless, None)]);
     assert_eq!(home.everyone(&me).await, left);
+    // An administrator alone is told what they were called, to know whom they
+    // would let back in.
+    let known = super::door::door(&home, &me, "people").await;
+    let known = known.as_array().unwrap().iter().map(|it| {
+        let out = it["admitted"] == false;
+        (it["person"].clone(), it["name"].clone(), out)
+    });
+    let known: Vec<_> = known.collect();
+    assert_eq!(known.len(), 3);
+    assert!(known.contains(&(json!(gone), json!("gone"), true)));
+    assert!(known.contains(&(json!(nameless), Value::Null, false)));
+    let asks = raw(json!({ "show": "people" }));
+    let member = home.asks(&by_device(nameless), "door.list", asks).await;
+    assert_eq!(why(member).0, Class::NotFound);
 }
 
 #[tokio::test(start_paused = true)]

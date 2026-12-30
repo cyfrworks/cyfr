@@ -442,6 +442,12 @@ pub mod door {
         pub administrator: bool,
         pub admitted: bool,
         pub bytes: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub name: Option<String>,
         pub person: ::prima::PersonId,
         pub state: MemberState,
     }
@@ -460,6 +466,9 @@ pub mod door {
                 0,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.name {
+                ::prima::op::check_text("name", value, 1, 39)?;
+            }
             ::prima::op::check_written("person", &self.person, 40, 40)?;
             Ok(())
         }
@@ -485,6 +494,12 @@ pub mod door {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Rule {
         pub account: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub person: Option<::prima::PersonId>,
         pub rule: RuleRule,
     }
     ::prima::object_only!(Rule);
@@ -496,6 +511,9 @@ pub mod door {
     impl ::prima::op::Bounded for Rule {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("account", &self.account, 1, 255)?;
+            if let Some(value) = &self.person {
+                ::prima::op::check_written("person", value, 40, 40)?;
+            }
             Ok(())
         }
     }

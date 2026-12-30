@@ -329,10 +329,10 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));
   assert.ok((await shown(settings(on, "home"))).button("People"));
   const people = await shown(settings(on, "people"));
-  assert.ok(people.tagged("h2").some((heading) => heading.textContent === "People here"));
-  // Each is called what every other page calls them, with the account that is let in or removed beside it.
-  const rows = people.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("account")[0]?.textContent]);
-  assert.deepEqual(rows.slice(0, 2), [["You", "alice"], ["@bob", "bob"]]);
+  // Each is called what every other page calls them, and nobody by an id. A rule for somebody who is here is said by how they stand; what is left is of accounts nobody has come in by.
+  const parts = people.classed("part").filter(({ hidden }) => !hidden).map((held) => [held.tagged("h2")[0]?.textContent, held.classed("row").map((row) => row.tagged("strong")[0]?.textContent)]);
+  assert.deepEqual(parts, [["Everyone", ["You", "@bob"]], ["Invitations", ["Sam"]], ["Not here yet", ["Someone (…c0de)"]]]);
+  assert.doesNotMatch(people.textContent, /per_|usr_/);
   (on.people.me as Json).administrator = false;
   const made = await shown(settings(on, "home"));
   assert.throws(() => made.button("Change settings"));
@@ -383,18 +383,101 @@ test("an entry says which of the changed defaults its version does not use", asy
   assert.doesNotMatch(await said(), /in use/);
 });
 
-test("whoever is let in may be made an administrator or removed, and what someone left is erased while it is there", async () => {
+test("whoever is let in may be made an administrator or removed, whoever is not is let back in, and what they left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
   const known = [["live", true], ["archived", false], ["purging", false], ["erased", false], ["erased", true]] as const;
-  const people = known.map(([state, admitted]) => ({ account: `${state}-${admitted}@example.com`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: OTHER_PERSON, state }));
+  const people = known.map(([state, admitted], nth) => ({ account: `${state}-${admitted}`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: fixtureId("usr", nth), name: `${state}-${admitted}`, state }));
   const { ground: on } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
   const made = await shown(settings(on, "people"));
-  const offered = people.map(({ account }) => {
-    const row = made.classed("row").find(({ textContent }) => textContent.includes(account)) as Page;
-    return [row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)];
-  });
+  const offered = made.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)]);
   const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
-  assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [erase]], [["Purging"], []], [["Erased"], []], [["Erased"], [promote, deny]]]);
+  assert.deepEqual(offered, [
+    ["@live-true", [], [promote, deny]],
+    ["@archived-false", ["Removed"], ["Let back in", erase]],
+    ["@purging-false", ["Removed", "Being erased"], []],
+    ["@erased-false", ["Removed", "Erased"], ["Let back in"]],
+    ["@erased-true", ["Not signed in yet"], [promote, deny]],
+  ]);
+  assert.equal(made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet")?.hidden, true);
+});
+
+/** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
+async function withBob() {
+  let isIn = true;
+  const account = "bob";
+  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived" });
+  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, name: "alice", state: "live" };
+  const made = await ground({
+    "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
+    "door.deny": () => ((isIn = false), { denied: { account, person: OTHER_PERSON } }),
+    "door.allow": () => ((isIn = true), { allowed: { account, person: OTHER_PERSON } }),
+    // A home names nobody to everyone whom it lets in no more.
+    "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, ...(isIn ? [{ person: OTHER_PERSON, name: "bob" }] : [])] } }),
+  });
+  return { ...made, asked: (op: string) => made.kernel.calls.filter(([called]) => called === op).length };
+}
+
+test("whoever was removed is let back in where they stand, by the name they had, and by no single press", async () => {
+  const { ground: on, asked } = await withBob();
+  const made = await shown(settings(on, "people"));
+  const row = () => made.classed("row")[1] as Page;
+  const stands = () => [row().tagged("strong")[0]?.textContent, row().classed("pill").map(({ textContent }) => textContent), row().tagged("button").map(({ textContent }) => textContent)];
+  const { title: remove } = words("door.deny");
+  const isIn = ["@bob", [], [words("door.promote").title, remove]];
+  assert.deepEqual(stands(), isIn);
+  await twice(row(), remove);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  // The page says how he stands by now, and nobody chooses him any more.
+  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in", words("athanor.erase").title]]);
+  assert.deepEqual((await on.people.others())(), []);
+  row().button("Let back in").click();
+  await settle();
+  assert.equal(asked("door.allow"), 0);
+  row().button("Let back in: press again").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  assert.deepEqual([asked("door.allow"), stands()], [1, isIn]);
+  assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
+  // There is no other way in on the page than an invitation.
+  assert.equal(made.tagged("details").length, 0);
+});
+
+test("a name that somebody here holds by now is theirs, and whoever was removed is told from them", async () => {
+  const [gone, here] = [fixtureId("usr", 1), fixtureId("usr", 2)];
+  const people = [[gone, false, "archived"], [here, true, "live"]].map(([person, admitted, state], nth) => ({ account: `a${nth}`, administrator: false, admitted, bytes: 1, person, name: "bob", state }));
+  const { ground: on } = await ground({
+    "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }),
+    "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "alice" }, { person: here, name: "bob" }] } },
+  });
+  const [out, is] = (await shown(settings(on, "people"))).classed("row").map((row) => row.tagged("strong")[0]?.textContent);
+  assert.match(out ?? "", /^@bob \(….{4,}\)$/);
+  assert.equal(is, "@bob");
+});
+
+test("whoever takes their own administration away is shown how they stand, and no page that is not theirs any more", async () => {
+  let administrator = true;
+  const { ground: on, gone } = await ground({
+    "athanor.get": () => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } }),
+    "door.demote": () => ((administrator = false), { demoted: { account: "alice", person: ME } }),
+  });
+  const made = await shown(settings(on, "people"));
+  await twice(made.classed("row")[0] as Page, words("door.demote").title);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([on.people.me?.administrator, gone], [false, [{ page: "settings", section: "home" }]]);
+});
+
+test("rules for accounts nobody has come in by are found behind those of people who are here", async () => {
+  const pages: Json[] = [
+    { more: true, rules: [{ account: "a1", person: ME, rule: "allow" }, { account: "a2", person: OTHER_PERSON, rule: "deny" }] },
+    { more: false, rules: [{ account: "per_0000beef", rule: "allow" }] },
+  ];
+  const { ground: on, kernel } = await ground({ "door.list": ({ show, after }: Json) => (show === "rules" ? { rules: pages[after ? 1 : 0] } : reads("door.list", { show })), "door.deny": { denied: { account: "per_0000beef" } } });
+  const made = await shown(settings(on, "people"));
+  const outside = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet") as Page;
+  assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…beef)May come inKeep out"]]);
+  assert.deepEqual(kernel.calls.filter(([, { show }]) => show === "rules").map(([, { after }]) => after), [undefined, "a2"]);
+  // Let in or kept out, it is asked once more first.
+  await twice(outside, "Keep out");
+  assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
 
 test("a decision that stands for many says how many more there were, and until when", async () => {

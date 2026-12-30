@@ -36,6 +36,8 @@ export class People {
   me: Me | undefined;
   /** Everyone of the home, each by the name they hold, or by none. */
   #names = new Map<string, string | undefined>();
+  /** What those were called whom the home names to an administrator alone, since it lets them in no more. */
+  readonly #were = new Map<string, string>();
   /** Whether the home said so once: until then nobody is known to be there, and nobody to be missing. */
   #isRead = false;
   /** Whoever a page showed that the home had no name for. */
@@ -132,9 +134,16 @@ export class People {
   /** What `person` is called on a screen, now. What stays on a page says it through `says` or `shows`. */
   name(person: string): string {
     if (person === this.me?.person) return "You";
+    // Whoever is out may have had a name that somebody here holds by now: those here keep it.
+    if (!this.#names.has(person) && this.#were.has(person)) return called(person, new Map([...this.#names, ...this.#were]), this.me?.person);
     const name = this.#names.get(person);
     if (name === undefined) this.#shown(person);
     return called(person, new Map([...[...this.#nameless].map((unknown): [string, undefined] => [unknown, undefined]), ...this.#names]), this.me?.person);
+  }
+
+  /** Has `person` be called `name`, the last one the home read of them, where it names them to nobody else any more. */
+  knew(person: string, name: string | undefined): void {
+    if (name !== undefined) this.#were.set(person, name);
   }
 
   /** The name this page's person holds, as everyone else here reads it. None while the home has none for them. */

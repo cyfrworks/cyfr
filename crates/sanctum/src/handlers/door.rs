@@ -8,6 +8,7 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 
 use crate::door::{administers, administrator, administrator_again, allow, deny};
+use crate::names::Name;
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
     DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
@@ -30,7 +31,8 @@ fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
 
 /// The people the home knows, after `after`: who each is, whether it lets them
 /// in, whether they administer it, how their athanor stands and how much it keeps. Nothing
-/// says what that is.
+/// says what that is. Each has the name the home last read of them, whoever
+/// was removed too: an administrator is to know whom they let back in.
 fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
     let (known, more) = page(rows.people_after(after)?);
     let mut people = Vec::new();
@@ -52,6 +54,7 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
             administrator: person.administrator,
             admitted: person.admitted,
             bytes,
+            name: rows.name(person.id)?.map(Name::into_text),
             person: person.id,
             state,
         });
@@ -70,14 +73,17 @@ impl DoorHandlers for Sanctum {
                 DoorListArgsShow::People => people(&rows, after),
                 DoorListArgsShow::Rules => {
                     let (listed, more) = page(rows.door_rules_after(after)?);
-                    let rule = |row: crate::rows::DoorRow| Rule {
-                        rule: match row.door {
-                            Door::Deny => RuleRule::Deny,
-                            Door::Allow | Door::Invitation { .. } => RuleRule::Allow,
-                        },
-                        account: row.id,
+                    let rule = |row: crate::rows::DoorRow| -> Result<Rule, Refusal> {
+                        Ok(Rule {
+                            person: rows.person_of(&row.id)?.map(|person| person.id),
+                            rule: match row.door {
+                                Door::Deny => RuleRule::Deny,
+                                Door::Allow | Door::Invitation { .. } => RuleRule::Allow,
+                            },
+                            account: row.id,
+                        })
                     };
-                    let rules = listed.into_iter().map(rule).collect();
+                    let rules = listed.into_iter().map(rule).collect::<Result<_, _>>()?;
                     Ok(DoorListAnswer::Rules { more, rules })
                 }
                 DoorListArgsShow::Invitations => {

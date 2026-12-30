@@ -234,8 +234,8 @@ export class Page implements View {
     }
   }
 
-  /** A button that does `op`, and then what follows from what it answered. */
-  act<Name extends Operation>(op: Name, args: Args<Name>, then: (done: Done<Name>) => unknown = () => {}, label = words(op).title): HTMLButtonElement {
+  /** A button that does `op`, and then what follows from what it answered. What ends something asks once more first, and so does what `asks`. */
+  act<Name extends Operation>(op: Name, args: Args<Name>, then: (done: Done<Name>) => unknown = () => {}, label = words(op).title, asks = ENDS.test(op)): HTMLButtonElement {
     const run = async () => {
       made.disabled = true;
       const answer = await this.does(() => this.ground.kernel.call(op, args));
@@ -244,7 +244,7 @@ export class Page implements View {
       if (changed(answer)) this.say(`This was changed elsewhere since this page read it, and nothing was done. ${OPEN_AGAIN}`);
       else then(answer as Done<Name>);
     };
-    const made = ENDS.test(op) ? sure(label, run) : button(label, run);
+    const made = asks ? sure(label, run) : button(label, run);
     return made;
   }
 
