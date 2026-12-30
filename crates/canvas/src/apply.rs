@@ -411,7 +411,7 @@ fn drew_on(done: &Done) -> ScopeSet {
     let named = done.replaced.iter().map(|it| &it.node);
     let mut from = sources::of(&done.doc, done.touched.iter().chain(named));
     for was in done.doc.before().into_values().flatten() {
-        from.absorb(&was.sources);
+        from.absorb(&sources::alone(&done.doc, was));
     }
     from
 }
