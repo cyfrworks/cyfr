@@ -188,7 +188,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const invalid = (op: string, args: unknown) => {
     const why = callProblem(op, args);
     if (why) {
-      invalidCalls.push(why);
+      if (!invalidCalls.includes(why)) {
+        invalidCalls.push(why);
+        console.error(why);
+      }
       return refusal("invalid_argument", "malformed_arguments", why, "shaped");
     }
   };
