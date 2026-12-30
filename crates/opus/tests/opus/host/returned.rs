@@ -192,9 +192,9 @@ async fn a_turn_that_stops_a_run_has_read_what_the_run_drew_on() {
     let read = ScopeSet::from_iter([ScopeId::Athanor(home.athanor), studio]);
     for stopped in ["stopped", "ended"] {
         let args = to_raw_value(&json!({ "run": id })).unwrap();
-        let opus = home.opus.clone();
+        let (opus, turn) = (home.opus.clone(), turn_of(&home));
         let answered = home.sanctum.gate().answer::<RunStop>(
-            &turn_of(&home),
+            &turn,
             RawCall::new(args.into()),
             |call| Box::pin(async move { RunHandlers::stop(&*opus, call).await }),
             sanctum::unrepeatable,
