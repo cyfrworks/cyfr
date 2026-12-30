@@ -813,7 +813,8 @@ pub enum GoOn {
     Now,
     /// Once their account is read again (`PERSON_RESUMED`).
     Later,
-    /// What started it acts no more, or the home lets them in no more.
+    /// What started it acts no more, the home lets them in no more, or their
+    /// account was closed since it was asked for.
     Never,
 }
 
@@ -919,6 +920,7 @@ pub(crate) trait Judge:
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
+        since: WallTime,
     ) -> Result<GoOn, Refusal>;
 
     /// Whether whoever was `found` is let ask for what is the home's own

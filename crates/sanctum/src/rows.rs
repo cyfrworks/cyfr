@@ -39,14 +39,17 @@ pub(crate) struct PersonRow {
     pub(crate) read_at: u64,
     /// How much of what they do waits until it is read again.
     pub(crate) paused: Paused,
+    /// When the account was last closed, or 0. What went on by then is over,
+    /// whoever reads the account since.
+    pub(crate) closed_at: u64,
 }
 
 impl PersonRow {
     /// Has the account be a closed one, until its directory serves its log
     /// again: all of it waits, and no reading of it is believed. What they
     /// were admitted to before stands on the row as it was.
-    pub(crate) fn close(&mut self) {
-        (self.paused, self.read_at) = (Paused::All, 0);
+    pub(crate) fn close(&mut self, now: u64) {
+        (self.paused, self.read_at, self.closed_at) = (Paused::All, 0, now);
         self.rev += 1;
     }
 

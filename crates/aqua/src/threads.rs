@@ -11,9 +11,9 @@ use sanctum::CallKey;
 
 use crate::cards::DAY_MS;
 use crate::tables::{
-    ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, LAST_CARD, LAST_CHANGE, LAST_MESSAGES,
-    MessageRow, SET_THREAD, STOP_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind, ThreadRow,
-    WAITING_THREADS, integer, maybe,
+    ADD_THREAD, CARD_CHANGED, CardRow, ChangeRow, DAILY, DROP_WAITS, LAST_CARD, LAST_CHANGE,
+    LAST_MESSAGES, MessageRow, SET_THREAD, STOP_THREAD, THREAD, THREAD_MADE, THREADS, ThreadKind,
+    ThreadRow, WAITING_THREADS, integer, maybe,
 };
 
 pub(crate) const NO_THREAD: Refusal = Refusal::new(
@@ -103,6 +103,8 @@ impl Threads {
             STOP_THREAD,
             [("thread", Value::Text(&id)), ("at", integer(at.0))],
         )?;
+        let of = ThreadRef::Own(thread).to_string();
+        rows.run(DROP_WAITS, [("thread", Value::Text(&of))])?;
         Ok(())
     }
 

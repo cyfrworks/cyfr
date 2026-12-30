@@ -15,7 +15,7 @@ use aqua_core::{
     Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall,
     ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
-use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WallTime, WriteTx};
 use opus::Opus;
 use prima::digest::Digest;
 use prima::json;
@@ -35,10 +35,10 @@ use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, DROP_ALL_SETTLED,
-    DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER,
-    MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE,
-    SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN,
-    ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
+    DROP_LIVE, DROP_SETTLED, EVENTS, HOLD_MESSAGE, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS,
+    MESSAGES_AFTER, MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned,
+    SAVE_TURN, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN,
+    SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -378,20 +378,21 @@ impl Turns<'_, '_, '_> {
     ///
     /// Whether it may go on is asked here, of whoever each is for and of what
     /// asked for them, in the transaction that begins it. What may not for
-    /// now stays as it is, and is begun once it may (`aqua.next`). What may
+    /// now stays as it is, holds up nobody else's, and is begun once it may
+    /// (`aqua.next`). What may
     /// never ends unanswered, and what comes after it is next.
     pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
         if self.live(thread)?.is_some() {
             return Ok(None);
         }
         let of = thread.to_string();
-        let settled: Option<TurnRow> = self
+        let settled: Vec<TurnRow> = self
             .rows
-            .one(SETTLED_TURN, [("thread", Value::Text(&of))])?;
-        if let Some(waited) = settled {
+            .many(SETTLED_TURNS, [("thread", Value::Text(&of))])?;
+        for waited in settled {
             match self.may_go_on(&waited)? {
                 GoOn::Now => return self.goes_on(waited).map(Some),
-                // What was said meanwhile may be for one who may.
+                // What comes after it may be for one who may.
                 GoOn::Later => {}
                 GoOn::Never => {
                     let turn = self.taken_up(waited)?;
@@ -404,30 +405,20 @@ impl Turns<'_, '_, '_> {
         let place = Threads::get(self.rows, thread)?;
         let answered = last.as_ref().map_or(Seq(0), |turn| turn.asked);
         let answered = answered.max(place.stopped_at.unwrap_or_default());
-        let said = |statement, limit| -> Result<Vec<MessageRow>, Refusal> {
-            let of = [
-                ("thread", Value::Text(&of)),
-                ("answered", integer(answered.0)),
-                ("limit", integer(limit)),
-            ];
-            Ok(self.rows.many(statement, of)?)
+        let Some((mut asks, goes)) = self.next_asked(&of, answered)? else {
+            return Ok(None);
         };
-        let mut asks = said(UNANSWERED, HISTORY)?;
-        let from = |message: &MessageRow| (message.standing, message.beside);
-        let first = asks.first().map(from);
-        let elsewhere = asks.iter().position(|it| Some(from(it)) != first);
-        asks.truncate(elsewhere.unwrap_or(asks.len()));
-        let mut before = said(ANSWERED, HISTORY - asks.len() as u64)?;
+        let left = [
+            ("thread", Value::Text(&of)),
+            ("answered", integer(answered.0)),
+            ("limit", integer(HISTORY - asks.len() as u64)),
+        ];
+        let mut before: Vec<MessageRow> = self.rows.many(ANSWERED, left)?;
         before.reverse();
+        let oldest = asks.first().map_or(Seq(0), |message| message.seq);
         let Some(question) = asks.pop() else {
             return Ok(None);
         };
-        let goes = self
-            .sanctum
-            .may_go_on(self.tx, question.person, question.standing)?;
-        if goes == GoOn::Later {
-            return Ok(None);
-        }
         // One who was retired since is answered for by the person's Aqua.
         let (who, crew) = Crew::now(self.rows, place.member.as_deref())
             .or_else(|_| Crew::now(self.rows, None))?;
@@ -441,7 +432,9 @@ impl Turns<'_, '_, '_> {
         let (session, posts, heard) = last
             .filter(|turn| goes_on && turn.member == who.name)
             .map_or((None, Vec::new(), Seq(0)), |turn| {
-                (turn.brain_session, turn.posts, turn.heard)
+                // What waited while others were answered it was not told.
+                let heard = turn.heard.min(Seq(oldest.0.saturating_sub(1)));
+                (turn.brain_session, turn.posts, heard)
             });
         before.append(&mut asks);
         let unheard = self.unheard(&before, session.as_deref(), heard)?;
@@ -507,6 +500,60 @@ impl Turns<'_, '_, '_> {
         let carrying = self.carrying(&turn);
         self.take(turn, None, vec![asked(question)])?;
         Ok(Some(Begun { carrying, held }))
+    }
+
+    /// What the next turn of the thread named `of` answers, of all that was
+    /// said there after `answered` or waits: the first that was said from one
+    /// place, of one thing, by whoever does not have to wait for now, the
+    /// oldest first. What has to wait is left in its place, to be answered
+    /// once it may, and what was found waits no more.
+    fn next_asked(
+        &self,
+        of: &str,
+        answered: Seq,
+    ) -> Result<Option<(Vec<MessageRow>, GoOn)>, Refusal> {
+        let from = |message: &MessageRow| (message.standing, message.beside);
+        let waits = |message: &MessageRow, waits: bool| {
+            let held = [
+                ("thread", Value::Text(of)),
+                ("seq", integer(message.seq.0)),
+                ("waits", integer(waits.into())),
+            ];
+            self.rows.run(HOLD_MESSAGE, held)
+        };
+        let (mut after, mut left) = (Seq(0), Vec::new());
+        loop {
+            let next = [
+                ("thread", Value::Text(of)),
+                ("after", integer(after.0)),
+                ("answered", integer(answered.0)),
+                ("limit", integer(HISTORY)),
+            ];
+            let mut asks: Vec<MessageRow> = self.rows.many(UNANSWERED, next)?;
+            let Some(first) = asks.first().map(from) else {
+                return Ok(None);
+            };
+            let elsewhere = asks.iter().position(|it| from(it) != first);
+            asks.truncate(elsewhere.unwrap_or(asks.len()));
+            let Some(question) = asks.last() else {
+                return Ok(None);
+            };
+            let goes =
+                self.sanctum
+                    .may_go_on(self.tx, question.person, question.standing, question.at)?;
+            if goes == GoOn::Later {
+                after = question.seq;
+                left.append(&mut asks);
+                continue;
+            }
+            for message in &left {
+                waits(message, true)?;
+            }
+            for message in &asks {
+                waits(message, false)?;
+            }
+            return Ok(Some((asks, goes)));
+        }
     }
 
     /// Which of `said`, the oldest first, is the first that the program of
@@ -649,7 +696,9 @@ impl Turns<'_, '_, '_> {
     /// Whether `turn` may go on just now, for its person and what asked for
     /// them.
     fn may_go_on(&self, turn: &TurnRow) -> Result<GoOn, Refusal> {
-        self.sanctum.may_go_on(self.tx, turn.person, turn.standing)
+        let since = WallTime(turn.since);
+        self.sanctum
+            .may_go_on(self.tx, turn.person, turn.standing, since)
     }
 
     /// Says what the step `of` came to, and begins the next turn if this
@@ -773,6 +822,14 @@ impl Turns<'_, '_, '_> {
         for turn in going {
             begun.extend(self.recover(turn.id)?);
         }
+        begun.extend(self.looks_again()?);
+        Ok(begun)
+    }
+
+    /// Begins what may begin of all that waits in a thread where no turn goes
+    /// on: what stood before it may have lost its right for good.
+    pub(crate) fn looks_again(&self) -> Result<Vec<Begun>, Refusal> {
+        let mut begun = Vec::new();
         for thread in Threads::waiting(self.rows)? {
             begun.extend(self.begin(thread)?);
         }
@@ -824,6 +881,11 @@ impl Turns<'_, '_, '_> {
             {
                 return Ok(None);
             }
+            // Asked before the answer has it count as taken up again.
+            if self.may_go_on(&turn)? == GoOn::Never {
+                let turn = self.ends(turn, StopReason::StandingEnded)?;
+                return self.begin(turn.thread);
+            }
             turn.since = self.rows.now().0;
             let settled = TurnEvent::CardSettled {
                 call: CallId(call),
@@ -836,6 +898,7 @@ impl Turns<'_, '_, '_> {
             return Ok(None);
         }
         turn.settled = Some((call, allowed));
+        turn.since = self.rows.now().0;
         self.save(&turn)?;
         self.begin(turn.thread)
     }
@@ -1044,7 +1107,7 @@ impl Turns<'_, '_, '_> {
     /// the program answers or calls for something (`land`).
     pub(crate) fn note_heard(&self, of: &Open) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
-        turn.heard = turn.asked;
+        turn.heard = turn.heard.max(turn.asked);
         self.save(&turn)
     }
 

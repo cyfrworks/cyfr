@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::task::Poll;
+use std::time::Duration;
 
 use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer, ThreadUpdate};
 use arca::testkit::opening_in;
@@ -582,6 +583,212 @@ async fn a_turn_waits_for_its_persons_account_and_keeps_nobody_elses() {
             (4, "Answered")
         ])
     );
+}
+
+/// Her account cannot be read any more while her Aqua thinks. Whoever carries
+/// that turn leaves it at once, and neither ends it nor tries for long: what
+/// her model came to meanwhile is hers once the account is read again.
+#[tokio::test]
+async fn a_turn_that_goes_on_is_left_as_it_is_while_its_persons_account_is_unread() {
+    let (home, _) = live(Scripted::default().then(Ok(RunState::Running)));
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+
+    let person = me.person().unwrap();
+    testing::pauses(&home.sanctum, person).await;
+    home.answers(0, &says("Hello.")).await;
+    let left = tokio::time::timeout(Duration::from_secs(5), carried).await;
+    assert_eq!(left.expect("it is left at once"), Exit::Done);
+    assert!(home.begun().is_none());
+
+    testing::resumes(&home.sanctum, person).await;
+    hears(&home, "aqua.next").await;
+    home.carry().await;
+    assert_eq!(read(&home, &me, thread).await, lines(ANSWERED));
+    assert_eq!(home.runs.started().len(), 1);
+}
+
+/// What she asked behind another turn begins nothing when that one ends while
+/// her account cannot be read. It is begun once it is.
+#[tokio::test]
+async fn what_was_asked_behind_a_turn_waits_for_its_persons_account_when_that_ends() {
+    let (home, teller) = live(
+        Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Hello."))),
+    );
+    let (me, thread) = ended_by_its_chat(&home, &teller, &["And tidy up"]).await;
+    let person = me.person().unwrap();
+    testing::pauses(&home.sanctum, person).await;
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+
+    testing::resumes(&home.sanctum, person).await;
+    hears(&home, "aqua.next").await;
+    home.carry().await;
+    let last = read(&home, &me, thread).await.pop().unwrap().1;
+    assert_eq!(last, "Answered");
+    assert_eq!(home.runs.started().len(), 2);
+}
+
+/// The directory of `account` says that it is closed.
+async fn closes(home: &Home, account: &Account) {
+    let (sanctum, id) = (home.sanctum.clone(), account.identifier.clone());
+    let closed = home.sanctum.store().write(Lane::Control, move |tx| {
+        testing::closes_account(&sanctum, tx, &id)
+    });
+    closed.await.unwrap();
+}
+
+/// Her turn has begun and nobody carries it, and then her account is closed.
+/// That turn is over, whether a later reading of the account or a home that
+/// opens finds it first, and what she asks once she is back is answered.
+#[tokio::test]
+async fn a_closed_account_ends_a_turn_that_nobody_carries_for_good() {
+    for opens_first in [false, true] {
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            ..parts(&FakeCustody::default())
+        };
+        let script = Scripted::default().then(ended(&says("Hello again.")));
+        let home = home_of(script, parts, |parts| LiveGate.sanctum(parts));
+        let (me, _) = signs_in(&home, &alice()).await;
+        let thread = say(&home, &me, "Hi").await;
+        drop(home.begun().expect("her turn has begun"));
+
+        let person = me.person().unwrap();
+        testing::pauses(&home.sanctum, person).await;
+        aqua::testkit::recovers(&home.aqua).await;
+        assert!(home.begun().is_none());
+        clock.advance_ms(1);
+        closes(&home, &alice()).await;
+        clock.advance_ms(1);
+        testing::resumes(&home.sanctum, person).await;
+        if opens_first {
+            aqua::testkit::recovers(&home.aqua).await;
+        }
+        hears(&home, "aqua.next").await;
+        aqua::testkit::recovers(&home.aqua).await;
+        assert!(home.begun().is_none(), "{opens_first}");
+        assert!(home.runs.started().is_empty());
+
+        let (me, _) = signs_in(&home, &alice()).await;
+        assert_eq!(say(&home, &me, "Are you there?").await, thread);
+        home.carry().await;
+        let said = read(&home, &me, thread).await;
+        let said: Vec<_> = said.iter().map(|(_, said)| said.as_str()).collect();
+        let expected = [
+            "person: Hi",
+            "Stopped",
+            "person: Are you there?",
+            "aqua: Hello again.",
+            "Answered",
+        ];
+        assert_eq!(said, expected, "{opens_first}");
+        assert_eq!(home.runs.started().len(), 1);
+    }
+}
+
+/// What a chat asked waits for its person's account to be read, and what she
+/// asked herself behind it does not. The chat's stays in its place: it is
+/// answered once the account is read, and never where the chat is taken back
+/// first, though no turn ends and nothing is read after that.
+#[tokio::test]
+async fn what_a_chat_asked_waits_alone_until_it_may_be_answered_or_never_is() {
+    for is_taken_back in [false, true] {
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Tidied up.")))
+            .then(ended(&says("Ho yourself.")));
+        let (home, teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        let (channel, chat) = chat(&home, &teller, &me).await;
+        let thread = say(&home, &me, "Hi").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        say(&home, &chat, "Ho").await;
+        say(&home, &me, "And tidy up").await;
+        let person = me.person().unwrap();
+        testing::pauses_from_outside(&home.sanctum, person).await;
+        answers(&home, &says("Hello."), carried).await;
+        home.carry().await;
+        hears(&home, "aqua.next").await;
+        assert!(home.begun().is_none());
+        let words = async || {
+            let said = read(&home, &me, thread).await.into_iter();
+            said.map(|(_, said)| said).collect::<Vec<_>>()
+        };
+        let by_then = [
+            "person: Hi",
+            "person: Ho",
+            "person: And tidy up",
+            "aqua: Hello.",
+            "Answered",
+            "aqua: Tidied up.",
+            "Answered",
+        ];
+        assert_eq!(words().await, by_then);
+
+        let then: &[&str] = if is_taken_back {
+            testing::stop(&home.sanctum, channel, false).await;
+            hears(&home, "aqua.standing").await;
+            &["Stopped"]
+        } else {
+            testing::resumes(&home.sanctum, person).await;
+            &["aqua: Ho yourself.", "Answered"]
+        };
+        hears(&home, "aqua.next").await;
+        home.carry().await;
+        assert_eq!(words().await, [&by_then, then].concat());
+        let started = home.runs.started();
+        assert_eq!(started.len(), if is_taken_back { 2 } else { 3 });
+        // Hers was answered without a word of what the chat still waited for.
+        let told = prima::json::write(&started[1].input);
+        assert!(
+            told.contains("And tidy up") && !told.contains("Ho\""),
+            "{told}"
+        );
+        // And neither is answered again.
+        hears(&home, "aqua.next").await;
+        assert!(home.begun().is_none());
+    }
+}
+
+/// Her stop holds back what waited while she was answered too: it is told to
+/// the turn that answers what she says next, and to none before.
+#[tokio::test]
+async fn a_stop_holds_back_what_a_chat_asked_and_waited_with() {
+    let (home, teller) = live(
+        Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Tidied up.")))
+            .then(ended(&says("Both."))),
+    );
+    let (me, _) = signs_in(&home, &alice()).await;
+    let (_, chat) = chat(&home, &teller, &me).await;
+    let thread = say(&home, &me, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    say(&home, &chat, "Water the plants").await;
+    say(&home, &me, "And tidy up").await;
+    let person = me.person().unwrap();
+    testing::pauses_from_outside(&home.sanctum, person).await;
+    answers(&home, &says("Hello."), carried).await;
+    home.carry().await;
+
+    let stopped = home.aqua.stop(stop(&home, &me, thread).await).await;
+    assert_eq!(stopped.unwrap(), ThreadStopAnswer::Idle {});
+    testing::resumes(&home.sanctum, person).await;
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    say(&home, &me, "Go on").await;
+    home.carry().await;
+    let started = home.runs.started();
+    assert_eq!(started.len(), 3);
+    assert!(prima::json::write(&started[2].input).contains("Water the plants"));
 }
 
 /// Whoever has their session may spend all they may ask for, and their home
