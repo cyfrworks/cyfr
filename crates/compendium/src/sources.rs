@@ -18,8 +18,10 @@ use crate::asking::{Acted, about};
 use crate::bundle::{self, Bounds, Files, is_path};
 use crate::ops::source::Content;
 use crate::ops::{SourceWrite, SourceWriteArgs};
-use crate::rows::{CORRUPT, Columns, NOT_FOUND, number, text_or_null};
-use crate::tables::{ADD_SOURCE, DROP_SOURCE, SET_SOURCE, SOURCE};
+use crate::rows::{CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::tables::{
+    ADD_SOURCE, DROP_SOURCE, FIRST_REVISION, LAST_REVISION, REVISED, SET_SOURCE, SOURCE,
+};
 use crate::{Core, Put};
 
 /// The most a source comes to: what the builds service takes of one order.
@@ -104,21 +106,36 @@ fn holder(entry: &EntryRef, revision: Revision) -> HolderId {
     HolderId(format!("source:{entry}:{}", revision.0))
 }
 
-/// The first revision of `entry`'s source.
+/// The next revision of the athanor's sources. No two of them ever had one, so
+/// that whoever saw a source at one saw these files, whatever was removed and
+/// made again since.
+fn revised(rows: &impl ScopedTx) -> Result<Revision, Refusal> {
+    let last: Option<Count> = rows.one(LAST_REVISION, ())?;
+    let next = last.as_ref().map_or(1, |last| last.0 + 1);
+    let statement = if last.is_some() {
+        REVISED
+    } else {
+        FIRST_REVISION
+    };
+    rows.run(statement, [("revision", Value::Integer(number(next)?))])?;
+    Ok(Revision(next))
+}
+
+/// Gives `entry` a source, where it has none.
 pub(crate) fn add(
     rows: &impl ScopedTx,
     entry: &EntryRef,
     (staged, charge): Put,
     from: Option<&EntryRef>,
 ) -> Result<Revision, Refusal> {
-    let (revision, name) = (Revision(1), entry.to_string());
+    let (revision, name) = (revised(rows)?, entry.to_string());
     let (holder, blob) = (holder(entry, revision), staged.blob());
     let (digest, from) = (blob.digest.to_string(), from.map(EntryRef::to_string));
     rows.run(
         ADD_SOURCE,
         [
             ("entry", Value::Text(&name)),
-            ("revision", Value::Integer(1)),
+            ("revision", Value::Integer(number(revision.0)?)),
             ("files_digest", Value::Text(&digest)),
             ("files_holder", Value::Text(&holder.0)),
             ("files_bytes", Value::Integer(number(blob.size)?)),
@@ -136,7 +153,7 @@ fn set(
     before: Revision,
     (staged, charge): Put,
 ) -> Result<Revision, Refusal> {
-    let (revision, name) = (Revision(before.0 + 1), entry.to_string());
+    let (revision, name) = (revised(rows)?, entry.to_string());
     let (next, blob) = (holder(entry, revision), staged.blob());
     let digest = blob.digest.to_string();
     rows.release_blob(holder(entry, before))?;
@@ -247,20 +264,16 @@ impl Sources {
         let removes_nothing = content.is_none() && !before.contains_key(path);
         let files = edited(before.clone(), path, content)?;
         let same = files == before;
-        if stands != at {
-            // The write that was made last, asked again: it changes nothing.
-            return Ok(Acted::Done(if stands.0 == at.0 + 1 && same {
-                SourceWritten::Written(stands)
-            } else {
-                SourceWritten::Changed(stands)
-            }));
-        }
-        if removes_nothing {
+        if removes_nothing && stands == at {
             return Err(NO_FILE);
         }
-        // Nor does one of what the file holds already, and it is not written.
-        if same {
+        // What the source has already is not written again, whoever wrote it:
+        // the answer to the write before this one may have been lost.
+        if same && tree.is_some() {
             return Ok(Acted::Done(SourceWritten::Written(stands)));
+        }
+        if stands != at {
+            return Ok(Acted::Done(SourceWritten::Changed(stands)));
         }
         let core = self.core.clone();
         let fits = core.fits(payer(scope)?, bundle::write(&files)).await?;

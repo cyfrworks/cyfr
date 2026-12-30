@@ -710,8 +710,7 @@ impl Quota for Waits {
     }
 }
 
-/// A source that went and came back while a file of it is written is another,
-/// though it is at the same revision.
+/// A source that went and came back while a file of it is written is another.
 #[tokio::test]
 async fn a_source_that_took_anothers_place_is_not_written_over() {
     let home = Home::new();
@@ -738,13 +737,72 @@ async fn a_source_that_took_anothers_place_is_not_written_over() {
         go.send(()).unwrap();
     };
     let (written, ()) = tokio::join!(SourceHandlers::write(&behind, call), replaced);
-    assert!(written.unwrap() == SourceWriteAnswer::Changed { revision: 1 });
+    assert!(written.unwrap() == SourceWriteAnswer::Changed { revision: 2 });
     let EntryInspectAnswer::Entry { source, .. } = inspect(&home, "r:local.mine").await.unwrap()
     else {
         panic!("an entry")
     };
     let files = source.unwrap().files.into_iter().map(|it| it.path);
     assert_eq!(files.collect::<Vec<_>>(), ["c.txt"]);
+}
+
+/// Whoever was shown a source before it was removed writes over none that was
+/// made by its name since, also where that was written as often.
+#[tokio::test]
+async fn a_source_that_was_made_again_is_at_no_revision_the_one_before_it_was() {
+    let home = Home::new();
+    let written = async |named: &str, at, path: &str, text: &str| {
+        let answer = home.write(named, at, &[(path, text)]).await.unwrap();
+        match answer {
+            SourceWriteAnswer::Written { revision } => Ok(revision),
+            SourceWriteAnswer::Changed { revision } => Err(revision),
+            SourceWriteAnswer::Asked { .. } => panic!("nobody is asked"),
+        }
+    };
+    let shown = written("r:local.mine", 0, "a.txt", "one").await.unwrap();
+    remove(&home, "r:local.mine").await.unwrap();
+    // Of a source that is gone there is nothing to write or to remove.
+    assert_eq!(
+        written("r:local.mine", shown, "a.txt", "late").await,
+        Err(0)
+    );
+    let gone = home.write_one("r:local.mine", shown, "a.txt", None).await;
+    assert!(gone.unwrap() == SourceWriteAnswer::Changed { revision: 0 });
+
+    let made = written("r:local.mine", 0, "a.txt", "theirs").await.unwrap();
+    assert!(made > shown);
+    assert_eq!(
+        written("r:local.mine", shown, "a.txt", "late").await,
+        Err(made)
+    );
+    // Another entry's has a revision of its own too.
+    let other = written("r:local.other", 0, "a.txt", "b").await.unwrap();
+    assert!(other > made);
+    assert_eq!(
+        written("r:local.mine", other, "a.txt", "late").await,
+        Err(made)
+    );
+    let args = EntryInspectArgs {
+        file: Some("a.txt".to_owned()),
+        ..whole("r:local.mine")
+    };
+    let EntryInspectAnswer::File {
+        content, revision, ..
+    } = asks(&home, args).await.unwrap()
+    else {
+        panic!("a file")
+    };
+    assert!(matches!(content, Content::Text(text) if text == "theirs"));
+    assert_eq!(revision, made);
+    // An answer that was lost is told by what the file holds.
+    let next = written("r:local.mine", made, "a.txt", "mine")
+        .await
+        .unwrap();
+    assert!(next > other);
+    assert_eq!(
+        written("r:local.mine", made, "a.txt", "mine").await,
+        Ok(next)
+    );
 }
 
 #[tokio::test]
