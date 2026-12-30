@@ -647,8 +647,8 @@ async fn a_replacement_is_of_what_its_person_was_shown() {
         answer(home.update(&me, change).await);
         let card = asked(home.put(&me, raw(other.clone())).await);
         assert_ne!(card, waits);
-        let state = home.card(&me, waits).await.state;
-        assert_eq!(state, system::CardState::Withdrawn);
+        let state = testing::card_state(&home.sanctum, waits).await;
+        assert_eq!(state, "withdrawn");
         assert_eq!(asked(home.put(&me, raw(other.clone())).await), card);
 
         answer(home.signs(&me, &alice(), card).await);
