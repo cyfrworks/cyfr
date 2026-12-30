@@ -13,10 +13,10 @@ CREATE TABLE compendium_changes (
 ) STRICT;
 
 INSERT INTO compendium_changes (athanor_id, entry, changes, stored_bytes)
-SELECT athanor_id, entry, changes, octet_length(changes) FROM compendium_activations
+SELECT athanor_id, entry, changes, length(CAST(changes AS BLOB)) FROM compendium_activations
     WHERE changes IS NOT NULL
 UNION ALL
-SELECT e.athanor_id, e.entry, e.changes, octet_length(e.changes) FROM compendium_entries e
+SELECT e.athanor_id, e.entry, e.changes, length(CAST(e.changes AS BLOB)) FROM compendium_entries e
     WHERE e.changes IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM compendium_activations a
         WHERE a.athanor_id = e.athanor_id AND a.entry = e.entry);
