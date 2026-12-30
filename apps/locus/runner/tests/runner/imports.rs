@@ -303,9 +303,13 @@ fn a_storage_call_whose_guest_is_answered_an_error_is_an_error_event() {
 #[test]
 fn storage_hands_on_cyfrs_refusal_and_answers_its_own_failures_asking_each_call_once() {
     // CYFR's guest error crosses as its kind, message and remediation (as
-    // JSON text); a store that cannot answer and an attempt that is not
-    // current are storage_error; a lost answer is uncertain, since a write
-    // may be at the path. storage is never asked again.
+    // JSON text); a store that cannot do it is a refused storage_error, as
+    // guest_error.json has it, and an attempt that is not current a failed
+    // one; a lost answer is uncertain, since a write may be at the path.
+    // storage is never asked again.
+    let types = support::fixture("guest_error.json");
+    let store = types["store_unavailable"].clone();
+    let answered: &'static str = store["answered"].as_str().unwrap().to_owned().leak();
     let mut service = Service::start();
     let write = json!({"write": ["notes/a.txt", "aGk="]});
     let job = probe("in-turn", json!({"ops": vec![write; 5]}));
@@ -324,7 +328,7 @@ fn storage_hands_on_cyfrs_refusal_and_answers_its_own_failures_asking_each_call_
                     json!({"type": "storage_unavailable",
                            "message": "Storage usage could not be read — nothing was written."}),
                 ),
-                Reply::Error("unavailable", json!({})),
+                Reply::Error(answered, json!({})),
                 Reply::Error("lost", json!({})),
                 Reply::Dropped,
             ],
@@ -340,7 +344,9 @@ fn storage_hands_on_cyfrs_refusal_and_answers_its_own_failures_asking_each_call_
                 "storage_unavailable",
                 "Storage usage could not be read — nothing was written."
             ),
-            failed(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE),
+            json!({"err": {(store["case"].as_str().unwrap()): {
+                "kind": store["kind"], "message": words::STORAGE_UNAVAILABLE, "remediation": null,
+            }}}),
             failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT),
             uncertain("storage"),
         ]),

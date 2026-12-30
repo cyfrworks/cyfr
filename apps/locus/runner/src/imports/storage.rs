@@ -19,9 +19,10 @@
 //! for each one no standing answer covers.
 //!
 //! CYFR's own refusal is answered as it is (`refused`), and the person's
-//! no as `line_denied`; the attempt no longer holding its row, or CYFR's
-//! store unable to answer, is `storage_error`; a call whose answer was
-//! lost is `uncertain`, since a write may be at the path. Each call is a
+//! no as `line_denied`. CYFR's store unable to do it is a `refused`
+//! `storage_error`: nothing was done, and it may be asked again. The attempt
+//! no longer holding its row is a `failed` one. A call whose answer was lost
+//! is `uncertain`, since a write may be at the path. Each call is a
 //! `storage.call` event.
 
 use std::time::Instant;
@@ -283,10 +284,9 @@ async fn asked(
             refusal: "line_denied",
             ..
         }) => Err(refused(words::LINE_DENIED_KIND, words::LINE_DENIED)),
-        Outcome::Answered(Reading::Refused("unavailable")) => Err(super::failed(
-            words::STORAGE_KIND,
-            words::STORAGE_UNAVAILABLE,
-        )),
+        Outcome::Answered(Reading::Refused("unavailable")) => {
+            Err(refused(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE))
+        }
         Outcome::Uncertain => Err(super::uncertain(Callback::Storage)),
         _ => Err(not_current()),
     })

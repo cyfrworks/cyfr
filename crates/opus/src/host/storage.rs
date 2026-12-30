@@ -561,6 +561,17 @@ mod tests {
     }
 
     #[test]
+    fn a_store_that_is_unavailable_is_answered_the_word_a_guest_reads_as_refused() {
+        let store = prima::testkit::vectors("guest_error").section("store_unavailable");
+        let class: Class = serde_json::from_value(store["class"].clone()).unwrap();
+        let why = Refusal::new(class, Reason::new("as_told"), "No.");
+        let Answer::Refused { error, fields } = refused(&why) else {
+            panic!("it is refused");
+        };
+        assert_eq!((store["answered"].as_str(), fields.len()), (Some(error), 0));
+    }
+
+    #[test]
     fn an_act_nobody_can_vouch_for_is_answered_nothing() {
         for class in Class::ALL {
             let why = Refusal::new(class, Reason::new("as_told"), "No.");
