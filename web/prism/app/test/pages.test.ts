@@ -3835,6 +3835,59 @@ test("a model's reagent and its version are chosen of what there is, alike for o
   assert.deepEqual((await changesCrew(ada, { [words("crew.set").labels.text as string]: "You count twice." })).sent[0]?.brain, thinksBy("r:local.openai:1.9.0"));
 });
 
+test("one of the crew may think by an exact version of a reagent that is switched off, which starts nothing by itself", async () => {
+  const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
+  const [OFF, ON] = ["r:local.archive", "r:local.openai"];
+  const versions = (...held: string[]) => held.map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 }));
+  const held: Record<string, Json> = { [OFF]: { versions: versions("1.1.0", "1.0.0") }, [ON]: { active: "2.1.0", versions: versions("2.1.0") } };
+  // One that somebody writes and never built has no version to think by.
+  const found = [{ entry: OFF, description: "Asks an old model.", origin: "seed" }, { entry: ON, active: "2.1.0", description: "", origin: "seed" }, { entry: "r:local.unbuilt", description: "" }];
+  const answers = {
+    "crew.set": { set: { revision: 9 } },
+    "entry.search": { entries: { more: false, entries: found } },
+    "entry.inspect": ({ entry }: Json) => ({ entry: { entry, ...held[entry] } }),
+  };
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(OFF) });
+  const { ground: on, kernel } = await ground({ ...answers, "crew.list": { crew: { members: [{ ...CAME, ...ada, shipped: false }] } }, "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "ada" ? ada : whole(name, 1, {}, { text: "Be kind." }) } }) });
+  const made = await shown(settings(on, "aqua"));
+  made.button("Change").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const field = (title: string, label: string) => form(made, title).tagged("label").find((one) => one.tagged("span")[0]?.textContent === label)?.tagged("select")[0] as Page;
+  const offered = (title: string, label: string) => field(title, label).tagged("option").map(({ textContent }) => textContent);
+  const chooses = async (title: string, label: string, value: string) => {
+    field(title, label).value = value;
+    field(title, label).dispatch("change");
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const [ADD, CHANGE] = ["Add one to your crew", "Change ada"];
+  const filled = { [ADD]: { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" }, [CHANGE]: {} };
+  for (const title of [ADD, CHANGE] as const) {
+    await chooses(title, "Reagent", ON);
+    assert.deepEqual(offered(title, "Version"), ["Whichever is in use", "2.1.0"], title);
+    await chooses(title, "Reagent", OFF);
+    assert.deepEqual([offered(title, "Reagent"), offered(title, "Version")], [["None", `${OFF}, switched off: Asks an old model.`, ON], ["Choose one of its versions", "1.1.0", "1.0.0"]], title);
+    // None of it is in use: nothing is sent before a version is chosen.
+    const sent = kernel.asked("crew.set").length;
+    await fill(made, title, filled[title] as Record<string, string>);
+    assert.deepEqual([form(made, title).classed("trouble")[0]?.textContent, kernel.asked("crew.set").length], [`${OFF} is switched off. Choose which of its versions is asked.`, sent], title);
+    await chooses(title, "Version", "1.0.0");
+    await fill(made, title, {});
+    assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OFF}:1.0.0`), title);
+  }
+  // Whoever thinks by it since before it was switched off stays as they are while nobody chooses anew.
+  made.button("Change").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  await fill(made, CHANGE, { [labels.text]: "You count twice." });
+  assert.deepEqual([kernel.asked("crew.set").at(-1)?.text, kernel.asked("crew.set").at(-1)?.brain], ["You count twice.", thinksBy(OFF)]);
+
+  const { ground: starts } = await ground(answers);
+  const automatic = await shown(automation(starts));
+  for (const title of ["New schedule", "New feed", "New webhook"]) {
+    const reagent = form(automatic, title).tagged("select").find((one) => one.getAttribute("aria-label") === "Reagent") as Page;
+    assert.deepEqual(reagent.tagged("option").map((option) => option.getAttribute("value")), ["", ON], title);
+  }
+});
+
 test("the words a release has for a changed Aqua or its rules stand beside them, to be taken or put back", async () => {
   const model = { model: { reagent: "r:local.openrouter:2.0.4", model: "m-1" } };
   const held: Json = {
