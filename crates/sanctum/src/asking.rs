@@ -91,6 +91,9 @@ pub enum Doing {
         /// The entry that is, or that it has run.
         entry: Option<EntryRef>,
         registry: Option<Registry>,
+        /// Whether it would have that send where it does not now. It is asked
+        /// about each time then, whatever was allowed for good.
+        elsewhere: bool,
     },
 }
 
@@ -251,6 +254,7 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let registry = registry.iter();
             let of = registry.flat_map(|it| {
@@ -295,6 +299,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             on,
             entry,
             registry,
+            elsewhere,
         } => {
             let credential = registry.as_ref().and_then(|it| it.credential);
             let kind = LineKind::Operation {
@@ -302,6 +307,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
                 on,
                 entry,
                 registry,
+                elsewhere,
             };
             (kind, credential)
         }

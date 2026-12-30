@@ -962,6 +962,7 @@ fn every_kind() -> Vec<LineKind> {
         LineKind::Secret {
             need: "api_key".to_owned(),
             field: "api_key".to_owned(),
+            addresses: Vec::new(),
             to,
         },
         LineKind::Ask {
@@ -983,6 +984,7 @@ fn every_kind() -> Vec<LineKind> {
             on: "r:local.reporter".to_owned(),
             entry: None,
             registry: None,
+            elsewhere: false,
         },
         LineKind::Aloud {
             widening: Widening {

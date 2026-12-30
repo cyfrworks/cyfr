@@ -78,6 +78,7 @@ fn about(on: &str, exactly: &str) -> About {
             on: on.to_owned(),
             entry: EntryRef::parse(on).ok(),
             registry: None,
+            elsewhere: false,
         },
         facts: vec![Fact {
             label: "Version".to_owned(),
@@ -97,6 +98,7 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
                 address: address.to_owned(),
                 credential: Some(EntryId::parse(entry).unwrap()),
             }),
+            elsewhere: false,
         },
         ..about(on, exactly)
     }
@@ -458,6 +460,7 @@ async fn a_scroll_is_let_on_by_no_answer_for_good() {
             on: "a pack".to_owned(),
             entry: None,
             registry: None,
+            elsewhere: false,
         },
         ..about("r:local.pack", "1.0.0")
     };
@@ -507,6 +510,7 @@ async fn an_entry_that_is_removed_takes_what_was_allowed_of_it_with_it() {
             on: format!("mornings, starting {entry}"),
             entry: EntryRef::parse(entry).ok(),
             registry: None,
+            elsewhere: false,
         },
         ..about(entry, "each morning")
     };
@@ -627,6 +631,7 @@ async fn what_asks_nobody_raises_no_card() {
             on: on.to_owned(),
             entry: EntryRef::parse(on).ok(),
             registry: None,
+            elsewhere: false,
         },
         facts: Vec::new(),
     };
@@ -743,6 +748,7 @@ async fn a_registrys_standing_answers_say_what_goes_with_each() {
                 address: at.clone(),
                 credential: None,
             }),
+            elsewhere: false,
         },
         ..about(&on, "2.0.4")
     };

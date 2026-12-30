@@ -116,13 +116,13 @@ arca::statements! { OpusTables;
 
     // A run of this athanor, with how its attempt stands while it is open. Of
     // a tree that is being deleted nobody is told, whatever is left of it.
-    RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+    RUN = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.most_output, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
         r.read_scopes, r.started_at, r.ended_at, r.output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id AND NOT EXISTS (SELECT 1 FROM opus_trees t
             WHERE t.root_id = r.root_id AND t.state = 'going')";
-    RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
+    RUNS = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.most_output, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
         r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
@@ -143,7 +143,7 @@ arca::statements! { OpusTables;
         ORDER BY r.run_id DESC LIMIT :most";
     // The column `connection` is written and read by nothing: to drop it would
     // write every run there is anew as the home opens.
-    ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, thread_id, parent_id,
+    ADD_RUN = insert opus_runs (run_id, entry, manifest, artifact, changes, most_output, function, origin, standing_id, thread_id, parent_id,
         root_id, depth, call_key, call_digest, read_scopes, started_at, ended, refusal,
         output, ended_at, input, answered, began_after);
     // The first end stands.

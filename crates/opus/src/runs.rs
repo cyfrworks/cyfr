@@ -11,7 +11,7 @@ use arca::{
 };
 use compendium::Runnable;
 use prima::digest::Digest;
-use prima::json::{self, MAX_DEPTH, Value, object};
+use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
@@ -272,6 +272,9 @@ pub struct RunView {
     /// At the version it ran.
     pub entry: EntryRef,
     pub function: String,
+    /// What its person had changed of its entry's defaults as it began, as
+    /// JSON.
+    pub changes: Option<String>,
     pub state: RunState,
     /// Which case it returned, of one that completed and returns a `result`.
     pub answered: Option<Answered>,
@@ -491,12 +494,19 @@ fn keyed(person: PersonId, key: &str) -> String {
     format!("{person}/{key}")
 }
 
-/// The document a runner calls a reagent's function with.
-pub(crate) fn call_document(function: &str, arguments: &Value) -> String {
-    json::write(&object([
-        ("function", function.into()),
-        ("args", arguments.clone()),
-    ]))
+/// The document a runner calls a function of `runnable` with: the function,
+/// its arguments, and the version's defaults as its person has them, where it
+/// has any.
+pub(crate) fn call_document(runnable: &Runnable, function: &str, arguments: &Value) -> String {
+    let mut document = Members::from([
+        ("function".to_owned(), function.into()),
+        ("args".to_owned(), arguments.clone()),
+    ]);
+    if !runnable.defaults.is_empty() {
+        let defaults = Value::Object(runnable.defaults.clone());
+        document.insert("defaults".to_owned(), defaults);
+    }
+    json::write(&Value::Object(document))
 }
 
 /// A run, as whoever has its person's rows asks for it.
@@ -726,6 +736,9 @@ impl Opus {
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
+            // Whether it is run at all says something of the entry.
+            let entry = opus.compendium.entries().drew_on(&rows, &args.entry)?;
+            entry.iter().for_each(|scope| op.drew_on(*scope));
             opus.begin(
                 &rows,
                 NewRun {
@@ -774,13 +787,16 @@ impl Opus {
         if new.input.depth() >= MAX_DEPTH {
             return Err(INPUT_TOO_LARGE);
         }
-        let input = call_document(new.function, new.input);
+        let input = call_document(&runnable, new.function, new.input);
         if json::write(&Value::from(input.as_str())).len() > MAX_INPUT_BYTES {
             return Err(INPUT_TOO_LARGE);
         }
         let id = RunId::mint(now_ms(), random()?);
-        // Whatever its person has of their own is theirs to give it.
-        let mut read_scopes = new.drew_on.clone();
+        // Whatever its person has of their own is theirs to give it. What it
+        // starts with says what that was written from, and what it is given
+        // may say anything that whoever asks for it had read.
+        let mut read_scopes = runnable.sources.clone();
+        read_scopes.absorb(new.drew_on);
         read_scopes.insert(rows.scope());
         rows::admit(
             rows,
@@ -788,6 +804,9 @@ impl Opus {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
+                most_output: runnable.limits.max_response_size,
+                changes: runnable.changes.as_deref(),
                 function: new.function,
                 input: new.input,
                 origin: new.origin,
@@ -1427,6 +1446,9 @@ mod tests {
                 id: run,
                 entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
                 manifest: Digest::of(b"its manifest"),
+                artifact: Digest::of(b"its bytes"),
+                most_output: 1,
+                changes: None,
                 function: "api#fetch",
                 input: &json::read(b"{}").unwrap(),
                 origin: Origin::Interactive,

@@ -1045,11 +1045,14 @@ async fn a_build_that_ended_is_said_in_the_thread_of_the_turn_that_ordered_it() 
     let id = turn(&home, thread).await;
     home.carry().await;
     let entry = prima::EntryRef::parse("t:local.clock:1.0.0").unwrap();
+    // The turn was never told what the build is from.
+    let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
     let built = compendium::BuildEnded {
         build: prima::RunId::mint(1, [3; 10]),
         entry,
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: ScopeSet::from_iter([lent]),
     };
     owes(
         &home,
@@ -1068,6 +1071,11 @@ async fn a_build_that_ended_is_said_in_the_thread_of_the_turn_that_ordered_it() 
         "Answered",
     ];
     assert_eq!(said[3..], after);
+    // Which version it is, the build's own source says: the message is from
+    // that, and so is the turn that answers it.
+    let from = written_from(&home, thread).await;
+    let is_told = from.iter().map(|it| it.contains(&lent));
+    assert_eq!(is_told.collect::<Vec<_>>(), [false, false, true, true]);
 }
 
 /// What each message of `thread` of `me`'s was written from, the oldest
@@ -1138,6 +1146,7 @@ async fn what_the_home_says_of_a_build_was_written_from_what_its_turn_drew_on() 
         entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: ScopeSet::new(),
     };
     let source = "build-1".to_owned();
     owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;
@@ -1262,6 +1271,7 @@ async fn what_follows_a_build_nobody_watched_is_not_watched_either() {
         entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: ScopeSet::new(),
     };
     let source = "build-1".to_owned();
     owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;

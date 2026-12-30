@@ -115,6 +115,7 @@ async fn a_build_that_ends_ends_no_turn_that_waits_and_not_the_one_that_ordered_
         entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: prima::ScopeSet::new(),
     };
     let source = "build-1".to_owned();
     owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;
@@ -631,6 +632,7 @@ async fn is_built(home: &Home, id: TurnId) {
         entry: prima::EntryRef::parse("t:local.clock:1.0.0").unwrap(),
         by: prima::Actor::Turn { id, person: me() },
         built: true,
+        drew_on: prima::ScopeSet::new(),
     };
     let source = "build-1".to_owned();
     owes(home, compendium::BUILD_ENDED, source, json!(built)).await;

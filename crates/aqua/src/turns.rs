@@ -1208,15 +1208,17 @@ impl Turns<'_, '_, '_> {
     ///
     /// One that is not fresh knows what it was told in each turn that was in
     /// it, also where no message says so. Before the turn hears a word of it,
-    /// the turn has read all that those had. If the program gave its name to
-    /// another since the turn asked for it, the program may be in that one,
-    /// and the turn does not go on with it.
+    /// the turn has read all that those had, and what the program was `given`
+    /// was written from. If the program gave its name to another since the turn
+    /// asked for it, the program may be in that one, and the turn does not go
+    /// on with it.
     pub(crate) fn note_session(
         &self,
         of: &Open,
         session: &str,
         posts: Vec<String>,
         fresh: bool,
+        given: &ScopeSet,
     ) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         let had = self.session_of(&turn)?;
@@ -1245,6 +1247,7 @@ impl Turns<'_, '_, '_> {
         {
             turn.state.read_scopes.absorb(&read);
         }
+        turn.state.read_scopes.absorb(given);
         turn.brain_session = Some(session.to_owned());
         turn.brain_began = Some(began);
         turn.posts = posts;

@@ -302,7 +302,7 @@ impl Opus {
             process: asked.process.clone(),
             argv: live.argv.clone(),
             size: live.size,
-            packs: *lock(&live.packs),
+            packs: lock(&live.packs).as_ref().map(|given| given.name),
             nonce: nonce.clone(),
         };
         let opened = match locus.backends()?.open(of, open).await {

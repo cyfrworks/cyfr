@@ -1408,6 +1408,10 @@ fn tables_that_contradict_themselves_are_refused() {
             tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
         },
         |tables| {
+            let of = json!([{ "operation": "entry.activate", "elsewhere": "sometimes" }]);
+            tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
+        },
+        |tables| {
             let line = tables["lines"][0].as_object_mut().unwrap();
             assert!(line.remove("once_only").is_some());
         },

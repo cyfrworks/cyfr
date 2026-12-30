@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
+use compendium::testkit::{self, Shelf};
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
@@ -1141,6 +1142,24 @@ async fn has_read(home: &Home, turn: prima::TurnId, besides: &[ScopeId]) {
     let own = ScopeId::Athanor(athanor_of(me()));
     let read = besides.iter().copied().chain([own]).collect();
     assert_eq!(home.drew(turn).await, read);
+}
+
+/// A program is given the scrolls its person uses before it is told anything,
+/// and answers from them: the turn has read what those were written from.
+#[tokio::test]
+async fn a_turn_has_read_what_the_scrolls_of_its_program_were_written_from() {
+    let (home, _program, _service) = thinking(|_| None).await;
+    let shelf = Arc::new(Shelf::default().compendium(home.sanctum.clone()));
+    let sums = || {
+        let named = prima::EntryRef::parse("s:local.sums:1.0.0").unwrap();
+        testkit::scroll(&named, &[("SKILL.md", b"# Sums")])
+    };
+    let (own, from) = (athanor_of(me()), ScopeSet::from_iter([studio()]));
+    testkit::uses(&shelf, own, &[sums()]).await.unwrap();
+    testkit::made_anew(&shelf, own, sums(), from).await.unwrap();
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    has_read(&home, turn(&home, thread).await, &[studio()]).await;
 }
 
 /// `me` says `body` in `thread`, and the turn that answers it.
