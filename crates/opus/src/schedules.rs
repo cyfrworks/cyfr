@@ -5,8 +5,8 @@
 //! started before still goes on.
 
 use arca::{
-    AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value,
-    WallTime,
+    AthanorRead, AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead,
+    ScopedTx, Tx, Value, WallTime,
 };
 use prima::json;
 use prima::{Class, Reason, Refusal, Revision, RunId, ScopeSet, StandingId};
@@ -104,10 +104,11 @@ impl Record for Schedule {
 
 impl Schedule {
     /// What a turn's person is asked before it is ended.
-    fn ending(&self) -> Result<About, arca::StoreError> {
+    fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
         let of = (self.id, self.id.to_string());
         let set = (&self.title, &self.when, &self.starts);
-        triggers::ending(of, &self.title, triggers::named(&self.starts), set)
+        let starts = triggers::named(opus, rows, &self.starts);
+        triggers::ending(of, &self.title, &starts, set)
     }
 
     /// Whether it is as `args` say already, as it `stands`.
@@ -149,9 +150,11 @@ fn said(when: &When) -> String {
 /// place of what it was `before`: all that would run while they are away. An
 /// answer for good is for what is started, and of one there is for that one.
 fn setting(
+    (opus, rows): (&Opus, &AthanorRead<'_, '_>),
     args: &ScheduleSetArgs,
     before: Option<(&Schedule, Stands)>,
 ) -> Result<About, arca::StoreError> {
+    let named = |starts: &Starts| triggers::named(opus, rows, starts);
     let (starts, entry) = match &args.starts {
         Starts::Reagent(reagent) => {
             let entry = reagent.entry.unversioned();
@@ -165,16 +168,16 @@ fn setting(
     };
     let mut facts = Vec::new();
     if let Some((before, stands)) = before {
-        facts.push(Fact::written("Changes", &before.title));
-        facts.push(Fact::written("Starts now", triggers::named(&before.starts)));
+        facts.extend(Fact::whole("Changes", &before.title));
+        facts.extend(Fact::whole("Starts now", &named(&before.starts)));
         facts.push(Fact::written("Runs now", said(&before.when)));
         if before.is_still(stands) {
             facts.push(Fact::said("Is now", "Paused, or over"));
         }
     }
-    facts.push(Fact::written("Called", &args.title));
+    facts.extend(Fact::whole("Called", &args.title));
     facts.push(Fact::written("When", said(&args.when)));
-    facts.push(Fact::written("Starts", triggers::named(&args.starts)));
+    facts.extend(Fact::whole("Starts", &named(&args.starts)));
     facts.extend(match &args.starts {
         Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
         Starts::Thread(note) => Fact::whole("Says", &note.note),
@@ -470,7 +473,9 @@ impl Schedules<'_> {
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let about = setting(args, before.as_ref().map(|(it, stands)| (it, *stands)))?;
+            let stood = before.as_ref().map(|(it, stands)| (it, *stands));
+            let own = tx.read_athanor(&grant);
+            let about = setting((&opus, &own), args, stood)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
@@ -609,7 +614,7 @@ impl Schedules<'_> {
             let (grant, schedule) = (op.enter(tx)?, op.args().schedule);
             let found = find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
             has_read(&op, &found.drew_on);
-            let about = found.ending()?;
+            let about = found.ending(&opus, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleDeleteAnswer::Asked { card });
             }

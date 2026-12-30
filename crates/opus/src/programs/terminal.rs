@@ -46,7 +46,9 @@ const WORDS: Refusal = Refusal::new(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acted {
     /// This session was opened.
-    Opened(RunId),
+    /// This session, of its program as it is at this revision, where that is
+    /// known.
+    Opened(RunId, Option<u64>),
     /// It was typed, sized or closed.
     Done(RunId),
 }
@@ -98,7 +100,8 @@ impl Programs<'_> {
                     does: open.sign_in.map_or(Does::Terminal, Does::SignIn),
                 };
                 let live = self.opus.opens(wants, enter).await?;
-                Ok(Acted::Opened(live.goes_on().id))
+                let live = live.goes_on();
+                Ok(Acted::Opened(live.id, Some(live.revision)))
             }
             program::Act::Write(write) => {
                 let bytes = b64::decode(&write.base64).ok_or(NOT_TYPED)?;
@@ -132,16 +135,19 @@ impl Programs<'_> {
     }
 
     /// What the call `op` opened when it was first made. Of anything else it
-    /// did nobody knows.
+    /// did nobody knows. Its program is what the session runs for as long as it
+    /// is at the version the session was opened at.
     pub(crate) fn opened(
         rows: &impl arca::ScopedRead,
         op: &Repeat<ProgramSession>,
-    ) -> Result<RunId, Refusal> {
+    ) -> Result<Acted, Refusal> {
         let opens = matches!(op.args().act, program::Act::Open(_));
         let opened = opens.then(|| rows::session_by_key(rows, op.key().key()));
         let opened = opened.transpose()?.flatten();
         let opened = opened.ok_or(Repeat::<ProgramSession>::unanswerable())?;
-        Ok(opened.id)
+        let program = rows::program_of(rows, &opened.server)?;
+        let runs = program.filter(|it| it.epoch == opened.epoch);
+        Ok(Acted::Opened(opened.id, runs.map(|it| it.revision)))
     }
 
     /// The terminal `session` of `program`, if whoever `enter`s may use it

@@ -451,7 +451,7 @@ pub async fn guarded_over(
 ) -> wasmtime::Result<(Option<Connection>, Outcome, Opening)> {
     loop {
         let places = match secured {
-            Some(secured) => Some(host.relay().connection(secured).await),
+            Some(secured) => Some(host.relay().connection(secured, host.unconnected()).await),
             None => None,
         };
         let (outcome, opening) = host.post(op, call.clone(), ticket).await;

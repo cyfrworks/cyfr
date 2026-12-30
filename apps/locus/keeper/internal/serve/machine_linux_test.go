@@ -242,7 +242,7 @@ func TestARefusedChangeRefusesItsSessionAndAWithdrawnOneEndsTheVM(t *testing.T) 
 		t.Fatalf("a session whose route was withdrawn answered %v", refused)
 	}
 	vmEventually(t, "the VM's end", f.ended)
-	if exited["signal"] != "SIGKILL" {
+	if exited["signal"] != "SIGKILL" || exited["retired"] != true {
 		t.Fatalf("a session of a VM whose route was withdrawn exited %v", exited)
 	}
 }
@@ -328,11 +328,16 @@ func TestTheGuardsLossEndsTheVMsRoutedOverIt(t *testing.T) {
 	k.guard.mu.Lock()
 	k.guard.dead = true
 	k.guard.mu.Unlock()
+	// The kill of its group ends the VMM before the keeper has asked for that.
+	f, gate := k.guest.booted()[0], make(chan struct{})
+	defer close(gate)
+	f.mu.Lock()
+	f.killGate = gate
+	f.mu.Unlock()
 	k.s.guardLost(1)
-	f := k.guest.booted()[0]
-	vmEventually(t, "the VM's end", f.ended)
+	f.end(vm.EndOwnExit, cgroup.NotKilled)
 	ex := k.expect(t, "exited")
-	if ex["spawn_id"] != id || ex["signal"] != "SIGKILL" {
+	if ex["spawn_id"] != id || ex["signal"] != "SIGKILL" || ex["retired"] != true {
 		t.Fatalf("its session exited %v", ex)
 	}
 	if r := k.expect(t, "released"); r["spawn_id"] != id {
@@ -364,7 +369,7 @@ func TestTheVMMsEndEndsItsSessionsSaidByItsCounters(t *testing.T) {
 		id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
 		k.guest.booted()[0].end(vm.EndOwnExit, c.cause)
 		ex := k.expect(t, "exited")
-		if ex["spawn_id"] != id || ex["signal"] != "SIGKILL" || ex["memory"] != c.memory {
+		if ex["spawn_id"] != id || ex["signal"] != "SIGKILL" || ex["memory"] != c.memory || ex["retired"] != false {
 			t.Fatalf("cause %v: its session exited %v, want memory %v", c.cause, ex, c.memory)
 		}
 		k.expect(t, "released")

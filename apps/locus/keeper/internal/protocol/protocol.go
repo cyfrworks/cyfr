@@ -1665,9 +1665,10 @@ type Exited struct {
 	// Memory is MemoryCap, MemoryMachine, MemoryEither or nil.
 	Memory *string `json:"memory"`
 	// Retired says that the end is the keeper's own, made as it retired the
-	// spawn: the leader had not ended as its retirement began, and, where that
-	// began with the kill, ended by it. An end of the leader's own, and a kill
-	// by anyone else, the kernel for memory among them, is not.
+	// spawn, lost the guard of its route or ended the person's VM it ran in:
+	// the leader had not ended as that began, and, where it began with the
+	// kill, ended by it. Once a release with a grace has begun, whatever ends
+	// the leader is the release's; a kill by the kernel for memory never is.
 	Retired bool `json:"retired"`
 }
 

@@ -18,7 +18,9 @@ use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
-use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, StandingId};
+use prima::{
+    Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, StandingId, ThreadId,
+};
 use sanctum::testing::{NoQuota, Outside, athanor_of, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
@@ -69,6 +71,8 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_feeds DROP COLUMN source_scopes;
     ALTER TABLE opus_tool_asks DROP COLUMN looks;
     ALTER TABLE opus_tool_asks DROP COLUMN heard;
+    DROP INDEX opus_trees_ended;
+    ALTER TABLE opus_live DROP COLUMN ended_at;
     DELETE FROM migrations WHERE domain = 'opus_' AND number >= 14;
 ";
 
@@ -300,12 +304,21 @@ impl Scripted {
     }
 }
 
-/// A home where nothing waits for a run but those who hear of its end.
+/// A home where nothing waits for a run but those who hear of its end, and no
+/// thread is called anything.
 pub struct NobodyWaits;
 
 impl crate::ports::RunReaders for NobodyWaits {
     fn waits(&self, _rows: &arca::AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
         Ok(false)
+    }
+
+    fn called(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _thread: ThreadId,
+    ) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 

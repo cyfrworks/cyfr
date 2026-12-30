@@ -295,10 +295,12 @@ type machine struct {
 	// keeper asked its guest to end it
 	// (endMachine, endMachines), empty for any other end. left is what its
 	// VMM's end could not clear, or why a checkpoint of it is not removed,
-	// which holds its release.
+	// which holds its release. cut is that the keeper killed it as the guard's
+	// connection ended.
 	ending  bool
 	cleared bool
 	lost    bool
+	cut     bool
 	asked   string
 	left    error
 	gone    chan struct{}
@@ -692,7 +694,7 @@ func (s *server) machineEnded(m *machine) {
 	for _, sp := range m.sessions {
 		sessions = append(sessions, sp)
 	}
-	asked := m.asked
+	asked, cut := m.asked, m.cut
 	s.mu.Unlock()
 	memory := memoryOf(m.vm.KilledFor())
 	// An end the keeper asked for, which its guest acknowledged, which the
@@ -700,6 +702,7 @@ func (s *server) machineEnded(m *machine) {
 	// ordinary end; any other is said as a warning (an asked end not
 	// acknowledged is warned of by its asker too).
 	how := m.vm.HowEnded()
+	byKeeper := cut || how != vm.EndOwnExit
 	if asked != "" && how == vm.EndAcknowledged && memory == nil && len(sessions) == 0 {
 		s.log.Info("a person's VM ended: %s (%s; its VMM %s)", asked, how, vmmEnd(m.vm))
 	} else {
@@ -722,11 +725,11 @@ func (s *server) machineEnded(m *machine) {
 		s.log.Error("a person's VM is not released, and their next VM refused until the keeper starts again: a checkpoint of it is not removed: %v", kept)
 	}
 	if l != nil {
-		l.end(memory, how == vm.EndKilled)
+		l.end(memory, byKeeper)
 	}
 	for _, sp := range sessions {
 		sp.unheld()
-		sp.gone(memory, how == vm.EndKilled)
+		sp.gone(memory, byKeeper)
 	}
 	s.withdrawRoute(m.routeID, &m.route)
 	s.finishMachine(m)
@@ -1641,11 +1644,11 @@ func (sp *spawn) unheld() {
 
 // gone settles a session whose guest is lost to it, its VM or its
 // connection ended: no released will come from the guest, and its exit is
-// SIGKILL's, memory saying why where the VM's counters do, and killed that the
-// keeper ended the VM.
-func (sp *spawn) gone(memory *string, killed bool) {
+// SIGKILL's, memory saying why where the VM's counters do, and byKeeper that
+// the keeper ended the VM.
+func (sp *spawn) gone(memory *string, byKeeper bool) {
 	sp.goneOnce.Do(func() {
-		sp.lostMemory, sp.lostKilled = memory, killed
+		sp.lostMemory, sp.lostByKeeper = memory, byKeeper
 		sp.lost = true
 		close(sp.guestEnded)
 	})
@@ -1671,13 +1674,11 @@ func (s *server) followGuest(sp *spawn) {
 			}
 			ended = true
 			s.mu.Lock()
-			lost, memory, retired := sp.lost, sp.lostMemory, sp.lostKilled && sp.retiring != 0
+			lost, memory, byKeeper := sp.lost, sp.lostMemory, sp.lostByKeeper
 			s.mu.Unlock()
 			if lost {
 				name := "SIGKILL"
-				// Where the keeper killed the VM with the session's release
-				// under way, the end is that release's.
-				s.guestExit(sp, nil, &name, memory, retired)
+				s.guestExit(sp, nil, &name, memory, byKeeper)
 			}
 		}
 	}
@@ -1767,9 +1768,6 @@ func (s *server) retireGuest(sp *spawn, grace time.Duration, notify bool) {
 	sp.retireOnce.Do(func() {
 		s.mu.Lock()
 		s.ending(sp)
-		if !sp.machine.lost {
-			sp.retiring = beginsWith(grace)
-		}
 		guest, l := sp.guest, sp.link
 		s.mu.Unlock()
 		go func() {
@@ -2067,17 +2065,18 @@ func (l *guestLink) read() {
 	// A connection that ends with its VMM is the VM's end, said by the
 	// VMM's group's counters: the end is waited for briefly.
 	var memory *string
-	var killed bool
+	ended, byKeeper := true, false
 	select {
 	case <-g.Done():
-		memory, killed = memoryOf(g.KilledFor()), g.HowEnded() == vm.EndKilled
+		memory, byKeeper = memoryOf(g.KilledFor()), g.HowEnded() != vm.EndOwnExit
 	case <-time.After(l.endWait):
-		// What the keeper kills may take longer to clear than that.
-		l.s.mu.Lock()
-		killed = l.m.lost
-		l.s.mu.Unlock()
+		ended = false
 	}
-	l.end(memory, killed)
+	l.s.mu.Lock()
+	// What the keeper kills may take longer to clear than that.
+	byKeeper = byKeeper || l.m.cut || !ended && l.m.lost
+	l.s.mu.Unlock()
+	l.end(memory, byKeeper)
 }
 
 // dispatch hands one guest line to the request or the session it names,
@@ -2152,7 +2151,7 @@ func (l *guestLink) spend(n int, now time.Time) bool {
 }
 
 // end ends the link once: every session on it is lost to its guest.
-func (l *guestLink) end(memory *string, killed bool) {
+func (l *guestLink) end(memory *string, byKeeper bool) {
 	l.endOnce.Do(func() {
 		_ = l.ctl.Close()
 		l.mu.Lock()
@@ -2166,7 +2165,7 @@ func (l *guestLink) end(memory *string, killed bool) {
 		l.mu.Unlock()
 		close(l.ended)
 		for _, sp := range sessions {
-			sp.gone(memory, killed)
+			sp.gone(memory, byKeeper)
 		}
 	})
 }

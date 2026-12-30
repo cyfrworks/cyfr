@@ -218,7 +218,7 @@ impl Cards {
                 Ok(Leave::Given)
             }
             Checked::Asked(card) => {
-                call.asks();
+                call.asks(card);
                 Ok(Leave::Asked(card))
             }
             Checked::Refused(why) => Err(why),
