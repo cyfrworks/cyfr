@@ -48,7 +48,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const says = (msg: Json) => tells({ epoch, msg });
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, page: more.page, entry: more.entry, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, page: more.page, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -111,6 +111,30 @@ test("whoever comes back from signing for a publication is on the page of the en
   // An entry is of the page of entries alone, and what is no text is none.
   assert.equal(await opens({ page: "files", entry: "r:alice.weather:1.0.0" }), "Files");
   assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
+});
+
+test("the page a person is on is read anew once what they signed for was answered, unless they began to fill something in there", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings" });
+  await on.press("Credentials");
+  assert.ok(on.body.textContent.includes("You stored none."));
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
+  // What is typed on a page stays, and a thread is not opened anew.
+  await on.press("Entries");
+  const typed = on.body.classed("page")[0]?.tagged("input")[0] as Page;
+  typed.value = "weather";
+  typed.dispatch("input");
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([typed.isConnected, typed.value], [true, "weather"]);
+  await on.press("Threads");
+  const thread = on.body.classed("page")[0]?.children[0];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.equal(on.body.classed("page")[0]?.children[0], thread);
 });
 
 test("a call that is handed back takes its person to the page of its form, which says so at its top and fills nothing in by itself, until it is let go, and what is no call is handed to nobody", async () => {

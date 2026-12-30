@@ -6553,6 +6553,28 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   assert.equal(kernel.asked("registry.add").length, 1);
 });
 
+test("a default registry is given a credential from its own row, which makes it one of its person's, and one that is theirs already has the choice in their row alone", async () => {
+  const [HOMES, NONE] = ["https://registry.example", "None: what is public needs none"];
+  const { ground: on, kernel } = await ground(chosen([], [], [HOMES, "https://other.example"]));
+  const made = await shown(settings(on, "registries"));
+  const [, theirs] = made.classed("part") as [Page, Page];
+  const chooses = form(theirs, "Choose its credential");
+  assert.deepEqual(offeredIn(chooses, "Credential"), ["Choose one", NONE, "“Work registry”, sent to registry.example, more.example"]);
+  // None is what it is asked with already: nothing is sent for that.
+  await says(chooses, "Credential", NONE);
+  await sendsOf(theirs, "Choose its credential");
+  assert.deepEqual(kernel.asked("registry.add"), []);
+  assert.ok(chooses.textContent.includes("Choose a credential. What is public there is got without one."));
+  await says(chooses, "Credential", "“Work registry”, sent to registry.example, more.example");
+  await sendsOf(theirs, "Choose its credential");
+  assert.deepEqual([kernel.asked("registry.add"), kernel.asked("registry.defaults")], [[{ address: HOMES, entry: REGISTRY }], []]);
+  // Once it is theirs, one row has the choice.
+  const { ground: own } = await ground(chosen([{ address: HOMES, credential: REGISTRY }], [], [HOMES]));
+  const after = await shown(settings(own, "registries"));
+  const [mine, everyones] = after.classed("part") as [Page, Page];
+  assert.deepEqual([form(mine, "Choose its credential") !== undefined, form(everyones, "Choose its credential")], [true, undefined]);
+});
+
 test("a registry's credential is one that its address reads, and one that was chosen for another address is chosen no more", async () => {
   const NEAR = { ...KEPT, entry: fixtureId("ent", 7), name: "Near", hosts: ["near.example"] };
   const adds = async (to: Json = {}) => {
@@ -6667,6 +6689,8 @@ test("a version of one's own is published by a second press at its button, to th
   // Of one's own under a namespace, only what was built or made here is: not what came from a registry.
   const made = await shown(entry(on, "r:alice.weather"));
   assert.equal(offered(made), 1);
+  // Two digests stand there, and each says what it is of.
+  assert.deepEqual(made.tagged("span").map(({ textContent }) => textContent).filter((said) => said.startsWith("Stored as")), [`Stored as ${stored.slice(0, 19)}…`, `Stored as ${stored.slice(0, 19)}…`]);
   const publish = made.tagged("button").find(({ textContent }) => textContent === "Publish this") as Page;
   const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");
   const press = async () => (publish.click(), settle());
@@ -6676,7 +6700,7 @@ test("a version of one's own is published by a second press at its button, to th
   // The first press sends nothing: it reads where the release would go, and says at the button the registry, the version, the release's whole digest and what cannot be taken back.
   await press();
   assert.deepEqual([looked(), sent()], [[{ entry: "r:alice.weather:1.0.0", release: {} }], []]);
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
   await press();
   assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest }]);
   assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}. You sent no signature this time.`));
@@ -6695,7 +6719,7 @@ test("a version of one's own is published by a second press at its button, to th
   const bundle = '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}';
   (field() as Page).value = ` ${bundle} `;
   await press();
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with your signature beside it. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with your signature beside it. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
   // What the home refuses of a signature is said in a publisher's words, and the signature stays to be mended.
   refuses = refusal("signature_refused", "This is not signed by the key its namespace is held to.", "forbidden");
   await press();

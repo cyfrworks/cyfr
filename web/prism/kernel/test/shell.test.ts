@@ -592,6 +592,30 @@ async function comesBack(kept: Json, session = SESSION) {
   return { ...kernel, said, calls: () => calledBy(kernel.home) };
 }
 
+test("the application is told once what its person signed for was answered, as the kernel says how it ended: what it read as it was loaded may be of before", async () => {
+  const cases: [from: string | undefined, outcome: Json, says: boolean[]][] = [
+    ["app1", { ok: { removed: {} } }, [true]],
+    // What the kernel asked for itself, as a credential that is stored, is on the application's pages too.
+    [undefined, { ok: { removed: {} } }, [true]],
+    ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "No answer came.", stage: "surface" } }, [true]],
+    // One the home refused changed nothing.
+    ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, []],
+  ];
+  for (const [from, outcome, says] of cases) {
+    const back = await comesBack(from === undefined ? {} : { from });
+    const app = application(back);
+    const told = () => app.messages.filter(({ t, signed }) => t === "home" && signed).map(({ signed }) => signed);
+    back.home.say({ t: "ret", id: back.calls()[0]?.id, ok: {} });
+    await settle();
+    assert.deepEqual([told(), back.form.open], [[], false], "nothing is said before it is answered");
+    back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome });
+    await until(() => back.form.open);
+    await settle();
+    assert.deepEqual(told(), says, JSON.stringify([from, outcome]));
+    back.end();
+  }
+});
+
 test("whoever comes back from signing for a publication is on the page of that entry: the application that asked for it is told it once, and no other", async () => {
   const ENTRY = "r:alice.weather:1.0.0";
   const kept = { op: "entry.publish", args: { entry: ENTRY, registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` }, title: "Publish this", from: "app1" };
@@ -690,7 +714,7 @@ test("a call of the application's that is refused once it was signed for is hand
   // What was done, and what may have been done, is no refusal to fill in again.
   for (const outcome of [{ ok: { removed: { device: "key-1" } } }, { refusal: { class: "uncertain", reason: "answer_lost", message: "Lost.", stage: "surface" } }]) {
     const none = await returns("app1", "app1", outcome);
-    assert.deepEqual(none.told(), [undefined], JSON.stringify(outcome));
+    assert.deepEqual(none.told().filter(Boolean), [], JSON.stringify(outcome));
     none.kernel.end();
   }
 });

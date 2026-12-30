@@ -67,7 +67,7 @@ export function workspace(transport: Transport): void {
   let at: Place | undefined;
   let isTyped = false;
   const kernel = new Kernel(transport, {
-    home(home, { draft, page, entry, refused, restarted }) {
+    home(home, { draft, page, entry, signed, refused, restarted }) {
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
       if (handed && home.epoch !== session) {
@@ -95,6 +95,8 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = entry === undefined ? was : { page: "entries", entry: unversioned(entry) };
+      // What its person signed for was answered: the page they are on is read anew, unless they began to fill something in there. A thread hears of what is new by itself.
+      if (signed && people.me && at && at.page !== "thread" && !isTyped) go(at);
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
