@@ -346,20 +346,42 @@ func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 	return bytes, nil
 }
 
-// OnDisk is where there is something of homes under the hosting root, by what is on the disk
-// alone: hostd.db may not read, or be gone. kept is where a home of that id keeps something in
-// the node's Locus, or empty where it does not. That is the home's own where the home was ever
-// open here. Of one that this node only stands by for it is for the other node to say.
-func OnDisk(root string, kept func(id string) (string, error)) (parts []Part, err error) {
+// onDisk are the homes that have a folder under the hosting root, by what is on the disk alone:
+// hostd.db may not read, or be gone.
+func onDisk(root string) (rows []store.Home, err error) {
 	all, err := os.ReadDir(filepath.Join(root, "homes"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	for _, one := range all {
-		if !one.IsDir() || !IsID(one.Name()) {
-			continue
+		if one.IsDir() && IsID(one.Name()) {
+			rows = append(rows, store.Home{ID: one.Name(), Folder: filepath.Join(root, "homes", one.Name())})
 		}
-		row := store.Home{ID: one.Name(), Folder: filepath.Join(root, "homes", one.Name())}
+	}
+	return rows, err
+}
+
+// Quiets ends what an earlier node left running of each home that has a folder under the
+// hosting root, as Clear does, with nothing of hostd.db. The caller knows that no node serves
+// them, nor comes to.
+func (h *Host) Quiets(ctx context.Context, root string) error {
+	all, err := onDisk(root)
+	for _, row := range all {
+		err = errors.Join(err, h.clearGroups(ctx, row.ID, false))
+	}
+	return err
+}
+
+// OnDisk is where there is something of homes under the hosting root, by what is on the disk
+// alone. kept is where a home keeps something in the node's Locus, or empty where it does
+// not. That is the home's own where the home was ever open here. Of one that this node only
+// stands by for it is for the other node to say.
+func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, err error) {
+	all, err := onDisk(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range all {
 		part := Part{ID: row.ID, Host: "-"}
 		for path, is := range map[string]*string{place(row.Folder).home(): &part.Home, place(row.Folder).teller(): &part.Teller} {
 			if _, err := os.Lstat(path); err == nil {
@@ -369,7 +391,7 @@ func OnDisk(root string, kept func(id string) (string, error)) (parts []Part, er
 			}
 		}
 		if !(*Host)(nil).Lacks(row) {
-			if part.Kept, err = kept(row.ID); err != nil {
+			if part.Kept, err = kept(row); err != nil {
 				return nil, err
 			}
 		}
@@ -377,7 +399,7 @@ func OnDisk(root string, kept func(id string) (string, error)) (parts []Part, er
 			parts = append(parts, part)
 		}
 	}
-	return parts, err
+	return parts, nil
 }
 
 // Part is where what is the home's is. What one that this node stands by for keeps in the
