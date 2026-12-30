@@ -322,7 +322,9 @@ impl Home {
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
-            catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
+            catalog: opus::ops::declare(compendium::ops::declare(sanctum::ops::declare(
+                Catalog::default(),
+            ))),
             custody: teller,
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
