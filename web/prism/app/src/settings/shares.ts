@@ -5,7 +5,7 @@
 
 import { button, el } from "../dom.ts";
 import type { Audience } from "../gen/share.ts";
-import { type Choice, titled } from "../../../shared/src/names.ts";
+import { type Choice, apart, titled } from "../../../shared/src/names.ts";
 import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
 import { sharedChoices } from "../threads.ts";
 
@@ -15,17 +15,18 @@ export function shares(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   /** What this person's credentials are called, and the threads they sit in, as they were when the list was read. */
   let names: Map<string, string> | undefined;
-  let threads: (() => Choice[]) | undefined;
+  let threads: (() => readonly Choice[]) | undefined;
   const credentials = async () => {
-    const found = new Map<string, string>();
+    const found: Choice[] = [];
     for (let after: string | undefined, more = true; more; ) {
       const answer = await kernel.call("vault.list", after ? { after } : {});
       if (!("entries" in answer)) break;
-      for (const { entry, name } of answer.entries.entries) found.set(entry, name);
+      for (const { entry, name } of answer.entries.entries) found.push([entry, titled(name) ?? "No name"]);
       after = answer.entries.entries.at(-1)?.entry;
       more = answer.entries.more && after !== undefined;
     }
-    return found;
+    // Each row ends a share of its own, so no two credentials stand there in the same words.
+    return new Map(apart(found, []));
   };
   const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Not all of what these shares name could be read. Each can be ended all the same."), button("Read again", () => void list.again()));
   const read = async () => {

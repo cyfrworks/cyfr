@@ -12,7 +12,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
-import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired } from "./fakes.ts";
+import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
@@ -39,8 +39,9 @@ const HELD: Record<string, Json> = {
 };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
-  { answer: "a1", line: "http", verdict: "allow", caller: "r:local.http", about: "https://wttr.in" },
-  { answer: "a2", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI" },
+  { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
+  { answer: "a2", line: "http", verdict: "allow", caller: "r:local.http", about: "Requests to wttr.in", may_be_for_any: false },
+  { answer: "a3", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
 ];
 
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise. */
@@ -50,7 +51,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
+  const forms = new Forms(calls, () => false, known(new Guard(() => performance.now())), { alone() {}, shown() {}, async copy() {} });
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -60,7 +61,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
       answered = home.sent.length;
       asked.push(...more);
       for (const { id, op, args } of more) {
-        const paged = { answers: args.after ? { answers: [ANSWERS[1]], more: false } : { answers: [ANSWERS[0]], more: true } };
+        const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
         const outcome = answers[op] ?? { ok: op === "system.answers" ? paged : (HELD[op] ?? { done: {} }) };
         home.say({ t: "ret", id, ...outcome });
       }
@@ -85,7 +86,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
+  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -97,7 +98,9 @@ test("the page says who acts for its person and how each stands, every page of i
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
       ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
-      ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
+      ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
+      // An answer that is the asker's alone is never offered to any other.
+      ["r:local.http always allowed: Requests to wttr.in", ["Forget"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
       ["Matrix suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
@@ -207,6 +210,31 @@ test("a press that was on its way before the page was there, or as a card over i
   assert.deepEqual(await early.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
 });
 
+test("every button of the page is pressed while the line does not say who is signed in: only what takes something away is done, and the rest once it says so", async () => {
+  const { forms, page, pass, answer } = await shown();
+  /** Presses every button of every row and the page's own, and says what the home was asked for it. */
+  const all = async () => {
+    const sent: [string, string][] = [];
+    for (const made of page.querySelectorAll("button")) {
+      if (made.textContent === "Close") continue;
+      pass();
+      made.click();
+      await settle();
+      for (const [op] of await answer()) sent.push([made.textContent, op as string]);
+    }
+    return sent;
+  };
+  forms.guard.sure(false);
+  const before = await all();
+  // What refuses, removes, pauses or stops is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets, goes on or invites is.
+  assert.deepEqual(before.map(([label]) => label).sort(), ["Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  assert.equal(page.querySelectorAll("h2")[0]?.textContent, "Security");
+  // Once the line says who is signed in, the rest is done too.
+  forms.guard.sure(true);
+  const after = await all();
+  for (const label of ["Let back in", "Forget", "Allow for any reagent", "Go on", "Use again"]) assert.ok(after.some(([did]) => did === label), label);
+});
+
 test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
@@ -219,5 +247,5 @@ test("an invitation's link is said once, and only an administrator invites", asy
   mock.method(performance, "now", () => stood);
   send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
-  assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
+  assert.equal(page.querySelectorAll("p").find((made) => made.getAttribute("class") === "link")?.textContent, `https://home.example/invite#${code}`);
 });

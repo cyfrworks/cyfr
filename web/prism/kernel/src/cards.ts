@@ -40,6 +40,8 @@ export interface Card {
   verdicts: Verdict[];
   /** Until when it may be answered, in milliseconds since 1970. */
   deadline?: number;
+  /** When it was asked, of one that was left for its person: they were not there. */
+  asked_at?: number;
   /** What it was answered with, once it was. */
   verdict?: Verdict;
   /** What the account's pages sign, with `sign` among the verdicts. */
@@ -81,8 +83,17 @@ interface Press {
 /** What a press on a control or anywhere within it does. */
 interface Pressed {
   control: HTMLElement;
-  free: boolean;
+  waits: Waits;
 }
+
+/**
+ * What a control waits for before a press of it counts. Whatever says yes,
+ * sends or changes something waits for `all`: the guard, and the kernel's
+ * line saying who is signed in. What says no or sets something aside waits
+ * for the `guard` alone. What closes, looks, or changes only what is typed
+ * waits for `nothing`, and needs a press whole.
+ */
+export type Waits = "all" | "guard" | "nothing";
 
 /**
  * What holds every answer, in a card, a form, the bar and the kernel's own
@@ -105,6 +116,8 @@ export class Guard {
   readonly #pressed = new WeakMap<object, Pressed>();
   /** What a key presses now, as it comes up: the one click that is taken whole. */
   #pressing: HTMLElement | undefined;
+  /** Whether the kernel's line says who is signed in. */
+  #sure = false;
   /** Where Enter is down for a way of writing, as it takes a word of it: what a browser makes of that key there is no press. */
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
@@ -119,6 +132,12 @@ export class Guard {
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
     this.#press = this.#up = undefined;
+  }
+
+  /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
+  sure(is: boolean): void {
+    if (is) this.arm();
+    this.#sure = is;
   }
 
   get holds(): boolean {
@@ -144,9 +163,9 @@ export class Guard {
       return undefined;
     };
     /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
-    const begins = (by: string, on: EventTarget | null, { control, free }: Pressed, button?: number) => {
+    const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
       this.#up = undefined;
-      this.#press = this.#press ? undefined : { by, on, presses: control, armed: free || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
+      this.#press = this.#press ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
     };
     page.addEventListener("keydown", (event) => {
       const { key, code, repeat, target, isComposing, keyCode } = event as KeyboardEvent;
@@ -179,7 +198,7 @@ export class Guard {
     }, true);
     page.addEventListener("pointerdown", (event) => {
       const { pointerId, button, target } = event as PointerEvent;
-      begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, free: false }, button);
+      begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, waits: "all" }, button);
     }, true);
     // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.
     page.addEventListener("mousedown", (event) => {
@@ -215,31 +234,35 @@ export class Guard {
   /**
    * Has `control` do `pressed` when it is pressed, and nothing when it is
    * clicked any other way: a link is not followed then, and a form is not
-   * sent. One that is `free` gives nothing to anybody and answers no card:
-   * it needs a press whole, and waits for nothing. Enter presses it from
+   * sent. What it waits for is said by `waits`, and is everything where
+   * nothing is said: whatever says yes, sends or changes something is
+   * pressed only once it has stood for the guard and the kernel's line says
+   * who is signed in. Enter presses it from
    * anywhere in `within`: a form's key is pressed in its fields. A link is
    * followed by the middle button as by the left, and nothing else is
    * pressed by it.
    */
-  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, free = false, within: Node = control): Control {
+  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, waits: Waits = "all", within: Node = control): Control {
     const heard = (event: Event) => {
       if (event.type === "auxclick" && (event as MouseEvent).button !== 1) return;
-      if (this.#counts(event, control, free, within)) pressed(event);
+      if (this.#counts(event, control, waits, within)) pressed(event);
       else event.preventDefault();
     };
-    this.#pressed.set(within, { control, free });
+    this.#pressed.set(within, { control, waits });
     control.addEventListener("click", heard);
     if (control.tagName.toLowerCase() === "a") control.addEventListener("auxclick", heard);
     return control;
   }
 
   /** A button that does `pressed`, and is no form's to send unless it says so. */
-  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, free = false): HTMLButtonElement {
-    return this.on(el("button", { type: "button", ...attributes }, label), pressed, free);
+  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, waits: Waits = "all"): HTMLButtonElement {
+    return this.on(el("button", { type: "button", ...attributes }, label), pressed, waits);
   }
 
   /** Whether the click that is heard now on `control`, whose press may begin `within`, presses it. */
-  #counts(event: Event, control: HTMLElement, free: boolean, within: Node): boolean {
+  #counts(event: Event, control: HTMLElement, waits: Waits, within: Node): boolean {
+    if (waits === "all" && !this.#sure) return false;
+    const free = waits === "nothing";
     if (this.#pressing === control) return true;
     // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter as it takes a word in a field, which is that field's.
     if (!((event as MouseEvent).detail > 0)) return !(this.#writing && within.contains(this.#writing as Node)) && (free || !this.holds);
@@ -260,7 +283,7 @@ const CHANGED = "Something changed since you signed, so nothing was done. This s
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -269,6 +292,7 @@ export function readCard(value: unknown): Card | undefined {
     Number.isSafeInteger(revision) &&
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
+    (asked_at === undefined || Number.isSafeInteger(asked_at)) &&
     [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
     (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
@@ -292,15 +316,25 @@ export interface Answers {
   /** Whether a card is open, and how many wait, that one among them. Never what one says. */
   state(open: boolean, waiting: number): void;
   guard: Guard;
+  /** A card is shown, now: who is signed in is read anew for it. */
+  shown(): void;
+  /** Whether a call of this tab's own waits for `card`: such a card is not set aside. */
+  own(card: Card): boolean;
+  /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
+  later(count: number, until: number | undefined): void;
 }
 
 export class SystemLayer {
-  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-sentence" });
+  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-whose card-sentence" });
   /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a card says. */
+  readonly whose = el("div", { class: "whose", id: "card-whose", role: "status" });
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
+  /** The cards its person set aside, for as long as this page lives: each waits, and none is shown until they are taken up again. */
+  readonly #aside = new Set<string>();
   /** What the shown card is made of, its safe answer the first of its buttons. */
   #made: HTMLElement[] = [];
   /** How far down the shown card its reader is. */
@@ -323,8 +357,26 @@ export class SystemLayer {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
 
+  /** Whether a card is asked now: one that waits and was not set aside. */
   get open(): boolean {
-    return this.#waiting.size > 0;
+    return this.#first() !== undefined;
+  }
+
+  /** The card that is asked: the first that waits and was not set aside. */
+  #first(): Card | undefined {
+    for (const card of this.#waiting.values()) if (!this.#aside.has(card.card)) return card;
+    return undefined;
+  }
+
+  /** How many cards wait, those that were set aside among them. */
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
+  /** Takes up again every card that was set aside, the first of them first. */
+  resume(): void {
+    this.#aside.clear();
+    this.#draw();
   }
 
   /** One item of the stream: a card to show, or the end of one. */
@@ -333,7 +385,11 @@ export class SystemLayer {
     if (!card) return;
     // A card nobody was watching (`left`) waits for its answer as an open one does. One with no answer here is not asked.
     if ((card.state === "open" || card.state === "left") && card.verdicts.length > 0) this.#waiting.set(card.card, card);
-    else this.#waiting.delete(card.card);
+    else {
+      this.#waiting.delete(card.card);
+      // A card that is over is set aside no more.
+      this.#aside.delete(card.card);
+    }
     this.#draw();
     return card;
   }
@@ -353,6 +409,7 @@ export class SystemLayer {
       this.dialog.showModal();
     }
     this.dialog.replaceChildren(...this.#made);
+    this.#answers.shown();
     this.#answers.guard.arm();
     (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
     const put = () => void (this.dialog.scrollTop = this.#at);
@@ -366,22 +423,28 @@ export class SystemLayer {
     });
   }
 
-  /** `card` turned out to be asked in the place of one that was signed: it says so where it is shown already, and its approving answers wait anew. */
+  /** A call of this tab's own came to wait for `card`, the first for it or in the place of one that was signed. The card is set aside no more, and where it is shown already it is drawn as what it is now, its approving answers waiting anew. */
   anew(card: string): void {
-    if (this.#shown?.card !== card) return;
-    this.#shown = undefined;
+    const wasAside = this.#aside.delete(card);
+    if (this.#shown?.card === card) this.#shown = undefined;
+    else if (!wasAside) return;
     this.#draw();
   }
 
-  /** The session is over: nothing is asked any more. */
-  clear(): void {
+  /** Nothing is asked any more: the cards are read anew from their start, where the session goes on. What was set aside stays so for the card that is told again; with the session `over`, that is forgotten too. */
+  clear(over = false): void {
     this.#waiting.clear();
+    if (over) this.#aside.clear();
     this.#draw();
   }
 
   #draw(): void {
-    const [first] = this.#waiting.values();
+    const first = this.#first();
     this.#answers.state(first !== undefined, this.#waiting.size);
+    // What was set aside is counted while it is known to wait: over a gap in the stream it is kept, and counted again as its card is told again.
+    const aside = [...this.#aside].flatMap((card) => this.#waiting.get(card) ?? []);
+    const until = aside.flatMap(({ deadline }) => deadline ?? []);
+    this.#answers.later(aside.length, until.length > 0 ? Math.min(...until) : undefined);
     if (!first) {
       this.#shown = undefined;
       if (this.dialog.open) this.dialog.close();
@@ -393,17 +456,30 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
-    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
+    // Setting it aside answers nothing and stops no deadline: the card waits, out of the way, until it is taken up again or this page is loaded anew. It is said as a no is: once the card has stood, whoever is signed in. A card whose call waits in this very tab has none: its person has just asked for it here, and Cancel takes them back to what they asked it from.
+    const later = this.#answers.own(first)
+      ? []
+      : [
+          this.#answers.guard.button("Later", () => {
+            if (this.#busy || this.#shown !== first) return;
+            this.#aside.add(first.card);
+            this.#draw();
+          }, { class: "safe" }, "guard"),
+        ];
+    // What approves waits until its person can see who is signed in. What says no does not.
+    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    if (first.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(first.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.#made = [
+      this.whose,
       el("h2", { id: "card-title" }, first.title),
       el("p", { id: "card-sentence" }, first.sentence ?? ""),
       ...(this.#answers.isAgain(first) ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),
       el("dl", {}, ...facts),
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
-      el("div", { class: "answers" }, ...buttons),
+      el("div", { class: "answers" }, ...buttons, ...later),
       this.notice,
     ];
     // A card longer than its window is read from its beginning.

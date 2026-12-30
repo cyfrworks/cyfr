@@ -7,6 +7,7 @@
 use prima::confirm::Reference;
 use prima::teller::CredentialKind;
 use sanctum::Reader;
+use sanctum::authority::StandingKind;
 use sanctum::cards::{StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
@@ -391,6 +392,7 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         let listed = json!({
             "answer": id_of(answered), "line": kind.line, "verdict": "allow",
             "caller": kind.caller, "about": kind.about,
+            "may_be_for_any": kind.line == "ask",
         });
         assert_eq!(*answered, listed);
         asked_card(home.checks(line(5, "other code")).await);
@@ -404,7 +406,9 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!(refused(home.checks(line(3, "code")).await), "line_denied");
         let left = asked_card(home.checks(line(7, "code")).await);
 
-        // Left for its person it outlives its asker, and an open one ends.
+        // Left for its person it outlives its asker, and an open one ends. A
+        // turn goes on by what they say of it. A run is over: nothing that is
+        // allowed once would be done, and that is offered on no card.
         let open = asked_card(home.checks(line(8, "code")).await);
         let (cards, by) = (home.sanctum.cards(), line(8, "code").by);
         let ended = home.sanctum.store().write(Lane::Normal, move |tx| {
@@ -414,10 +418,73 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         ended.await.unwrap();
         let waiting = home.waiting(&me).await;
         assert!(waiting.iter().all(|it| it.card != open), "{on}");
-        assert_eq!(home.card(&me, left).await.state, CardState::Left, "{on}");
         assert_eq!(refused(home.checks(line(8, "code")).await), "line_denied");
-        answer(home.says(&me, left, "allow_once").await);
+        let shown = home.card(&me, left).await;
+        assert_eq!(shown.state, CardState::Left, "{on}");
+        assert!(
+            shown
+                .asked_at
+                .is_some_and(|at| at <= home.sanctum.store().now().0)
+        );
+        let sentence = shown.sentence.unwrap_or_default();
+        assert_eq!(sentence.contains("has ended"), !kind.of_turn, "{on}");
+        if kind.of_turn {
+            assert!(shown.verdicts.contains(&Verdict::AllowOnce), "{on}");
+            answer(home.says(&me, left, "allow_once").await);
+        } else {
+            assert_eq!(
+                shown.verdicts,
+                [Verdict::Deny, Verdict::AllowAlways],
+                "{on}"
+            );
+            let over = at(Class::Conflict, "asker_over", Stage::Handler);
+            assert_eq!(why(home.says(&me, left, "allow_once").await), over, "{on}");
+            answer(home.says(&me, left, "allow_always").await);
+        }
         assert!(is_allowed(&home.checks(line(7, "code")).await), "{on}");
+        for stands in home.stands(&me).await {
+            answer(home.forget(&me, id_of(&stands)).await);
+        }
+    }
+}
+
+/// What a schedule, a webhook or a feed began is asked about by what that is
+/// called, and when: its person was not there. Its title is what somebody wrote,
+/// and no chat is told it.
+#[tokio::test]
+async fn a_card_of_what_began_by_itself_says_which_that_is_and_when_it_asked() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (_, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    for (number, (kind, what)) in (1..).zip([
+        (StandingKind::Schedule, "A schedule"),
+        (StandingKind::Webhook, "A webhook"),
+        (StandingKind::Feed, "A feed"),
+    ]) {
+        let standing = home.mints(person_of(&me), kind).await;
+        let called = "Morning\u{202e}\nnews".to_owned();
+        home.open.called.lock().unwrap().insert(standing, called);
+        home.begins_by(BegunBy::Standing(standing));
+        let asked_at = home.sanctum.store().now().0;
+        let card = asked_card(home.checks(asks(&me, number, "code", drops())).await);
+        // One that is asked while they are there says no time.
+        assert_eq!(home.card(&me, card).await.asked_at, None);
+        home.clock.advance_ms(MINUTE_MS);
+        let cards = home.sanctum.cards();
+        let left = home.sanctum.store();
+        let left = left.write(Lane::Normal, move |tx| cards.leave(tx, card));
+        left.await.unwrap();
+        let shown = home.card(&me, card).await;
+        assert_eq!(said(&shown, "Asked from"), Some(what));
+        assert_eq!(said(&shown, "Called"), Some("Morning news"));
+        let called = shown.facts.iter().find(|fact| fact.label == "Called");
+        assert!(called.unwrap().untrusted);
+        assert_eq!(shown.asked_at, Some(asked_at));
+        let told = home.card(&chat, card).await;
+        assert_eq!(said(&told, "Asked from"), Some(what));
+        assert_eq!(said(&told, "Called"), None);
     }
 }
 
@@ -1581,7 +1648,7 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
         home.stands(&me).await,
         [json!({
             "answer": answered, "line": "ask", "verdict": "allow",
-            "caller": "Any reagent", "about": "drop_table",
+            "caller": "Any reagent", "about": "drop_table", "may_be_for_any": false,
         })]
     );
     // Another action is not what was signed for.

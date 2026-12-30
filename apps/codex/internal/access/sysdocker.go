@@ -66,6 +66,9 @@ func (s *systemDocker) Run(ctx context.Context, c Call) (Result, error) {
 	if deadline <= 0 {
 		deadline = StartDeadline
 	}
+	if err := s.e.still(); err != nil {
+		return Result{ExitCode: -1}, err
+	}
 	bin, err := exec.LookPath(s.binary)
 	if err != nil {
 		return Result{ExitCode: -1}, fmt.Errorf("access: %w", err)

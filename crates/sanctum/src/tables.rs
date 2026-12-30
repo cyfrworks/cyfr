@@ -295,6 +295,7 @@ arca::statements! { SanctumTables;
     NAME_READ = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.person_id = :person_id";
     // How many people the home knows had a name as it last read theirs.
     NAMES_ALIKE = query "SELECT count(*) AS count FROM sanctum_names WHERE name = :name";
+    NAME_ANSWERED = query "SELECT count(*) AS count FROM sanctum_names WHERE person_id = :person_id AND read_at IS NOT NULL";
     // Whoever may be seated whose name is due: the home follows them at `now`, as
     // `PEOPLE_HERE` has them, and the registry never answered of them, or
     // answered at `before` or earlier. Nobody else is told to the registry.
@@ -1800,6 +1801,14 @@ impl Rows<'_, '_> {
         let binds = Binds(vec![("name", maybe(name, text))]);
         let called: Vec<NamedRow> = self.many(PEOPLE_CALLED, binds)?;
         Ok(called.into_iter().map(|row| row.person).collect())
+    }
+
+    /// Whether the registry has answered of `person`: until it has, that
+    /// the home holds no name for them does not say their account has none.
+    pub(crate) fn name_answered(&self, person: PersonId) -> Kept<bool> {
+        let binds = Binds(vec![("person_id", text(person))]);
+        let answered: Option<Counted<COUNT>> = self.one(NAME_ANSWERED, binds)?;
+        Ok(answered.is_some_and(|answered| answered.0 > 0))
     }
 
     /// How many people the home knows were called `name` as it last read

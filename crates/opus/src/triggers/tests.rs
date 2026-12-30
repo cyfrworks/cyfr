@@ -1560,3 +1560,23 @@ fn bound() -> serde_json::Value {
         "actions": [],
     })
 }
+
+/// Whoever is asked about what one of these began is told what it is called.
+#[tokio::test]
+async fn a_schedule_a_webhook_and_a_feed_say_what_they_are_called() {
+    let home = Home::open().await;
+    let kinds = [
+        (StandingKind::Schedule, fetching(), Some("Fetch")),
+        (StandingKind::Webhook, fetching(), Some("Pushes")),
+        (StandingKind::Feed, json!(null), Some("How many")),
+        (StandingKind::Channel, json!(null), None),
+    ];
+    for (kind, starts, expected) in kinds {
+        let id = match kind {
+            StandingKind::Channel => StandingId::mint(1, [9; 10]),
+            kind => home.places(kind, starts).await,
+        };
+        let named = home.among(move |rows| Ok(called(rows, id)?)).await;
+        assert_eq!(named.as_deref(), expected, "{kind:?}");
+    }
+}

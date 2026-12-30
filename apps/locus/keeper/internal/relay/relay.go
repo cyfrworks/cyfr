@@ -200,9 +200,12 @@ func Run(spec Spec, stdin io.WriteCloser, stdout, stderr io.ReadCloser, control,
 			}
 		}
 	}
-	open := 2
-	go pump(stdout, frame.StreamStdout, frame.MaxPayload)
-	go pump(stderr, frame.StreamStderr, frame.MaxPayload)
+	open, most := 2, frame.MaxPayload
+	if control != nil {
+		most = frame.OwnPayload
+	}
+	go pump(stdout, frame.StreamStdout, most)
+	go pump(stderr, frame.StreamStderr, most)
 	if control != nil {
 		open++
 		go pump(control, frame.StreamControl, frame.OwnPayload)

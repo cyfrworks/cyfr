@@ -43,6 +43,13 @@ test("the control: the source as it is builds, to what is served, and so does an
   assert.notEqual(app.hash, served.app.hash);
 });
 
+test("the application leads to the guide of the very release it is built as", async () => {
+  const release = /^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = "([^"\n]+)"$/m.exec(await readFile(at("../../../Cargo.toml"), "utf8"))?.[1];
+  const { app } = JSON.parse(await readFile(at("../dist/manifest.json"), "utf8"));
+  const code = await readFile(at(`../dist/_app/${app.hash}/app.js`), "utf8");
+  assert.ok(release && code.includes(`https://github.com/cyfrworks/cyfr/blob/${release}/README.md`), release);
+});
+
 test("the application has exactly the two pinned runtime packages", async () => {
   const { dependencies } = JSON.parse(await readFile(at("../package.json"), "utf8"));
   assert.deepEqual(dependencies, { "@tauri-apps/api": "2.13.0", three: "0.188.0" });

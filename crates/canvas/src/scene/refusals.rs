@@ -54,6 +54,10 @@ pub(crate) const WITHOUT: Refusal = no(
     "property_unknown",
     "A node of this kind has nothing of that name to be without.",
 );
+pub(crate) const PART: Refusal = no(
+    "part_unreadable",
+    "A part goes by its place in the model's file, written without a sign or a zero before it: parts.3.",
+);
 pub(crate) const NO_RECTANGLE: Refusal = no(
     "node_has_no_rectangle",
     "A thing in a scene has a pose, and a connector goes where its ends are: neither takes a rectangle.",
@@ -118,6 +122,7 @@ macro_rules! bounds {
 
 bounds! {
     WRITES, "batch_does_too_much", "One batch changes at most 20,000 nodes, properties and entries of lists.";
+    FILLS, "fills_too_much", "The fills of one batch go over at most 20,000,000 rows of blocks together. Draw fewer or smaller ones at a time.";
     NODES, "too_many_nodes", "A canvas holds at most 5,000 nodes.";
     BYTES, "canvas_too_large", "A canvas holds at most 4 MiB.";
     NODE, "node_too_large", "A node, with the facts of every asset it names, is at most 24 KiB.";

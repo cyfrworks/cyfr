@@ -593,11 +593,10 @@ func (t *table) lineTooLong(s *session) {
 // exited ends the lifetime and counts independent failures of a program
 // that did not wait. A line already found too long remains a failure when
 // retirement follows an input timeout.
-func (t *table) exited(s *session, event keeperclient.Event) {
+func (t *table) exited(s *session, exit protocol.Exited) {
 	defer fatal("table.exited")
-	exit := event.Exit
 	t.mu.Lock()
-	byService := releasedExit(s.cause, event)
+	byService := releasedExit(s.cause, exit)
 	t.mu.Unlock()
 	lastTooLong := t.bufs.end(s.out, exit, byService)
 	var fx later
@@ -619,7 +618,7 @@ func (t *table) exited(s *session, event keeperclient.Event) {
 	if crash == "" && lastTooLong {
 		crash = lineTooLongError
 	}
-	if crash == "" && !releasedExit(s.cause, event) && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
+	if crash == "" && !byService && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
 		crash = crashError(exit)
 	}
 	if crash != "" {
@@ -627,14 +626,13 @@ func (t *table) exited(s *session, event keeperclient.Event) {
 	}
 }
 
-// releasedExit attributes SIGKILL after a zero-grace release to that
-// release unless there is evidence of an earlier exit or a memory kill.
-// The relay stays open during the release, so its pipes cannot cause an
-// earlier exit by closing.
-func releasedExit(why cause, event keeperclient.Event) bool {
+// releasedExit is whether the service ended a session it had a cause to end.
+// After an input timeout the program may have ended by itself as its release
+// was asked, so the keeper says whose end it was. The relay stays open during
+// the release, so its pipes cannot cause an earlier exit by closing.
+func releasedExit(why cause, exit protocol.Exited) bool {
 	if why == causeStdinTimeout {
-		exit := event.Exit
-		return !event.ExitBeforeRelease && exit.Memory == nil && exit.Signal != nil && *exit.Signal == "SIGKILL"
+		return exit.Retired
 	}
 	return why != causeNone
 }

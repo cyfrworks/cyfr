@@ -68,10 +68,9 @@ func onATerminal(t *testing.T) {
 	// full buffer never holds it.
 	go func() { _, _ = io.Copy(io.Discard, ptmx) }()
 
-	stdin, stdout := os.Stdin, os.Stdout
-	os.Stdin, os.Stdout = pts, pts
+	back := standInStreams(t, pts, pts, nil)
 	t.Cleanup(func() {
-		os.Stdin, os.Stdout = stdin, stdout
+		back()
 		pts.Close()
 		ptmx.Close()
 	})

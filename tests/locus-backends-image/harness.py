@@ -1111,8 +1111,10 @@ class Stack(imagesuite.Stack):
         self.pool = pool or f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = imagesuite.work_settings(self.image, work_bytes) if work_bytes else {}
         self.known()
-        self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
-                     *(["name-listener"] if self.names else []))
+        up = self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
+                          *(["name-listener"] if self.names else []), check=False)
+        expect(up.returncode == 0, "compose started the service",
+               f"{up.stderr}\nThe guard's log:\n{self.guard_logs()}\nIts health:\n{self.guard_health()}")
         self.container = self.compose("ps", "--quiet", SERVICE).stdout.strip()
         self.guard = self.compose("ps", "--quiet", GUARD).stdout.strip()
         expect(self.container and self.guard, f"compose started the {SERVICE} container behind its guard")
@@ -1138,6 +1140,11 @@ class Stack(imagesuite.Stack):
         self.base = f"https://{address}"
         wait_healthy(self.base, self.logs)
         return self.base
+
+    def guard_health(self):
+        """What the guard's health probe said, each time Docker asked it."""
+        guard = self.compose("ps", "--all", "--quiet", GUARD, check=False).stdout.strip()
+        return run("docker", "inspect", "--format", "{{json .State}}", guard, check=False).stdout if guard else "it has no container"
 
     def guard_logs(self):
         return read_output(self.compose("logs", "--no-color", GUARD, check=False), "the backends guard's log")
