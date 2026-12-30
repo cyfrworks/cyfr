@@ -281,8 +281,9 @@ async fn nobody_who_left_while_another_was_asked_of_is_told_to_the_registry() {
     let sanctum = home.sanctum.clone();
     let looking = tokio::spawn(async move { reads_names(&sanctum).await });
     let mut asked = Vec::new();
+    // Time goes on meanwhile: the looking waits its second since the last.
     while asked.is_empty() {
-        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         asked = home.directory.named();
     }
     testing::deny(&home.sanctum, leaves).await;
@@ -442,8 +443,9 @@ async fn whoever_goes_before_they_are_answered_of_is_asked_of_no_more_and_keeps_
     let sanctum = home.sanctum.clone();
     let looking = tokio::spawn(async move { reads_names(&sanctum).await });
     let mut asked = Vec::new();
+    // Time goes on meanwhile: the looking waits its second since the last.
     while asked.is_empty() {
-        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         asked = home.directory.named();
     }
     // The one that was never asked of comes first, and the other after.
