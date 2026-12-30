@@ -10,6 +10,7 @@ import { preview } from "./files.ts";
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { published } from "./published.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -70,7 +71,10 @@ export function entries(ground: Ground): View {
     el(
       "div",
       { class: "page-columns" },
-      part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+      el("div", {},
+        part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+        published(page, () => found.again()),
+      ),
       part("Toolchains", toolchains.element),
     ),
   );

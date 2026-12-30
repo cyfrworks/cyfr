@@ -14,7 +14,7 @@ use arca::AthanorRead;
 use compendium::ops::{
     BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryDeactivate, EntryFork,
     EntryInspect, EntryPublish, EntryPull, EntryRemove, EntrySearch, RegistryAdd, RegistryDefaults,
-    RegistryInspect, RegistryOffer, RegistrySet, SourceWrite,
+    RegistryInspect, RegistryOffer, RegistrySearch, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
 use prima::op::{CallerClass, Effect, Fresh, Reduces, ScopeClass, TurnApproval};
@@ -221,6 +221,7 @@ async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() 
     homes.operation::<RegistryDefaults>().await;
     homes.operation::<RegistryInspect>().await;
     homes.operation::<RegistryOffer>().await;
+    homes.operation::<RegistrySearch>().await;
     homes.operation::<RegistrySet>().await;
 
     // And there is no other.
@@ -249,7 +250,7 @@ async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() 
 fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 17);
+    assert_eq!(operations.len(), 18);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()

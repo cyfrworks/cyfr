@@ -69,7 +69,7 @@ pub mod registry {
             args_schema: None,
             title: "Use a registry",
             sentence: Some(
-                "What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
+                "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
             ),
         };
         type Args = RegistryAddArgs;
@@ -292,7 +292,7 @@ pub mod registry {
             args_schema: None,
             title: "Offer a registry to everyone",
             sentence: Some(
-                "What people here ask it for goes to this address, unless they choose another.",
+                "What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.",
             ),
         };
         type Args = RegistryOfferArgs;
@@ -306,6 +306,99 @@ pub mod registry {
         }
     }
     impl ::prima::op::Keyed for RegistryOffer {}
+    /// What a registry has for you to get.
+    pub struct RegistrySearch;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct RegistrySearchArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub from: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub kind: Option<Kind>,
+        pub registry: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub text: Option<String>,
+    }
+    ::prima::object_only!(RegistrySearchArgs);
+    impl ::std::fmt::Debug for RegistrySearchArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("RegistrySearchArgs")
+        }
+    }
+    impl ::prima::op::Bounded for RegistrySearchArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.from {
+                ::prima::op::check_integer("from", i128::from(*value), 0, 1000000)?;
+            }
+            ::prima::op::check_text("registry", &self.registry, 8, 280)?;
+            if let Some(value) = &self.text {
+                ::prima::op::check_text("text", value, 1, 200)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum RegistrySearchAnswer {
+        #[serde(rename = "published")]
+        Published {
+            entries: Vec<Published>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
+            registry: String,
+        },
+    }
+    ::prima::object_only!(RegistrySearchAnswer);
+    impl ::std::fmt::Debug for RegistrySearchAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("RegistrySearchAnswer")
+        }
+    }
+    impl ::prima::Operation for RegistrySearch {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("registry.search");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "compendium",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[("kind", "Kind"), ("registry", "Registry"), ("text", "Search")],
+            summary: "What a registry has for you to get.",
+            args_schema: None,
+            title: "Entries you can get",
+            sentence: None,
+        };
+        type Args = RegistrySearchArgs;
+        type Answer = RegistrySearchAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Which of your registries you use, and which namespaces come from each.
     pub struct RegistrySet;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -466,6 +559,25 @@ pub mod registry {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Kind {
+        #[serde(rename = "reagent")]
+        Reagent,
+        #[serde(rename = "tincture")]
+        Tincture,
+        #[serde(rename = "scroll")]
+        Scroll,
+    }
+    ::prima::name_only!(Kind);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Namespace {
@@ -491,6 +603,34 @@ pub mod registry {
             if let Some(value) = &self.signer {
                 ::prima::op::check_text("signer", value, 1, 1024)?;
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Published {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub deprecated: Option<String>,
+        pub description: String,
+        pub entry: ::prima::EntryRef,
+    }
+    ::prima::object_only!(Published);
+    impl ::std::fmt::Debug for Published {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Published")
+        }
+    }
+    impl ::prima::op::Bounded for Published {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.deprecated {
+                ::prima::op::check_text("deprecated", value, 0, 512)?;
+            }
+            ::prima::op::check_text("description", &self.description, 0, 512)?;
+            ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             Ok(())
         }
     }
@@ -602,6 +742,14 @@ pub mod registry {
             &self,
             call: ::sanctum::Repeat<RegistryOffer>,
         ) -> ::prima::task::BoxFuture<'_, Result<RegistryOfferAnswer, ::prima::Refusal>>;
+        /// What a registry has for you to get.
+        fn search(
+            &self,
+            call: ::sanctum::Admitted<RegistrySearch>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<RegistrySearchAnswer, ::prima::Refusal>,
+        >;
         /// Which of your registries you use, and which namespaces come from each.
         fn set(
             &self,
@@ -615,6 +763,7 @@ pub mod registry {
             .with::<RegistryDefaults>()
             .with::<RegistryInspect>()
             .with::<RegistryOffer>()
+            .with::<RegistrySearch>()
             .with::<RegistrySet>()
     }
 }
@@ -622,5 +771,6 @@ pub use registry::{
     RegistryAdd, RegistryAddAnswer, RegistryAddArgs, RegistryDefaults,
     RegistryDefaultsAnswer, RegistryDefaultsArgs, RegistryHandlers, RegistryInspect,
     RegistryInspectAnswer, RegistryInspectArgs, RegistryOffer, RegistryOfferAnswer,
-    RegistryOfferArgs, RegistrySet, RegistrySetAnswer, RegistrySetArgs,
+    RegistryOfferArgs, RegistrySearch, RegistrySearchAnswer, RegistrySearchArgs,
+    RegistrySet, RegistrySetAnswer, RegistrySetArgs,
 };

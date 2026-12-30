@@ -946,6 +946,20 @@ impl Cards {
         judge.is_for_registry(&rows, athanor, entry, api)
     }
 
+    /// Whether `entry`, which `call`'s person keeps for a registry, may be sent
+    /// to read `url`: one bound to its entries alone goes nowhere else there.
+    pub fn registry_reads<'x, O: Operation>(
+        &self,
+        tx: &impl Tx<'x>,
+        call: &Admitted<O>,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal> {
+        let athanor = call.enter(tx)?.athanor();
+        let (rows, judge) = (self.core.rows(tx), &self.core.judge);
+        judge.registry_reads(&rows, athanor, entry, url)
+    }
+
     /// Has what `call`'s person just signed for be given the credentials they
     /// were shown with it, in the commit that keeps it: a tool server the one
     /// that is attached to its requests, a program what its environment
@@ -1181,6 +1195,15 @@ pub(crate) trait Asking: Send + Sync {
         api: &str,
     ) -> Result<(), Refusal>;
 
+    /// Whether a registry's credential may read `url` (`Cards::registry_reads`).
+    fn registry_reads(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal>;
+
     /// Gives what was signed for with `admission`'s call its credentials
     /// (`Cards::define`).
     fn define<'x>(
@@ -1317,6 +1340,16 @@ impl Asking for Live {
         api: &str,
     ) -> Result<(), Refusal> {
         deck::is_for_registry(rows, athanor, entry, api)
+    }
+
+    fn registry_reads(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        entry: EntryId,
+        url: &str,
+    ) -> Result<bool, Refusal> {
+        deck::registry_reads(rows, athanor, entry, url)
     }
 
     fn define<'x>(

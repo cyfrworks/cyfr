@@ -15,6 +15,7 @@
 mod client;
 mod oci;
 mod open;
+mod search;
 mod signature;
 
 use std::sync::Arc;
@@ -27,11 +28,14 @@ use serde::{Deserialize, Serialize};
 pub(crate) use client::{Names, SystemNames, publish, pull};
 pub use client::{Published, Pulled, Unpublished};
 pub(crate) use open::Pulls;
+pub(crate) use search::Found;
 use signature::Signer;
 
 use crate::Core;
 use crate::ops::registry::{Defaults, Namespace, Registry};
-use crate::ops::{RegistryAdd, RegistryDefaults, RegistryInspect, RegistryOffer, RegistrySet};
+use crate::ops::{
+    RegistryAdd, RegistryDefaults, RegistryInspect, RegistryOffer, RegistrySearch, RegistrySet,
+};
 use crate::rows::{CORRUPT, Columns, number};
 use crate::tables::{
     ADD_DEFAULTS, ADD_REGISTRIES, CompendiumTables, DEFAULTS, DROP_DEFAULTS, DROP_REGISTRIES,
@@ -464,6 +468,11 @@ impl Registries {
         set.await
     }
 
+    /// What a registry of the caller's or the home's says it has.
+    pub(crate) async fn search(&self, op: Admitted<RegistrySearch>) -> Result<Found, Refusal> {
+        search::search(&self.core, op).await
+    }
+
     /// Has the caller use a registry they signed for, with the credential
     /// they chose for it, if any.
     pub(crate) async fn add(&self, op: Admitted<RegistryAdd>) -> Result<Stands, Refusal> {
@@ -740,7 +749,7 @@ mod tests {
             FULL,
         ];
         let met = met.iter().chain(client::MET).chain(signature::MET);
-        let met = met.chain(oci::MET).chain(open::MET);
+        let met = met.chain(oci::MET).chain(open::MET).chain(search::MET);
         let mut met: Vec<&str> = met.map(|why| why.reason.as_str()).collect();
         // Sanctum's, of the credential that was chosen and of its teller.
         met.extend([

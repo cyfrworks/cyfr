@@ -2541,6 +2541,19 @@ pub(crate) fn is_for_registry(
         .ok_or(NOT_FOR_REGISTRY)
 }
 
+/// Whether `entry`, which `athanor`'s person keeps for a registry, may be sent
+/// to read `url`.
+pub(crate) fn registry_reads(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    url: &str,
+) -> Result<bool, Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
+    let target = grants::target(url, Method::Get);
+    Ok(target.is_some_and(|target| kept.destination.covers(&target)))
+}
+
 /// The confirmation a definition does not have, whatever it lacks: it was
 /// never signed for, was signed for otherwise, was taken back, or what it was
 /// given is no longer as it was then.

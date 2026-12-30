@@ -31,6 +31,16 @@ export interface RegistryOfferArgs {
 export type RegistryOfferAnswer = { defaults: Defaults };
 export type RegistryOfferRefusal = "registries_full" | "registry_address_invalid";
 
+/** What a registry has for you to get. */
+export interface RegistrySearchArgs {
+  from?: number;
+  kind?: Kind;
+  registry: Address;
+  text?: string;
+}
+export type RegistrySearchAnswer = { published: { entries: Array<Published>; next?: number; registry: Address } };
+export type RegistrySearchRefusal = "credentials_unavailable" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_has_no_list" | "registry_list_credential_unfit" | "registry_not_chosen" | "registry_refused" | "registry_unavailable" | "registry_unreachable";
+
 /** Which of your registries you use, and which namespaces come from each. */
 export interface RegistrySetArgs {
   namespaces: Namespaces;
@@ -54,6 +64,8 @@ export interface Defaults {
 
 export type EntryId = string;
 
+export type Kind = "reagent" | "tincture" | "scroll";
+
 export interface Namespace {
   namespace: string;
   registry: Address;
@@ -61,6 +73,12 @@ export interface Namespace {
 }
 
 export type Namespaces = Array<Namespace>;
+
+export interface Published {
+  deprecated?: string;
+  description: string;
+  entry: string;
+}
 
 export type Registries = Array<Registry>;
 
@@ -83,6 +101,7 @@ export interface Operations {
   "registry.defaults": { args: RegistryDefaultsArgs; answer: RegistryDefaultsAnswer };
   "registry.inspect": { args: RegistryInspectArgs; answer: RegistryInspectAnswer };
   "registry.offer": { args: RegistryOfferArgs; answer: RegistryOfferAnswer };
+  "registry.search": { args: RegistrySearchArgs; answer: RegistrySearchAnswer };
   "registry.set": { args: RegistrySetArgs; answer: RegistrySetAnswer };
 }
 
@@ -97,7 +116,7 @@ export const operations = {
         "address": "Address",
         "credential": "Credential"
       },
-      "sentence": "What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
+      "sentence": "What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.",
       "title": "Use a registry"
     }
   },
@@ -124,8 +143,19 @@ export const operations = {
       "labels": {
         "address": "Address"
       },
-      "sentence": "What people here ask it for goes to this address, unless they choose another.",
+      "sentence": "What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.",
       "title": "Offer a registry to everyone"
+    }
+  },
+  "registry.search": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "kind": "Kind",
+        "registry": "Registry",
+        "text": "Search"
+      },
+      "title": "Entries you can get"
     }
   },
   "registry.set": {

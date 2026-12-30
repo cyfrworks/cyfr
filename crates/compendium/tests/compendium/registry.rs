@@ -9,14 +9,14 @@ use std::collections::HashMap;
 
 use compendium::Provenance;
 use compendium::ops::entry::Content;
-use compendium::ops::registry::{Namespace, Registry, Standing};
+use compendium::ops::registry::{Kind, Namespace, Published, Registry, Standing};
 use compendium::ops::{
     EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryPublish,
     EntryPublishAnswer, EntryPublishArgs, EntryPull, EntryPullAnswer, EntryPullArgs, RegistryAdd,
     RegistryAddAnswer, RegistryAddArgs, RegistryDefaults, RegistryDefaultsAnswer,
     RegistryDefaultsArgs, RegistryHandlers, RegistryInspect, RegistryInspectAnswer,
-    RegistryInspectArgs, RegistryOffer, RegistryOfferAnswer, RegistryOfferArgs, RegistrySet,
-    RegistrySetAnswer, RegistrySetArgs,
+    RegistryInspectArgs, RegistryOffer, RegistryOfferAnswer, RegistryOfferArgs, RegistrySearch,
+    RegistrySearchAnswer, RegistrySearchArgs, RegistrySet, RegistrySetAnswer, RegistrySetArgs,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
@@ -789,6 +789,75 @@ async fn an_address_that_was_not_there_is_added_and_comes_in_no_other_way() {
     }
     let full = adds(new).await.map(drop).unwrap_err();
     assert_eq!(full.reason.as_str(), "registries_full");
+}
+
+/// What a registry says it has is asked of the one that is named, as its
+/// person uses it, and one that says nothing is told apart from an empty one.
+#[tokio::test]
+async fn what_there_is_to_get_is_listed_a_page_at_a_time() {
+    let custody = FakeCustody::default();
+    let home = Home::with(FakeBuilds::default(), &custody);
+    uses(&home, None, Vec::new()).await;
+    let searches = async |text: Option<&str>, from: Option<u64>| {
+        let args = RegistrySearchArgs {
+            from,
+            kind: Some(Kind::Reagent),
+            registry: AT.to_owned(),
+            text: text.map(str::to_owned),
+        };
+        let call = home.admit::<RegistrySearch>(args).await;
+        RegistryHandlers::search(&*home.compendium, call).await
+    };
+    let listed = |entries: &str, total: u64| {
+        format!(r#"{{"entries":[{entries}],"total":{total}}}"#).into_bytes()
+    };
+    let weather = r#"{"kind":"r","namespace_slug":"alice","name":"weather","version":"1.0.0",
+        "description":"Weather","status":"deprecated","status_reason":"use 2.0.0"}"#;
+    home.outside
+        .answers(200, Vec::new(), vec![listed(weather, 60)]);
+    let found = searches(Some("rain & wind"), Some(49)).await.unwrap();
+    let expected = RegistrySearchAnswer::Published {
+        entries: vec![Published {
+            deprecated: Some("use 2.0.0".to_owned()),
+            description: "Weather".to_owned(),
+            entry: entry("r:alice.weather:1.0.0"),
+        }],
+        next: Some(50),
+        registry: AT.to_owned(),
+    };
+    assert!(found == expected);
+    let asked = home.outside.sent().pop().unwrap().head;
+    let query = "q=rain%20%26%20wind&kind=r&limit=50&offset=49";
+    assert_eq!(asked.url, format!("{AT}/v1/entries?{query}"));
+    assert_eq!(asked.method, Method::Get);
+
+    home.outside.answers(200, Vec::new(), vec![listed("", 0)]);
+    let RegistrySearchAnswer::Published { entries, next, .. } = searches(None, None).await.unwrap();
+    assert!(entries.is_empty() && next.is_none());
+    for (status, body, reason) in [
+        (404, "", "registry_has_no_list"),
+        (200, "<!doctype html>", "registry_has_no_list"),
+        (401, "", "registry_credential_missing"),
+        (429, "", "registry_unavailable"),
+    ] {
+        let body = vec![body.as_bytes().to_vec()];
+        home.outside.answers(status, Vec::new(), body);
+        let refused = searches(None, None).await.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), reason, "{status}");
+    }
+    assert!(custody.asked().is_empty());
+
+    // With the credential they chose for it, where they chose one.
+    uses(&home, Some(credential()), Vec::new()).await;
+    let sent = home.outside.sent().len();
+    let _custody = custody
+        .clone()
+        .answers_with(Ok(head(200, &[])), vec![listed("", 0)]);
+    searches(None, None).await.map(drop).unwrap();
+    assert_eq!(
+        (custody.asked().len(), home.outside.sent().len()),
+        (1, sent)
+    );
 }
 
 /// Two pages read the same, and each changes a thing of its own. The second

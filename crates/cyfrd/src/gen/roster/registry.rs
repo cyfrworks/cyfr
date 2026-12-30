@@ -71,6 +71,16 @@ pub(super) mod registry {
             );
         table
             .operation::<
+                ::compendium::ops::RegistrySearch,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.search(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::compendium::ops::RegistrySet,
             >({
                 let owner = owner.clone();
@@ -86,6 +96,7 @@ pub(super) mod registry {
         held.operation::<::compendium::ops::RegistryDefaults>().await;
         held.operation::<::compendium::ops::RegistryInspect>().await;
         held.operation::<::compendium::ops::RegistryOffer>().await;
+        held.operation::<::compendium::ops::RegistrySearch>().await;
         held.operation::<::compendium::ops::RegistrySet>().await;
     }
 }

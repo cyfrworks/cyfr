@@ -6,9 +6,9 @@
 // reason that is in no catalog file is told as the home says it.
 
 import type { EntryPullRefusal } from "./gen/entry.ts";
-import type { RegistryAddRefusal, RegistryDefaultsRefusal, RegistryOfferRefusal, RegistrySetRefusal } from "./gen/registry.ts";
+import type { RegistryAddRefusal, RegistryDefaultsRefusal, RegistryOfferRefusal, RegistrySearchRefusal, RegistrySetRefusal } from "./gen/registry.ts";
 
-type Reason = EntryPullRefusal | RegistryAddRefusal | RegistryDefaultsRefusal | RegistryOfferRefusal | RegistrySetRefusal;
+type Reason = EntryPullRefusal | RegistryAddRefusal | RegistryDefaultsRefusal | RegistryOfferRefusal | RegistrySearchRefusal | RegistrySetRefusal;
 
 const THERE = "in Settings, under Registries";
 
@@ -16,7 +16,7 @@ export const REFUSED: Record<Reason, string> = {
   credentials_unavailable: "Your CYFR cannot use credentials just now. Try again later, and tell whoever runs it if it stays so.",
   local_stays_home: "What is called local is made here, and no registry has it. Get an entry by its publisher’s name.",
   namespace_invalid: "That is not a namespace a registry can have, or it is listed twice. Write it as it stands in an entry’s name.",
-  pulls_open: "Several entries are still on their way. Wait for one to end, then try again.",
+  pulls_open: "Several registries are still being asked. Wait for one to answer, then try again.",
   registries_full: "There are as many registries as there may be. Remove one, then add this one.",
   registry_address_invalid: "A registry’s address is like https://registry.example, with nothing after it. Write it so.",
   registry_address_refused: "Your CYFR does not reach that registry’s address. Check the address, or ask whoever runs your CYFR which addresses are allowed.",
@@ -27,8 +27,10 @@ export const REFUSED: Record<Reason, string> = {
   registry_credential_unfit: "That credential cannot be used at this registry. Choose one you keep for registries that may be sent to its address, or add one under Credentials.",
   registry_digest_wrong: "What the registry sent is not what it says it is, and none of it was kept. Try again, and tell whoever runs the registry if it stays so.",
   registry_has_none: "The registry has no such version. Check the entry’s name and its version.",
+  registry_has_no_list: "This registry does not say what it has. Get an entry from it by its name.",
   registry_image_invalid: "What the registry has under this name is no entry. Check the name.",
   registry_in_use: "A namespace still comes from a registry that is to go. Choose where it comes from then, or let it go too.",
+  registry_list_credential_unfit: "This registry shows what it has to nobody without a credential, and the one chosen for it may not be sent to its list, /v1/entries. Choose one that may, in Settings, under Registries.",
   registry_missing: `No registry is chosen for this. Add one ${THERE}.`,
   registry_named_twice: "Each registry is listed once. Take the second one out.",
   registry_not_chosen: `This registry is none you use. Add it ${THERE}, first.`,

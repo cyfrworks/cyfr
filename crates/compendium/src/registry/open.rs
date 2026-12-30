@@ -12,14 +12,14 @@ use prima::{Class, PersonId, Reason, Refusal};
 
 use crate::lock;
 
-/// The pulls and publications of one person that may be open at once, as the
+/// The pulls, publications and searches of one person that may be open at once, as the
 /// builds of one athanor are.
 const MAX_OPEN: usize = 4;
 
 const TOO_MANY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("pulls_open"),
-    "Several entries are still on their way. Wait for one to end.",
+    "Several registries are still being asked. Wait for one to answer.",
 );
 
 /// What of these the person of a pull can do something about.

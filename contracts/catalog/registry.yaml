@@ -54,7 +54,7 @@ operations:
     comes_to: { registries: done }
     words:
       title: Use a registry
-      sentence: What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.
+      sentence: What you get, publish and search for goes to this address. Your first registry is asked whenever you open Entries, and is where namespaces come from that neither you nor this CYFR placed. On one you use already, this replaces its credential; choosing none takes it away.
       labels: { address: Address, credential: Credential }
 
   # The whole of it, as it is to stand, if it is as its person saw it. It
@@ -114,7 +114,7 @@ operations:
     comes_to: { defaults: done }
     words:
       title: Offer a registry to everyone
-      sentence: What people here ask it for goes to this address, unless they choose another.
+      sentence: What people here get and search for goes to this address, unless they choose another. The first is asked whenever they open Entries.
       labels: { address: Address }
 
   # Until an administrator says otherwise it is CYFR's own registry. An
@@ -151,7 +151,80 @@ operations:
       title: Registries for everyone
       labels: { registries: Registries, namespaces: Namespaces }
 
+  # Asks one registry what it has for anybody to get, with the credential its
+  # person chose for it where that may be sent to its list. Not every registry
+  # says. What it does say is an outsider's word, and none of it is stored.
+  registry.search:
+    summary: What a registry has for you to get.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    refuses:
+      - credentials_unavailable
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_has_no_list
+      - registry_list_credential_unfit
+      - registry_not_chosen
+      - registry_refused
+      - registry_unavailable
+      - registry_unreachable
+    args:
+      type: object
+      additionalProperties: false
+      required: [registry]
+      properties:
+        # Of those you use or this CYFR has for everyone, and named by whoever
+        # asks before anything is sent.
+        registry: { $ref: "#/$defs/Address" }
+        # Words of its name or of what it says of itself. Without any, the
+        # latest come first.
+        text: { type: string, minLength: 1, maxLength: 200 }
+        kind: { $ref: "#/$defs/Kind" }
+        # The `next` of the page before.
+        from: { type: integer, minimum: 0, maximum: 1000000 }
+    answers:
+      published:
+        type: object
+        additionalProperties: false
+        required: [registry, entries]
+        properties:
+          registry: { $ref: "#/$defs/Address" }
+          entries:
+            type: array
+            maxItems: 50
+            items: { $ref: "#/$defs/Published" }
+          next: { type: integer, minimum: 1, maximum: 1000000 }
+    words:
+      title: Entries you can get
+      labels: { registry: Registry, text: Search, kind: Kind }
+
 $defs:
+  Kind: { type: string, enum: [reagent, tincture, scroll] }
+  Published:
+    type: object
+    additionalProperties: false
+    required: [entry, description]
+    properties:
+      # At its version.
+      entry:
+        type: string
+        minLength: 5
+        maxLength: 200
+        x-rust: prima::EntryRef
+        examples: ["r:alice.weather:1.0.0"]
+      description: { type: string, maxLength: 512 }
+      # Why its publisher wants nobody to begin with it, where they do.
+      deprecated: { type: string, maxLength: 512 }
   # 0 before anybody chose anything.
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Changed:
