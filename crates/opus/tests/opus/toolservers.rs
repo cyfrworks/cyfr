@@ -351,7 +351,9 @@ impl Home {
 
     /// Has `server` be asked again by its person.
     async fn checks(&self, server: &str) -> Value {
-        let (first, who) = (self.opus.clone(), person(self.me));
+        // By a device of theirs: no session of these tests lasts for days.
+        let first = self.opus.clone();
+        let who = sanctum::testing::by_device(self.me);
         let answered = self.sanctum.gate().answer::<ToolserverCheck>(
             &who,
             raw(None, &json!({ "server": server })),
@@ -601,7 +603,7 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
         .unwrap();
     let expected = json!({ "tools": { "tools": [
         { "tool": "issues.list", "description": "Does issues.list." }, { "tool": "quiet" }
-    ], "state": "connected" } });
+    ], "count": 2, "of": offers["tools"]["of"], "state": "connected" } });
     assert_eq!(offers, expected);
     let one = json!({ "server": "github", "tool": "issues.list" });
     let one = home.list(home.me, one).await.unwrap();
@@ -1715,7 +1717,7 @@ async fn a_server_is_asked_again_while_it_is_used_and_ever_later_while_it_fails(
         .await
         .unwrap();
     home.offers(json!([tool("get")]));
-    rounds(0, 15).await;
+    rounds(0, 22).await;
 }
 
 #[tokio::test]
