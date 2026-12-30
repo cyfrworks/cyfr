@@ -17,6 +17,7 @@ import { HIDDEN_MS, LOSSES, RESTORE_MS, type Region, type Seen, type Staging, do
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
 import { Cards } from "../src/cards.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
 
@@ -992,13 +993,13 @@ test("what a card holds is cut where it reaches past the card, and the strip bes
 });
 
 test("a card that shows one of the thread's is read where it stands, says who put it, and is answered once it is opened whole", async () => {
-  const asks = { card: "tcd_1", by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
-  const nodes = [view("ask", { card: { title: "Hosting", shows: "tcd_1" } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { card: { shows: "tcd_9" } }, at(400, 40, 320, 200))];
+  const asks = { card: fixtureId("tcd", 1), by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const nodes = [view("ask", { card: { title: "Hosting", shows: fixtureId("tcd", 1) } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { card: { shows: fixtureId("tcd", 9) } }, at(400, 40, 320, 200))];
   const refused = Object.assign(new Error("There is no such card."), { name: "Refused" });
-  const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === "tcd_1" ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } } });
+  const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === fixtureId("tcd", 1) ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: fixtureId("tcd", 1), revision: 2 }] } } } });
   await settle();
   const shown = node("ask").classed("thread-card")[0] as Page;
-  assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: "tcd_1" }, ["Hosting", "Where should it run?"]]);
+  assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: fixtureId("tcd", 1) }, ["Hosting", "Where should it run?"]]);
   // Ben drew the node, and Ana's Aqua put the card it shows: each is said.
   assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);
   // What a node leaves room for may be less than the card says: nothing is pressed there, and the way to all of it stands in the strip, which nothing cuts.
@@ -1010,7 +1011,7 @@ test("a card that shows one of the thread's is read where it stands, says who pu
   (whole.tagged("input")[1] as Page).checked = true;
   whole.button("Answer").click();
   await settle(8);
-  assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
+  assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: fixtureId("tcd", 1), question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
   // What the home took is final in both drawings.
   assert.deepEqual([shown.classed("pill").length, whole.tagged("input").length], [0, 0]);
   whole.button("Close").click();
@@ -1375,7 +1376,7 @@ test("a chart is drawn only while it is on the screen, and of one that reaches p
 });
 
 test("what a node holds is let go of once: as it is drawn anew, as it goes, and as the canvas ends", async () => {
-  const asks = { card: "tcd_1", by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  const asks = { card: fixtureId("tcd", 1), by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   /** How often each drawing of a card was ended, in the order they were drawn. */
   const cards: number[] = [];
   const { draw } = Cards.prototype;
@@ -1387,7 +1388,7 @@ test("what a node holds is let go of once: as it is drawn anew, as it goes, and 
     };
   };
   try {
-    const shows = (changed: number) => view("ask", { card: { shows: "tcd_1" } }, { ...at(40, 40, 320, 200), changed });
+    const shows = (changed: number) => view("ask", { card: { shows: fixtureId("tcd", 1) } }, { ...at(40, 40, 320, 200), changed });
     const chart = (id: string, changed: number) => ({ ...sales(id, 400, 40, 320, 200), changed });
     const { root, made, home, frame } = await canvas([shows(1), chart("a", 1), chart("b", 1)], { answers: { "card.list": { cards: { cards: [asks] } } } });
     const { ledger } = made.viewports;

@@ -1110,12 +1110,12 @@ test("a file that goes or changes as it is downloaded takes its prompt with it, 
 });
 
 test("a card its Aqua changed is drawn as it is now once the home says the thread's cards changed, and a thread that is closed reads none", async () => {
-  const task = { card: "tcd_1", by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  const task = { card: fixtureId("tcd", 1), by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   let held: Json = task;
   const { ground: on, kernel } = await ground({ "card.list": () => ({ cards: { cards: [held] } }) });
   const view = threadView(on, { known() {}, changed() {} }, THREAD);
   const made = await shown(view);
-  kernel.says(THREAD, { card: { id: "tcd_1", card_kind: "task", title: "Move the blog", at: 1, author: { aqua: ME } } }, 1);
+  kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Move the blog", at: 1, author: { aqua: ME } } }, 1);
   await settle();
   const placed = () => made.classed("tc-head")[0]?.textContent;
   const changed = () => kernel.says(`cards.changes ${THREAD}`, { item: { refresh: false, data: { id: THREAD, kind: "reset", revision: 2, at: "" } } }, 2);
@@ -1132,15 +1132,15 @@ test("a card its Aqua changed is drawn as it is now once the home says the threa
 });
 
 test("a thread is said in, its cards read and answered where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
-  const move = { card: "tcd_1", by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
-  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } };
+  const move = { card: fixtureId("tcd", 1), by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "question", title: "Move it?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Yes", "No"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: fixtureId("tcd", 1), revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
   const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
-  kernel.says(SHARED, { card: { id: "tcd_1", card_kind: "question", title: "Move it?", at: 1, author: { aqua: ME } } }, 3);
+  kernel.says(SHARED, { card: { id: fixtureId("tcd", 1), card_kind: "question", title: "Move it?", at: 1, author: { aqua: ME } } }, 3);
   await settle();
   const items = () => (made.classed("said")[0] as Page).children as Page[];
   assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aquaquestion · C1Waits for an answerMove it?YesNoAnswerDismiss"]]);
@@ -1151,7 +1151,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
   (placed.tagged("input")[0] as Page).checked = true;
   placed.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([kernel.asked("card.list")[0], kernel.asked("card.act")], [{ thread: SHARED, card: "tcd_1" }, [{ thread: SHARED, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [0] } }] }]]);
+  assert.deepEqual([kernel.asked("card.list")[0], kernel.asked("card.act")], [{ thread: SHARED, card: fixtureId("tcd", 1) }, [{ thread: SHARED, acts: [{ answer: { card: fixtureId("tcd", 1), question: "3f9a0c1d2e4b5a69", picked: [0] } }] }]]);
   assert.equal(placed.classed("tc-said")[0]?.textContent, "Answered here for everyone. Nobody’s Aqua was started.");
   (items()[1] as Page).button("Copy").click();
   await settle();
@@ -1983,7 +1983,7 @@ function writes(entry: string, held: Json = {}) {
       const source = { revision, more: false, files: [...files].map(([path, { length }]) => ({ path, bytes: length })) };
       return { entry: { entry, versions, ...(origin ? { origin } : {}), ...(build ? { build } : {}), ...(revision ? { source } : {}) } };
     },
-    "build.compile": () => ({ build: (state.build = { build: `exec_${++state.last}`, entry: `${entry}:0.1.0`, state: "queued" }) }),
+    "build.compile": () => ({ build: (state.build = { build: fixtureId("exec", ++state.last), entry: `${entry}:0.1.0`, state: "queued" }) }),
     "build.validate": () => ({ valid: { entry: `${entry}:0.1.0`, toolchain: "rust" } }),
   };
   return { files, state, answers };
@@ -2268,7 +2268,7 @@ test("what could not be saved is not built, and the form that was pressed says w
 
 test("a build shows its own log and never the one before it, and says in words what to do where it made nothing", async (at) => {
   at.mock.timers.enable({ apis: ["setTimeout"] });
-  const home = writes("r:local.mine", { revision: 3, origin: "built", build: { build: "exec_1", entry: "r:local.mine:0.1.0", state: "built" }, logs: { exec_1: "Compiling\nFinished", exec_41: "error: no such thing" } });
+  const home = writes("r:local.mine", { revision: 3, origin: "built", build: { build: fixtureId("exec", 1), entry: "r:local.mine:0.1.0", state: "built" }, logs: { [fixtureId("exec", 1)]: "Compiling\nFinished", [fixtureId("exec", 41)]: "error: no such thing" } });
   home.files.set("src/lib.rs", "a");
   const { ground: on } = await ground(home.answers);
   const view = entry(on, "r:local.mine");
