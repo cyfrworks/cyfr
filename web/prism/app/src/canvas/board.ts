@@ -960,6 +960,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     spoke: () => world.changed(),
     named() {
+      // A canvas nobody looks at draws nothing anew, and reads nothing for it.
+      if (ended) return;
       for (const { made } of mounted.values()) made.attributed();
       if (!acts.hidden && actsOf !== undefined) void showActs(actsOf);
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });

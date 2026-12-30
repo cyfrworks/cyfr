@@ -45,6 +45,8 @@ async function ground(with_: Record<string, unknown> = {}) {
   return { ground: made, kernel, gone };
 }
 async function shown(view: View): Promise<Page> {
+  // Whoever makes a view hangs it in the page: what it says of anyone is kept for as long as it hangs there.
+  (globalThis.document.body as unknown as Page).append(view.element as unknown as Page);
   for (let turn = 0; turn < 5; turn++) await settle();
   return view.element as unknown as Page;
 }
@@ -751,9 +753,9 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   assert.deepEqual(kernel.asked("shared_thread.update"), []);
   // Whatever it is titled, it says under its title that it is two people's, and with whom.
   const kind = made.classed("with")[0] as Page;
-  assert.equal(kind.textContent, "Two people · With @bob");
+  assert.deepEqual([kind.textContent, kind.getAttribute("class")], ["With @bob", "quiet with pair"]);
   view.rename("Plans");
-  assert.deepEqual([heading.textContent, kind.textContent], ["Plans", "Two people · With @bob"]);
+  assert.deepEqual([heading.textContent, kind.textContent], ["Plans", "With @bob"]);
   view.end?.();
 });
 
@@ -762,7 +764,7 @@ test("an open group that is titled as a pair is called never looks like the pair
   const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {} }, SHARED));
   const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {} }, SHARED.replace(/.$/, "1")));
   const says = (made: Page) => [made.tagged("h1")[0]?.textContent, made.classed("with")[0]?.textContent];
-  assert.deepEqual([says(pair), says(group)], [["@bob", "Two people · With @bob"], ["@bob", "Group"]]);
+  assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group"]]);
 });
 
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
