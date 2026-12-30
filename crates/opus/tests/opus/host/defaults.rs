@@ -319,6 +319,7 @@ async fn a_run_that_is_refused_another_has_read_what_that_was_made_from() {
     let (old, new) = ("r:local.asks:1.0.0", "r:local.asks:2.0.0");
     let calls = json!({ "dependencies": { "static": [old] } });
     home.holds_reagent("calls", calls).await;
+    home.changes(new, json!({})).await;
     let moved = json!({ "at": "https://example.com/v1" });
     home.changed_from(new, moved, &[own, shared]).await;
 

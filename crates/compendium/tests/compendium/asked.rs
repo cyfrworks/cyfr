@@ -1594,11 +1594,11 @@ async fn whoever_is_told_that_there_is_more_or_of_a_version_has_read_what_that_i
 /// anew from more, though its component is the same, is not built in.
 #[tokio::test]
 async fn a_library_that_was_made_anew_from_more_is_not_built_in() {
-    let home = Turned::new().await;
     let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
     let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:alice.lib" });
-    home.has_read(shared);
     for (is_replaced, state) in [(true, "refused"), (false, "built")] {
+        let home = Turned::new().await;
+        home.has_read(shared);
         home.does("entry.fork", forks.clone()).await;
         let compiles = json!({ "entry": "r:local.made", "libraries": ["r:alice.lib:1.0.0"] });
         let ordered = home.does("build.compile", compiles).await;
@@ -1614,8 +1614,6 @@ async fn a_library_that_was_made_anew_from_more_is_not_built_in() {
         let build = &made["entry"]["build"];
         assert_eq!(build["build"], ordered["build"]["build"]);
         assert_eq!(build["state"], state, "{build}");
-        home.does("entry.remove", json!({ "entry": "r:alice.lib" }))
-            .await;
     }
 }
 
