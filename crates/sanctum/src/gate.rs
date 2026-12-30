@@ -664,11 +664,20 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
+    /// What it was answered, by the name its operation has for that.
+    pub(crate) answered: Option<String>,
     /// What the answer was read from.
     pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
     pub(crate) shut_out: bool,
+}
+
+/// What `answer` is called among those of its operation, which is the one
+/// member it has.
+fn called(answer: &RawValue) -> Option<&str> {
+    let (name, _) = answer.get().strip_prefix("{\"")?.split_once('"')?;
+    Some(name)
 }
 
 impl Ended {
@@ -905,16 +914,16 @@ pub(crate) trait Judge:
         footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, Refusal>>;
 
-    /// Writes down how `met`, which has no row, ended: with nothing changed,
-    /// or refused, whichever step or owner refused it. Past what its caller
-    /// has in an hour, and where it cannot be written, it is counted
-    /// (`tally`). It stands either way. One that waits for a card had room,
-    /// and is counted as a call too.
+    /// Writes down how `met`, which has no row, ended: with nothing changed
+    /// and answered so, or refused, whichever step or owner refused it. Past
+    /// what its caller has in an hour, and where it cannot be written, it is
+    /// counted (`tally`). It stands either way. One that waits for a card had
+    /// room, and is counted as a call too.
     fn keep<'a>(
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<&'a str>, &'a Refusal>,
     ) -> BoxFuture<'a, ()>;
 
     /// Counts `met`, which was let in, has no row and was dropped by whoever
@@ -1416,6 +1425,7 @@ impl Gate {
                     refused: outcome.as_ref().err().cloned(),
                     shut_out: footing.shut_out(),
                     bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
+                    answered: outcome.as_deref().ok().and_then(called).map(str::to_owned),
                     read: read.clone(),
                 };
                 let reduces = taking.is_some();
@@ -1424,7 +1434,9 @@ impl Gate {
             // It took nothing, or it is a read that has no row: how it ended
             // is what there is to say.
             (None, Err(why)) => judge.keep(&self.core, &met, Err(why)).await,
-            (None, Ok(_)) if O::DECL.recorded => judge.keep(&self.core, &met, Ok(())).await,
+            (None, Ok(answer)) if O::DECL.recorded => {
+                judge.keep(&self.core, &met, Ok(called(answer))).await;
+            }
             (None, Ok(_)) => {}
         }
         Ok(Answered {
@@ -1447,7 +1459,7 @@ impl Gate {
         let refusal = |why: GateRejection| why.refusal().clone();
         let (subject, basis, revoked, reach) =
             self.refuse_recorded(&met, decided).await.map_err(refusal)?;
-        self.core.judge.keep(&self.core, &met, Ok(())).await;
+        self.core.judge.keep(&self.core, &met, Ok(None)).await;
         let going = basis.going();
         let ends = Ends {
             // Signing out ends what was opened in that session, and so does

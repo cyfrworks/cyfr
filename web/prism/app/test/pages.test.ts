@@ -190,7 +190,7 @@ test("only an administrator is shown the people of a CYFR and what changes its l
 test("a decision that stands for many says how many more there were, and until when", async () => {
   const at = Date.UTC(2026, 11, 30, 9, 0);
   const until = at + 20 * 60_000;
-  const decision = { operation: "vault.list", actor: "person", admitted: false, class: "invalid_argument", at };
+  const decision = { operation: "vault.list", title: "Credentials", actor: "person", admitted: false, came_to: "refused", class: "invalid_argument", at };
   const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
@@ -198,6 +198,31 @@ test("a decision that stands for many says how many more there were, and until w
   assert.equal(said.length, 2);
   assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
+});
+
+test("a decision says what was asked, what came of it and why, in words a person reads", async () => {
+  const at = Date.UTC(2026, 11, 30, 9, 0);
+  const of = (came_to: string, more: Json = {}) => ({ decision: 1, operation: "vault.put", title: "Add this credential", actor: "person", admitted: true, came_to, at, ...more });
+  const decisions = [
+    of("done"),
+    of("unsigned", { class: "confirmation_required", why: "Confirm this change first." }),
+    of("refused", { class: "invalid_argument", why: "“Name” is empty." }),
+    of("undone", { actor: "turn" }),
+    of("unknown", { actor: "run", title: undefined, operation: "unknown" }),
+  ];
+  const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
+  const made = await shown(settings(on, "home"));
+  const rows = made.classed("setting-meta").map((meta) => meta.textContent);
+  assert.deepEqual(rows, [
+    `DoneYou · ${when(at)}`,
+    `Asked you to signYou · ${when(at)}`,
+    `RefusedYou · ${when(at)} · “Name” is empty.`,
+    `Not doneYour Aqua · ${when(at)}`,
+    `Not knownA run · ${when(at)}`,
+  ]);
+  const text = made.textContent ?? "";
+  assert.ok(text.includes("Add this credential") && text.includes("Something this CYFR does not know"), text);
+  for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {

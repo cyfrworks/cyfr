@@ -720,9 +720,9 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<&'a str>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.keep(core, met, ended);
+        self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
     }
 
@@ -903,9 +903,9 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<&'a str>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.keep(core, met, ended);
+        self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
     }
 

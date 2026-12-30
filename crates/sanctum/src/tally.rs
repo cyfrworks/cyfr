@@ -8,9 +8,9 @@
 //! (`taken`). Neither is what is refused, a call that takes away and finds
 //! nothing to take, nor a subscription. Of those a caller has so many rows an
 //! hour, and as many of subscriptions. The rest is counted in memory, by the
-//! name of what was asked for and the class it was refused with, and is one
-//! row for each once the hour is over (`purge::sweeps`): nobody fills the
-//! home's disk by asking, and whatever they tried is named.
+//! name of what was asked for and how it ended, and is one row for each once
+//! the hour is over (`purge::sweeps`): nobody fills the home's disk by asking,
+//! and whatever they tried is named.
 //!
 //! A home whose storage is depleted writes none of it until there is room,
 //! but for the last as it closes: those are few, and are lost otherwise.
@@ -35,13 +35,14 @@ const BATCH: usize = 500;
 type Whose = (Counted, bool);
 
 /// What is counted as one: what a caller asked for by a name, and the class it
-/// was refused with, if it was. There are no more names than the catalog has,
-/// and one for all it does not.
+/// was refused with or the name of what it was answered. There are no more
+/// names than the catalog has, and one for all it does not.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Alike {
     by: Whose,
     named: String,
     class: Option<Class>,
+    answered: Option<String>,
 }
 
 #[derive(Default)]
@@ -80,6 +81,7 @@ impl Tallies {
             by: (by, row.stream),
             named: row.named.clone(),
             class,
+            answered: row.answered.clone(),
         };
         self.held().adds(alike, row);
     }
@@ -138,8 +140,8 @@ pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, r
 }
 
 /// Writes down in `lane` what was only counted, one row for each caller, name
-/// and class, and says how many there were: each caller has as many rows
-/// again. What cannot be written is kept for the next time.
+/// and way it ended, and says how many there were: each caller has as many
+/// rows again. What cannot be written is kept for the next time.
 pub(crate) async fn write(core: &Arc<Core>, lane: Lane) -> Result<usize, Refusal> {
     let counted = core.tallies.take();
     let mut wrote = Ok(counted.len());

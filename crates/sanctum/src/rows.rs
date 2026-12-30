@@ -657,11 +657,13 @@ pub(crate) struct DecisionRow {
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
     pub(crate) answer_bytes: u64,
+    /// What it was answered, by the name its operation has for that.
+    pub(crate) answered: Option<String>,
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
     /// How many more calls of its caller it stands for: those of the same
-    /// name that came after it, by `ended_at`, ended in the same class and
-    /// were only counted (`tally`).
+    /// name that came after it, by `ended_at`, ended as it did and were only
+    /// counted (`tally`).
     pub(crate) more: u64,
 }
