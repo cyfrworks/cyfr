@@ -9,12 +9,12 @@ use prima::json::Value;
 use prima::locus::authority::Authority;
 use prima::locus::worker::Assignment;
 use prima::{Generation, RunId, ScopeId, ScopeSet, SharedThreadId, TurnId};
-use sanctum::{Caller, Execution, TurnClaim};
+use sanctum::{Caller, TurnClaim};
 
 use super::*;
 
 pub(super) const PARENT: &str = "r:local.parent";
-const CHILD: &str = "r:local.child:1.0.0";
+pub(super) const CHILD: &str = "r:local.child:1.0.0";
 
 /// A home whose first person holds a reagent that may start another, and
 /// itself, and what reads and writes their files.
@@ -234,6 +234,17 @@ async fn a_child_the_manifest_does_not_name_is_refused_and_the_refusal_is_told()
         home.events(run).await,
         vec![value(r#"{"denied":"child_undeclared"}"#); 3]
     );
+    // One that names a credential is refused for that before anything else,
+    // whether or not the manifest names it, and that is told without the name.
+    for reference in ["r:local.http:2.0.4", CHILD] {
+        let named = asks_for("ck_1", reference)
+            .replace(r#""function""#, r#""connection":"Personal","function""#);
+        assert_eq!(refused(named).await, "connection_not_granted");
+    }
+    assert_eq!(
+        home.events(run).await[3..],
+        vec![value(r#"{"denied":"child_connection"}"#); 2]
+    );
     // One it names that its person does not hold.
     assert_eq!(
         refused(asks_for("ck_1", "r:local.gone:1.0.0")).await,
@@ -433,8 +444,7 @@ async fn a_run_that_a_turn_starts_has_read_all_its_turn_had() {
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let scopes = async |run| home.run(run).await.unwrap().read_scopes;
     let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-    let step = Execution::Turn { turn, fence };
-    home.turns.open(home.me, step);
+    let step = home.begins(turn);
     home.turns
         .reads(home.me, step, &ScopeSet::from_iter([studio]));
     let caller = Caller::Turn(TurnClaim::new(turn, fence, home.me, None));

@@ -219,6 +219,8 @@ func (s *session) handle(e keeperclient.Event) {
 			t.bufs.stderr(s.out, e.Data)
 		}
 		s.spawn.Taken()
+	case keeperclient.EventHostRefused:
+		t.bufs.refused(s.out, e.Refused)
 	case keeperclient.EventExited:
 		t.exited(s, e.Exit)
 	case keeperclient.EventRelayFault:

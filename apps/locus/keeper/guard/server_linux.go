@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/logx"
+	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/stage"
 )
 
@@ -189,6 +190,8 @@ func (g starting) start() (*net.UnixListener, *server, int) {
 	}
 	s := newServer(log, netns, rng, newKernelRoutes(st, &rulesOf{log: log, at: p, st: st, lock: lock, bound: applyTimeout}))
 	s.upstream = upstream
+	resolv, _ := os.ReadFile(p.resolv)
+	s.search = searchDomains(string(resolv))
 	// A guard whose kernel cannot hold a machine's route to whole IPv4
 	// packets serves every other route, and says so in its hello. Its line
 	// is information: where machines are wanted, the keeper that reads the
@@ -266,6 +269,8 @@ type route struct {
 	// route whose address a later route took passes nothing into it.
 	mark  uint32
 	reach string
+	// whose is the person it is of, as the keeper calls them (control.go).
+	whose string
 	// hosts are a reach of hosts' (control.go).
 	hosts []Host
 	netns *os.File
@@ -277,6 +282,9 @@ type route struct {
 	// machine's under every reach (listens).
 	splice     *splice
 	listenPort int
+	// unreached is what its space asked for by name and does not reach, told
+	// its keeper as it is met.
+	unreached *unreached
 	// port and private are a role's: the port forwarded into its space,
 	// which no other route holds while this one stands.
 	port    int
@@ -294,7 +302,7 @@ type route struct {
 	// route may hold.
 	sockets [2]uint64
 	// conn is the connection that made it; answered the names its names
-	// answered and unnamed those of them it refused, read as they stopped,
+	// answered and nameless those of them it refused, read as they stopped,
 	// and passed and refused the connections its listener passed and refused,
 	// read once it has;
 	// failedAt when its withdrawal first failed, zero while none has; gone
@@ -304,7 +312,7 @@ type route struct {
 	// one is gone.
 	conn     uint64
 	answered uint64
-	unnamed  uint64
+	nameless uint64
 	passed   uint64
 	refused  uint64
 	failedAt time.Time
@@ -340,15 +348,15 @@ type ruleSet interface {
 
 // kernelRoutes makes routes in the kernel, the rules through set, which are
 // made of the static rules st. guarded holds a place of each connection every
-// route's listener passes (maxGuarded).
+// route's listener passes.
 type kernelRoutes struct {
 	set     ruleSet
 	st      static
-	guarded chan struct{}
+	guarded *places
 }
 
 func newKernelRoutes(st static, set ruleSet) kernelRoutes {
-	return kernelRoutes{set: set, st: st, guarded: make(chan struct{}, maxGuarded)}
+	return kernelRoutes{set: set, st: st, guarded: newPlaces(maxGuarded)}
 }
 
 func (k kernelRoutes) pair(r *route) error {
@@ -358,7 +366,7 @@ func (k kernelRoutes) pair(r *route) error {
 	if !r.listens() {
 		return nil
 	}
-	s, err := spliceRoute(r, hostSetOf(r, k.st), k.guarded)
+	s, err := spliceRoute(r, hostSetOf(r, k.st), k.guarded, r.unreached.dialled)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", outerName(r.slot), err)
 	}
@@ -450,6 +458,9 @@ type server struct {
 	// upstream is the island's resolver, which the names of a route that is
 	// not held to its hosts are asked of.
 	upstream string
+	// search are the search domains of a space's resolver, which reads the
+	// guard's own container's resolv.conf (searchDomains).
+	search []string
 	// machines is why the guard routes no machine, "" where it routes them
 	// (probeMachines): its hello says it, and each machine's admit is
 	// refused with it.
@@ -544,7 +555,7 @@ func (s *server) serve(conn *net.UnixConn) {
 		for i, fd := range fds {
 			files[i] = os.NewFile(uintptr(fd), "descriptor")
 		}
-		reply := s.answer(id, packet, files)
+		reply := s.answer(id, conn, packet, files)
 		out, err := Encode(reply)
 		if err == nil {
 			_, err = conn.Write(out)
@@ -558,7 +569,7 @@ func (s *server) serve(conn *net.UnixConn) {
 // answer applies one request and names its outcome. The descriptors it
 // came with are the route's from an admit that is admitted, and are closed
 // otherwise.
-func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
+func (s *server) answer(id uint64, conn *net.UnixConn, packet []byte, files []*os.File) Message {
 	keep := false
 	defer func() {
 		if !keep {
@@ -586,7 +597,7 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 		if req.MachineUID != nil && s.machines != "" {
 			return refuse(s.machines)
 		}
-		r, err := s.admit(id, req, files)
+		r, err := s.admit(id, conn, req, files)
 		if err != nil {
 			s.log.Error("control: connection %d: refused the route of spawn %s: %v", id, req.SpawnID, err)
 			return refuse("the guard could not make the route: " + err.Error())
@@ -647,9 +658,18 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 	}
 }
 
+// tellUnreached tells the keeper on conn what spawnID's space did not reach:
+// one packet, whole beside the answers whichever is written first. A keeper
+// that is gone is told nothing.
+func (s *server) tellUnreached(conn *net.UnixConn, spawnID string, refused protocol.RefusedHost) {
+	if packet, err := Encode(Message{Type: TypeUnreached, SpawnID: spawnID, Name: refused.Host, Reason: refused.Reason}); err == nil {
+		_, _ = conn.Write(packet)
+	}
+}
+
 // admit makes a route: a free slot, its pair, its rules and its names, or
 // nothing that stays.
-func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error) {
+func (s *server) admit(id uint64, conn *net.UnixConn, req Message, files []*os.File) (*route, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slot := -1
@@ -683,10 +703,11 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 	s.marks++
 	gateway, inner := slotAddresses(s.rng, slot)
 	r := &route{spawnID: req.SpawnID, slot: slot, gateway: gateway, inner: inner, mark: s.marks, conn: id,
-		reach: req.Reach, hosts: req.Hosts, port: port, private: private, netns: files[0], udp: files[1], tcp: files[2], sockets: sockets}
+		reach: req.Reach, whose: req.Whose, hosts: req.Hosts, port: port, private: private, netns: files[0], udp: files[1], tcp: files[2], sockets: sockets}
 	if req.MachineUID != nil {
 		r.machine, r.uid, r.nl = true, *req.MachineUID, files[3]
 	}
+	r.unreached = &unreached{search: s.search, tell: func(refused protocol.RefusedHost) { s.tellUnreached(conn, r.spawnID, refused) }}
 	s.taken[slot] = true
 	s.sockets[sockets[0]], s.sockets[sockets[1]] = true, true
 	if port != 0 {
@@ -704,7 +725,7 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 	if err := s.maker.rules(r); err != nil {
 		return fail(fmt.Errorf("its rules: %w", err))
 	}
-	n, err := serveNames(r.udp, r.tcp, knownOf(r), s.upstream)
+	n, err := serveNames(r.udp, r.tcp, knownOf(r), s.upstream, r.unreached.asked)
 	if err != nil {
 		return fail(fmt.Errorf("its names: %w", err))
 	}
@@ -746,7 +767,7 @@ func (s *server) withdrawLocked(r *route) error {
 		return nil
 	}
 	if r.names != nil {
-		r.answered, r.unnamed = r.names.answered.Load(), r.names.refused.Load()
+		r.answered, r.nameless = r.names.answered.Load(), r.names.refused.Load()
 	}
 	if err := s.undo(r); err != nil {
 		if r.failedAt.IsZero() {
@@ -766,7 +787,7 @@ func (s *server) withdrawLocked(r *route) error {
 		delete(s.ports, r.port)
 	}
 	s.taken[r.slot] = false
-	what := fmt.Sprintf("it answered %d names, refusing %d of them", r.answered, r.unnamed)
+	what := fmt.Sprintf("it answered %d names, refusing %d of them", r.answered, r.nameless)
 	if r.listens() {
 		what += fmt.Sprintf(", passed %d connections by name and refused %d", r.passed, r.refused)
 	}

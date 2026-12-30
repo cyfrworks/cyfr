@@ -277,7 +277,7 @@ impl Home {
         answer(waiting)["waiting"]["devices"].clone()
     }
 
-    async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
+    pub(super) async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
         call!(
             self,
             me,
@@ -1466,12 +1466,12 @@ async fn nothing_a_home_keeps_of_a_device_opens_a_session() {
     // searched for would be found.
     assert!(home.keeps(&session) && home.keeps(LAPTOP));
     let signed = |proof: &Proof| plain(&proof.to_json())["sig"].as_str().unwrap().to_owned();
-    for secret in [
-        ticket,
-        opened.token.expose_secret().clone(),
-        signed(&proof),
-        signed(&lock),
+    for (what, secret) in [
+        ("the ticket", ticket),
+        ("the session's token", opened.token.expose_secret().clone()),
+        ("what opened it", signed(&proof)),
+        ("what locked it", signed(&lock)),
     ] {
-        assert!(!home.keeps(&secret), "{secret}");
+        assert!(!home.keeps(&secret), "{what}");
     }
 }
