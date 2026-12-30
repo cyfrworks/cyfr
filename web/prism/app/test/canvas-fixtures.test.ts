@@ -15,6 +15,7 @@ import { checked } from "../src/canvas/checked.ts";
 import { type Inspected, inspectGlb, picture } from "../src/canvas/glb.ts";
 import { DESK, preflightAsset } from "../src/canvas/preflight.ts";
 import type { Asset, ModelFacts, Part } from "../src/canvas/types.ts";
+import { EDGE } from "./card.ts";
 
 interface Told {
   file: string;
@@ -64,7 +65,7 @@ for (const { file, asset, refused, parts, plays } of files) {
   if (refused !== undefined) {
     test(`${file} is refused here as its home refuses it (${refused})`, () => {
       const bytes = bytesOf(file);
-      const read = isModel(file) ? inspectGlb(bytes, DESK, BLOCK) : checked(() => picture(bytes, DESK, BLOCK));
+      const read = isModel(file) ? inspectGlb(bytes, DESK, BLOCK, EDGE) : checked(() => picture(bytes, DESK, BLOCK));
       assert.ok("refused" in read, `${file} is taken here, and its home refuses it: ${refused}`);
       assert.notEqual(read.refused, "");
       if (refused === "asset_morph_work") assert.match(read.refused, /8,000,000 point adjustments/);
@@ -82,7 +83,7 @@ for (const { file, asset, refused, parts, plays } of files) {
       assert.deepEqual({ media, width, height, texture_bytes: charge }, { media: asset.media, width: asset.width, height: asset.height, texture_bytes: asset.texture_bytes });
       return;
     }
-    const read = inspectGlb(bytes, DESK, BLOCK);
+    const read = inspectGlb(bytes, DESK, BLOCK, EDGE);
     assert.ok("ok" in read, `its home takes it, and it is refused here: ${"refused" in read ? read.refused : ""}`);
     assert.deepEqual({ ...factsOf(read.ok), texture_bytes: read.ok.texture_bytes }, { ...asset.model, texture_bytes: asset.texture_bytes });
     const named = (read.ok.json.nodes ?? []).flatMap(({ mesh, name }, node_index) => (mesh === undefined ? [] : [{ node_index, ...(told(name) === undefined ? {} : { part_name: name }) }]));
