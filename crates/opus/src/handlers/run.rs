@@ -8,6 +8,7 @@ use prima::json::{self, Document, Value};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
+use serde::{Deserialize, de::value::StrDeserializer};
 
 use crate::ops::{
     RunEvents, RunGet, RunGetAnswer, RunHandlers, RunList, RunListAnswer, RunStart, RunStartAnswer,
@@ -95,13 +96,17 @@ fn state_of(name: &str) -> run::State {
 impl From<RunView> for run::Run {
     fn from(view: RunView) -> Self {
         let state = run::State::from(&view.state);
-        let (card, reason) = match view.state {
-            RunState::Parked(card) => (Some(card), None),
+        let (card, reason, call_refusal) = match view.state {
+            RunState::Parked(card) => (Some(card), None, None),
             RunState::Ended(RunEnd::Failed(why)) => {
-                let why: String = why.message.chars().take(REASON_CHARS).collect();
-                (None, Some(why))
+                let name = StrDeserializer::<serde::de::value::Error>::new(why.reason.as_str());
+                let call_refusal = <run::CallRefusal as Deserialize>::deserialize(name).ok();
+                let reason = call_refusal
+                    .is_none()
+                    .then(|| why.message.chars().take(REASON_CHARS).collect());
+                (None, reason, call_refusal)
             }
-            _ => (None, None),
+            _ => (None, None, None),
         };
         Self {
             run: view.id,
@@ -110,6 +115,7 @@ impl From<RunView> for run::Run {
             state,
             card,
             reason,
+            call_refusal,
             origin: view.origin.into(),
             standing: view.standing,
             parent: view.parent,

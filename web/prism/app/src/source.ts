@@ -65,6 +65,8 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   let over = false;
   /** The entry itself, whatever it was asked for by. */
   let own = named;
+  /** The last version of it that is stored. */
+  let latest: string | undefined;
 
   // What a person is at stays as they left it, however often what is around it is read again.
   const open = el("div", { class: "editor" });
@@ -105,20 +107,18 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     area.focus({ preventScroll: true });
   }
 
-  /** Saves what is open and closes it. Resolves to whether it did. */
-  async function saves(pressed?: HTMLButtonElement): Promise<boolean> {
+  /** Saves what is open and closes it, or has `say` tell why not. Resolves to whether it did. */
+  async function saves(pressed: HTMLButtonElement, say = (sentence: string) => page.say(sentence)): Promise<boolean> {
     const at = edited;
     if (!at) return true;
     const isOpen = () => edited === at;
-    if (pressed) pressed.disabled = true;
-    at.area.inert = true;
-    const answer = await page.does(() => kernel.call("source.write", { entry: own, path: at.path, at: at.revision, content: { text: at.area.value } }), undefined, (sentence) => void (isOpen() && page.say(sentence)));
-    at.area.inert = false;
-    if (pressed) pressed.disabled = false;
+    pressed.disabled = at.area.inert = true;
+    const answer = await page.does(() => kernel.call("source.write", { entry: own, path: at.path, at: at.revision, content: { text: at.area.value } }), undefined, (sentence) => void (isOpen() && say(sentence)));
+    pressed.disabled = at.area.inert = false;
     // Closed, or another file opened in its place: what came of it is nothing to what is on the screen.
     if (!answer || !isOpen()) return false;
     if ("changed" in answer) {
-      page.say("It was changed elsewhere since you opened it. Open it again: what you wrote is still here to copy.");
+      say("It was changed elsewhere since you opened it. Open it again: what you wrote is still here to copy.");
       return false;
     }
     close();
@@ -153,30 +153,30 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   );
 
   const isReagent = named.startsWith("r:");
-  const order = ({ libraries }: Record<string, string>) => ({ entry: own, ...(libraries ? { libraries: several(libraries) } : {}) });
   const compile = page.form(
     "build.compile",
     isReagent ? [{ name: "libraries", optional: true, like: "r:local.http:2.0.4" }] : [],
-    order,
+    ({ libraries }) => ({ entry: own, ...(libraries ? { libraries: several(libraries) } : {}) }),
     again,
     undefined,
     undefined,
     {
       // What is typed and not saved is in no build, and is not left out of one unsaid.
       looksFirst: true,
-      async there(filled) {
+      async there(_, sends) {
         const at = edited;
         if (!at || !isUnsaved()) return { revision: 0 };
+        const unsaved = el("p", { class: "trouble", role: "alert" });
         const both = button("Save and build", async () => {
-          both.disabled = true;
-          const answer = (await saves()) ? await page.does(() => kernel.call("build.compile", order(filled))) : undefined;
-          both.disabled = false;
-          if (!answer) return;
-          compile.removeAttribute("open");
+          if (!(await saves(both, (sentence) => void (unsaved.textContent = sentence)))) return;
+          // Its files are listed as they are now, whatever comes of the build.
           await again();
+          await sends(`${at.path} is saved.`);
+          compile.scrollIntoView({ block: "nearest" });
         }, { class: "send" });
-        return { revision: 0, now: { says: `What you typed in ${at.path} is not saved, and a build is of what is saved.`, shown: [both] } };
+        return { revision: 0, now: { says: `What you typed in ${at.path} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
       },
+      refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version is stored already. Give cyfr-manifest.json one that is not, such as ${raised(latest)}, and build again.` : undefined),
     },
   );
 
@@ -215,8 +215,8 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     return part("Source", list, next, open, add, el("div", { class: "acts" }, check), compile);
   }
 
-  /** Where there is no source yet, and one can be begun after `latest`, the last version that is stored. */
-  function none(entry: string, latest: string | undefined): HTMLElement {
+  /** Where there is no source yet, and one can be begun after the last version that is stored. */
+  function none(entry: string): HTMLElement {
     const begin = button("Begin with an example", async () => {
       begin.disabled = true;
       // It may have been begun elsewhere since this page was read.
@@ -279,10 +279,11 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   return {
     draw({ entry, build, source, origin, versions }: Inspected): HTMLElement[] {
       own = entry;
+      latest = versions[0]?.version;
       const parts = build ? [building(build)] : [];
       if (source) parts.push(files(entry, source));
       // What came from elsewhere is changed where it is from.
-      else if (origin === "built" || origin === "forked") parts.push(none(entry, versions[0]?.version));
+      else if (origin === "built" || origin === "forked") parts.push(none(entry));
       return parts;
     },
     end() {

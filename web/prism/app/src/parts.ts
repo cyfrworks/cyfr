@@ -60,9 +60,12 @@ export interface There {
 }
 /** How a form looks at what is there. */
 export interface Over {
-  there(filled: Filled): Promise<There>;
+  /** `sends` sends the form as it was pressed, once what stood in the way is done. `done` says that beside what comes of it. */
+  there(filled: Filled, sends: (done: string) => Promise<void>): Promise<There>;
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
+  /** What to do about a refusal, by its reason, where the page can say more of it than the home. */
+  refused?(reason: string): string | undefined;
 }
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
@@ -175,7 +178,7 @@ export class Page implements View {
       current.replaceChildren(...(there?.now?.shown ?? []));
       current.hidden = current.children.length === 0;
     };
-    const run = async () => {
+    const run = async (before?: string) => {
       const mine = ++attempt;
       const isOver = () => attempt !== mine || !folded.open || !folded.isConnected;
       send.disabled = filling.inert = true;
@@ -191,21 +194,32 @@ export class Page implements View {
         }
         let seen = shown;
         if (seen === undefined && over?.looksFirst) {
-          const there = await over.there(filled);
+          const there = await over.there(filled, async (done) => void (isOver() || (await run(done))));
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
+          stands();
+          if (before !== undefined) {
+            current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
+            current.hidden = false;
+          }
           seen = there.revision;
         }
         const asked = args(filled, seen);
         isSent = wasSent = true;
-        const answer = await this.ground.kernel.call(op, asked).finally(() => (isSent = false));
+        const answer = await this.ground.kernel
+          .call(op, asked)
+          .catch((error: unknown) => {
+            const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
+            throw says === undefined ? error : new Missing(says);
+          })
+          .finally(() => (isSent = false));
         if (isOver()) {
           ended = changed(answer) ? "It was changed elsewhere first, and nothing was done." : "It is done.";
           return undefined;
         }
         if (!changed(answer)) return answer as Done<Name>;
         stands(CHANGED);
-        const there = await over?.there(filled).catch(() => undefined);
+        const there = await over?.there(filled, async () => {}).catch(() => undefined);
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);
         else if (over && !there) stands(`${CHANGED} What it is now could not be read. Send it again to look once more.`);
@@ -224,7 +238,7 @@ export class Page implements View {
       for (const { clear } of made) clear();
       then(done);
     };
-    const send = button(title, run, { class: "send" });
+    const send = button(title, () => run(), { class: "send" });
     const summary = el("summary", {}, title);
     const ends = () => {
       attempt++;
