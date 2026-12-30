@@ -67,6 +67,11 @@ impl Shelf {
         self.tags[tag]
     }
 
+    /// From here on it sends other bytes for `part`, as many as there were.
+    pub fn lies(&mut self, part: Digest) {
+        self.held.get_mut(&part).unwrap()[0] ^= 1;
+    }
+
     /// Everything a pull of `tag` asks for, in its order.
     pub fn pull(&self, custody: FakeCustody, tag: &str, more: &[Digest]) -> FakeCustody {
         let image = self.tag(tag);
@@ -120,7 +125,7 @@ pub fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
     }
 }
 
-async fn settle(home: &Home, namespaces: Vec<Namespace>) -> Standing {
+pub async fn settle(home: &Home, namespaces: Vec<Namespace>) -> Standing {
     uses(home, Some(credential()), namespaces).await
 }
 
@@ -323,12 +328,20 @@ async fn the_latest_release_is_asked_for_however_it_was_built() {
     }
 }
 
-async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
+pub async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
+    pull_as(home, &home.me, named).await
+}
+
+pub async fn pull_as(
+    home: &Home,
+    caller: &sanctum::Caller,
+    named: &str,
+) -> Result<EntryPullAnswer, Refusal> {
     let args = EntryPullArgs {
         entry: entry(named),
         registry: None,
     };
-    let call = home.admit::<EntryPull>(args).await;
+    let call = home.admit_as::<EntryPull>(caller, args).await;
     EntryHandlers::pull(&*home.compendium, call).await
 }
 
@@ -1041,7 +1054,7 @@ async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
     // Each part in turn is another's bytes, and so is the image itself.
     for part in std::iter::once(shelf.tag("1.0.0")).chain(parts.iter().copied()) {
         let mut lying = shelf.clone();
-        lying.held.get_mut(&part).unwrap()[0] ^= 1;
+        lying.lies(part);
         let custody = lying.pull(FakeCustody::default(), "1.0.0", &parts);
         assert_eq!(refused(custody).await, "registry_digest_wrong");
     }

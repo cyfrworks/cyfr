@@ -4,6 +4,7 @@
 //! The entries an athanor holds: what each is, which version runs, and what
 //! its person may do with it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
@@ -25,7 +26,7 @@ use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
 use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
-use crate::scroll::{self, Runs, SCROLL_BOUNDS, ScrollFile};
+use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
@@ -181,6 +182,14 @@ impl Entries {
         self.core.bytes(artifact).await
     }
 
+    /// The files of a scroll a person uses, by their paths, if its archive is
+    /// the one its row names.
+    pub async fn files(&self, scroll: &ActiveScroll) -> Result<BTreeMap<String, Vec<u8>>, Refusal> {
+        let of = scroll.clone();
+        let opens = move |archive: Vec<u8>| of.unpack(&archive);
+        self.core.opens(&scroll.archive, opens).await
+    }
+
     /// Has the version named run from now on. What was admitted before goes
     /// on at the version it began with.
     ///
@@ -259,8 +268,10 @@ impl Entries {
             Ok::<_, Refusal>(core.held(&rows, &op.args().entry)?.blob(&rows))
         });
         let blob = blob.await?;
-        let files = bundle::read(&self.core.bytes(&blob).await?, SCROLL_BOUNDS)?;
-        Ok(Some((blob.digest, scroll::runs(&files))))
+        let runs = self.core.opens(&blob, |archive| {
+            Ok(scroll::runs(&bundle::read(&archive, SCROLL_BOUNDS)?))
+        });
+        Ok(Some((blob.digest, runs.await?)))
     }
 
     /// Has no version of an entry run from now on, and keeps all of them. What
@@ -352,29 +363,17 @@ impl Entries {
             }
         });
         let (held, blob) = read.await?;
-        let fork = Fork::of(&held, &into, self.core.bytes(&blob).await?)?;
-        let tree = match into.kind {
-            EntryKind::Reagent => None,
-            EntryKind::Tincture => {
-                let mut files = bundle::read(&fork.version.artifact, TINCTURE_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
-                // A tincture larger than a source may be is changed nowhere.
-                TREE_BOUNDS.hold(&files).is_ok().then_some(files)
-            }
-            EntryKind::Scroll => {
-                let mut files = bundle::read(&fork.version.artifact, SCROLL_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
-                scroll::is_changed_here(&files)?;
-                Some(files)
-            }
-        };
+        let forked = self.core.opens(&blob, move |artifact| {
+            let fork = Fork::of(&held, &into, artifact)?;
+            let tree = fork.tree()?;
+            Ok((fork, tree.map(|files| bundle::write(&files))))
+        });
+        let (fork, tree) = forked.await?;
         let athanor = blob.scope;
         let payer = sources::payer(athanor)?;
         let artifact = core.fits(payer, fork.version.artifact.clone()).await?;
         let tree = match tree {
-            Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
+            Some(files) => Some(core.fits(payer, files).await?),
             None => None,
         };
         let (asks, fork) = (fork.about()?, Arc::new(fork));
@@ -662,6 +661,23 @@ impl Fork {
             from: held.manifest.entry.clone(),
             manifest: held.manifest.digest,
         })
+    }
+
+    /// The source it is changed by, for a tincture or a scroll.
+    fn tree(&self) -> Result<Option<Files>, Refusal> {
+        let bounds = match self.version.manifest.entry.kind {
+            EntryKind::Reagent => return Ok(None),
+            EntryKind::Tincture => TINCTURE_BOUNDS,
+            EntryKind::Scroll => SCROLL_BOUNDS,
+        };
+        let mut files = bundle::read(&self.version.artifact, bounds)?;
+        let manifest = self.version.manifest.canonical.clone().into_bytes();
+        files.insert(MANIFEST.to_owned(), manifest);
+        if self.version.scroll.is_some() {
+            scroll::is_changed_here(&files)?;
+        }
+        // A tincture larger than a source may be is changed nowhere.
+        Ok(TREE_BOUNDS.hold(&files).is_ok().then_some(files))
     }
 
     fn provenance(&self) -> Provenance {
