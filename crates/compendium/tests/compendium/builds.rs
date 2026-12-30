@@ -458,6 +458,7 @@ async fn a_tincture_made_from_a_built_one_can_be_built() {
         let args = EntryInspectArgs {
             entry: entry(named),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,
