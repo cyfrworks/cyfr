@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -196,10 +195,10 @@ func (w *walker) keepers(path string) bool {
 	return w.roots.Keepers != nil && w.roots.Keepers(path)
 }
 
-// leftOut is whether the mount at dir is, or is under, a folder that a walk
-// leaves out: it has a walk of its own, which would go through it. Whose a
-// folder above it is counts only where a walk comes by it (passes): the image's
-// own folders say nothing of what is mounted in them.
+// leftOut is whether the mount at dir is not walked: it is, or is under, the
+// keeper's own folder or the excepted one, or it is another uid's folder itself.
+// Every other is a place to search by itself, whoever owns the folders it is
+// mounted in: a role's homes are root's (home.CheckRoot) and every spawn's of it.
 func (w *walker) leftOut(dir string) bool {
 	for path := dir; ; path = filepath.Dir(path) {
 		if path == w.except || w.keepers(path) {
@@ -210,36 +209,7 @@ func (w *walker) leftOut(dir string) bool {
 		}
 	}
 	var st unix.Stat_t
-	if unix.Lstat(dir, &st) == nil && w.anothers(int(st.Uid)) {
-		return true
-	}
-	for _, root := range w.roots.Dirs {
-		if within(root, dir) && !w.passes(root, dir) {
-			return true
-		}
-	}
-	return false
-}
-
-// passes is whether the walk of the mount at root leaves out no folder on its
-// way down to dir for its owner. It ends where another device begins (dir), and
-// what is below that is no walk's of root's.
-func (w *walker) passes(root, dir string) bool {
-	var on, st unix.Stat_t
-	if unix.Lstat(root, &on) != nil {
-		return true
-	}
-	path := root
-	for _, name := range strings.Split(strings.Trim(strings.TrimPrefix(dir, root), "/"), "/") {
-		path = filepath.Join(path, name)
-		if unix.Lstat(path, &st) != nil || st.Dev != on.Dev {
-			return true
-		}
-		if w.anothers(int(st.Uid)) {
-			return false
-		}
-	}
-	return true
+	return unix.Lstat(dir, &st) == nil && w.anothers(int(st.Uid))
 }
 
 // readNames lists the directory open as fd, once.

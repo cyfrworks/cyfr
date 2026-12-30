@@ -142,60 +142,43 @@ func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
 	}
 }
 
-// What a uid left on a writable mount is found whoever owns the folders of the
-// read-only image above it, and where a walk of an outer mount ends before them:
-// only another's folder that a walk comes by leaves out a mount under it.
-func TestFindSearchesAMountUnderWhatNoWalkComesBy(t *testing.T) {
+// What a uid left on a mount is found whoever owns the folders it is mounted
+// in, the read-only image's or another writable mount's: a role's homes are
+// every spawn's of it. The keeper's own folder and the excepted one leave out
+// what is mounted in them, at any depth.
+func TestFindSearchesAMountWhoeverOwnsWhatItIsIn(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("needs root to create entries owned by other uids")
 	}
 	const left, other = 20001, 20002
-	lent := func(uid int) bool { return uid == left || uid == other }
-	// <base>/theirs, another's, holds the mount runtime, the keeper's, and a
-	// home the uid left in it.
-	under := func(base string) (theirs, runtime, home string) {
-		theirs = filepath.Join(base, "theirs")
-		runtime = filepath.Join(theirs, "runtime")
-		home = filepath.Join(runtime, "home")
-		if err := os.MkdirAll(home, 0o755); err != nil {
+	base := realTempDir(t)
+	theirs := filepath.Join(base, "theirs")
+	runtime := filepath.Join(theirs, "deeper", "runtime")
+	home := filepath.Join(runtime, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, uid := range map[string]int{theirs: other, home: left} {
+		if err := os.Chown(path, uid, uid); err != nil {
 			t.Fatal(err)
 		}
-		for path, uid := range map[string]int{theirs: other, home: left} {
-			if err := os.Chown(path, uid, uid); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return theirs, runtime, home
 	}
-	base := realTempDir(t)
-	_, runtime, home := under(base)
+	lent := func(uid int) bool { return uid == left || uid == other }
+	keepers := func(path string) bool { return path == theirs }
 	for name, c := range map[string]struct {
-		dirs []string
-		want []string
+		roots  Roots
+		except string
+		want   []string
 	}{
-		"under the image's folders":         {[]string{runtime}, []string{home}},
-		"under a folder that a walk leaves": {[]string{base, runtime}, nil},
+		"in the image's folder":           {Roots{Dirs: []string{runtime}, Lent: lent}, "", []string{home}},
+		"in a folder of a writable mount": {Roots{Dirs: []string{base, runtime}, Lent: lent}, "", []string{home}},
+		"in the keeper's own folder":      {Roots{Dirs: []string{base, runtime}, Lent: lent, Keepers: keepers}, "", nil},
+		"in the excepted folder":          {Roots{Dirs: []string{base, runtime}, Lent: lent}, theirs, nil},
 	} {
-		found, err := Find(Roots{Dirs: c.dirs, Lent: lent}, left)
+		found, err := FindExcept(c.roots, left, c.except)
 		if err != nil || !reflect.DeepEqual(found.Paths, c.want) || found.Truncated {
-			t.Errorf("%s: found %+v, %v, want %v", name, found, err, c.want)
+			t.Errorf("a mount %s: found %+v, %v, want %v", name, found, err, c.want)
 		}
-	}
-
-	// Another device begins between the outer mount and the folder.
-	shm, err := os.MkdirTemp("/dev/shm", "residue-")
-	if err != nil {
-		t.Skipf("no other device to make a folder on: %v", err)
-	}
-	t.Cleanup(func() { os.RemoveAll(shm) })
-	var outer, inner syscall.Stat_t
-	if syscall.Lstat("/", &outer) != nil || syscall.Lstat(shm, &inner) != nil || outer.Dev == inner.Dev {
-		t.Skip("/dev/shm is on the root's own device")
-	}
-	_, runtime, _ = under(shm)
-	w := &walker{roots: Roots{Dirs: []string{"/", runtime}, Lent: lent}, uid: left}
-	if w.leftOut(runtime) {
-		t.Error("a mount is left out for a folder that no walk comes by, the outer one having ended at another device")
 	}
 }
 
