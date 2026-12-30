@@ -184,8 +184,9 @@ impl ChatBridge for Discord {
     /// while there was none.
     fn needs(&self) -> Vec<Need> {
         // Its token opens the gateway's socket, in the first message, and goes
-        // in a header of all else. It posts to a chat's channel, and to whatever a press is answered
-        // at, neither of which is known before there is one.
+        // in a header of all else. It posts to a chat's channel, and to
+        // whatever a press is answered at, neither of which is known before
+        // there is one.
         let says = self.api.takes(Method::Post, Some(REST));
         let mut opens = self.gateway.takes(Method::Get, Some(""));
         opens.hosts.extend(HostPattern::parse(RESUMES_BELOW));
