@@ -45,6 +45,7 @@ pub mod task;
 pub mod teller;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+pub mod words;
 
 pub use actor::Actor;
 pub use entry::EntryRef;

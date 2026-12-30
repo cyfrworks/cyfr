@@ -12,6 +12,7 @@ import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { CHATS, type Filled, type Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
+import { apart, titled } from "../../shared/src/names.ts";
 
 /** Something its person can do about one thing here. One that `takes` something away, or refuses it, is done whoever the line says is signed in; anything else waits for that. */
 type Act = [label: string, op: string, args: Record<string, unknown>, takes?: "takes"];
@@ -35,15 +36,22 @@ function turns(channel: unknown, state: unknown, reason: unknown, paired: boolea
   return [["Go on", "channel.update", { channel, paused: false }]];
 }
 
-const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [el("h3", {}, title), ...(rows.length > 0 ? rows : [el("p", {}, none)])];
+/** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
+type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement };
+
+/** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. */
+function part(title: string, rows: readonly Row[], none: string, seen?: (words: string) => string): HTMLElement[] {
+  const names = apart(rows.map(({ of, name }) => [String(of), String(name)]), [], seen);
+  return [el("h3", {}, title), ...(rows.length > 0 ? rows.map(({ made }, nth) => made(names[nth]?.[1] ?? "")) : [el("p", {}, none)])];
+}
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
 export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
   /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
   const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
-  /** One thing, how it stands, and what its person can do about it. */
-  const row = (what: unknown, stands: string, ...acts: Act[]): HTMLElement => {
-    const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, String(what)), ` ${stands}`));
+  /** One thing, how it stands, and what its person can do about it. Of its name the first `most` letters are the ones it is found by, or all of them. */
+  const row = (of: unknown, name: unknown, stands: string, acts: Act[], most = Infinity): Row => ({ of, name, made: (called) => {
+    const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), stands));
     for (const [label, op, args, takes] of acts) {
       const does = gives(label, async () => {
         does.disabled = true;
@@ -51,14 +59,14 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
         does.disabled = false;
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
-        if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${what}: done.`));
+        if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${called}: done.`));
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
       }, takes);
       made.append(does);
     }
     return made;
-  };
+  } });
 
   const [waiting, known, answers, entries, chats, me] = await Promise.all([
     calls.list("pairing.waiting", "waiting", "device", "devices"),
@@ -69,32 +77,37 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     calls.call("athanor.get", {}),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
-  /** A device by the name its person let it in by, and by what it calls itself since. */
-  const goesBy = (name: unknown, since: unknown) => (since ? `${name}, which calls itself ${since} now,` : name);
+  /** What a device calls itself since its person let it in by the name it has here. */
+  const since = (now: unknown) => {
+    const seen = typeof now === "string" ? titled(now) : undefined;
+    return seen === undefined ? "" : `, which calls itself ${seen} now,`;
+  };
   const devices = [
-    ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
-    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "put out by a restore, and waits for you", ["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }])),
-    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "removed", ["Let back in", "pairing.readmit", { device }])),
+    ...(waiting ?? []).map(({ device, name }) => row(device, name, " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
+    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
   const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     // Forgetting a yes only takes it away. Forgetting a no has it asked again, and waits as whatever gives does.
     const forget: Act = verdict === "allow" ? ["Forget", "system.forget", { answer }, "takes"] : ["Forget", "system.forget", { answer }];
-    return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, forget, ...broaden);
+    // An answer has no name: whom it is for and what about tells it from any other.
+    return row(answer, `${caller} ${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, "", [forget, ...broaden], String(caller).length);
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
     const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
-    return row(label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", [chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", "), once, ...turns(channel, state, reason, platform === "external" || Boolean(chat)));
+    return row(channel, label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
   });
-  const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(name, "suspended", ["Use again", "system.reenable", { item: entry }]));
+  const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, name, " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Devices", devices, "None waits."),
-    ...part("Answered for good", answered, "Nothing: you are asked each time."),
+    // The home spells out what an answer is about, as on the card: every space of it counts.
+    ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
     ...part("Chats", reaching, "None reaches your Aqua."),
     ...part("Credentials a restore suspended", suspended, "None."),
-    ...(isAdministrator ? part("People", [gives("Invite someone", () => forms.invite())]) : []),
+    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
   ], undefined, called);
   // What could not be read is said, and never shown as nothing.
   if (!waiting || !known || !answers || !entries || !chats || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";

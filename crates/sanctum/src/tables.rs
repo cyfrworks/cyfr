@@ -291,6 +291,8 @@ arca::statements! { SanctumTables;
     // is live (`live::whose`), each with what it last read of their name.
     NAMED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
     NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
+    // Everyone who may be seated and is called so, or by no name.
+    PEOPLE_CALLED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND n.name IS :name ORDER BY p.person_id";
     // The same of one person, whether or not the home lets them in.
     NAME_READ = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.person_id = :person_id";
     // How many people the home knows had a name as it last read theirs.
@@ -1803,6 +1805,13 @@ impl Rows<'_, '_> {
         let row: Option<NamedRow> =
             self.one(NAME_READ, Binds(vec![("person_id", text(person))]))?;
         Ok(row.and_then(|row| row.name))
+    }
+
+    /// Everyone who may be seated and holds `name`, or no name the home knows.
+    pub(crate) fn people_called(&self, name: Option<&Name>) -> Kept<Vec<PersonId>> {
+        let binds = Binds(vec![("name", maybe(name, text))]);
+        let called: Vec<NamedRow> = self.many(PEOPLE_CALLED, binds)?;
+        Ok(called.into_iter().map(|row| row.person).collect())
     }
 
     /// Whether the registry has answered of `person`: until it has, that

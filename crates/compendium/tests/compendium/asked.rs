@@ -1342,7 +1342,8 @@ async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
         let card = home.asked("entry.activate", &next).await;
         let (_, _, facts) = home.shown(card).await;
         let of = |label: &str| -> Vec<&str> {
-            let named = facts.iter().filter(|(it, _)| it == label);
+            let named = facts.iter();
+            let named = named.filter(|(it, _)| it.replace(", continued", "") == label);
             named.map(|(_, value)| value.as_str()).collect()
         };
         assert_eq!(facts.len(), 32);
@@ -2549,7 +2550,7 @@ async fn changed_defaults_are_shown_whole_or_nobody_is_asked() {
     let (_, _, facts) = home.shown(card).await;
     let changed = facts
         .iter()
-        .filter(|(label, _)| label == "Changed defaults?");
+        .filter(|(label, _)| label.replace(", continued", "") == "Changed defaults?");
     let changed: String = changed.map(|(_, value)| value.as_str()).collect();
     assert_eq!(changed, long["changes"].to_string());
     let longer = goes(20_000);
@@ -2776,7 +2777,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "My registry"),
                 (
                     whole,
-                    "Get this with the credential My registry: r:alice.weather at https://203.0.113.7:5000",
+                    "Get this with the credential “My registry”: r:alice.weather at https://203.0.113.7:5000",
                 ),
             ],
         ),
@@ -2791,7 +2792,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "The other one"),
                 (
                     whole,
-                    "Get this with the credential The other one: r:alice.weather at https://203.0.113.8",
+                    "Get this with the credential “The other one”: r:alice.weather at https://203.0.113.8",
                 ),
             ],
         ),

@@ -562,11 +562,13 @@ export class Page implements View {
 
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
+   * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string, named?: (item: Item) => Choice): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
+    const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
     const more = button("More", () => read(from), { class: "more" });
     const retry = button("Retry", () => read(failed, asks), { class: "retry", hidden: "" });
     more.hidden = true;
@@ -590,8 +592,8 @@ export class Page implements View {
         }
         const page = await load(next);
         if (mine !== reading) return;
-        if (next === undefined || page.anew) rows.replaceChildren();
-        rows.append(...page.items.map((item) => row(item, () => read())));
+        if (next === undefined || page.anew) there.set(page.items);
+        else there.add(page.items);
         if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
         from = page.next;
         failed = undefined;
@@ -656,6 +658,43 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
     el("div", { class: "what" }, el("strong", {}, what), !!stands && el("span", { class: "quiet row-meta" }, stands)),
     acts.some((act) => act !== undefined && act !== false) && el("div", { class: "acts" }, ...acts),
   );
+}
+
+/**
+ * The rows of a list that grows, in `into`. Each is made by `make` with what its
+ * thing is called among all of them (`apart`), of the key and the name that
+ * `named` says of it. One that is called something else once more are there is
+ * made anew. Without `named` no two of the list can have one name.
+ */
+export class Rows<Item> {
+  readonly #into: HTMLElement;
+  readonly #make: (item: Item, name: string) => HTMLElement;
+  readonly #named: ((item: Item) => Choice) | undefined;
+  #there: { item: Item; name: string; made: HTMLElement }[] = [];
+
+  constructor(into: HTMLElement, make: (item: Item, name: string) => HTMLElement, named?: (item: Item) => Choice) {
+    [this.#into, this.#make, this.#named] = [into, make, named];
+  }
+
+  add(items: readonly Item[]): void {
+    const all = [...this.#there.map(({ item }) => item), ...items];
+    const names = this.#named && apart(all.map(this.#named));
+    this.#there = all.map((item, nth) => {
+      const [name, was] = [names?.[nth]?.[1] ?? "", this.#there[nth]];
+      if (was?.name === name) return was;
+      const made = this.#make(item, name);
+      if (was) was.made.replaceWith(made);
+      else this.#into.append(made);
+      return { item, name, made };
+    });
+  }
+
+  /** Has `items` be all there are. */
+  set(items: readonly Item[]): void {
+    this.#into.replaceChildren();
+    this.#there = [];
+    this.add(items);
+  }
 }
 
 /** A compact label for metadata or a state, in sentence case. */

@@ -153,13 +153,14 @@ export function servers(ground: Ground, page: Page): void {
         const says = unsettled(stands);
         return { items: tools, next, anew, says, asks: says === undefined ? undefined : () => check(server) };
       },
-      ({ tool, description }) => row(tool, description, button("Try it", () => tried(server, tool))),
+      ({ tool, description }, _, called) => row(called, description, button("Try it", () => tried(server, tool, called))),
       "This server offers no tools, or none of those it may.",
+      ({ tool }) => [tool, tool],
     );
     offers = { server, list };
     return part(`What ${server} offers`, list.element);
   };
-  async function tried(server: string, tool: string): Promise<void> {
+  async function tried(server: string, tool: string, title: string): Promise<void> {
     const { shows, says } = chooses();
     const answer = await page.does(() => kernel.call("toolserver.list", { server, tool }), undefined, says);
     if (!answer || !("tool" in answer)) return;
@@ -175,7 +176,7 @@ export function servers(ground: Ground, page: Page): void {
       ended: ({ returned }) => (returned.failed ? "The tool was called, and it failed." : "The tool was called, and it answered."),
     });
     form.setAttribute("open", "");
-    shows(part(tool, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));
+    shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));
   }
   const connect = page.form(
     "toolserver.create",

@@ -29,7 +29,7 @@ main a { display: inline-block; margin: 16px; }
 .outside:empty { display: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
-aside q, dd, pre { white-space: pre-wrap; }
+aside q, dd, pre, .row p { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 /* The cards that were set aside, counted. */
 .aside { white-space: nowrap; }

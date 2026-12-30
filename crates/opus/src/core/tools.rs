@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
+use prima::words::{is_line, is_unseen};
 use prima::{Class, Reason, Refusal};
+use sanctum::cards::spelled;
 
 use crate::card::MAX_LINE_CHARS;
 use crate::core::Url;
@@ -67,7 +69,7 @@ pub(crate) fn is_server_name(name: &str) -> bool {
 /// Whether `pattern` names a tool, or the beginning of some before a `*`.
 pub(crate) fn is_pattern(pattern: &str) -> bool {
     let named = pattern.strip_suffix('*').unwrap_or(pattern);
-    !named.contains('*') && !named.contains(is_unseen) && !pattern.is_empty()
+    !named.contains('*') && is_line(pattern)
 }
 
 /// Whether a server that may offer what `patterns` name offers `tool`. One
@@ -99,11 +101,10 @@ pub(crate) fn are_offered(patterns: Option<&[String]>, were: Option<&[String]>) 
     })
 }
 
-/// `pattern` as a card shows it: between quotes, so that a space at an end of
-/// it is seen. It is as it was written there: whoever writes the card down
-/// spells it as text needs once.
+/// `pattern` as a card shows it: between quotes, and spelled as the name of a
+/// tool is where its use is asked about.
 pub(crate) fn quoted(pattern: &str) -> String {
-    format!("“{pattern}”")
+    format!("“{}”", spelled(pattern))
 }
 
 /// What `patterns` were on one line, as many of them as it has room for and
@@ -124,24 +125,6 @@ pub(crate) fn shortened(patterns: &[String]) -> String {
         line.push_str(pattern);
     }
     line
-}
-
-/// A character nobody sees where it stands: it controls something, turns
-/// what is around it about, or hides in it.
-fn is_unseen(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{61c}'
-                | '\u{180e}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}'
-                | '\u{e0000}'..='\u{e007f}'
-        )
 }
 
 /// Whether a part of an address of this `name` holds what whoever sees the
@@ -320,7 +303,7 @@ impl Declared {
     /// no object of arguments is.
     fn read(tool: &Value, schema: Option<&Value>, reached: &str) -> Option<Self> {
         let name = tool.get("name")?.as_text()?;
-        let named = name.chars().count() <= MAX_TOOL_CHARS && !name.contains(is_unseen);
+        let named = name.chars().count() <= MAX_TOOL_CHARS && is_line(name);
         if !named || name.trim().is_empty() {
             return None;
         }
@@ -474,10 +457,27 @@ mod tests {
     #[test]
     fn a_pattern_is_a_name_or_a_beginning() {
         let patterns = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
-        for pattern in ["*", "issues.*", "read*", "météo.get", "get", "a b"] {
+        for pattern in [
+            "*",
+            "issues.*",
+            "read*",
+            "météo.get",
+            "get",
+            "a b",
+            "check✔\u{fe0f}",
+        ] {
             assert!(is_pattern(pattern), "{pattern}");
         }
-        for pattern in ["", "*.get", "a*b", "**", "a**", "a\nb", "a\u{202e}b"] {
+        for pattern in [
+            "",
+            "*.get",
+            "a*b",
+            "**",
+            "a**",
+            "a\nb",
+            "a\u{2028}b",
+            "a\u{202e}b",
+        ] {
             assert!(!is_pattern(pattern), "{pattern:?}");
         }
         let these = patterns(&["get", "issues.*"]);

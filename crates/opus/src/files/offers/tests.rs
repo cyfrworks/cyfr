@@ -4,7 +4,7 @@
 //! What ends an offer that its two people did not, and what a turn may offer
 //! for its person.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arca::testkit::delivered;
 use arca::{OutboxRecord, StoreError};
@@ -650,33 +650,54 @@ async fn a_turn_offers_and_takes_back_where_it_was_asked_and_nowhere_else() {
     assert_eq!(home.open().await, 1);
 }
 
-/// A card holds as many lines as there may be files with the longest names.
-#[test]
-fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {
-    let to = PersonId::mint(1, [2; 10]);
-    let offered = |name: String| Offered {
-        name,
-        size: 1,
-        digest: Digest::of(b"x"),
-        drew_on: ScopeSet::new(),
-    };
-    let files: Vec<_> = (10..42)
-        .map(|n| offered(format!("{n}{}", "é".repeat(120))))
-        .collect();
-    let facts = shown(to, &files);
-    assert_eq!(
-        (facts[0].label.as_str(), &facts[0].value),
-        ("To", &to.to_string())
-    );
-    assert!(facts[1..].iter().all(|fact| fact.untrusted));
-    assert!(facts.iter().all(|fact| fact.value.chars().count() <= 512));
-    assert!(facts.len() <= 12, "{}", facts.len());
-    let said: Vec<_> = facts[1..]
-        .iter()
-        .flat_map(|fact| fact.value.split(", "))
-        .collect();
-    let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
-    assert_eq!(said, names);
+/// Each file stands on the card by itself, whole and as it is called, so that of
+/// two with one name, or that read alike, it says which is offered.
+#[tokio::test]
+async fn every_file_offered_is_shown_whole_by_itself_and_whom_it_is_to() {
+    let home = live_home().await;
+    let caller = home.turn_beside(home.sender, Some(home.thread));
+    let mut asked = BTreeSet::new();
+    for (paths, shown) in [
+        (&["report.md"][..], &["data/report.md"][..]),
+        (&["re\u{3164}port.md"], &["data/re\\u{3164}port.md"]),
+        // The same bytes by the same name, from elsewhere.
+        (
+            &["a, b/report.md", "c.md"],
+            &["data/a, b/report.md", "data/c.md"],
+        ),
+        (&["d/report.md", "c.md"], &["data/d/report.md", "data/c.md"]),
+    ] {
+        for path in paths {
+            home.puts(home.sender, &format!("data/{path}"), TEN).await;
+        }
+        let call = home.offering(&caller, paths).await;
+        let id = home.files().offer(call).await.unwrap().asked();
+        assert!(asked.insert(id), "{paths:?}");
+        let cards = home.cards().await;
+        let facts = &cards.iter().find(|it| it.card == id).unwrap().facts;
+        let said = |label: &str| -> Vec<_> {
+            let facts = facts
+                .iter()
+                .filter(|fact| fact.label.trim_end_matches(", continued") == label);
+            facts.map(|fact| &*fact.value).collect()
+        };
+        assert_eq!(said("File"), shown);
+        assert_eq!(said("To"), [&*home.recipient.to_string()]);
+    }
+    // More than a card has room for are offered in two goes.
+    let many: Vec<_> = (0..32).map(|at| format!("{at}.txt")).collect();
+    for name in &many {
+        home.puts(home.sender, &format!("data/{name}"), TEN).await;
+    }
+    for (count, fits) in [(24, true), (32, false)] {
+        let names: Vec<_> = many.iter().take(count).map(|name| &**name).collect();
+        let call = home.offering(&caller, &names).await;
+        let came = home.files().offer(call).await;
+        assert_eq!(came.is_ok(), fits, "{count}");
+        if let Err(why) = came {
+            assert_eq!(why.reason.as_str(), "line_not_shown");
+        }
+    }
 }
 
 /// Whoever is given a seat after a yes reads what nobody allowed them to, and
@@ -721,4 +742,36 @@ async fn a_file_beside_a_folder_named_from_elsewhere_is_offered_as_its_persons_o
         home.deletes(me, &draft).await;
         offer("notes/mine.txt").await.made();
     }
+}
+
+/// A file whose path takes two facts reads as one file, and never as the two that
+/// its halves would be.
+#[tokio::test]
+async fn one_long_path_never_reads_as_two_files() {
+    let home = live_home().await;
+    let caller = home.turn_beside(home.sender, Some(home.thread));
+    let first = format!(
+        "{}/{}/{}",
+        "a".repeat(200),
+        "b".repeat(200),
+        "c".repeat(105)
+    );
+    let long = format!("{first}data/notes.md");
+    let mut shown = Vec::new();
+    for names in [vec![&*long], vec![&*first, "notes.md"]] {
+        for name in &names {
+            home.puts(home.sender, &format!("data/{name}"), TEN).await;
+        }
+        let call = home.offering(&caller, &names).await;
+        let id = home.files().offer(call).await.unwrap().asked();
+        let cards = home.cards().await;
+        let facts = cards.into_iter().find(|it| it.card == id).unwrap().facts;
+        let of_files = facts.into_iter().filter(|it| it.label.starts_with("File"));
+        shown.push(of_files.map(|it| (it.label, it.value)).collect::<Vec<_>>());
+    }
+    let labels = |at: usize| shown[at].iter().map(|it| &*it.0).collect::<Vec<_>>();
+    assert_eq!(labels(0), ["File", "File, continued"]);
+    assert_eq!(labels(1), ["File", "File"]);
+    let values = |at: usize| shown[at].iter().map(|it| &*it.1).collect::<Vec<_>>();
+    assert_eq!(values(0), values(1));
 }

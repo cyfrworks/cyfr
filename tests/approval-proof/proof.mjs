@@ -42,7 +42,7 @@ try {
   assert.deepEqual([card.kind, card.line, card.state, card.title, card.verdicts], ["line", "credential", "open", "Use a credential", ["deny", "allow_once", "allow_always"]]);
   assert.deepEqual([facts(card, "Asked by"), facts(card, "Address")], [[REAGENT], [HOST]]);
   assert.ok(facts(card, "Credential").includes("OpenAI Home"));
-  assert.deepEqual(facts(card, "Not used, and would fit"), ["OpenAI Work, A key of my own"]);
+  assert.deepEqual(facts(card, "Not used, and would fit"), ["“OpenAI Work”, “A key of my own”"]);
   assert.deepEqual(called(), [], "a key was sent before its person said so");
   step(`asked: a run that wants a credential waits at a card, which says who asks, for where, which one it would use and which others would fit ("${facts(card, "Not used, and would fit")}")`);
 
@@ -73,13 +73,13 @@ try {
   await session.call("vault.update", { entry: work, default: true });
   const other = await alice.runs("allow_always");
   assert.ok(facts(other.card, "Credential").includes("OpenAI Work"));
-  assert.deepEqual(facts(other.card, "Not used, and would fit"), ["OpenAI Home, A key of my own"]);
-  assert.deepEqual(facts(other.card, "Always allows"), [`Use OpenAI Work at ${HOST}`]);
+  assert.deepEqual(facts(other.card, "Not used, and would fit"), ["“OpenAI Home”, “A key of my own”"]);
+  assert.deepEqual(facts(other.card, "Always allows"), [`Use “OpenAI Work” at ${HOST}`]);
   assert.deepEqual(called(), ["work"]);
   step("default: the credential its person says is used first is the one the next card names, and the one that is sent");
 
   // allow_always
-  const kept = [{ about: `Use OpenAI Work at ${HOST}`, caller: REAGENT, line: "credential", verdict: "allow" }];
+  const kept = [{ about: `Use “OpenAI Work” at ${HOST}`, caller: REAGENT, line: "credential", verdict: "allow" }];
   assert.deepEqual(await standing(), kept);
   await alice.runs();
   assert.deepEqual(called(), ["work"]);
@@ -102,7 +102,7 @@ try {
   await session.call("vault.revoke", { entry: home });
   assert.deepEqual(await standing(), []);
   const last = await alice.begins();
-  assert.deepEqual([facts(last.card, "Credential").includes("OpenAI Work"), facts(last.card, "Not used, and would fit")], [true, ["A key of my own"]]);
+  assert.deepEqual([facts(last.card, "Credential").includes("OpenAI Work"), facts(last.card, "Not used, and would fit")], [true, ["“A key of my own”"]]);
   // It ends while the card that names it waits.
   await session.call("vault.revoke", { entry: work });
   assert.equal((await alice.ends(last.run)).why, "No credential here fits this request.");

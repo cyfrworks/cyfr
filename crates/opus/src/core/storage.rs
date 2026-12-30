@@ -5,6 +5,8 @@
 
 use compendium::Storage;
 
+use crate::core::files::Path;
+
 /// What a run does to a path of its person's files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -50,28 +52,20 @@ impl Act {
 
 /// Where a person's files are. Nothing else of their athanor is a file.
 const ROOT: &str = "data/";
-/// The most characters of a path that a card shows whole.
-const MAX_PATH_CHARS: usize = 512;
 
 /// `path` as `act` reaches it, or none where it names nothing `act` can be
-/// done to: names between slashes below `ROOT`, none of them empty or a
-/// step elsewhere. A folder ends in a slash. It is listed with or without
-/// it, and nothing else is done to one but asking whether it is there.
+/// done to: a file's of the person's, or a folder's, which ends in a slash. A
+/// folder is listed with or without it, and nothing else is done to one but
+/// asking whether it is there.
 pub(crate) fn path_of(act: Act, path: &str) -> Option<String> {
-    let folder = path.ends_with('/');
-    let listed = act == Act::List && !folder;
-    let path = if listed {
-        format!("{path}/")
-    } else {
-        path.to_owned()
-    };
-    let names = path.strip_suffix('/').unwrap_or(&path);
-    let plain = |name: &str| {
-        !matches!(name, "" | "." | "..") && !name.contains('\\') && !name.contains(char::is_control)
-    };
-    let taken = !folder || matches!(act, Act::List | Act::Exists);
-    let shown = path.chars().count() <= MAX_PATH_CHARS;
-    (taken && shown && path.starts_with(ROOT) && names.split('/').all(plain)).then_some(path)
+    let mut path = path.to_owned();
+    if act == Act::List && !path.ends_with('/') {
+        path.push('/');
+    }
+    match Path::parse(&path)? {
+        Path::Folder(_) if !matches!(act, Act::List | Act::Exists) => None,
+        Path::File(_) | Path::Folder(_) => Some(path),
+    }
 }
 
 /// The path of `storage`'s that covers `path`, if one does: itself, the
@@ -101,6 +95,7 @@ pub(crate) fn may(storage: &Storage, act: Act) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::files::FilePath;
 
     fn storage(paths: &[&str], actions: &[&str]) -> Storage {
         let owned = |items: &[&str]| items.iter().map(|it| (*it).to_owned()).collect();
@@ -147,8 +142,48 @@ mod tests {
                 assert_eq!(path_of(act, nowhere), None, "{act:?} {nowhere:?}");
             }
         }
-        let long = format!("data/{}", "a".repeat(MAX_PATH_CHARS));
-        assert_eq!(path_of(Act::Read, &long), None);
+    }
+
+    /// What nothing can be done to is refused before anybody is asked, and
+    /// whatever a file may be called can be asked about.
+    #[test]
+    fn a_run_reaches_what_a_file_may_be_called_and_nothing_else() {
+        let long = |bytes: usize| {
+            let mut path = "data".to_owned();
+            while path.len() + 201 <= bytes {
+                path += &format!("/{}", "a".repeat(200));
+            }
+            let left = bytes - path.len() - 1;
+            path + "/" + &"b".repeat(left)
+        };
+        for (path, may) in [
+            (long(1_023), true),
+            (long(1_024), true),
+            (long(1_025), false),
+            (format!("data/{}", "a".repeat(240)), true),
+            (format!("data/{}", "a".repeat(241)), false),
+            (format!("data{}", "/n".repeat(31)), true),
+            (format!("data{}", "/n".repeat(32)), false),
+            ("data/👩\u{200d}🚀/❤\u{fe0f}.png".to_owned(), true),
+            ("data/a\u{ad}\u{200b}\u{3164}b".to_owned(), true),
+            ("data/a\u{202e}gnp.exe".to_owned(), false),
+            ("data/a\u{85}b".to_owned(), false),
+            ("data/a\u{2028}b".to_owned(), true),
+        ] {
+            let reached = path_of(Act::Read, &path);
+            assert_eq!(reached.is_some(), may, "{path:?}");
+            assert_eq!(FilePath::parse(&path).is_some(), may, "{path:?}");
+            // A folder's has a slash more, whoever wrote that, and it counts.
+            let folder = format!("{path}/");
+            let may = may && folder.len() <= 1_024;
+            for (act, path) in [
+                (Act::List, &path),
+                (Act::List, &folder),
+                (Act::Exists, &folder),
+            ] {
+                assert_eq!(path_of(act, path).is_some(), may, "{act:?} {path:?}");
+            }
+        }
     }
 
     #[test]

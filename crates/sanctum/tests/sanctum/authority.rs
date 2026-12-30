@@ -1027,7 +1027,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         kind: CardKind::FreshConfirmation,
         line: Some(CardLine::Credential),
         link: Some(text(512)),
-        payload: Some(text(4_096)),
+        payload: Some(text(6_144)),
         revision: 9_007_199_254_740_991,
         sentence: Some(text(400)),
         signing: Some(text(16_384)),
@@ -1045,7 +1045,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
     // And it is the bounds that hold it there: one character more of
     // anything is refused before it is written.
     let longer = Item {
-        payload: Some(text(4_097)),
+        payload: Some(text(6_145)),
         ..widest.clone()
     };
     assert!(prima::op::Bounded::check(&longer).is_err());

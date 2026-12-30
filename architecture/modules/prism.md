@@ -64,6 +64,8 @@ web/prism/
                and what people and the threads they share are called, with two that read alike told apart.
 ```
 
+**Names are told apart, not rows.** The things of a list are given their names first, by `apart` (`shared/src/names.ts`): each as it is seen, with nothing in it that nobody sees, and with a number by the order of their keys where two are the same, though all else that is said of them differs. No number is one that another of them is called by. Every row, option, button and spoken label is then made with that name. `Choices` does it for every picker of the application and `choice` for the kernel's; `Rows`, which `Page.list` draws by, for the rows of a list, one that comes with a later page too; and the kernel's own page for each of its parts. A credential among other words is named between quotes, and told apart as that (`lendable`). A run and a share have no name, and go by when they started or were made. A thread goes by who sits in it, its title, and when it was begun where those are the same.
+
 | Package | May depend on | Never depends on |
 |---|---|---|
 | `prism-host` | `prima` (codecs and pure rules), its own generated files, the I/O and crypto crates on its reviewed list | Any other home crate; Tauri; any windowing or WebView crate |

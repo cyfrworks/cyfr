@@ -8,7 +8,7 @@ import { textOf } from "./blobs.ts";
 import { button, el } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Form, type Ground, Missing, type Page, type There, bytes, part, row } from "./parts.ts";
+import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, part, row } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
 import type { Choice } from "../../shared/src/names.ts";
@@ -119,7 +119,8 @@ function libraries({ kernel }: Ground): Column[] {
 
 /** What a person has open and may have changed. */
 interface Edit {
-  path: string;
+  /** What the file is called among those of its source. */
+  called: string;
   form: Form;
   area: HTMLTextAreaElement;
   /** As it was opened. */
@@ -162,9 +163,9 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     return answer.file;
   };
 
-  async function edit(path: string): Promise<void> {
+  async function edit(path: string, called: string): Promise<void> {
     if (edited && isUnsaved()) {
-      page.say(`What you typed in ${edited.path} is not saved. Save it or cancel it first.`);
+      page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
       return edited.area.focus();
     }
     const mine = ++editing;
@@ -176,22 +177,22 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
     const form = page.form(
       "source.write",
-      [{ name: "content", kind: "source", exact: true, label: path, value: text, optional: true }],
+      [{ name: "content", kind: "source", exact: true, label: called, value: text, optional: true }],
       ({ content = "" }, over = at.revision) => ({ entry: own, path, at: over, content: { text: content } }),
       () => {
         close();
         return isBuiltNext ? undefined : again();
       },
-      `Edit ${path}`,
+      `Edit ${called}`,
       undefined,
       {
         of: () => fileOf(own, path),
         send: "Save",
         over: {
           async there() {
-            const now = await stoodAt(path, () => `${path} was changed elsewhere since you opened it. ${KEPT}`);
+            const now = await stoodAt(path, () => `${called} was changed elsewhere since you opened it. ${KEPT}`);
             // A source is at no revision where there is none: what is written then begins it anew.
-            const gone = now.revision === 0 ? `The whole source of ${own}` : path;
+            const gone = now.revision === 0 ? `The whole source of ${own}` : called;
             return now.now ? now : { ...now, now: { says: `${gone} was removed elsewhere since you opened it. ${KEPT}`, shown: [], send: "Write it again" } };
           },
         },
@@ -199,7 +200,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     );
     const area = form.querySelector("textarea") as HTMLTextAreaElement;
     // What a field makes of its lines is no change of its person's.
-    const at: Edit = { path, form, area, text: area.value, revision: file.revision };
+    const at: Edit = { called, form, area, text: area.value, revision: file.revision };
     edited = at;
     form.setAttribute("open", "");
     open.replaceChildren(form);
@@ -258,17 +259,17 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
             both.disabled = isBuiltNext = false;
             if (edited === at) {
               // Its own form says why, and shows what is there where that is the reason.
-              unsaved.textContent = `${at.path} could not be saved. Why is said where you edit it.`;
+              unsaved.textContent = `${at.called} could not be saved. Why is said where you edit it.`;
               return at.form.scrollIntoView({ block: "nearest" });
             }
             // Its files are listed as they are now, whatever comes of the build.
             await again();
             // It is gone from this form where that was closed meanwhile.
             if (!both.isConnected) return;
-            await compile.send(`${at.path} is saved.`);
+            await compile.send(`${at.called} is saved.`);
             compile.scrollIntoView({ block: "nearest" });
           }, { class: "send" });
-          return { revision: 0, now: { says: `What you typed in ${at.path} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
+          return { revision: 0, now: { says: `What you typed in ${at.called} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
         },
         refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version is stored already. Give cyfr-manifest.json one that is not, such as ${raised(latest)}, and build again.` : undefined),
       },
@@ -279,13 +280,20 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     const answer = await page.does(() => kernel.call("build.validate", { entry: own }));
     if (!answer) return;
     if ("invalid" in answer) return page.say(answer.invalid.message);
-    const unsaved = edited && isUnsaved() ? ` What you typed in ${edited.path} is not saved, and is not in it.` : "";
+    const unsaved = edited && isUnsaved() ? ` What you typed in ${edited.called} is not saved, and is not in it.` : "";
     page.feedback(`It can be built as ${answer.valid.entry}. The version is what cyfr-manifest.json says.${unsaved}`);
   });
 
   /** Its files, and what can be done with them. */
   function files(entry: string, source: Source): HTMLElement {
     const list = el("div", { class: "rows" });
+    /** Each at the revision its piece was read at, which is the same of them all. */
+    const rows = new Rows<Source["files"][number]>(list, ({ path, bytes: size }, called) => row(
+      called,
+      bytes(size),
+      button("Edit", () => edit(path, called)),
+      page.act("source.write", { entry, path, at: source.revision, remove: true }, (done) => (moves(source.revision, done), again()), "Remove"),
+    ), ({ path }) => [path, path]);
     let last: string | undefined;
     const next = button("More", async () => {
       next.disabled = true;
@@ -296,13 +304,8 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       if (answer.entry.source.revision !== source.revision) return void again();
       lists(answer.entry.source);
     });
-    function lists({ files, more, revision }: Source): void {
-      list.append(...files.map(({ path, bytes: size }) => row(
-        path,
-        bytes(size),
-        button("Edit", () => edit(path)),
-        page.act("source.write", { entry, path, at: revision, remove: true }, (done) => (moves(revision, done), again()), "Remove"),
-      )));
+    function lists({ files, more }: Source): void {
+      rows.add(files);
       last = files.at(-1)?.path;
       next.hidden = !more;
     }

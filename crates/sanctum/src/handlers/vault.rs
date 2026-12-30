@@ -14,9 +14,10 @@ use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerR
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
 use serde::de::DeserializeOwned;
 
+use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
 use crate::custody::refusal;
-use crate::deck::{Stands, gives_instead, inert, is_read, is_sent};
+use crate::deck::{Stands, gives_instead, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
 use crate::instead::{GONE, instead};
@@ -357,10 +358,9 @@ fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
 /// The arguments that are a credential's id, of each operation that shows its
 /// person one before they answer. Whatever else reads like an id is what it
 /// says, and no credential.
-const CREDENTIALS: [(&str, &[&str]); 9] = [
+const CREDENTIALS: [(&str, &[&str]); 8] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
     ("registry.add", &["entry"]),
-    ("share.create", &["subject"]),
     ("system.reenable", &["item"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),
@@ -396,7 +396,7 @@ pub(crate) fn called(
                 held.map(|row| row.name)
             }
         };
-        called.extend(name.map(|name| (arg, Says::NameAndId(inert(&name)))));
+        called.extend(name.map(|name| (arg, Says::NameAndId(quoted(&name)))));
     }
     called.extend(plainly(decl, asked));
     Ok(called)
@@ -836,6 +836,7 @@ mod tests {
     use prima::placement::Placement;
 
     use super::*;
+    use crate::ops::ShareCreate;
 
     fn row(number: u8, state: EntryState) -> EntryRow {
         EntryRow {
@@ -891,7 +892,8 @@ mod tests {
 
     /// Every argument that the catalog types as a credential's id is among
     /// `CREDENTIALS`, and nothing else is: its examples have one there. A list
-    /// is a read, which asks its person nothing.
+    /// is a read, which asks its person nothing, and the card of a share calls
+    /// its credential as `lent` does.
     #[test]
     fn an_argument_is_a_credentials_where_the_catalog_types_it_so() {
         let folder = concat!(
@@ -912,7 +914,8 @@ mod tests {
                 typed.extend(ids.map(|(arg, _)| (name.clone(), arg.clone())));
             }
         }
-        typed.retain(|(name, _)| name != VaultList::NAME.as_str());
+        let elsewhere = [VaultList::NAME, ShareCreate::NAME];
+        typed.retain(|(name, _)| elsewhere.iter().all(|it| name != it.as_str()));
         // One of several things, a credential among them, by an id of its own.
         typed.insert(("system.reenable".to_owned(), "item".to_owned()));
         let named = CREDENTIALS.iter().flat_map(|(name, args)| {

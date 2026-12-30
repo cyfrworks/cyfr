@@ -653,7 +653,7 @@ async fn a_replacement_shows_what_stands_there_now() {
     };
     let gone = (
         "Takes the place of",
-        "OpenAI. What it holds is gone for good once this is done.",
+        "“OpenAI”. What it holds is gone for good once this is done.",
     );
     key["revision"] = json!(2);
     assert_eq!(says_of_before(&home, &me, key.clone()).await, of(&[gone]));

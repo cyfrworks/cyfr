@@ -10,14 +10,15 @@ use std::marker::PhantomData;
 use arca::{AthanorRead, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
-use prima::dest::{Destination, Method, Target};
+use prima::dest::{self, Destination, Method, Target};
 use prima::digest::Digest;
-use prima::identity::grammar::{Address, Home};
+use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Members, Value};
 use prima::op::{Fresh, Reduces, Resource, TurnApproval};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
+use prima::words::{self, is_unseen};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, OpDecl,
     OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, SessionId, ShareId, Stage,
@@ -28,10 +29,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
+use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, Fact, Lent, Line, LineKind, Program, ProgramKey, StorageAction,
-    ToolServer, Withdrawal, preview, unshowable,
+    Definition, Disclosure, Fact, Lent, Line, LineKind, MAX_PATH_BYTES, Program, ProgramKey,
+    StorageAction, ToolServer, Withdrawal, is_of, pieces, preview, spelled, spelled_but,
+    unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -90,6 +93,15 @@ pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
 pub(crate) const MAX_VALUE_CHARS: usize = 512;
+/// How many facts a card has beside those that say where a credential goes.
+const BESIDE_WHERE: usize = 8;
+
+// Whatever the vault keeps can be shown whole as it is signed for: a fact for
+// each host, and one for any two paths (`filled`).
+const _: () = {
+    assert!(2 * dest::MAX_PREFIX_BYTES + ", ".len() <= MAX_VALUE_CHARS);
+    assert!(dest::MAX_LIST + dest::MAX_LIST.div_ceil(2) + BESIDE_WHERE <= MAX_FACTS);
+};
 
 pub(crate) const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
@@ -354,9 +366,9 @@ impl Surface {
     ) -> Vec<ShownFact> {
         let mut told = Vec::new();
         while let Some(first) = facts.first() {
-            // The pieces of one text have one label, and stand together.
+            // The pieces of one text stand together, and what has one label does.
             let label = first.label.clone();
-            let rest = facts.iter().position(|it| it.label != label);
+            let rest = facts.iter().position(|it| !is_of(&it.label, &label));
             let rest = facts.split_off(rest.unwrap_or(facts.len()));
             let next = [&told[..], &facts, &[longer()]].concat();
             let on = |platform: Platform| {
@@ -746,7 +758,12 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 fn details(preview: &Preview, labels: &[&(String, String)], are_filled: bool) -> Vec<system::Fact> {
     let labelled = labels.iter().filter_map(|(name, label)| {
         let values = values(preview.details.get(name)?, are_filled).into_iter();
-        Some(values.map(move |value| fact(label, value)))
+        // The title of a thread is what somebody wrote who sits there.
+        let is_whom = crate::handlers::says_whom(&preview.operation, name);
+        Some(values.map(move |value| system::Fact {
+            untrusted: is_whom && called::has_title(&value),
+            ..fact(label, value)
+        }))
     });
     labelled.flatten().collect()
 }
@@ -880,7 +897,9 @@ pub(crate) fn item(
             let mut facts: Vec<_> = facts.collect();
             // Said where it can be answered so, and nowhere else.
             if let Some(always) = shown.always.filter(|_| may.contains(&Verdict::AllowAlways)) {
-                facts.extend(always.about.into_iter().map(|it| fact("Always allows", it)));
+                let about = always.about.iter();
+                let about = about.flat_map(|it| pieces("Always allows", it));
+                facts.extend(about.map(|(label, it)| fact(&label, it)));
             }
             payload = shown.payload.filter(|_| waiting);
             let kind = match row.kind {
@@ -1197,7 +1216,7 @@ fn is_confirmed(
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
     let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
-    let lending = crate::handlers::lending(&rows, found, decl, asked)?;
+    let (lent, lending) = crate::handlers::lending(&rows, found, decl, asked)?;
     // No operation is of more than one of the four.
     let stood = defining.stood.or(replacing.stood);
     let stood = stood.or(through.stood).or(lending.stood);
@@ -1246,6 +1265,7 @@ fn is_confirmed(
     also.extend(lending.said);
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
+    called.extend(lent);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
     let kept = |also: Vec<Also>| {
@@ -1661,12 +1681,12 @@ const fn acts(action: StorageAction) -> (&'static str, &'static str) {
 }
 
 /// Whether `path` has one spelling and can be shown whole: names between
-/// slashes, none of them empty or a step elsewhere, and a slash at the end
-/// of a folder's.
+/// slashes, none of them empty or a step elsewhere, and a slash at the end of a
+/// folder's.
 fn is_plain_path(path: &str) -> bool {
     let names = path.strip_suffix('/').unwrap_or(path);
     let plain = |name: &str| !matches!(name, "" | "." | "..") && !name.contains('\\');
-    names.split('/').all(plain) && is_shown(path, MAX_VALUE_CHARS)
+    path.len() <= MAX_PATH_BYTES && names.split('/').all(plain) && grammar::is_shown(path)
 }
 
 /// Every prefix that covers `path`, the longest first: itself, and each
@@ -1735,10 +1755,11 @@ fn storing(action: StorageAction, path: &str, declared: &str) -> Result<(String,
         return Err(UNDECLARED);
     }
     let act = acts(action).1;
+    let named = spelled(declared);
     let about = if declared.ends_with('/') {
-        format!("{act} anything under {declared}")
+        format!("{act} anything under {named}")
     } else {
-        format!("{act} {declared}")
+        format!("{act} {named}")
     };
     Ok((storage_line(action, declared), about))
 }
@@ -1820,7 +1841,7 @@ fn named(
             let hosts = hosts.join(", ");
             let way = |offer: Offer| Way {
                 line: credential_line(&offer.named(), &where_to),
-                about: vec![format!("Use {} at {hosts}", offer.entry.name)],
+                about: vec![format!("Use {} at {hosts}", quoted(&offer.entry.name))],
                 offer: Some(offer),
             };
             let offers = ranked(offers()?, need, fits);
@@ -1867,7 +1888,7 @@ fn named(
             };
             let way = |offer: Offer| Way {
                 line: secret_line(offer.entry.id, field, addresses),
-                about: vec![format!("Show {field} of {}", offer.entry.name)],
+                about: vec![format!("Show {field} of {}", quoted(&offer.entry.name))],
                 offer: Some(offer),
             };
             let offers = ranked(offers()?, need, fits);
@@ -1878,20 +1899,16 @@ fn named(
             summary,
             payload,
         } => {
-            let whole = |c: char| BREAKS.contains(&c) || !is_unseen(c);
-            let operation = !payload.is_empty()
-                && payload.chars().count() <= MAX_PAYLOAD_CHARS
-                && payload.chars().all(whole);
             let shown = is_shown(action, MAX_NAME_CHARS)
-                && is_shown(summary, MAX_SUMMARY_CHARS)
-                && operation;
+                && is_line(summary, MAX_SUMMARY_CHARS)
+                && are_lines(payload, MAX_PAYLOAD_CHARS);
             if !shown {
                 return Err(UNSHOWN.into());
             }
             one(format!("ask:{action}"), action.clone())
         }
         LineKind::Tool { server, tool } => {
-            if !is_shown(server, MAX_NAME_CHARS) || !is_shown(tool, MAX_NAME_CHARS) {
+            if !is_shown(server, MAX_NAME_CHARS) || !is_line(tool, MAX_VALUE_CHARS) {
                 return Err(UNSHOWN.into());
             }
             // The tool as its server declares it: one declared anew is
@@ -1910,7 +1927,7 @@ fn named(
             let said = (server, tool, declared.digest);
             let said = serde_json::to_string(&said).map_err(|_| UNSHOWN)?;
             let line = format!("{}{}", tools_of(server), Digest::of(said.as_bytes()));
-            one(line, format!("Use {tool} of {server}"))
+            one(line, format!("Use {} of {server}", spelled(tool)))
         }
         LineKind::Operation {
             operation,
@@ -1922,7 +1939,7 @@ fn named(
             let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             let address = registry.as_ref().map(|it| it.address.as_str());
             let shown = |it: &str| is_shown(it, MAX_VALUE_CHARS);
-            if !shown(on) || !address.is_none_or(shown) {
+            if !is_line(on, MAX_VALUE_CHARS) || !address.is_none_or(shown) {
                 return Err(UNSHOWN.into());
             }
             // What its person keeps for the registry goes with it, as it is
@@ -1945,10 +1962,10 @@ fn named(
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
             // Before what may be long, of which the end is cut off.
             let with = registry.as_ref().map(|_| match &offer {
-                Some(offer) => format!(" with the credential {}", offer.entry.name),
+                Some(offer) => format!(" with the credential {}", quoted(&offer.entry.name)),
                 None => " without a credential".to_owned(),
             });
-            let with = with.unwrap_or_default();
+            let (with, on) = (with.unwrap_or_default(), spelled(on));
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
             let said = Digest::of(said.as_bytes()).to_string();
             let said = if *elsewhere {
@@ -2081,7 +2098,7 @@ pub(crate) fn answers(
     after: &str,
     now: u64,
 ) -> Result<(Vec<system::Answer>, bool), Refusal> {
-    const PAGE: usize = 100;
+    const PAGE: usize = 50;
     let mut page = rows.answers_after(athanor, after, now)?;
     let more = page.len() > PAGE;
     page.truncate(PAGE);
@@ -2371,52 +2388,39 @@ fn allow(
     Ok(allowed)
 }
 
-/// The most characters of the name of an action, a tool, a server or a
-/// field, of a reagent's own line, and of what exactly it would do.
+/// The most characters of the name of an action, a server or a field, of a
+/// reagent's own line, and of what exactly it would do.
 const MAX_NAME_CHARS: usize = 80;
 const MAX_SUMMARY_CHARS: usize = 200;
 const MAX_PAYLOAD_CHARS: usize = 4_096;
-/// Of what a standing answer is about.
-const MAX_ABOUT_CHARS: usize = 255;
+/// Of that as a card shows it, with what nobody would see in it spelled out: as
+/// many as one frame has room for beside all else there may be on a card.
+const MAX_SPELLED_CHARS: usize = 6_144;
+/// Of what a standing answer is about: the longest path is said whole there,
+/// however much of it has to be spelled out.
+const MAX_ABOUT_CHARS: usize = 3_700;
 
 /// What ends or indents a line of a text of several.
 const BREAKS: [char; 5] = ['\n', '\r', '\t', '\u{2028}', '\u{2029}'];
 
-/// Whether `c` is none anybody sees: a control character, a format character
-/// (Unicode's `Cf`), which turns a text around or hides in it, or what ends
-/// a line.
-fn is_unseen(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{ad}'
-                | '\u{600}'..='\u{605}'
-                | '\u{61c}'
-                | '\u{6dd}'
-                | '\u{70f}'
-                | '\u{890}'..='\u{891}'
-                | '\u{8e2}'
-                | '\u{180e}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{206f}'
-                | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}'
-                | '\u{110bd}'
-                | '\u{110cd}'
-                | '\u{13430}'..='\u{1343f}'
-                | '\u{1bca0}'..='\u{1bca3}'
-                | '\u{1d173}'..='\u{1d17a}'
-                | '\u{e0001}'
-                | '\u{e0020}'..='\u{e007f}'
-        )
-}
-
 /// Whether `text` is one line that is shown as it is: something, no longer
 /// than `most`, and nothing in it that nobody sees.
 fn is_shown(text: &str, most: usize) -> bool {
-    !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(is_unseen)
+    is_line(text, most) && !text.chars().any(is_unseen)
+}
+
+/// Whether `text` says something on one line, in no more than `most` characters,
+/// and reads in the order it is written (`words::is_line`). An answer that stands
+/// is kept by it, and the end of a line parts two of them (`BESIDE`). Whatever else
+/// nobody would see in it is spelled out where it is shown.
+fn is_line(text: &str, most: usize) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= most && words::is_line(text)
+}
+
+/// The same of a text of several lines.
+fn are_lines(text: &str, most: usize) -> bool {
+    let is_one = |line: &str| line.is_empty() || words::is_line(line);
+    (1..=most).contains(&text.chars().count()) && text.split(BREAKS).all(is_one)
 }
 
 /// `text` on one line, without what nobody would see in it.
@@ -2466,13 +2470,18 @@ fn shown(
         // Its person or a model wrote it.
         facts.extend(called.map(|called| fact("Called", &inert(&called), true)));
     }
+    // What somebody else wrote, whole: of two that differ, no two read alike.
+    let whole = |label: &str, text: &str| {
+        let pieces = Fact::whole(label, text).into_iter();
+        pieces.map(|it| fact(&it.label, &it.value, it.untrusted))
+    };
     let mut payload = None;
     let title = match &line.kind {
         LineKind::Aloud { .. } => "Say this where others read",
         LineKind::Http { .. } => "Send a request",
         LineKind::Credential { .. } => "Use a credential",
         LineKind::Storage { path, action, .. } => {
-            facts.push(fact("Path", path, true));
+            facts.extend(whole("Path", path));
             match action {
                 StorageAction::Read => "Read a file",
                 StorageAction::Write => "Write a file",
@@ -2482,8 +2491,8 @@ fn shown(
             }
         }
         LineKind::Move { path, to, .. } => {
-            facts.push(fact("From", path, true));
-            facts.push(fact("To", to, true));
+            facts.extend(whole("From", path));
+            facts.extend(whole("To", to));
             if path.ends_with('/') {
                 "Move a folder"
             } else {
@@ -2506,7 +2515,7 @@ fn shown(
                     .map(|(_, label)| *label)
             };
             let label = decl.resource.as_ref().and_then(named).unwrap_or("On");
-            facts.push(fact(label, on, true));
+            facts.extend(whole(label, on));
             facts.extend(
                 registry
                     .iter()
@@ -2519,7 +2528,7 @@ fn shown(
         } => {
             facts.push(fact("Field", field, true));
             let to = addresses.iter();
-            facts.extend(to.map(|it| fact("It may send it to", it, true)));
+            facts.extend(to.flat_map(|it| whole("It may send it to", it)));
             "Show a secret to code"
         }
         LineKind::Ask {
@@ -2528,13 +2537,17 @@ fn shown(
             payload: operation,
         } => {
             facts.push(fact("Action", action, true));
-            facts.push(fact("It will", summary, true));
-            payload = Some(operation.clone());
+            facts.extend(whole("It will", summary));
+            let exactly = spelled_but(operation, &BREAKS);
+            if exactly.chars().count() > MAX_SPELLED_CHARS {
+                return Err(MORE_THAN_A_CARD);
+            }
+            payload = Some(exactly);
             "Allow what a reagent asks"
         }
         LineKind::Tool { server, tool } => {
             // Its server named the tool, and its person the server.
-            facts.push(fact("Tool", tool, true));
+            facts.extend(whole("Tool", tool));
             facts.push(fact("Server", server, false));
             "Use a tool"
         }
@@ -2547,10 +2560,10 @@ fn shown(
             None => "Credential",
             Some(_) => "Credential shared with you",
         };
-        facts.push(fact(label, &inert(&offer.entry.name), false));
+        facts.push(fact(label, &called::name(&offer.entry.name), false));
     }
     let others = others.iter().filter_map(|way| way.offer.as_ref());
-    let others: Vec<_> = others.map(|offer| inert(&offer.entry.name)).collect();
+    let others: Vec<_> = others.map(|offer| quoted(&offer.entry.name)).collect();
     if !others.is_empty() {
         let others = shortened(&others.join(", "), MAX_VALUE_CHARS);
         facts.push(fact("Not used, and would fit", &others, false));
@@ -2560,7 +2573,8 @@ fn shown(
         (1..=MAX_LABEL_CHARS).contains(&label) && fact.value.chars().count() <= MAX_VALUE_CHARS
     };
     // One more for each thing that allowing it always would allow.
-    if facts.len() + best.about.len() > MAX_FACTS || !facts.iter().all(bounded) {
+    let about = best.about.iter().map(|it| pieces("", it).count());
+    if facts.len() + about.sum::<usize>() > MAX_FACTS || !facts.iter().all(bounded) {
         return Err(MORE_THAN_A_CARD);
     }
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
@@ -3102,7 +3116,7 @@ pub(crate) fn given_to(
             placed(&entry, &it.placement)?;
             given.push(Given {
                 line: attached_line(it.entry, &it.url),
-                about: format!("Use {} at {}", entry.name, host(&it.url)),
+                about: format!("Use {} at {}", quoted(&entry.name), host(&it.url)),
                 entry,
             });
         }
@@ -3118,7 +3132,7 @@ pub(crate) fn given_to(
                 }
                 given.push(Given {
                     line: secret_line(entry.id, field, &[]),
-                    about: format!("Show {field} of {}", entry.name),
+                    about: format!("Show {field} of {}", quoted(&entry.name)),
                     entry,
                 });
             }
@@ -3130,7 +3144,7 @@ pub(crate) fn given_to(
                 if given.iter().all(|it| it.line != line) {
                     given.push(Given {
                         line,
-                        about: format!("Use {} at {}", entry.name, host(&key.url)),
+                        about: format!("Use {} at {}", quoted(&entry.name), host(&key.url)),
                         entry,
                     });
                 }

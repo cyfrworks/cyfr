@@ -497,19 +497,19 @@ async fn what_is_signed_for_is_given_its_credentials() {
     let mut expected = vec![
         json!({
             "caller": "Tool server docs", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com", "may_be_for_any": false,
+            "about": "Use “OpenAI” at api.example.com", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show api_key of OpenAI", "may_be_for_any": false,
+            "about": "Show api_key of “OpenAI”", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show token of Tokens", "may_be_for_any": false,
+            "about": "Show token of “Tokens”", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program thinker", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com", "may_be_for_any": false,
+            "about": "Use “OpenAI” at api.example.com", "may_be_for_any": false,
         }),
     ];
     let mut answers = two.answers().await;
@@ -1077,8 +1077,8 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let at = "Goes on only where the new one may be sent";
     let stops = "Stops until you set it up again";
     let (server, coder_) = (
-        "Tool server docs: Use OpenAI at api.example.com",
-        "Program coder: Show api_key of OpenAI",
+        "Tool server docs: Use “OpenAI” at api.example.com",
+        "Program coder: Show api_key of “OpenAI”",
     );
     for (put, says, stands) in [
         // The program that has it for its environment is shown it anywhere.
@@ -1164,9 +1164,9 @@ async fn a_program_goes_on_in_each_way_its_card_said() {
         let said = facts.iter().find(|fact| fact.label == label);
         said.map(|fact| fact.value.as_str())
     };
-    let sent = "Program coder: Use OpenAI at api.example.com";
+    let sent = "Program coder: Use “OpenAI” at api.example.com";
     assert_eq!(says("Goes on with the new one"), Some(sent));
-    let shown = "Program coder: Show api_key of OpenAI";
+    let shown = "Program coder: Show api_key of “OpenAI”";
     assert_eq!(says("Stops until you set it up again"), Some(shown));
     answer(two.home.signs(&two.bob, &bob(), card).await);
     two.home.seals();
@@ -1204,13 +1204,22 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
         let refused = why(two.home.put(&two.bob, raw(put())).await);
         assert_eq!(refused, too_many, "{many}");
     }
-    // What is too long by itself is too long whatever has it.
+    // The longest list of places there may be has room beside what has it.
     let two = Two::new().await;
     gives_to(&two.home.sanctum, id(KEY), 2, "Use it").await;
     let mut long = put();
-    long["destination"]["paths"] = json!([format!("/{}", "a".repeat(600))]);
-    let refused = why(two.home.put(&two.bob, raw(long)).await);
-    assert_eq!(refused.1, "confirmation_not_shown");
+    let each = |of: fn(usize) -> String| (10..26).map(of).collect::<Vec<_>>();
+    long["destination"]["hosts"] = json!(each(|at| {
+        format!(
+            "{at}{}.example.com",
+            format!(".{}", "h".repeat(59)).repeat(3)
+        )
+    }));
+    long["destination"]["paths"] = json!(each(|at| format!("/{at}{}", "p".repeat(252))));
+    let card = asked(two.home.put(&two.bob, raw(long)).await);
+    let facts = two.home.card(&two.bob, card).await.facts;
+    let said = facts.iter().flat_map(|fact| fact.value.split(", "));
+    assert_eq!(said.filter(|it| it.starts_with("/")).count(), 16);
 }
 
 /// Every way what was given ends ends it for a tool server and for a program,

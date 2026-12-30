@@ -1018,11 +1018,15 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             plain(URL),
             Some(json!([" *"])),
             vec![
-                ("New tool", "“ *”"),
+                ("New tool", "“\\u{20}*”"),
                 ("Tools until now", "“set”, “read, write”"),
             ],
         ),
-        (plain(URL), None, vec![EVERY, ("Tools until now", "“ *”")]),
+        (
+            plain(URL),
+            None,
+            vec![EVERY, ("Tools until now", "“\\u{20}*”")],
+        ),
         (plain(URL), Some(json!(long)), all_long),
         (
             with(key, None),
@@ -1311,7 +1315,9 @@ async fn has_room_for(tools: Vec<String>) {
         };
         let card = asked.unwrap_err().card().expect("a card has room for it");
         let facts = raised(&home.sanctum, &browser, card).await.facts;
-        let named = facts.iter().filter(|fact| fact.label == "Tool");
+        let named = facts
+            .iter()
+            .filter(|fact| fact.label.trim_end_matches(", continued") == "Tool");
         assert_eq!(named.count(), tools.len(), "each is a fact of its own");
         signs(&home.sanctum, &browser, card).await;
         let signed = RawCall {

@@ -14,6 +14,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use icu_normalizer::ComposingNormalizerBorrowed;
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
@@ -23,6 +26,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
+use prima::words::is_unseen;
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
@@ -193,6 +197,9 @@ prima::lengths_only! {
     Fact { label, value }
 }
 
+/// The most bytes of the path of a file or a folder of a person's, with the slash
+/// that a folder's ends in. A card shows any of them whole.
+pub const MAX_PATH_BYTES: usize = 1_024;
 /// The most characters of one fact.
 const PIECE_CHARS: usize = 512;
 /// The most facts a list of names is shown in, beside how many they are.
@@ -221,18 +228,37 @@ impl Fact {
     /// what its person answers for, which no card shows a part of. One that has
     /// no room for them all is not raised.
     pub fn whole(label: &str, text: &str) -> Vec<Self> {
-        let text = spelled(text);
-        let mut left = text.chars();
-        let pieces = std::iter::from_fn(|| {
-            let piece: String = left.by_ref().take(PIECE_CHARS).collect();
-            // It is spelled out already.
-            (!piece.is_empty()).then(|| Self {
-                untrusted: true,
-                ..Self::said(label, piece)
-            })
-        });
-        pieces.collect()
+        // It is spelled out already.
+        let written = |(label, value): (String, String)| Self {
+            untrusted: true,
+            ..Self::said(&label, value)
+        };
+        pieces(label, &spelled(text)).map(written).collect()
     }
+}
+
+/// What stands behind the label of a fact that goes on from the one before it.
+const GOES_ON: &str = ", continued";
+
+/// `text` in as many facts as it takes, each with its label: `label` for the
+/// first, and for every one that goes on from it a label that says so. So one
+/// long text never reads as two.
+pub(crate) fn pieces(label: &str, text: &str) -> impl Iterator<Item = (String, String)> {
+    let mut left = text.chars();
+    let pieces = std::iter::from_fn(move || {
+        let piece: String = left.by_ref().take(PIECE_CHARS).collect();
+        (!piece.is_empty()).then_some(piece)
+    });
+    pieces.enumerate().map(move |(at, piece)| {
+        let goes_on = if at == 0 { "" } else { GOES_ON };
+        (format!("{label}{goes_on}"), piece)
+    })
+}
+
+/// Whether a fact labelled `label` is of the text or the list whose first is
+/// labelled `first`.
+pub(crate) fn is_of(label: &str, first: &str) -> bool {
+    label.strip_suffix(GOES_ON).unwrap_or(label) == first
 }
 
 impl Fact {
@@ -293,13 +319,48 @@ impl Fact {
     }
 }
 
-/// `text` with what nobody would see in it spelled out, as `\u{a}` for the end
-/// of a line. Of two texts that differ, no two are spelled alike: each `\` that
-/// stands right before something that is spelled out, or that reads as if it
-/// were, is there twice.
-fn spelled(text: &str) -> String {
-    let is_seen = |c: char| {
-        c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1
+/// What is said behind a text that is spelled otherwise than it is shown.
+const OTHERWISE: &str = " (in another spelling, …";
+
+/// `text` as a card shows it, whoever wrote it: in the usual spelling of its
+/// letters (NFC), with what nobody would see in it spelled out, as `\u{a}` for
+/// the end of a line, and so with a space at either end of it. Where it is itself
+/// spelled otherwise, that is said behind it, with the last letters of its digest:
+/// two texts that read alike and are not the same never stand on a card alike.
+/// What is asked about, compared and kept is the text, and never this.
+pub fn spelled(text: &str) -> String {
+    spelled_but(text, &[])
+}
+
+/// The same of a text of several lines, which end where `kept` does.
+pub(crate) fn spelled_but(text: &str, kept: &[char]) -> String {
+    let usual = ComposingNormalizerBorrowed::new_nfc().normalize(text);
+    let shown = spelled_out(&usual, kept);
+    // One that somebody ends as this does has its own behind that.
+    if usual == text && !shown.contains(OTHERWISE) {
+        return shown;
+    }
+    let digest = Digest::of(text.as_bytes()).to_string();
+    let (_, end) = digest.split_at(digest.len() - 12);
+    format!("{shown}{OTHERWISE}{end})")
+}
+
+/// `text` with what nobody would see in it spelled out, but for `kept`. Of two
+/// texts that differ, no two are spelled alike: each `\` that stands right before
+/// something that is spelled out, or that reads as if it were, is there twice.
+fn spelled_out(text: &str, kept: &[char]) -> String {
+    // What Unicode gives no sign to is not seen, nor what it has as a space of
+    // another kind.
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let has_a_sign = |c: char| {
+        use GeneralCategory::{Control, Format, LineSeparator, ParagraphSeparator};
+        use GeneralCategory::{PrivateUse, SpaceSeparator, Surrogate, Unassigned};
+        match categories.get(c) {
+            Control | Format | LineSeparator | ParagraphSeparator => false,
+            PrivateUse | Surrogate | Unassigned => false,
+            SpaceSeparator => c == ' ',
+            _ => !is_unseen(c),
+        }
     };
     let mut out = String::with_capacity(text.len());
     let mut slashes = 0;
@@ -309,11 +370,13 @@ fn spelled(text: &str) -> String {
             out.push(c);
             continue;
         }
-        if !is_seen(c) || text[at..].starts_with("u{") {
+        let is_at_an_end = at == 0 || at + c.len_utf8() == text.len();
+        let is_seen = kept.contains(&c) || has_a_sign(c) && !(c == ' ' && is_at_an_end);
+        if !is_seen || text[at..].starts_with("u{") {
             out.extend(std::iter::repeat_n('\\', slashes));
         }
         slashes = 0;
-        if is_seen(c) {
+        if is_seen {
             out.push(c);
         } else {
             out.extend(c.escape_unicode());
@@ -1731,6 +1794,47 @@ mod tests {
         // The pieces of a text are the whole of it, and spelled out once.
         let whole = Fact::whole("Said", "a\nb");
         assert_eq!(whole[0].value, spelled[0]);
+    }
+
+    /// A name stands as it is read. One that reads as another does, and is not
+    /// the same, says so: nobody has to read codes for their own language.
+    #[test]
+    fn a_name_that_is_spelled_otherwise_than_it_reads_says_so() {
+        for usual in [
+            "한글.md",
+            "ज\u{93c}\u{94d}यादा",
+            "သင\u{1037}\u{103a}",
+            "ที่เป็นศูนย์",
+            "ẹ\u{308}",
+            "data/a  b/ c.md",
+        ] {
+            assert_eq!(spelled(usual), usual);
+        }
+        let pairs = [
+            (
+                "한글.md",
+                "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}.md",
+            ),
+            ("café", "cafe\u{301}"),
+            ("data/ộ", "data/ô\u{323}"),
+            ("কো", "ক\u{9c7}\u{9be}"),
+            ("क\u{93c}", "\u{958}"),
+            ("K", "\u{212a}"),
+        ];
+        for (usual, other) in pairs {
+            let (one, two) = (spelled(usual), spelled(other));
+            assert_eq!(one, usual);
+            let digest = Digest::of(other.as_bytes()).to_string();
+            let end = &digest[digest.len() - 12..];
+            assert_eq!(two, format!("{usual} (in another spelling, …{end})"));
+            // Whoever calls something as that reads is told from it.
+            assert_ne!(spelled(&two), two);
+        }
+        assert_ne!(spelled("e\u{323}\u{302}"), spelled("e\u{302}\u{323}"));
+        assert_eq!(spelled("plan.md "), "plan.md\\u{20}");
+        assert_eq!(spelled(" plan\\ "), "\\u{20}plan\\\\\\u{20}");
+        assert_eq!(spelled("❤\u{fe0f}"), "❤\\u{fe0f}");
+        assert_eq!(spelled("a\u{2028}b"), "a\\u{2028}b");
     }
 
     #[test]
