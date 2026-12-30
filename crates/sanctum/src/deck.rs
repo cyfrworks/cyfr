@@ -370,11 +370,11 @@ fn is_unspent(row: &CardRow) -> bool {
     row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce)
 }
 
-/// Whether what `by` asked about under `number` was allowed, and the card lets
-/// nothing on by itself at `now`: what it allowed once was done or is too
-/// late, and what it allowed for good is the standing answer's to say. A card
-/// nobody answered was not allowed, nor one that was refused, nor one there is
-/// none of.
+/// Whether the card `by` asked on under `number` is over at `now`, so that the
+/// same thing again is another question: what it allowed once was done or is
+/// too late, what it allowed for good is the standing answer's to say, or it
+/// was withdrawn with what it was about. One that waits, that was refused or
+/// that nobody answered in time is not, nor one there is none of.
 pub(crate) fn is_used_up(
     rows: &Rows<'_, '_>,
     by: Actor,
@@ -388,12 +388,12 @@ pub(crate) fn is_used_up(
     };
     let row = rows.card_asked(athanor.id, &asker, number)?;
     Ok(row.is_some_and(|row| match row.state {
-        CardState::Spent => true,
+        CardState::Spent | CardState::Withdrawn => true,
         CardState::Settled => match row.verdict {
             Some(Verdict::AllowOnce) => lapsed(&row, now),
             verdict => verdict == Some(Verdict::AllowAlways),
         },
-        CardState::Open | CardState::Left | CardState::Expired | CardState::Withdrawn => false,
+        CardState::Open | CardState::Left | CardState::Expired => false,
     }))
 }
 
@@ -1798,7 +1798,8 @@ fn drops(
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
-        if is_unspent(&row) && row.line.as_deref().is_some_and(&is_of_it) {
+        let is_given = is_unspent(&row) && row.deadline != Some(0);
+        if is_given && row.line.as_deref().is_some_and(&is_of_it) {
             lapse(rows, &mut row)?;
         }
     }
