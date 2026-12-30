@@ -238,8 +238,10 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         true,
         &[
             "tests/browser/",
-            // How the proof of a server's install reads what `cyfr` prints.
+            // How the proof of a server's install reads what `cyfr` prints, and
+            // which release there is to install.
             "tests/install-screen-proof/printed*",
+            "tests/install-screen-proof/published*",
             "tests/lib/",
             "tests/registry-stand-in/",
             "tests/release-boot/",
@@ -1300,6 +1302,7 @@ mod tests {
                 "backends builder compose keeper locus runner seed update",
             ),
             ("tests/install-screen-proof/printed.sh", "harness"),
+            ("tests/install-screen-proof/published.sh", "harness"),
             // The account pages, and what they say of a home.
             ("web/account/src/pages/new.js", "account consent"),
             ("web/account/test/pages.test.mjs", "account consent"),

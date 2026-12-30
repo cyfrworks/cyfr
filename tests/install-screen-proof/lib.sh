@@ -24,7 +24,8 @@
 # and guest_screenshot takes no picture while one is on the display.
 #
 # They read PROOF_PREFIX, VOLUME, WORK, OUT, HERE and ROOT, which run.sh
-# sets, INSTALL_VERSION, the release the guest's own is stamped as, and
+# sets, INSTALL_VERSION, the release the guest's own is stamped as, PUBLISHED,
+# that release where it is a published one and empty where none is, and
 # CYFRD_IMAGE, an image of this tree's Dockerfile, and set IMAGE, and GUEST
 # and GUEST_DIR for the guest under way. A guest's evidence goes under
 # GUEST_DIR.
@@ -36,6 +37,8 @@
 . "$ROOT/tests/lib/candidate-release.sh"
 # shellcheck source=printed.sh
 . "$HERE/printed.sh"
+# shellcheck source=published.sh
+. "$HERE/published.sh"
 
 PROOF_USER=proof
 # A password prompt of sudo-rs or of sudo, which run.sh's cases read.
@@ -57,11 +60,8 @@ PANE_ANSWERED=() PANE_SCREEN="" PANE_BUDGET=0
 # Set while the display may show a setup link.
 LINK_SHOWN=""
 
-# The home's address on the guest, and what the guest's compose project, its
-# folder's name, calls it (apps/codex/internal/access, privateAddress).
+# The home's address on the guest (apps/codex/internal/access, privateAddress).
 HOME_AT=http://localhost:4000
-# shellcheck disable=SC2034 # run.sh's
-HOME_CONTAINER=cyfr-cyfrd-1
 
 step() { printf '\n==> %s\n' "$*"; }
 ok() { printf 'ok: %s\n' "$*"; }
@@ -528,7 +528,7 @@ candidate_images_use() {
   ok "using $CYFRD_IMAGE ($CYFRD_DIGEST) and $LOCUS_IMAGE ($LOCUS_DIGEST)"
 }
 
-# This tree's release for the guest, stamped as the published release
+# This tree's release for the guest, stamped as the release
 # INSTALL_VERSION and made as release.yml makes one: the scaffold, which names
 # the two images by their digests, its manifest, and the command line, which
 # reads them from GUEST_RELEASES on the guest, unsigned
@@ -547,7 +547,7 @@ candidate_build() {
   # The run builds no enterprise image, and no step here reads its digest.
   "$ROOT/scripts/release/manifest.sh" "$CANDIDATE_SCAFFOLD" "$INSTALL_VERSION" "$CYFRD_DIGEST" "$NO_ENTERPRISE_IMAGE" "$LOCUS_DIGEST" "$SCHEMA" \
     >"$CANDIDATE_MANIFEST" 2>>"$OUT/candidate-build.log" || fail "this tree's release.json was not written ($OUT/candidate-build.log)"
-  STAND_IN="stand-in: after the installer ran, cyfr is this tree's, built here with the releaseproof tag and stamped $INSTALL_VERSION, not a signed release's delivery; its first run lays down this tree's scaffold from $GUEST_RELEASES, unsigned, whose images are $CYFRD_IMAGE and $LOCUS_IMAGE, loaded into the guest"
+  STAND_IN="stand-in: ${PUBLISHED:+after the installer ran, }cyfr is this tree's, built here with the releaseproof tag and stamped $INSTALL_VERSION, not a signed release's delivery; its first run lays down this tree's scaffold from $GUEST_RELEASES, unsigned, whose images are $CYFRD_IMAGE and $LOCUS_IMAGE, loaded into the guest"
   {
     echo "$STAND_IN"
     echo "built from $ROOT at $(git -C "$ROOT" rev-parse HEAD), with these changes:"
@@ -815,6 +815,12 @@ home_runs() {
     done
     echo \"\$runs\"
     exit 1" >"$GUEST_DIR/${1:-runs.txt}"
+}
+
+# home_container: what the guest's Docker calls cyfrd's container, by the name
+# its .env gives the stack.
+home_container() {
+  guest_ssh 'project=$(sed -n "s/^COMPOSE_PROJECT_NAME=//p" ~/cyfr/.env) && [ -n "$project" ] && echo "$project-cyfrd-1"'
 }
 
 # profile_loaded: whether the AppArmor profile the guest's .env names is loaded,

@@ -14,7 +14,12 @@
 #
 #   installs   the install script, as `curl ... | sh` pipes it, puts the
 #              published release's cyfr down, verified, and links it onto PATH;
-#              this tree's cyfr then takes its place (candidate.txt).
+#              this tree's cyfr then takes its place (candidate.txt). While
+#              no release is published yet there is nothing for it to install:
+#              the step is not shown, which the run and its results.txt say,
+#              and this tree's cyfr is put where the script puts one. A listing
+#              of GitHub's that is not read, or that holds releases the install
+#              line cannot take, ends the run.
 #   refuses    `cyfr up` with a wrong password at sudo's prompt, and by an
 #              account outside the sudo group: nothing is installed or made.
 #   first run  `cyfr up` installs Docker and loads the AppArmor profile at one
@@ -157,11 +162,17 @@ echo "install proof: prefix $PROOF_PREFIX, evidence in $OUT"
 # The published release the guest installs, INSTALL_VERSION, is the one the bare
 # install line takes, read by the installer's own resolve_version before
 # anything starts; its cyfr is what the guest installs before this tree's takes
-# its place.
+# its place. While there is none (PUBLISHED empty) it is this tree's version.
 sed '$d' "$ROOT/scripts/install.sh" >"$WORK/install-functions.sh" || exit 1
-INSTALL_VERSION=$(sh -c '. "$1"; unset CYFR_VERSION; resolve_version' sh "$WORK/install-functions.sh") ||
+PUBLISHED=$(published_release "$WORK/install-functions.sh") ||
   { echo "install proof: the release the install line takes could not be read from GitHub's listing" >&2; exit 69; }
-echo "install proof: the install line takes release $INSTALL_VERSION"
+if [ -n "$PUBLISHED" ]; then
+  INSTALL_VERSION=$PUBLISHED
+  echo "install proof: the install line takes release $INSTALL_VERSION"
+else
+  INSTALL_VERSION=$("$ROOT/scripts/release/version.sh") || exit 1
+  echo "install proof: not shown: the install script, since no release is published yet for it to install" | tee -a "$OUT/results.txt"
+fi
 
 # transcript_has NAME REGEX: whether a line of the step NAME's transcript
 # matches; says NAME LINE: whether it has LINE, whole.
@@ -217,6 +228,16 @@ installs_the_program() {
   check "no Docker installed, no docker group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
   pane_step_end script
   guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not copied into the guest"
+  candidate_release_load
+}
+
+# While no release is published: this tree's cyfr where the install script puts
+# a release's, and its link onto PATH.
+puts_the_program() {
+  step "this tree's cyfr where the install script puts one, since no release is published yet"
+  guest_ssh 'mkdir -p ~/.local/bin && install -m 0755 /dev/null ~/.local/bin/cyfr' &&
+    guest_root 'ln -s /home/proof/.local/bin/cyfr /usr/local/bin/cyfr' &&
+    guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not put into the guest ($GUEST_DIR/root.txt)"
   candidate_release_load
 }
 
@@ -300,6 +321,7 @@ starts() {
   pane_step_end up || fail "the terminal was not cleared"
   LINK_SHOWN=""
   [ -n "$SETUP_TOKEN" ] || fail "cyfr up gave no setup link, so nobody can set this CYFR up ($GUEST_DIR/transcript-up.txt)"
+  HOME_CONTAINER=$(home_container) || fail "the guest's .env gives its stack no name"
   check "what runs is cyfrd, its teller and Locus ($GUEST_DIR/runs.txt)" home_runs
   check "cyfrd's container runs this tree's image" test "$(guest_root_out "docker inspect -f '{{.Image}}' $HOME_CONTAINER")" = "$CYFRD_DIGEST"
   check "CYFR serves its screen at $HOME_AT" home_answers
@@ -457,7 +479,9 @@ goes() {
   guest_root_out 'docker image ls --digests' >"$GUEST_DIR/images-after.txt"
   check "no image of CYFR is left ($GUEST_DIR/images-after.txt)" sh -c '[ -s "$1" ] && ! grep -q cyfr "$1"' sh "$GUEST_DIR/images-after.txt"
   check "the program and its link onto PATH are gone" guest_ssh '! ls -d ~/.local/bin/cyfr /usr/local/bin/cyfr 2>/dev/null'
-  check "Docker and the packages stay" guest_root 'docker info >/dev/null && dpkg-query -W -f "\${db:Status-Status}" docker.io cosign | grep -qx installedinstalled'
+  # cosign is the install script's.
+  check "Docker and the packages stay" guest_root "docker info >/dev/null && for package in docker.io ${PUBLISHED:+cosign}; do
+    [ \"\$(dpkg-query -W -f '\${db:Status-Status}' \$package)\" = installed ] || exit 1; done"
 }
 
 server_install() {
@@ -466,7 +490,7 @@ server_install() {
   printf '%s (%s)\n' "$STAND_IN" "$OUT/candidate.txt" | tee -a "$GUEST_DIR/results.txt"
   cyfr_run_guard
   account_standin
-  installs_the_program
+  if [ -n "$PUBLISHED" ]; then installs_the_program; else puts_the_program; fi
   requirements_refused
   first_run
   step "this tree's images in the guest, and its account service in .env"
