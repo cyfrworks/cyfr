@@ -555,7 +555,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   const show = () => {
     const { now, says, known } = choices;
     const isListed = now.some(([of]) => of === value);
-    const asked = now.length > MANY ? find.value.trim().toLowerCase() : "";
+    const asked = now.length > MANY ? asRead(find.value).toLowerCase() : "";
     const found = now.filter(([of, words]) => of === value || words.toLowerCase().includes(asked));
     const nothing = says || (found.length === 0 ? SAYS.unfound : optional ? SAYS.none : SAYS.choose);
     const began: Choice[] = value !== "" && !isListed ? [[value, known ? SAYS.gone : says]] : [];

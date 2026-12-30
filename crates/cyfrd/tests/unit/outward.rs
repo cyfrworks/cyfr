@@ -251,7 +251,7 @@ async fn what_became_of_a_request_is_said_as_far_as_it_is_known() {
                 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
     let short = "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\ncut";
     for (answer, cut, why) in [
-        (long, false, TOO_LONG),
+        (long, false, ANSWER_TOO_LARGE),
         (short, true, CUT),
         (short, false, CUT),
     ] {

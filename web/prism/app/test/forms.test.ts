@@ -521,6 +521,42 @@ test("a file is edited as it stood at one revision, and only the last that was a
   assert.match(said(view), /changed while it was read/);
 });
 
+for (const [what, answer] of [
+  ["the pieces that are left", { file: { path: "a.txt", revision: 4, content: { text: "one" }, next: 3 } }],
+  ["a refusal", refusal("file_not_found", "There is no such file.", "not_found")],
+] as [string, unknown][]) {
+  test(`of a file that is asked for no more, ${what} is neither fetched nor said over the next one`, async () => {
+    const old = later();
+    const { kernel, view } = await sourced({ "a.txt": "a", "b.txt": "b" });
+    const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+    kernel.answers["entry.inspect"] = (args: Json) => (args.file === "a.txt" ? old.promise : reads(args));
+    view.button("More").click();
+    await rest();
+    const edits = (path: string) => view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path)?.button("Edit").click();
+    edits("a.txt");
+    edits("b.txt");
+    await rest();
+    old.resolve(answer);
+    await rest();
+    assert.deepEqual([form(view, "Edit b.txt").tagged("textarea")[0]?.value, form(view, "Edit a.txt"), said(view)], ["b", undefined, ""]);
+    assert.equal(kernel.asked("entry.inspect").filter(({ file }) => file === "a.txt").length, 1);
+  });
+}
+
+test("a file that became shorter between two pieces of it is read again from its beginning", async () => {
+  const { kernel, held, view } = await sourced({ "a.txt": "0123456789".repeat(5) });
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    if (args.from !== PIECE) return reads(args);
+    held.files["a.txt"] = "short";
+    held.revision++;
+    return refusal("piece_invalid", "Nothing is read from there.", "invalid_argument");
+  };
+  view.button("Edit").click();
+  await rest();
+  assert.equal(form(view, "Edit a.txt").tagged("textarea")[0]?.value, "short");
+});
+
 test("a file that was changed elsewhere while it was edited is shown before it is saved over", async () => {
   const { held, view, elsewhere } = await sourced({ "a.txt": "a" });
   view.button("Edit").click();

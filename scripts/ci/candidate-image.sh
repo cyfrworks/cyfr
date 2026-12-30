@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Sets an image of the release that is being made out for its proofs, under
-# the tag they know it by: the very image, by the digest it was pushed by.
+# Sets an image of the release that is being made out for its scan, its start
+# and its proofs, under the tag they know it by: the very image, by the digest
+# it was pushed by.
 #
 # Usage: scripts/ci/candidate-image.sh IMAGE DIGEST TAG
 #
