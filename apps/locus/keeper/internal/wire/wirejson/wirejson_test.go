@@ -24,6 +24,13 @@ type readCase struct {
 	Value json.RawMessage `json:"value"`
 }
 
+// A document, and how many values it has.
+type valuesCase struct {
+	Why    string `json:"why"`
+	Doc    string `json:"doc_b64"`
+	Values int    `json:"values"`
+}
+
 // A refused document.
 type refusedCase struct {
 	Why string `json:"why"`
@@ -46,8 +53,10 @@ type wireVectors struct {
 	Version         int           `json:"version"`
 	MaxIntegerChars int           `json:"max_integer_chars"`
 	MaxDepth        int           `json:"max_depth"`
+	MaxValues       int           `json:"max_values"`
 	Reads           []readCase    `json:"reads"`
 	TooDeep         []refusedCase `json:"too_deep"`
+	Values          []valuesCase  `json:"values"`
 	Refused         []refusedCase `json:"refused"`
 	Writes          []writeCase   `json:"writes"`
 }
@@ -153,6 +162,22 @@ func TestEveryDocumentPastTheDepthIsRefusedAsSuch(t *testing.T) {
 	}
 }
 
+func TestADocumentIsReadToAsManyValuesAsItsReaderTakes(t *testing.T) {
+	v := vectors(t)
+	if v.MaxValues != MaxValues || len(v.Values) == 0 {
+		t.Errorf("the vectors' most is %d, the reader's %d; %d documents", v.MaxValues, MaxValues, len(v.Values))
+	}
+	for _, c := range v.Values {
+		doc, _ := base64.StdEncoding.DecodeString(c.Doc)
+		if _, err := ReadWithin(doc, c.Values); err != nil {
+			t.Errorf("%s: %v within %d", c.Why, err, c.Values)
+		}
+		if got, err := ReadWithin(doc, c.Values-1); got != nil || !errors.Is(err, ErrTooMany) {
+			t.Errorf("%s: %v within %d; want too many", c.Why, err, c.Values-1)
+		}
+	}
+}
+
 func TestEveryRefusedDocumentIsRefused(t *testing.T) {
 	refused := vectors(t).Refused
 	if len(refused) < 35 {
@@ -212,7 +237,7 @@ func TestADocumentPastTheDepthIsRefusedBeforeItIsRead(t *testing.T) {
 	if _, err := Read([]byte(`"` + strings.Repeat("[", MaxDepth+1) + `"`)); err != nil {
 		t.Fatalf("brackets in a string: %v", err)
 	}
-	if got := Depth([]byte(`["\"[[", {"a":[]}]`)); got != 3 {
+	if got, _ := Measure([]byte(`["\"[[", {"a":[]}]`)); got != 3 {
 		t.Fatalf("an escaped quote ends no string: depth %d", got)
 	}
 }

@@ -1074,7 +1074,8 @@ fn an_output_of_more_values_than_cyfr_reads_fails_its_attempt_in_its_sentence() 
     let most = MAX_ARGUMENT_VALUES;
     let output = |values: usize| format!("[{}]", vec!["0"; values - 1].join(","));
     let fits = cyfr_runner::attempt::recorded(&output(most)).expect("an output");
-    assert_eq!(fits.value().as_array().map(Vec::len), Some(most - 1));
+    let fits = serde_json::to_value(fits).expect("JSON");
+    assert_eq!(fits.as_array().map(Vec::len), Some(most - 1));
     assert_eq!(
         cyfr_runner::attempt::recorded(&output(most + 1)).unwrap_err(),
         format!("Reagent returned more to record than {most} values")

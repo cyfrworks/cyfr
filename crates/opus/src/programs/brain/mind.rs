@@ -122,26 +122,32 @@ impl Out {
 #[derive(Default)]
 struct Unheard {
     kept: VecDeque<BrainSaid>,
-    /// What it is held in.
-    bytes: usize,
+    /// What it is held in beside its places.
+    beside: usize,
 }
 
 impl Unheard {
-    /// Keeps `said` past the others, unless that is more than is held.
+    /// What all of it is held in, with the places nothing is in yet or any
+    /// more.
+    fn held_bytes(&self) -> usize {
+        self.kept.capacity() * size_of::<BrainSaid>() + self.beside
+    }
+
+    /// Keeps `said` past the others. Whether that is no more than is held.
     fn keeps(&mut self, said: BrainSaid) -> bool {
-        let bytes = self.bytes + said.held_bytes();
-        if bytes > MAX_HELD_BYTES {
-            return false;
-        }
-        self.bytes = bytes;
+        self.beside += said.held_bytes();
         self.kept.push_back(said);
-        true
+        self.held_bytes() <= MAX_HELD_BYTES
     }
 
     /// The first of it.
     fn takes(&mut self) -> Option<BrainSaid> {
         let said = self.kept.pop_front()?;
-        self.bytes -= said.held_bytes();
+        self.beside -= said.held_bytes();
+        // Its places go with the last that was in one.
+        if self.kept.is_empty() {
+            self.kept = VecDeque::new();
+        }
         Some(said)
     }
 }
@@ -629,16 +635,39 @@ mod tests {
                 arguments: [("a".to_owned(), much.clone())].into(),
             })
         };
-        // As many lines as are the bound by their own bytes are far past it.
-        let by_line = MAX_HELD_BYTES / (2 * 60_000);
-        let mut held = Unheard::default();
-        let kept = (0..by_line).take_while(|_| held.keeps(calls())).count();
-        assert!((1..by_line / 5).contains(&kept), "{kept} of {by_line}");
-        // What was refused is not counted, and what is taken no more.
-        while held.takes().is_some() {}
-        assert_eq!(held.bytes, 0);
-        let kept = (0..MAX_HELD_BYTES).take_while(|_| held.keeps(BrainSaid::Woke));
-        assert!((1..MAX_HELD_BYTES / 16).contains(&kept.count()));
+        // Room that a text does not use is held as well.
+        let roomy = || {
+            let mut text = String::with_capacity(1 << 20);
+            text.push('x');
+            BrainSaid::Unasked(text)
+        };
+        let woke = || BrainSaid::Woke;
+        let place = size_of::<BrainSaid>();
+        for (says, least) in [
+            (
+                &calls as &dyn Fn() -> BrainSaid,
+                60_000 * size_of::<prima::json::Value>(),
+            ),
+            (&roomy, 1 << 20),
+            (&woke, place),
+        ] {
+            let mut held = Unheard::default();
+            for _ in 0..2 {
+                let kept = (0..).take_while(|_| held.keeps(says())).count();
+                assert!(
+                    kept > 0 && kept * least <= MAX_HELD_BYTES,
+                    "{kept} of {least}"
+                );
+                // Nothing is counted once it is all taken, and there is as
+                // much room as at first.
+                while held.takes().is_some() {}
+                assert_eq!(held.held_bytes(), 0);
+            }
+            // What was let go of leaves places that are held until the last.
+            while held.keeps(woke()) && held.kept.len() < 10_000 {}
+            (0..9_000).for_each(|_| drop(held.takes()));
+            assert!(held.held_bytes() >= 10_000 * place);
+        }
     }
 
     /// What it has running, what it began by itself and what it said that

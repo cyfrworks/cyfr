@@ -430,8 +430,8 @@ func (s *relayState) verified(b *bound, f runnerwire.Frame) (macenvelope.Message
 // checkedBody checks that the body is within the host API's bound
 // (hostapi.MaxBodyBytes, Prima.HostAPI.max_body_bytes/0) before it is
 // opened; that it opens as the frame's operation at this wire's version,
-// nested no deeper than wirejson.MaxDepth; and that a push_deltas' text
-// events are each within the attempt's max_request_size. It answers
+// nested no deeper than wirejson.MaxDepth and with no more values than CYFR
+// reads (hostapi.MaxBodyValues); and that a push_deltas' text events are each within the attempt's max_request_size. It answers
 // the call's args, or the reason it closes the channel.
 func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[string]any, string) {
 	// CYFR refuses a body past its bound, and the runner sends none: one is
@@ -443,7 +443,7 @@ func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[
 	if err != nil {
 		return nil, "malformed_call"
 	}
-	decoded, err := wirejson.Read(plain)
+	decoded, err := wirejson.ReadWithin(plain, hostapi.MaxBodyValues)
 	if err != nil {
 		return nil, "malformed_call"
 	}

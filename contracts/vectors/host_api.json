@@ -46,6 +46,7 @@
     "report_events": 30000
   },
   "max_body_bytes": 1048576,
+  "max_body_values": 262144,
   "max_answer_bytes": 5242880,
   "max_report_events": 64,
   "outcome_cases": [

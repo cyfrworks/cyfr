@@ -148,7 +148,8 @@ impl Members {
     /// About how many bytes they are held in.
     pub fn held_bytes(&self) -> usize {
         let of = |it: &Member| piece(it.name.capacity()) + it.value.held_bytes();
-        piece(size_of_val(self.by_name.as_slice())) + self.by_name.iter().map(of).sum::<usize>()
+        let places = self.by_name.capacity() * size_of::<Member>();
+        piece(places) + self.by_name.iter().map(of).sum::<usize>()
     }
 }
 
@@ -352,7 +353,7 @@ impl Value {
             Self::Text(text) => piece(text.capacity()),
             Self::List(items) => {
                 let held = items.iter().map(Self::held_bytes).sum::<usize>();
-                piece(size_of_val(items.as_slice())) + held
+                piece(items.capacity() * size_of::<Self>()) + held
             }
             Self::Object(members) => members.held_bytes(),
         }
@@ -616,6 +617,7 @@ impl<'a> Reader<'a> {
             match self.peek() {
                 Some(b'"') => {
                     self.at += 1;
+                    out.shrink_to_fit();
                     return Ok(out);
                 }
                 Some(b'\\') => {
@@ -1325,11 +1327,13 @@ mod tests {
                 "version",
                 "max_integer_chars",
                 "max_depth",
+                "max_values",
                 "base64url",
                 "base64",
                 "reads",
                 "refused",
                 "too_deep",
+                "values",
                 "writes",
             ],
             &[],
@@ -1340,6 +1344,18 @@ mod tests {
             MAX_INTEGER_CHARS as u64
         );
         assert_eq!(integer(vectors.section("max_depth")), MAX_DEPTH as u64);
+        assert_eq!(integer(vectors.section("max_values")), MAX_VALUES as u64);
+    }
+
+    #[test]
+    fn wire_json_values() {
+        for case in vectors("wire_json").cases("values") {
+            let (why, bytes) = (&case["why"], case_bytes(case, "doc_b64"));
+            let values = usize::try_from(integer(&case["values"])).unwrap();
+            assert!(read_carried(&bytes, values).is_ok(), "{why}");
+            let past = read_carried(&bytes, values - 1);
+            assert_eq!(past, Err(Unreadable::TooMany), "{why}");
+        }
     }
 
     #[test]
@@ -1480,24 +1496,10 @@ mod tests {
     }
 
     #[test]
-    fn no_more_values_are_read_than_a_reader_takes() {
-        for (text, values) in [
-            ("7", 1),
-            ("[]", 1),
-            (r#"[0, "a", null]"#, 4),
-            (r#"{"a": [1, {"b": true}], "c": {}}"#, 6),
-            // One left out counts as one that is kept.
-            (r#"{"a": 1, "a": 2}"#, 3),
-        ] {
-            let text = text.as_bytes();
-            assert!(read_carried(text, values).is_ok(), "{values}");
-            for read in [
-                read_within(text, values - 1),
-                read_carried(text, values - 1),
-            ] {
-                assert_eq!(read, Err(Unreadable::TooMany), "{values}");
-            }
-        }
+    fn a_member_given_twice_is_refused_by_one_reader_and_too_many_by_both() {
+        let twice = br#"{"a": 1, "a": 2}"#;
+        assert_eq!(read_within(twice, 3), Err(Unreadable::Duplicate));
+        assert_eq!(read_within(twice, 2), Err(Unreadable::TooMany));
     }
 
     #[test]
@@ -1518,9 +1520,14 @@ mod tests {
             let held = read(text.as_bytes()).unwrap().held_bytes();
             assert!(held <= of_each * 1_000 * 112, "{of} is held in {held}");
         }
-        // And what is long is held in as much.
-        let long = format!(r#"["{}"]"#, "x".repeat(10_000));
-        assert!(read(long.as_bytes()).unwrap().held_bytes() >= 10_000);
+        // And what is long is held in as much, and not in the room a text
+        // that is written escaped was put together in.
+        for piece in ["x".repeat(64), "x".repeat(62) + r"\n"] {
+            let long = format!(r#""{}""#, piece.repeat(200));
+            let held = read(long.as_bytes()).unwrap().held_bytes();
+            let bytes = 200 * piece.replace(r"\n", "\n").len();
+            assert!((bytes..bytes + 100).contains(&held), "{held} for {bytes}");
+        }
     }
 
     #[test]

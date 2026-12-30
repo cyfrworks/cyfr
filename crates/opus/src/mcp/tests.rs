@@ -478,7 +478,7 @@ async fn a_server_that_speaks_only_the_older_revision_is_greeted_by_a_handshake(
         };
         let (greeted, tools) = client.greets(soon()).await.unwrap();
         assert_eq!((greeted.revision, tools), (Revision::Older, true));
-        assert_eq!(client.tools(&greeted, soon()).await.unwrap().len(), 1);
+        assert_eq!(listed(&client, &greeted).await.unwrap().len(), 1);
         let asked = taken(&asked);
         let of = |at: usize, name: &str| {
             let mut headers = asked[at].headers.iter();
@@ -851,6 +851,17 @@ async fn a_session_that_is_over_was_asked_nothing_and_its_name_is_masked() {
     assert_eq!(used.unwrap_err(), Unanswered::Forgotten);
 }
 
+/// The tools the server of `client` lists.
+async fn listed(client: &Client<'_>, greeted: &Greeted) -> Result<Vec<Value>, Unanswered> {
+    let mut tools = Vec::new();
+    let mut takes = |tool: &Value| {
+        tools.push(tool.clone());
+        Ok(())
+    };
+    client.tools(greeted, soon(), &mut takes).await?;
+    Ok(tools)
+}
+
 /// Lists over what `responds`.
 async fn lists(
     responds: impl FnMut(&Asked) -> Result<Response, Refusal> + Send + 'static,
@@ -862,7 +873,7 @@ async fn lists(
         transport: &http,
         numbers: &numbers,
     };
-    (client.tools(&greeted, soon()).await, asked)
+    (listed(&client, &greeted).await, asked)
 }
 
 #[tokio::test(start_paused = true)]
@@ -903,6 +914,32 @@ async fn a_list_is_read_page_by_page_and_no_further_than_twenty() {
     let (listed, asked) = lists(wide).await;
     assert_eq!(reason(listed.unwrap_err()), "tool_server_answer_too_long");
     assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+/// Nothing of a page is there any more once its tools were taken: whoever
+/// takes them has them for that long alone, and may stop there.
+#[tokio::test(start_paused = true)]
+async fn each_page_of_a_list_is_taken_before_the_next_is_asked_for() {
+    let (greeted, _) = greets(&current().0).await.unwrap();
+    let (http, asked) = site(|asked| {
+        let result = serde_json::json!({ "tools": [{ "name": "a" }, { "name": "b" }],
+            "nextCursor": "more" });
+        answers(asked, result)
+    });
+    let numbers = AtomicU64::new(0);
+    let client = Client {
+        transport: &http,
+        numbers: &numbers,
+    };
+    let enough = Refusal::new(Class::Conflict, Reason::new("enough"), "Enough.");
+    let mut taken = Vec::new();
+    let mut takes = |_: &Value| {
+        taken.push(asked.lock().unwrap().len());
+        (taken.len() < 5).then_some(()).ok_or(enough.clone())
+    };
+    let listed = client.tools(&greeted, soon(), &mut takes).await;
+    assert_eq!(listed, Err(Unanswered::Refused(enough.clone())));
+    assert_eq!(taken, [1, 1, 2, 2, 3]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1038,7 +1075,7 @@ async fn the_same_client_speaks_to_a_program_over_its_session() {
     };
     let (greeted, tools) = client.greets(soon()).await.unwrap();
     assert_eq!((greeted.revision, tools), (Revision::Older, true));
-    assert_eq!(client.tools(&greeted, soon()).await.unwrap().len(), 1);
+    assert_eq!(listed(&client, &greeted).await.unwrap().len(), 1);
     let arguments = Document::parse(r#"{"a":[1,2.5,"x"]}"#).unwrap();
     // A mark is for whoever routes by headers, and there is none here.
     let marked = value(&serde_json::json!({ "x-mcp-header": "Root" }));

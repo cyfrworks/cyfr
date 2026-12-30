@@ -44,6 +44,7 @@ use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::backends::answer::Written as Given;
 use crate::locus::backends::client::Undone;
+use crate::mcp::client;
 use crate::mcp::message::{self, Fault, METHOD_NOT_FOUND, Message};
 use crate::mcp::{Greeting, Heard, Sent, Transport, Unanswered};
 use crate::ops::program::Way;
@@ -104,7 +105,7 @@ struct Waiter {
 /// greeted.
 pub(super) struct Talk {
     live: Arc<Live>,
-    /// What it answered to that.
+    /// What it offers, as it answered that.
     greeted: Value,
     uses: Mutex<Uses>,
     /// Who is told once nobody uses it.
@@ -491,7 +492,8 @@ impl Opus {
         let why = match greeted {
             Ok(Ok(greeted)) => {
                 let idles = self.held.idles.clone();
-                let (guest, leaves) = Talk::begun(Arc::clone(&live), greeted, idles);
+                let offer = client::offer(&greeted);
+                let (guest, leaves) = Talk::begun(Arc::clone(&live), offer, idles);
                 let speaks = Speaks {
                     _live: live,
                     waits: Waiting(guest.0.clone()),

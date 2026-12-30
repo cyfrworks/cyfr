@@ -41,8 +41,9 @@ use std::io::Write as _;
 
 use prima::json::{Hex, MAX_DEPTH, MAX_INTEGER_CHARS, text_len, write_text};
 use prima::locus::envelope::VERSION;
-use serde::Deserialize as _;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize as _, Serialize, Serializer};
+use serde_json::value::RawValue;
 use serde_json::{Map, Number, Value};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -213,6 +214,65 @@ pub fn scan(bytes: &[u8]) -> Scanned {
         values,
         control,
     }
+}
+
+/// A guest's document on its way to CYFR: its text, without the white space
+/// around its parts, in one buffer of its exact length that is cleared when
+/// it is dropped. It is checked as `read` checks one, and no tree is ever
+/// built of it, which takes many times its text: what is held of it is what
+/// it is counted by.
+pub struct Document(Zeroizing<String>);
+
+impl Document {
+    /// `text`, or none where it is no document.
+    pub fn of(text: &str) -> Option<Document> {
+        let bytes = text.as_bytes();
+        let scanned = scan(bytes);
+        let reads = scanned.depth <= MAX_DEPTH && scanned.control.is_none() && well_formed(bytes);
+        if !reads {
+            return None;
+        }
+        let length: usize = parts(text).map(str::len).sum();
+        let mut kept = Zeroizing::new(String::with_capacity(length));
+        parts(text).for_each(|part| kept.push_str(part));
+        Some(Document(kept))
+    }
+
+    /// Whether it is an object.
+    pub fn is_object(&self) -> bool {
+        self.0.starts_with('{')
+    }
+}
+
+impl std::fmt::Debug for Document {
+    // What a guest says never reaches a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Document(..)")
+    }
+}
+
+impl Serialize for Document {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw: &RawValue = serde_json::from_str(&self.0).map_err(serde::ser::Error::custom)?;
+        raw.serialize(serializer)
+    }
+}
+
+/// `text`, a document, without the white space that is in none of its
+/// strings, in as few pieces as that leaves.
+fn parts(text: &str) -> impl Iterator<Item = &str> {
+    let (mut string, mut escaped) = (false, false);
+    text.split(move |c: char| {
+        let is_space = !string && matches!(c, ' ' | '\t' | '\n' | '\r');
+        if escaped {
+            escaped = false;
+        } else if c == '"' {
+            string = !string;
+        } else {
+            escaped = string && c == '\\';
+        }
+        is_space
+    })
 }
 
 fn read_within(bytes: &[u8]) -> Result<Json, serde_json::Error> {
@@ -417,7 +477,7 @@ pub fn bounded(value: &Value, range: std::ops::RangeInclusive<u64>) -> Result<u6
 /// The request body for `op` with `args` (a JSON object), before it is
 /// sealed: `v`, then `op`, then `args`, written into one buffer of its
 /// exact length, which is cleared when it is dropped.
-pub fn request_body(op: &str, args: &Map<String, Value>) -> Zeroizing<String> {
+pub fn request_body<A: Serialize + ?Sized>(op: &str, args: &A) -> Zeroizing<String> {
     let head = request_head(op);
     let mut bytes = Zeroizing::new(Vec::with_capacity(head.len() + json_len(args) + 1));
     bytes.extend_from_slice(head.as_bytes());
@@ -435,7 +495,7 @@ fn request_head(op: &str) -> String {
 }
 
 /// The length of `request_body`, which is not written.
-pub fn request_len(op: &str, args: &Map<String, Value>) -> usize {
+pub fn request_len<A: Serialize + ?Sized>(op: &str, args: &A) -> usize {
     request_head(op).len() + json_len(args) + 1
 }
 
@@ -455,7 +515,7 @@ pub fn to_text(value: &Value) -> String {
 }
 
 /// How many bytes `value` is as JSON, counted without writing it.
-pub fn json_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+pub fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

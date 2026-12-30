@@ -1149,6 +1149,7 @@ mod tests {
                 "retries",
                 "timeouts_ms",
                 "max_body_bytes",
+                "max_body_values",
                 "max_answer_bytes",
                 "outcome_cases",
                 "uncertain_ops",
@@ -1209,6 +1210,10 @@ mod tests {
         let vectors = vectors("host_api");
         assert_eq!(vectors.section("version"), envelope::VERSION);
         assert_eq!(vectors.section("max_body_bytes"), envelope::MAX_BODY_BYTES);
+        assert_eq!(
+            vectors.section("max_body_values"),
+            envelope::MAX_BODY_VALUES
+        );
         assert_eq!(vectors.section("max_answer_bytes"), MAX_ANSWER_BYTES);
         assert_eq!(vectors.section("window_ms"), mac::WINDOW_MS);
         assert_eq!(vectors.texts("uncertain_ops"), UNCERTAIN_OPS);

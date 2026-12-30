@@ -426,6 +426,7 @@ fn every_section_is_somebody_s() {
             "keys",
             "max_answer_bytes",
             "max_body_bytes",
+            "max_body_values",
             "outcome_cases",
             "override_headers",
             "override_prefixes",

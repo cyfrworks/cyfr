@@ -100,6 +100,16 @@ fn assignment(token: &str) -> Result<Assignment, TokenRefusal> {
     Assignment::read(&Token::from_wire(token.to_owned()))
 }
 
+/// `value` as a guest's document.
+fn document(value: &Value) -> wire::Document {
+    wire::Document::of(&value.to_string()).expect("a document")
+}
+
+/// What a close says, as it is written.
+fn as_written(closing: &cyfr_runner::attempt::Closing) -> Value {
+    serde_json::to_value(closing).expect("JSON")
+}
+
 /// A document Prima read, as this file's reader holds one.
 fn as_json(value: &prima::json::Value) -> Value {
     serde_json::from_str(&prima::json::write(value)).expect("JSON")
@@ -1567,7 +1577,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
                 continue;
             }
             for end in [
-                End::Completed(outcome["output"].clone()),
+                End::Completed(document(&outcome["output"])),
                 End::Failed(said()),
                 End::Refused(said()),
                 End::Abandoned(said()),
@@ -1580,7 +1590,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
                     outcome.get("uncertain").unwrap_or(&Value::Array(vec![])),
                 );
                 assert!(
-                    op.name() != s(&case["callback"]) || Value::Object(written) != *outcome,
+                    op.name() != s(&case["callback"]) || as_written(&written) != *outcome,
                     "a runner writes what CYFR refuses: {}",
                     case["why"]
                 );
@@ -1588,7 +1598,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             continue;
         };
         let closing = match end {
-            "completed" => End::Completed(outcome["output"].clone()),
+            "completed" => End::Completed(document(&outcome["output"])),
             "failed" => End::Failed(said()),
             "refused" => End::Refused(said()),
             "abandoned" => End::Abandoned(said()),
@@ -1601,7 +1611,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             outcome["fence"].as_u64().expect("a fence"),
             &outcome["uncertain"],
         );
-        assert_eq!(&Value::Object(written), outcome, "{end}");
+        assert_eq!(&as_written(&written), outcome, "{end}");
         ends.push(end);
     }
     assert_eq!(ends, ["completed", "failed", "refused", "abandoned"]);
@@ -1609,7 +1619,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
     // A call that left a post uncertain was no call refused unrun: it
     // closes failed, the post with it.
     let post = serde_json::json!([{"op": "storage", "key": "n_storage"}]);
-    let closed = End::Refused("boom".to_owned()).outcome("att", "exec", 2, &post);
+    let closed = as_written(&End::Refused("boom".to_owned()).outcome("att", "exec", 2, &post));
     assert_eq!(closed["status"], "failed");
     assert_eq!(closed["uncertain"], post);
 }
@@ -1973,7 +1983,13 @@ async fn host_every_answer_outcome_is_the_calls() {
         let why = s(&case["why"]);
         let op = named(s(&case["callback"])).expect("a runner's callback");
         let mut post = Scripted::new(&v, &caller, cases(&case["answers"], "answers").clone());
-        let outcome = host::call(&mut post, &caller, op, &Map::new()).await;
+        let outcome = host::call(
+            &mut post,
+            &caller,
+            op,
+            &wire::request_body(op.name(), &Map::new()),
+        )
+        .await;
         // The outcome, and an answer's reading, as the vectors write them.
         let (name, reading) = match &outcome {
             Outcome::Answered(reading) => ("answer", reading_json(reading)),
@@ -2049,7 +2065,13 @@ async fn host_an_answer_later_than_the_callbacks_timeout_is_lost() {
         let mut post = Silent(0);
         let started = tokio::time::Instant::now();
         assert_eq!(
-            host::call(&mut post, &caller, op, &Map::new()).await,
+            host::call(
+                &mut post,
+                &caller,
+                op,
+                &wire::request_body(op.name(), &Map::new())
+            )
+            .await,
             outcome,
             "{name}"
         );
@@ -2071,7 +2093,13 @@ async fn host_a_body_past_the_hosts_bound_is_too_large_and_never_posted() {
     let mut post = Scripted::new(&v, &caller, Vec::new());
     let op = Callback::PushDeltas;
     assert_eq!(
-        host::call(&mut post, &caller, op, &args).await,
+        host::call(
+            &mut post,
+            &caller,
+            op,
+            &wire::request_body(op.name(), &args)
+        )
+        .await,
         Outcome::TooLarge
     );
     assert!(post.posted.is_empty());
@@ -2392,6 +2420,12 @@ fn wire_every_document_reads_as_prima_reads_it_and_every_one_it_refuses_is_refus
             read.value(),
             case["value"]
         );
+        // A guest's own is handed on as text, and means the same there.
+        let text = std::str::from_utf8(&document).expect("UTF-8");
+        let kept = wire::Document::of(text).unwrap_or_else(|| panic!("{why}: no document"));
+        let kept = serde_json::to_vec(&kept).expect("JSON");
+        let of_it = wire::read(&kept).unwrap_or_else(|_| panic!("{why}: not read again"));
+        assert!(reads_as(of_it.value(), &case["value"]), "{why}: as text");
         // The runner counts its values as CYFR's reader does.
         let values = wire::scan(&document).values;
         assert!(
@@ -2416,7 +2450,15 @@ fn wire_every_document_reads_as_prima_reads_it_and_every_one_it_refuses_is_refus
             let why = s(&case["why"]);
             let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
             assert_eq!(wire::read(&document).err(), Some(refusal), "{why}");
+            let text = std::str::from_utf8(&document).ok();
+            let kept = text.and_then(wire::Document::of);
+            assert!(kept.is_none(), "{why}: as text");
         }
+    }
+    for case in cases(&v["values"], "values") {
+        let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
+        let values = wire::scan(&document).values as u64;
+        assert_eq!(values, n(&case["values"]), "{}", case["why"]);
     }
     // A raw control byte in a member's name, which the scan refuses and the
     // parser does not.

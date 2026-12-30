@@ -43,7 +43,8 @@ use prima::digest::Digest;
 use prima::locus::envelope::{MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES, MAX_BODY_BYTES};
 use prima::locus::host_api::Callback;
 use prima::locus::worker::{Assignment, Token, open_attempt_keys};
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 use zeroize::Zeroizing;
 
@@ -54,7 +55,7 @@ use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Keyed, Outcome, Reading, nonce};
 use crate::subtree::{Stop, StopOnDrop, Unstarted};
-use crate::wire::{Json, parse, read, scan};
+use crate::wire::{Document, Json, read, request_body, scan};
 use crate::words;
 
 impl invoke::Host for Guest {}
@@ -66,14 +67,14 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<String, Error>> {
         let run = run_of(accessor);
         let invoked = Invoked::new(&run.host, "invoke.run");
-        let (call, ticket) = match first_poll_child(&run, child) {
+        let (body, key, ticket) = match first_poll_child(&run, child) {
             Ok(asked) => asked,
             Err(refusal) => {
                 invoked.end().await;
                 return Ok(Err(refusal));
             }
         };
-        let answer = run_child(&run, call, ticket).await?;
+        let answer = run_child(&run, &body, &key, ticket).await?;
         invoked.end().await;
         Ok(answer)
     }
@@ -86,7 +87,7 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<String, Error>> {
         let run = run_of(accessor);
         let invoked = Invoked::new(&run.host, "invoke.tool");
-        let (call, ticket) = match first_poll_tool(&run, name, action, &args_json) {
+        let (body, ticket) = match first_poll_tool(&run, &name, &action, &args_json) {
             Ok(asked) => asked,
             Err(refusal) => {
                 invoked.end().await;
@@ -94,16 +95,16 @@ impl<U: Send + 'static> invoke::HostWithStore<U> for HasSelf<Guest> {
             }
         };
         drop(args_json);
-        let answer = tool_call(&run, call, ticket).await?;
+        let answer = tool_call(&run, &body, ticket).await?;
         invoked.end().await;
         Ok(answer)
     }
 }
 
 /// A guest's JSON document that a call carries among its arguments: an
-/// object, or the refusal naming `what`. It is measured before it is parsed,
-/// so what CYFR would not read of the call is never sent.
-fn object(text: &str, what: &str) -> Result<Map<String, Value>, Error> {
+/// object, or the refusal naming `what`. It is measured first, so what CYFR
+/// would not read of the call is never sent.
+fn object(text: &str, what: &str) -> Result<Document, Error> {
     let invalid = |why| Err(refused(words::INVALID_KIND, why));
     let scanned = scan(text.as_bytes());
     if scanned.depth > MAX_ARGUMENT_DEPTH {
@@ -112,17 +113,59 @@ fn object(text: &str, what: &str) -> Result<Map<String, Value>, Error> {
     if scanned.values > MAX_ARGUMENT_VALUES {
         return invalid(words::request_too_many());
     }
-    match parse(text.as_bytes()).map(|mut json| json.take_value()) {
-        Some(Value::Object(members)) => Ok(members),
+    match Document::of(text) {
+        Some(document) if document.is_object() => Ok(document),
         Some(_) => invalid(words::not_object(what)),
         None => invalid(words::not_json(what)),
     }
 }
 
-/// A child call's args and its ticket, read in the call's first poll. The
-/// guest's lineage keys never reach CYFR: the child's parent and root are
-/// the attempt's, and its input only the call's own function and args.
-fn first_poll_child(run: &Run, child: Child) -> Result<(Map<String, Value>, Ticket), Error> {
+/// The args of an `admit_child`.
+#[derive(Serialize)]
+struct ChildArgs<'c> {
+    args: Document,
+    child_key: &'c str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connection: Option<&'c str>,
+    function: &'c str,
+    need: Option<&'c str>,
+    reference: &'c str,
+}
+
+/// The args of a `tool_call`. The action goes beside the tool's own, never
+/// among them: CYFR reads the name and action as one operation and refuses
+/// an "action" the guest put among its args.
+#[derive(Serialize)]
+struct ToolArgs<'c> {
+    action: &'c str,
+    args: Document,
+    name: &'c str,
+}
+
+/// The body of the call `op` with `args`, and the ticket whose room holds
+/// it and what `lifted` it.
+fn asks(
+    run: &Run,
+    op: Callback,
+    lifted: u64,
+    args: &impl Serialize,
+) -> Result<(Zeroizing<String>, Ticket), Error> {
+    if crate::host::sealed_len(op, args) > MAX_BODY_BYTES {
+        return Err(refused(
+            words::TOO_LARGE_KIND,
+            words::INVOKE_TOO_LARGE.to_owned(),
+        ));
+    }
+    let text = crate::wire::json_len(args) as u64;
+    let ticket = run.ticket(false, budget::call_room(lifted, text))?;
+    Ok((request_body(op.name(), args), ticket))
+}
+
+/// A child call's body, the key it is admitted under and its ticket, made in
+/// the call's first poll. The guest's lineage keys never reach CYFR: the
+/// child's parent and root are the attempt's, and its input only the call's
+/// own function and args.
+fn first_poll_child(run: &Run, child: Child) -> Result<(Zeroizing<String>, String, Ticket), Error> {
     let lifted = (child.reference.len()
         + child.function.len()
         + child.args.len()
@@ -137,36 +180,26 @@ fn first_poll_child(run: &Run, child: Child) -> Result<(Map<String, Value>, Tick
     if child.reference.is_empty() {
         return Err(refused(words::INVALID_KIND, words::NO_REFERENCE.to_owned()));
     }
-    let child_args = object(&child.args, "args")?;
-    let mut members = vec![
-        ("args", Value::Object(child_args)),
-        ("child_key", Value::String(nonce())),
-        ("function", Value::String(child.function)),
-        ("need", child.need.map_or(Value::Null, Value::String)),
-        ("reference", Value::String(child.reference)),
-    ];
-    if let Some(connection) = child.connection {
-        members.push(("connection", Value::String(connection)));
-    }
-    let call = args(members);
-    if crate::host::sealed_len(Callback::AdmitChild, &call) > MAX_BODY_BYTES {
-        return Err(refused(
-            words::TOO_LARGE_KIND,
-            words::INVOKE_TOO_LARGE.to_owned(),
-        ));
-    }
-    let text = crate::wire::json_len(&call) as u64;
-    let ticket = run.ticket(false, budget::call_room(lifted, text))?;
-    Ok((call, ticket))
+    let key = nonce();
+    let args = ChildArgs {
+        args: object(&child.args, "args")?,
+        child_key: &key,
+        connection: child.connection.as_deref(),
+        function: &child.function,
+        need: child.need.as_deref(),
+        reference: &child.reference,
+    };
+    let (body, ticket) = asks(run, Callback::AdmitChild, lifted, &args)?;
+    Ok((body, key, ticket))
 }
 
-/// A tool call's args and its ticket, read in the call's first poll.
+/// A tool call's body and its ticket, made in the call's first poll.
 fn first_poll_tool(
     run: &Run,
-    name: String,
-    action: String,
+    name: &str,
+    action: &str,
     args_json: &str,
-) -> Result<(Map<String, Value>, Ticket), Error> {
+) -> Result<(Zeroizing<String>, Ticket), Error> {
     let lifted = (name.len() + action.len() + args_json.len()) as u64;
     if args_json.len() as u64 > run.limits.max_request_size {
         return Err(refused(
@@ -174,23 +207,12 @@ fn first_poll_tool(
             words::INVOKE_TOO_LARGE.to_owned(),
         ));
     }
-    // The action goes beside the args, never among them: CYFR reads the
-    // name and action as one operation and refuses an "action" the guest
-    // put among its args.
-    let call = args([
-        ("action", Value::String(action)),
-        ("args", Value::Object(object(args_json, "args")?)),
-        ("name", Value::String(name)),
-    ]);
-    if crate::host::sealed_len(Callback::ToolCall, &call) > MAX_BODY_BYTES {
-        return Err(refused(
-            words::TOO_LARGE_KIND,
-            words::INVOKE_TOO_LARGE.to_owned(),
-        ));
-    }
-    let text = crate::wire::json_len(&call) as u64;
-    let ticket = run.ticket(false, budget::call_room(lifted, text))?;
-    Ok((call, ticket))
+    let args = ToolArgs {
+        action,
+        args: object(args_json, "args")?,
+        name,
+    };
+    asks(run, Callback::ToolCall, lifted, &args)
 }
 
 /// CYFR's own words for the guest, handed on as they are: its type, its
@@ -235,22 +257,19 @@ fn member(answer: &mut Json, name: &str) -> Option<Value> {
     answer.take_member(name).map(|mut json| json.take_value())
 }
 
-/// Admit, start and wait for the child `call` asks for: its answer, or
-/// CYFR's error. An `Err` of the outer result ends the run.
+/// Admit, start and wait for the child `body` asks for under `key`: its
+/// answer, or CYFR's error. An `Err` of the outer result ends the run.
 async fn run_child(
     run: &Run,
-    call: Map<String, Value>,
+    body: &str,
+    key: &str,
     ticket: Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
     if let Err(refusal) = ticket.admit(budget::CHILD_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
-    let key = call
-        .get("child_key")
-        .and_then(Value::as_str)
-        .expect("a child key")
-        .to_owned();
-    let (outcome, opening) = run.host.post(Callback::AdmitChild, call, &ticket).await;
+    let admitting = run.host.post_written(Callback::AdmitChild, body, &ticket);
+    let (outcome, opening) = admitting.await;
     // The admission is read at once: the opening goes before the child
     // runs.
     drop(opening);
@@ -259,7 +278,7 @@ async fn run_child(
         Outcome::Answered(Reading::Ok(answer)) => answer,
         other => return Ok(Err(host_refusal(run, Callback::AdmitChild, other))),
     };
-    let start = match admitted(run, &key, answer).await? {
+    let start = match admitted(run, key, answer).await? {
         Ok(start) => start,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -279,7 +298,7 @@ async fn run_child(
     carried.handed();
     if let Err((why, start)) = started {
         guard.disarm();
-        return unstarted(run, &key, &start, why).await.map(Err);
+        return unstarted(run, key, &start, why).await.map(Err);
     }
     // Dropped before its answer, the call hands the answer to come to its
     // attempt, whose close waits for it: a child ends before its parent.
@@ -477,13 +496,14 @@ async fn unstarted(run: &Run, key: &str, start: &Start, why: Unstarted) -> wasmt
 // A catalog tool call: its result's JSON text, or the guest's refusal.
 async fn tool_call(
     run: &Run,
-    call: Map<String, Value>,
+    body: &str,
     ticket: Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
     if let Err(refusal) = ticket.admit(budget::LARGE_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
-    let (outcome, _opening) = run.host.post(Callback::ToolCall, call, &ticket).await;
+    let calling = run.host.post_written(Callback::ToolCall, body, &ticket);
+    let (outcome, _opening) = calling.await;
     ended(Callback::ToolCall, &outcome)?;
     // A tool's result is handed on as CYFR wrote it, read with no tree
     // built of it (`crate::wire::raw_ok`), under the run's opening.

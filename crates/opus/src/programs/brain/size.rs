@@ -6,29 +6,30 @@
 
 use super::words::{BrainAsks, BrainChoice, BrainField, BrainSaid, BrainTakes};
 
-/// About what a text is held in beside its own place.
-fn text(text: &str) -> usize {
-    text.len() + 32
+/// About what a text is held in beside its own place, room it does not use
+/// among it.
+fn text(text: &String) -> usize {
+    text.capacity() + 32
 }
 
 fn text_or_none(of: &Option<String>) -> usize {
-    of.as_deref().map_or(0, text)
+    of.as_ref().map_or(0, text)
 }
 
 /// About what a list is held in, each of its own with the rest that `each`
 /// says of it.
-fn list<T>(of: &[T], each: impl Fn(&T) -> usize) -> usize {
-    size_of_val(of) + of.iter().map(each).sum::<usize>()
+fn list<T>(of: &Vec<T>, each: impl Fn(&T) -> usize) -> usize {
+    of.capacity() * size_of::<T>() + of.iter().map(each).sum::<usize>()
 }
 
-fn texts(of: &[String]) -> usize {
-    list(of, |it| text(it))
+fn texts(of: &Vec<String>) -> usize {
+    list(of, text)
 }
 
 impl BrainSaid {
-    /// About how many bytes it is held in.
+    /// About how many bytes it is held in beside its own place.
     pub(super) fn held_bytes(&self) -> usize {
-        let beside = match self {
+        match self {
             Self::Writes { message, text: of } | Self::Said { message, text: of } => {
                 text(message) + text(of)
             }
@@ -46,14 +47,13 @@ impl BrainSaid {
             Self::Background(on) => texts(on),
             Self::Woke => 0,
             Self::Over(over) => text(&over.reason),
-        };
-        size_of::<Self>() + beside
+        }
     }
 }
 
 impl BrainAsks {
     fn held_bytes(&self) -> usize {
-        let choices = |of: &[BrainChoice]| list(of, |it| text(&it.id) + text(&it.label));
+        let choices = |of: &Vec<BrainChoice>| list(of, |it| text(&it.id) + text(&it.label));
         match self {
             Self::Leave {
                 text: of,

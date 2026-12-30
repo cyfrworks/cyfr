@@ -49,6 +49,7 @@ fn every_section_is_read() {
     let read = [
         "version",
         "max_line_bytes",
+        "max_line_values",
         "max_id_bytes",
         "max_list",
         "max_detail_bytes",
@@ -70,6 +71,7 @@ fn every_section_is_read() {
         "stops",
         "phases",
         "accounts",
+        "asks",
         "programs",
         "changes",
         "offers",
@@ -107,6 +109,7 @@ fn the_bounds_are_the_vectors() {
     let bytes = |name: &str| usize::try_from(bound(name)).unwrap();
     assert_eq!(bound("version"), VERSION);
     assert_eq!(bytes("max_line_bytes"), MAX_LINE_BYTES);
+    assert_eq!(bytes("max_line_values"), MAX_LINE_VALUES);
     assert_eq!(bytes("max_id_bytes"), MAX_ID_BYTES);
     assert_eq!(bytes("max_list"), MAX_LIST);
     assert_eq!(bytes("max_detail_bytes"), MAX_DETAIL_BYTES);
@@ -531,15 +534,28 @@ fn every_line_the_vectors_refuse_is_refused_for_its_reason() {
     }
     // One of the most bytes reads.
     assert!(read("driver", &long_line(MAX_LINE_BYTES)).is_ok());
-    // One may say as much in few bytes, up to the most values there are in a
-    // line: the line itself, its members and what is in them.
-    let asks = |values: usize| {
-        let much = vec!["0"; values - 7].join(",");
-        format!(r#"{{"t":"ask","gen":0,"ask":"a","name":"n","arguments":{{"a":[{much}]}}}}"#)
-    };
-    assert!(read("driver", &asks(MAX_LINE_VALUES)).is_ok());
-    let refused = read("driver", &asks(MAX_LINE_VALUES + 1));
-    assert_eq!(refused, Err(Unread::Unreadable));
+}
+
+/// A call is read with as much as its driver writes of one, and past that it
+/// is known for what it is.
+#[test]
+fn every_ask_the_vectors_say_reads_does() {
+    for case in wire().cases("asks") {
+        let of = |name: &str| case.get(name).map(|it| integer(it) as usize);
+        let much = match (of("values"), of("depth")) {
+            // The line, its five members and the arguments' one.
+            (Some(values), _) => format!("[{}]", vec!["0"; values - 7].join(",")),
+            (_, depth) => {
+                let within = depth.unwrap() - 2;
+                format!("{}{}", "[".repeat(within), "]".repeat(within))
+            }
+        };
+        let ask = r#"{"t":"ask","gen":1,"ask":"a","name":"run_start","arguments":{"a":"#;
+        let read = read("driver", &format!("{ask}{much}}}}}")).map(drop);
+        let reads = case["reads"].as_bool().unwrap();
+        let expected = if reads { Ok(()) } else { Err(Unread::TooLarge) };
+        assert_eq!(read, expected, "{}", case["name"]);
+    }
 }
 
 /// A line of `bytes` that says something.

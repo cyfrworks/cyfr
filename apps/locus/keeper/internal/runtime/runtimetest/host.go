@@ -378,7 +378,7 @@ func (h *Host) serve(a *stream.Asked) {
 		h.refuse(a, "unsealable", http.StatusBadRequest)
 		return
 	}
-	decoded, err := wirejson.Read(plain)
+	decoded, err := wirejson.ReadWithin(plain, hostapi.MaxBodyValues)
 	var args map[string]any
 	if err == nil {
 		var named string

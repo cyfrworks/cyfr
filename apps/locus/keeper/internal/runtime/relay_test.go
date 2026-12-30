@@ -650,7 +650,7 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 		{"complete", `{"v":5,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`},
 		{"tool_call", `{"v":5,"op":"tool_call","args":{"action":"read","args":{"items":` + nestedArray(wirejson.MaxDepth-3) + `},"name":"t"}}`},
 	} {
-		depth := wirejson.Depth([]byte(c.body))
+		depth, _ := wirejson.Measure([]byte(c.body))
 		if depth != wirejson.MaxDepth {
 			t.Fatalf("%s's body nests %d", c.op, depth)
 		}
@@ -666,6 +666,30 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 	r := newRelayRig(t)
 	past := `{"v":5,"op":"complete","args":{"outcome":{"output":` + nestedArray(output+1) + `,"status":"completed"}}}`
 	r.send(call{op: "complete", plaintext: []byte(past)})
+	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
+		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
+	}
+	if n := len(r.host.Requests("")); n != 0 {
+		t.Fatalf("CYFR saw %d calls of a body past the bound", n)
+	}
+}
+
+// A body of as many values as CYFR reads is posted, however few bytes they
+// are, and one of one more closes the channel with nothing of it built or
+// posted.
+func TestABodyOfMoreValuesThanCYFRReadsClosesTheChannel(t *testing.T) {
+	// The body, its three members, and the args' three beside the list's own.
+	body := func(values int) []byte {
+		items := strings.TrimSuffix(strings.Repeat("0,", values-8), ",")
+		return []byte(`{"v":5,"op":"tool_call","args":{"action":"read","args":{"items":[` + items + `]},"name":"t"}}`)
+	}
+	r := newRelayRig(t)
+	r.send(call{op: "tool_call", plaintext: body(hostapi.MaxBodyValues)})
+	if f := r.until("the answer or the close", func(f runnerwire.Frame) bool { return isClose(f) || answerTo(0)(f) }); f.Kind != runnerwire.KindHostAnswer || f.Status == 0 {
+		t.Fatalf("a body at the bound was answered %s %q, status %d", f.Kind, f.Reason, f.Status)
+	}
+	r = newRelayRig(t)
+	r.send(call{op: "tool_call", plaintext: body(hostapi.MaxBodyValues + 1)})
 	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
 		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
 	}

@@ -18,7 +18,9 @@
 //   - whitespace is space, tab, line feed and carriage return, before and
 //     after the value; nothing else may follow it;
 //   - a document nested deeper than MaxDepth arrays and objects is refused
-//     before it is parsed (ErrTooDeep).
+//     before it is parsed (ErrTooDeep);
+//   - a document of more values than its reader takes is refused so too
+//     (ErrTooMany).
 //
 // Read bounds the depth it parses to; the size of what it reads is its
 // caller's bound, set before the bytes are read (a body's, at most
@@ -39,6 +41,12 @@ import (
 // read to, by every reader of the wires (prima::json::MAX_DEPTH).
 const MaxDepth = 128
 
+// MaxValues is the most values of a document that are read where its reader
+// names no smaller number (prima::json::MAX_VALUES): itself, and each item
+// and member at any depth of it, one left out for being given twice among
+// them.
+const MaxValues = 1 << 20
+
 // maxIntegerText is the longest integer Prima's reader reads, its sign
 // included.
 const maxIntegerText = 1024
@@ -53,6 +61,8 @@ var (
 	ErrMalformed = errors.New("malformed")
 	// ErrTooDeep is a document nested deeper than MaxDepth.
 	ErrTooDeep = errors.New("too_deep")
+	// ErrTooMany is a document of more values than its reader takes.
+	ErrTooMany = errors.New("too_many")
 	// ErrUnwritable is a value Write does not write as Prima would: text
 	// that is no UTF-8, a map of more than 32 members, whose order Prima's
 	// writer does not fix, or a type of no JSON value.
@@ -100,13 +110,17 @@ func IsInteger(v any) bool {
 	return ok && n.Integer()
 }
 
-// Depth is the deepest nesting of arrays and objects in data outside
-// strings, counted without recursion. A string runs from an unescaped
-// quote to the next, as the parser reads one, so every level the parser
-// would enter is counted.
-func Depth(data []byte) int {
-	level, deepest := 0, 0
-	inString, escaped := false, false
+// Measure is the deepest nesting of arrays and objects in data outside
+// strings, and how many values a document of these bytes has: itself, and
+// each item and member at any depth of it. It is counted without recursion
+// and before anything is built. A string runs from an unescaped quote to the
+// next, as the parser reads one, so every level the parser would enter is
+// counted, and every value but the first of an array or an object follows a
+// comma.
+func Measure(data []byte) (depth, values int) {
+	level := 0
+	inString, escaped, first := false, false, false
+	values = 1
 	for _, b := range data {
 		if inString {
 			switch {
@@ -119,28 +133,39 @@ func Depth(data []byte) int {
 			}
 			continue
 		}
-		switch b {
-		case '"':
+		ends := b == ']' || b == '}'
+		switch {
+		case b == ' ' || b == '\t' || b == '\n' || b == '\r':
+			continue
+		case b == ',' || first && !ends:
+			values++
+		}
+		first = b == '[' || b == '{'
+		switch {
+		case b == '"':
 			inString = true
-		case '[', '{':
+		case first:
 			level++
-			if level > deepest {
-				deepest = level
-			}
-		case ']', '}':
-			if level > 0 {
-				level--
-			}
+			depth = max(depth, level)
+		case ends && level > 0:
+			level--
 		}
 	}
-	return deepest
+	return depth, values
 }
 
 // Read reads the one JSON value data spells: nil, a bool, a string, a
 // Number, a []any or a map[string]any.
-func Read(data []byte) (any, error) {
-	if Depth(data) > MaxDepth {
+func Read(data []byte) (any, error) { return ReadWithin(data, MaxValues) }
+
+// ReadWithin is Read of a document of at most so many values.
+func ReadWithin(data []byte, values int) (any, error) {
+	depth, has := Measure(data)
+	if depth > MaxDepth {
 		return nil, ErrTooDeep
+	}
+	if has > values {
+		return nil, ErrTooMany
 	}
 	p := parser{data: data}
 	p.space()

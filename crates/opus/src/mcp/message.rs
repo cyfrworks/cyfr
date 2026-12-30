@@ -169,8 +169,9 @@ pub(crate) fn as_header(value: &str) -> String {
 /// this protocol, and says what came of a request or why nothing did, never
 /// both.
 pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
-    let said = json::read_within(bytes, MAX_VALUES).ok()?;
-    let members = said.as_object()?;
+    let Ok(Value::Object(mut members)) = json::read_within(bytes, MAX_VALUES) else {
+        return None;
+    };
     if members.get("jsonrpc").and_then(Value::as_text) != Some("2.0") {
         return None;
     }
@@ -178,13 +179,13 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Message> {
     if let Some(method) = members.get("method") {
         return method.as_text().map(|_| Message::Other);
     }
-    let id = members.get("id").filter(|id| **id != Value::Null)?;
-    let came = match (members.get("result"), members.get("error")) {
-        (Some(result), None) => Ok(result.clone()),
+    let id = members.remove("id").filter(|id| *id != Value::Null)?;
+    let came = match (members.remove("result"), members.remove("error")) {
+        (Some(result), None) => Ok(result),
         (None, Some(error)) => {
             let message = error.get("message").and_then(Value::as_text);
             Err(Fault {
-                code: code(error),
+                code: code(&error),
                 message: message.unwrap_or_default().to_owned(),
             })
         }
