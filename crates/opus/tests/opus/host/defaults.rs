@@ -5,7 +5,7 @@
 
 use opus::ops::{RunGet, RunGetAnswer, RunHandlers};
 use prima::locus::authority::Authority;
-use prima::{ScopeId, SharedThreadId};
+use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::RawCall;
 use serde_json::value::to_raw_value;
 
@@ -221,7 +221,7 @@ async fn a_run_ends_whose_entry_was_made_anew_or_removed() {
             home.holds_reagent("asks", addressed()).await;
             let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
             if is_made_anew {
-                home.makes_anew("asks", addressed(), OTHER_BYTES).await;
+                home.makes_anew("asks", addressed(), OTHER_BYTES, &[]).await;
             } else {
                 home.removes(ASKS).await;
             }
