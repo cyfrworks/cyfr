@@ -381,8 +381,9 @@ def other_jobs(home, browser, runner, intake, address, pair, client, code, signi
     line = logged("exchange", "done", ACCOUNT_BINDING, host=HOSTS[0])
     heard = ask("exchange", {"client": of, "grant": grant, "timeout_ms": 10000}, "and granted for its code", line, answer="granted", scopes=["mail"])
     account = {"binding": ACCOUNT_BINDING, "envelope": heard["answer"]["envelope"]}
-    # What a home would have a teller hold as an account of its own choosing.
-    document = json.dumps({"access_token": "a token of the home's"}, separators=(",", ":"))
+    # What a home would have a teller hold as an account of its own choosing: a
+    # token like any that a provider grants.
+    document = json.dumps({"access_token": "ya29.of-the-homes-own"}, separators=(",", ":"))
     sealed = browser.ask({"intake": intake, "binding": ACCOUNT_BINDING, "document": document})["sealed"]
     ask("seal", {"binding": ACCOUNT_BINDING, "sealed": sealed}, "and none is kept that nobody granted", logged("seal", "kind_refused", ACCOUNT_BINDING), why="kind_refused")
     hook = keep("a webhook's secret", SIGNING_BINDING, {"value": signing})
