@@ -44,7 +44,7 @@ export function bridged({ agreed = true } = {}) {
   const guard = new Guard(() => performance.now());
   const card = { waits: false };
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
-  const forms = new Forms(confirmations, () => card.waits, guard);
+  const forms = new Forms(confirmations, () => card.waits, guard, () => {});
   const bar = new Bar(guard, () => card.waits || forms.dialog.open);
   const door = new Door();
   const assets = new Assets(door.post, clock, 1_000_000);
@@ -65,7 +65,6 @@ export function bridged({ agreed = true } = {}) {
     },
     draft: (draft) => void drafts.push(draft),
     page() {},
-    alone() {},
   });
   if (agreed) {
     bridge.raise(1);

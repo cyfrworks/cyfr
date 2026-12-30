@@ -101,6 +101,18 @@ export class FakeStore {
   removeItem = (key: string) => void this.held.delete(key);
 }
 
+/** Sends the form open in `dialog` as its person does: by a press of its key. */
+export function send(dialog: FakeElement): void {
+  const key = dialog.querySelectorAll("button").find((made) => made.getAttribute("type") === "submit");
+  if (key && !key.disabled) key.click();
+}
+
+/** A guard for where no guard is tried: time passes by more than its wait whenever it looks. */
+export const unguarded = () => {
+  let now = 0;
+  return () => (now += 1000);
+};
+
 /** Lets every promise that is ready run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -132,6 +144,7 @@ export class FakeElement {
   clientWidth = 0;
   clientHeight = 0;
   scrollHeight = 0;
+  scrollTop = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
   readonly #document: FakeDocument;
@@ -244,13 +257,21 @@ export class FakeElement {
     if (!this.disabled) this.dispatch("click");
   }
 
+  /** Whether every field under this form that has to be filled in is. */
+  reportValidity(): boolean {
+    const asked = (field: FakeElement) => (field as unknown as { required?: boolean }).required ?? field.attributes.has("required");
+    return this.querySelectorAll("input, select").every((field) => field.disabled || !asked(field) || field.value !== "");
+  }
+
   focus(): void {
     this.#document.activeElement = this;
   }
 
+  /** Opens it as a browser does a long one: scrolled to its end, where what it gives the focus is. */
   showModal(): void {
     this.shows++;
     this.open = true;
+    this.scrollTop = this.children.length > 0 ? 4060 : 0;
   }
 
   /** Closes it now, and tells of it after, as a browser does: what closed may be open again by then. */
@@ -346,5 +367,6 @@ export function fakeDocument(): FakeDocument {
   (globalThis as Json).location = { origin: "https://home.example" };
   (globalThis as Json).document = document;
   (globalThis as Json).addEventListener = (type: string, run: Listener) => void document.heard.push([type, run]);
+  (globalThis as Json).requestAnimationFrame = (run: () => void) => setImmediate(run);
   return document;
 }

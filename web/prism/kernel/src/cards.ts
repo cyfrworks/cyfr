@@ -103,6 +103,8 @@ export class Guard {
   readonly #pressed = new WeakMap<object, Pressed>();
   /** What a key presses now, as it comes up: the one click that is taken whole. */
   #pressing: HTMLElement | undefined;
+  /** Where Enter is down for a way of writing, as it takes a word of it: what a browser makes of that key there is no press. */
+  #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
   #away = false;
   readonly #now: () => number;
@@ -146,8 +148,9 @@ export class Guard {
     };
     page.addEventListener("keydown", (event) => {
       const { key, code, repeat, target, isComposing, keyCode } = event as KeyboardEvent;
-      // A key that belongs to a way of writing, as Enter that takes a word of it, is that way's own, and no press.
-      if (isComposing || keyCode === 229) return;
+      // A key that belongs to a way of writing, as Enter that takes a word of it, is that way's own, and no press. Some browsers send the form it is in all the same: that is held back until the key is up.
+      if (isComposing || keyCode === 229) return void ((code || key).endsWith("Enter") && (this.#writing = target));
+      this.#writing = undefined;
       const by = code || key;
       const pressed = keyed(key, target);
       // The key is the guard's to press with: its browser clicks nothing for it.
@@ -162,6 +165,7 @@ export class Guard {
     page.addEventListener("keyup", (event) => {
       const { key, code, target } = event as KeyboardEvent;
       const press = this.#press;
+      if ((code || key).endsWith("Enter")) this.#writing = undefined;
       if (keyed(key, target)) event.preventDefault();
       // What comes up is let go wherever it comes up, and presses only where it went down.
       if (press?.by !== (code || key)) return;
@@ -217,7 +221,7 @@ export class Guard {
   on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, free = false, within: Node = control): Control {
     const heard = (event: Event) => {
       if (event.type === "auxclick" && (event as MouseEvent).button !== 1) return;
-      if (this.#counts(event, control, free)) pressed(event);
+      if (this.#counts(event, control, free, within)) pressed(event);
       else event.preventDefault();
     };
     this.#pressed.set(within, { control, free });
@@ -231,11 +235,11 @@ export class Guard {
     return this.on(el("button", { type: "button", ...attributes }, label), pressed, free);
   }
 
-  /** Whether the click that is heard now on `control` presses it. */
-  #counts(event: Event, control: HTMLElement, free: boolean): boolean {
+  /** Whether the click that is heard now on `control`, whose press may begin `within`, presses it. */
+  #counts(event: Event, control: HTMLElement, free: boolean, within: Node): boolean {
     if (this.#pressing === control) return true;
-    // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole.
-    if (!((event as MouseEvent).detail > 0)) return free || !this.holds;
+    // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter as it takes a word in a field, which is that field's.
+    if (!((event as MouseEvent).detail > 0)) return !(this.#writing && within.contains(this.#writing as Node)) && (free || !this.holds);
     // A pointer's click is the press of the pointer that went down on this control and came up on it, by the button that clicks. Not every browser says which pointer clicked, so the one that came up last is it.
     const press = this.#up;
     this.#press = this.#up = undefined;
@@ -288,18 +292,24 @@ export class SystemLayer {
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
+  /** What the shown card is made of, its safe answer the first of its buttons. */
+  #made: HTMLElement[] = [];
+  /** How far down the shown card its reader is. */
+  #at = 0;
+  /** How often the card was shown this moment: what scrolls it now is its browser, on the way to what has the focus. */
+  #settling = 0;
   #busy = false;
 
   constructor(answers: Answers) {
     this.#answers = answers;
+    this.dialog.addEventListener("scroll", () => {
+      if (this.dialog.open && !this.#settling) this.#at = this.dialog.scrollTop;
+    });
     // Only an answer closes a card. A browser closes one all the same when Escape is pressed again, or before
     // anything else was: a card that is still asked is shown again as it closes, its approving answers waiting anew.
     this.dialog.addEventListener("cancel", (event) => event.preventDefault());
     this.dialog.addEventListener("close", () => {
-      if (!this.#shown || this.dialog.open) return;
-      this.dialog.showModal();
-      this.#answers.guard.arm();
-      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
+      if (this.#shown && !this.dialog.open) this.#show(this.#at);
     });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
@@ -322,9 +332,29 @@ export class SystemLayer {
   /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */
   raise(): void {
     if (!this.dialog.open) return;
+    const at = this.dialog.scrollTop;
     this.dialog.close();
-    this.dialog.showModal();
+    this.#show(at);
+  }
+
+  /** Shows the card `at` that far down, its approving answers waiting anew and its safe answer under the focus. A browser scrolls a dialog it opens to what has the focus there, at once or a moment after, whatever it is asked: so the dialog is opened empty, the card is put in it then, and it is put where it belongs again once its browser has done that, before it is drawn. */
+  #show(at: number): void {
+    if (!this.dialog.open) {
+      this.dialog.replaceChildren();
+      this.dialog.showModal();
+    }
+    this.dialog.replaceChildren(...this.#made);
     this.#answers.guard.arm();
+    (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
+    const put = () => void (this.dialog.scrollTop = this.#at);
+    this.#at = at;
+    this.#settling++;
+    put();
+    setTimeout(put, 0);
+    requestAnimationFrame(() => {
+      put();
+      this.#settling--;
+    });
   }
 
   /** The session is over: nothing is asked any more. */
@@ -350,7 +380,7 @@ export class SystemLayer {
     const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
-    this.dialog.replaceChildren(
+    this.#made = [
       el("h2", { id: "card-title" }, first.title),
       el("p", { id: "card-sentence" }, first.sentence ?? ""),
       el("dl", {}, ...facts),
@@ -358,12 +388,9 @@ export class SystemLayer {
       status,
       el("div", { class: "answers" }, ...buttons),
       this.notice,
-    );
-    if (!this.dialog.open) this.dialog.showModal();
-    this.#answers.guard.arm();
-    // A card longer than its window is read from its beginning: the safe answer has the focus where it stands, and nothing is scrolled to it.
-    (buttons.find((_, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus({ preventScroll: true });
-    this.dialog.scrollTop = 0;
+    ];
+    // A card longer than its window is read from its beginning.
+    this.#show(0);
   }
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {

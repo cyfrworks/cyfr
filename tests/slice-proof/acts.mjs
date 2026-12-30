@@ -6,9 +6,9 @@
 // methods they name and pairs a chat with one of their bots.
 
 import { click, says } from "../../web/prism/test/browser.mjs";
-import { APP, FORM, person as prisms } from "../../web/prism/test/person.mjs";
+import { APP, FORM, GUARD_MS, person as prisms, send } from "../../web/prism/test/person.mjs";
 
-/** In the kernel: fills the secret form and submits it. */
+/** In the kernel: fills the secret form. */
 function fill(kind, name, secret, hosts, methods) {
   const of = document.querySelector("dialog.form select");
   of.value = kind;
@@ -19,17 +19,15 @@ function fill(kind, name, secret, hosts, methods) {
   // A signing secret is sent nowhere, and its form asks for no address.
   if (to) to.value = hosts;
   if (by) by.value = methods;
-  document.querySelector("dialog.form form").requestSubmit();
 }
 
-/** In the kernel: picks, each by its name, the chat app, the bot and what that app needs beside, in the pairing form's order, and submits it. */
+/** In the kernel: picks, each by its name, the chat app, the bot and what that app needs beside, in the pairing form's order. */
 function pick(...names) {
   for (const [nth, name] of names.entries()) {
     const field = document.querySelectorAll("dialog.form select")[nth];
     field.value = [...field.options].find(({ text }) => text === name).value;
     field.dispatchEvent(new Event("change"));
   }
-  document.querySelector("dialog.form form").requestSubmit();
 }
 
 /** What is done in `page` at the home whose kernel document's address matches `kernel`. */
@@ -43,6 +41,7 @@ export function person(page, kernel) {
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
     await page.call(kernel, fill, kind, name, secret, hosts, methods);
+    await page.call(kernel, send, GUARD_MS);
     await answer("Store this credential", "Sign");
     await sign();
     await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
@@ -55,6 +54,7 @@ export function person(page, kernel) {
     await page.call(APP, click, "button", "Pair a chat");
     await page.waitFor(kernel, "the pairing form", says, FORM, "Pair a chat");
     await page.call(kernel, pick, app, bot, ...beside);
+    await page.call(kernel, send, GUARD_MS);
   }
 
   /** The same, signed for. Answers what they are shown once: the code and, for an app that posts what is written to it, the address and the word to give it. */

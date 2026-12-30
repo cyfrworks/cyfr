@@ -11,7 +11,8 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, until, watchedBy, wired } from "./fakes.ts";
+import { refused } from "../src/wire/rejection.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, hand, send, settle, unguarded, until, watchedBy, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
 
 const HOME = "abcdefghijklmnop";
@@ -175,7 +176,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(unguarded()), () => {});
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -189,7 +190,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   hosts!.value = "API.OpenAI.com, api.example.com";
   paths!.value = "/v1/";
   methods!.value = "post";
-  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  send(dialog);
 
   const asked = home.sent.at(-1) as Json;
   assert.deepEqual([asked.op, asked.args], ["vault.intake", {}]);
@@ -227,7 +228,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
     ["external", "A script or app of your own"],
     [put.args.entry, "OpenAI"],
   ]);
-  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  send(dialog);
   assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args], ["channel.pair", { platform: "telegram", bot: put.args.entry }]);
 });
 
@@ -236,7 +237,7 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(unguarded()), () => {});
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [["ent_bot", "Bot", "chat"], ["ent_app", "App token", "chat"], ["ent_sign", "App secret", "signing"], ["ent_key", "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: "ent_old", name: "Old secret", kind: "signing", state: "revoked" });
@@ -248,8 +249,8 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
     const selects = () => dialog.querySelectorAll("select");
     const choose = (at: number, value: string) => ((selects()[at] as FakeElement).value = value, selects()[at]?.dispatch("change"));
     const labels = () => dialog.querySelectorAll("label").map((label) => [label.querySelectorAll("span")[0]?.textContent, label.querySelectorAll("option").map((option) => option.getAttribute("value"))]);
-    const send = () => (dialog.querySelectorAll("form")[0]?.dispatch("submit"), home.sent.at(-1) as Json);
-    return { choose, labels, send };
+    const sends = () => (send(dialog), home.sent.at(-1) as Json);
+    return { choose, labels, sends };
   };
   const cases = [
     ["telegram", [], {}],
@@ -258,18 +259,18 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
     ["whatsapp", [["Signed with", ["ent_sign"]]], { signed_with: "ent_sign" }],
   ] as const;
   for (const [platform, asks, beside] of cases) {
-    const { choose, labels, send } = await pair(held);
+    const { choose, labels, sends } = await pair(held);
     // Another was chosen first: nothing of what it needs is left.
     for (const other of ["slack", "whatsapp", platform]) choose(0, other);
     assert.deepEqual(labels().slice(2), asks, platform);
     if (platform === "slack") choose(2, "ent_app");
-    const { op, args } = send();
+    const { op, args } = sends();
     assert.deepEqual([op, args], ["channel.pair", { platform, bot: "ent_bot", ...beside }]);
   }
   // Where there is none, none is named, and the home says what is missing.
-  const { choose, send } = await pair(held.slice(0, 1));
+  const { choose, sends } = await pair(held.slice(0, 1));
   choose(0, "whatsapp");
-  assert.deepEqual(send().args, { platform: "whatsapp", bot: "ent_bot" });
+  assert.deepEqual(sends().args, { platform: "whatsapp", bot: "ent_bot" });
 
   // An app that posts what is written to it is given the address and the word, once: this is the one page that has them.
   const unpaired = { channel: "std_1", code: "PAIR-4729", expires_at: 1, verify_token: "v".repeat(22) };
@@ -285,7 +286,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(unguarded()), () => {});
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -298,7 +299,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const lets = ["writes as you", "in any thread you sit in", "stop your Aqua", "refuse whatever waits for your answer", "allow something once only where you let it in Security"];
   for (const can of lets) assert.ok(dialog.textContent.includes(can), can);
   (dialog.querySelectorAll("input")[0] as FakeElement).value = " Backup script ";
-  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  send(dialog);
   await settle();
   const { op, args } = home.sent.at(-1) as Json;
   assert.deepEqual([op, args], ["channel.create", { label: "Backup script" }]);
@@ -327,12 +328,13 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(unguarded()), () => {});
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
+  for (const field of dialog.querySelectorAll("input")) if (field.attributes.has("required")) field.value = "api.example.com";
   (dialog.querySelectorAll("input")[1] as FakeElement).value = SECRET;
-  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  send(dialog);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR cannot keep secrets right now.", stage: "handler" } });
   await settle();
   assert.equal(dialog.open, true);
@@ -344,7 +346,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(await filled, { state: "closed" });
   const before = home.sent.length;
   assert.deepEqual(dialog.querySelectorAll("label").map((label) => label.querySelectorAll("span")[0]?.textContent), ["Chat app"]);
-  dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  send(dialog);
   await settle();
   assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Add your bot's token as a credential first."]);
   // What was said of one app is gone once another is chosen.
@@ -379,7 +381,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
 });
 
 /** The kernel's forms over a fake home. */
-function forms_() {
+function forms_(clock: () => number = unguarded()) {
   fakeDocument();
   const { sync, home } = wired();
   sync.start();
@@ -387,9 +389,9 @@ function forms_() {
   const store = new FakeStore();
   /** Where the page was left for. */
   const left: string[] = [];
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url)), () => false, new Guard(() => performance.now()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url)), () => false, new Guard(clock), () => {});
   const dialog = forms.dialog as unknown as FakeElement;
-  const submit = () => dialog.querySelectorAll("form")[0]?.dispatch("submit");
+  const submit = () => send(dialog);
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
   const ops = () => home.sent.filter(({ t }) => t === "call").map(({ op }) => op);
   /** The field that is asked for as `label`, the nth of that name. */
@@ -401,58 +403,91 @@ function forms_() {
   return { forms, dialog, home, store, left, submit, button, ops, field, labels, choose, answer, said };
 }
 
-test("a form is sent by a press of its key, or by Enter in a field as it comes up, once it has stood for its guard, and by no key held down", (t) => {
+test("a form is sent by a press of its key, or by Enter in a field as it comes up, once it has stood for its guard, and by no key held down", async (t) => {
   t.after(() => mock.restoreAll());
-  const { forms, dialog, button } = forms_();
+  const { forms, dialog, button } = forms_(() => performance.now());
   const page = (globalThis.document as unknown as FakeDocument).createElement("window");
   forms.guard.watch(watchedBy(page), () => false);
   const keys = hand(page);
-  void forms.share();
-  const [what] = dialog.querySelectorAll("input") as [FakeElement];
-  const send = button("Continue");
-  /** What a browser does with the form's key once its click was heard: it sends the form where nothing prevented that. */
-  let sent = 0;
-  send.addEventListener("click", (event) => void (event.defaultPrevented || sent++));
+  const what = (globalThis.document as unknown as FakeDocument).createElement("input");
+  what.setAttribute("required", "");
+  let asked = 0;
+  void forms.ask("A word", "Say one.", [what as unknown as HTMLElement], async () => (asked++, { refusal: refused("invalid_argument", "not_a_word", "That is no word.") }));
+  const key = button("Continue");
+  /** How often the form was sent, once what it was answered is heard and it may be sent again. */
+  const sent = async () => (await settle(), asked);
+  what.value = "word";
   // A click that was on its way before the form was there sends nothing.
-  send.click();
-  assert.equal(sent, 0);
+  key.click();
+  assert.equal(await sent(), 0);
   const now = performance.now();
   mock.method(performance, "now", () => now + GUARD_MS);
   // Enter that was down before it sends nothing either, however long it is held.
-  keys.enter(what, true, send);
-  keys.enter(what, true, send);
+  keys.enter(what, true, key);
+  keys.enter(what, true, key);
   keys.release(what, "Enter");
-  assert.equal(sent, 0);
+  assert.equal(await sent(), 0);
   // A value of several words is typed: a space in a field is a letter, and no press of anything.
   keys.space(what);
   keys.release(what, " ");
   // Enter in a field sends it as it comes up, and not while it is down.
-  keys.enter(what, false, send);
-  assert.equal(sent, 0);
+  keys.enter(what, false, key);
+  assert.equal(await sent(), 0);
   keys.release(what, "Enter");
-  assert.equal(sent, 1);
+  assert.equal(await sent(), 1);
   // Enter that takes a word of a way of writing is that way's own: the form is not sent as it goes down, nor as it comes up once the word is taken.
   const composing = page.dispatch("keydown", { target: what, key: "Enter", code: "Enter", isComposing: true, keyCode: 229 });
+  // Where a browser sends the form for that Enter all the same, by a click on its key that no pointer made and by the form's own event, neither is a press of it.
+  key.click();
+  const browsers = dialog.querySelectorAll("form")[0]?.dispatch("submit");
   keys.release(what, "Enter");
-  assert.deepEqual([composing.defaultPrevented, sent], [false, 1]);
-  keys.enter(what, false, send);
+  assert.deepEqual([composing.defaultPrevented, browsers?.defaultPrevented, await sent()], [false, true, 1]);
+  keys.enter(what, false, key);
   keys.release(what, "Enter");
-  assert.equal(sent, 2);
+  assert.equal(await sent(), 2);
   // Held until it repeats, it sends nothing more.
   keys.space(what);
-  keys.enter(what, false, send);
-  keys.enter(what, true, send);
+  keys.enter(what, false, key);
+  keys.enter(what, true, key);
   keys.release(what, "Enter");
   keys.release(what, " ");
-  assert.equal(sent, 2);
-  keys.down(send);
-  keys.up(send);
-  assert.equal(sent, 3);
+  assert.equal(await sent(), 2);
+  keys.down(key);
+  keys.up(key);
+  assert.equal(await sent(), 3);
+  // A press sends nothing while what the form asks for is not filled in.
+  what.value = "";
+  keys.down(key);
+  keys.up(key);
+  assert.equal(await sent(), 3);
   // Cancel needs a press whole, and waits for nothing.
   forms.guard.arm();
   keys.down(button("Cancel"));
   keys.up(button("Cancel"));
   assert.equal(dialog.open, false);
+});
+
+test("the form for a secret takes the application down before it is drawn, whoever opens it", () => {
+  fakeDocument();
+  const { sync } = wired();
+  /** Whether the form was open each time the application was taken down. */
+  const down: boolean[] = [];
+  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(unguarded()), () => void down.push(forms.dialog.open));
+  const dialog = forms.dialog as unknown as FakeElement;
+  const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
+  // The application asks for it.
+  void forms.secret();
+  assert.deepEqual([down, title()], [[false], "Add a credential"]);
+  forms.end();
+  // An account was to be connected and the answer was lost: the kernel offers to start again, and opens the form itself.
+  forms.done({ op: "vault.authorize", args: {}, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } });
+  assert.deepEqual([down.length, title()], [1, "That may have been done"]);
+  dialog.querySelectorAll("button").find((made) => made.textContent === "Start again")?.click();
+  assert.deepEqual([down.length, title(), dialog.querySelectorAll("input").some((field) => field.getAttribute("type") === "password")], [2, "Add a credential", true]);
+  // Neither other form takes it down.
+  forms.end();
+  void forms.share();
+  assert.equal(down.length, 2);
 });
 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
@@ -543,7 +578,7 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   assert.equal(typedIn.value, "", "a secret that is asked for no more is in no field");
   button("Add another").click();
   for (const nth of [0, 1]) field("Name of this secret", nth).value = "one";
-  field("Secret", 1).value = SECRET;
+  for (const nth of [0, 1]) field("Secret", nth).value = SECRET;
   submit();
   await settle();
   assert.equal(said(), "Give each secret of the bundle a name of its own.");
@@ -560,6 +595,7 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   button("Take away").click();
   assert.deepEqual([extra.value, labels(), field("Secret").value, button("Take away")], ["", ["Name", "Kind", "Name of this secret", "Secret", "Provider (optional)"], "kept", undefined]);
   choose("oauth_client");
+  for (const [label, value] of [["Provider", "id.example"], ["Client ID", "one"], ["Secret", SECRET], ["Its sign-in page", "https://id.example/in"]] as const) field(label).value = value;
   field("Where it trades").value = "http://id.example/token";
   submit();
   await settle();

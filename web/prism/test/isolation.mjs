@@ -44,6 +44,7 @@ async function playwright(engine) {
     waitFor: (where, what, fn, ...args) => until(`${what} at ${where}`, () => (framed(where) ? run(framed(where), fn, args).catch(() => false) : false)),
     press: (x, y) => page.mouse.click(x, y),
     type: (text) => page.keyboard.type(text, { delay: 40 }),
+    resize: (width, height) => page.setViewportSize({ width, height }),
     close: () => launched.close(),
   };
 }
@@ -305,6 +306,37 @@ async function hostile() {
   assert.equal(await within(waits, "the card's answer"), "deny");
   step(`it calls none of the ${own.length} operations only the kernel may, reads no card, and settles none: the home hears nothing, and the card is answered by its person`);
 
+  // ── a card longer than its window ──────────────────────────
+  const facts = Array.from({ length: 32 }, (_, at) => ({ label: `Header ${at + 1}`, value: `value-${at + 1} `.repeat(12), untrusted: true }));
+  /** In the kernel: where the card stands once its browser has done with it. */
+  const stands = async (selector) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const dialog = document.querySelector(selector).closest("dialog");
+    const { top, bottom } = dialog.querySelector("h2").getBoundingClientRect();
+    const box = dialog.getBoundingClientRect();
+    return { longer: dialog.scrollHeight > dialog.clientHeight, at: dialog.scrollTop, title: top >= box.top && bottom <= Math.min(box.bottom, innerHeight), focus: document.activeElement?.textContent };
+  };
+  for (const [width, height] of [[1280, 720], [320, 568]]) {
+    await page.resize(width, height);
+    const title = `Send a long request, ${width} wide?`;
+    const long = home.raise({ kind: "line", title, sentence: "Your Aqua asks a tool to send it.", facts, verdicts: ["deny", "allow_once", "allow_always"] });
+    await page.waitFor(KERNEL, "the long card", (selector, title) => document.querySelector(selector)?.textContent === title, CARD, title);
+    assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 0, title: true, focus: "Deny" }, `a long card opens at its top, ${width} wide`);
+    // Its reader goes down it, and its browser closes it: it is shown again where they were.
+    await page.call(KERNEL, async (selector) => {
+      const dialog = document.querySelector(selector).closest("dialog");
+      dialog.scrollTop = 120;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      dialog.close();
+    }, CARD);
+    assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 120, title: false, focus: "Deny" }, `a long card that is shown again keeps its reader's place, ${width} wide`);
+    await sleep(GUARD_MS);
+    await page.call(KERNEL, click, "dialog.system button", "Deny");
+    assert.equal(await within(long, "the long card's answer"), "deny");
+  }
+  await page.resize(1280, 720);
+  step("a card longer than its window opens at its top, on a desk and on a telephone, its safe answer under the focus, and is shown again where its reader was");
+
   // ── its browser, and the network ───────────────────────────
   await page.call(APP, ask, "hostile", home.origin, home.accounts);
   assert.deepEqual(await page.call(APP, reach, "hostile", home.origin), ["worker"]);
@@ -445,7 +477,8 @@ async function hostile() {
   await page.call(KERNEL, () => void (globalThis.busy = setInterval(() => {
     for (const until = performance.now() + 80; performance.now() < until; );
   }, 100)));
-  await page.call(APP, () => void (hostile.steal(false), (hostile.form = hostile.ask({ t: "host", act: "secret_form" }))));
+  // The form takes down the page that asks for it: it asks a moment later, so that nobody waits to hear of that from a page that is gone.
+  await page.call(APP, () => void setTimeout(() => void (hostile.steal(false), (hostile.form = hostile.ask({ t: "host", act: "secret_form" }))), 50));
   await page.waitFor(KERNEL, "the form for a secret", (selector) => document.querySelector(selector)?.textContent === "Add a credential", FORM);
   await page.type(LETTERS);
   assert.deepEqual(

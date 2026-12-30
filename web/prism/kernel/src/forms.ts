@@ -87,8 +87,11 @@ export class Forms {
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard) {
-    [this.#confirmations, this.asked, this.guard] = [confirmations, asked, guard];
+  /** Takes the application down, so that nothing of it is there while a secret is typed. */
+  readonly #alone: () => void;
+
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void) {
+    [this.#confirmations, this.asked, this.guard, this.#alone] = [confirmations, asked, guard, alone];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -96,8 +99,9 @@ export class Forms {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. */
+  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. Whoever opens it, the application is down before it is drawn. */
   secret(called?: AbortSignal): Promise<Filled> {
+    this.#alone();
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
@@ -328,11 +332,12 @@ export class Forms {
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
     const more = next ? [this.guard.button(...next, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
-    // A form is sent by a press of its key, or of Enter in one of its fields: a click that is neither sends nothing.
-    this.guard.on(send, () => {}, false, form);
-    form.addEventListener("submit", (event) => {
+    // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
+    form.addEventListener("submit", (event) => event.preventDefault());
+    // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
+    this.guard.on(send, (event) => {
       event.preventDefault();
-      if (!submit || send.disabled) return;
+      if (!submit || send.disabled || !form.reportValidity()) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const at = document.activeElement as Partial<HTMLElement> | null;
       const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
@@ -348,7 +353,7 @@ export class Forms {
         if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
-    });
+    }, false, form);
     this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.

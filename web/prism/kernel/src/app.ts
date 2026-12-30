@@ -34,8 +34,6 @@ export interface Between {
   draft(draft: string): void;
   /** Holds which page of the application its person is on. */
   page(page: Page): void;
-  /** Takes the application's page down before a form that a secret is typed in is drawn: with no page there is nobody to listen. What it asked stays asked. */
-  alone(): void;
 }
 
 /** What is open under a number of the application's: a call, a stream by the socket's number for it, or an `asset` or a `host`, which can be called off. */
@@ -247,7 +245,6 @@ export class Bridge {
       case "security":
         return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
       case "secret_form":
-        this.#on.alone();
         return { ok: await forms.secret(called) };
       default:
         return { ok: await forms[({ pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
@@ -325,13 +322,13 @@ export class Bridge {
   }
 }
 
-/** The application's frame: sandboxed, with no permission and one port. */
-export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } {
+/** The application's frame: sandboxed, with no permission and one port. `came` says that it has loaded all it was going to, whether or not that is an application. */
+export function mount(stage: HTMLElement, app: string, heard: (data: unknown) => void, came = () => {}): { tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } {
   const frame = el("iframe", { sandbox: "allow-scripts", allow: "", referrerpolicy: "no-referrer", title: "CYFR", src: `/_app/${app}/index.html` });
   const { port1: port, port2: theirs } = new MessageChannel();
   port.onmessage = (event) => heard(event.data);
   // An opaque origin has no name to post to. The port goes to the first page the frame loads.
-  frame.addEventListener("load", () => frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), { once: true });
+  frame.addEventListener("load", () => (frame.contentWindow?.postMessage({ cyfr: "port" }, "*", [theirs]), came()), { once: true });
   stage.prepend(frame);
   return {
     tell: (message, bytes = []) => port.postMessage(message, bytes),
