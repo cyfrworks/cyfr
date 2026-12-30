@@ -134,14 +134,15 @@ export function patchesOf(shape: BufferGeometry): Patch {
 /** What a box is worked out with. It is asked for each part at every frame, and makes none of these anew. */
 const [carry, stretch, moved, wider, middle, half, end, origin, shares] = [new Matrix4(), new Matrix3(), new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector4()];
 
-/** Takes how far the morphs of a part move points of its shape now, by as much of each as there is: about `moved`, and at most `wider` off from there. */
+/** Takes how far the morphs of a part move points of its shape now, by as much of each as there is: about `moved`, and at most `wider` off from there. Morphs that turn normals alone move none. */
 function morph({ morphTargetInfluences = [] }: Mesh | Line | Points, { morphs }: Reach): void {
   moved.set(0, 0, 0);
   wider.set(0, 0, 0);
-  for (const [nth, much] of morphTargetInfluences.entries()) {
+  for (let from = 0; from < morphs.length; from += 6) {
+    const much = morphTargetInfluences[from / 6] ?? 0;
     if (much === 0) continue;
-    middle.fromArray(morphs, nth * 6);
-    half.fromArray(morphs, nth * 6 + 3);
+    middle.fromArray(morphs, from);
+    half.fromArray(morphs, from + 3);
     moved.addScaledVector(middle, much / 2).addScaledVector(half, much / 2);
     wider.addScaledVector(half.sub(middle), Math.abs(much) / 2);
   }

@@ -374,6 +374,35 @@ test("a skinned part whose weights do not add up to one is met where it is drawn
   }
 });
 
+test("a skinned part with a morph that turns only its normals is drawn and met where it stands, and nothing of it is looked at elsewhere", async () => {
+  /** The plate two metres along X, on a bone that has not moved, with `targets` made for it. */
+  const file = (targets: (file: GlbFile) => object[], weights: number[]) => plate((file) => {
+    carry(file);
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3");
+    Object.assign(mesh.primitives[0], { targets: targets(file) });
+    mesh.weights = weights;
+  });
+  const turns = (file: GlbFile) => ({ NORMAL: file.list(new Float32Array([0, 0.25, 0, 0, 0.25, 0, 0, 0.25, 0, 0, 0.25, 0]), "VEC3") });
+  const moves = (file: GlbFile) => ({ POSITION: file.list(new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0]), "VEC3") });
+  for (const [as, stands, bytes] of [
+    ["turned", 2, file((file) => [turns(file)], [-2])],
+    // Beside it, a morph that moves its points counts as much as it is named to, in the order the file has them.
+    ["turned, and then moved", 6, file((file) => [turns(file), moves(file)], [-2, 4])],
+    ["moved, and then turned", 6, file((file) => [moves(file), turns(file)], [4, -2])],
+  ] as const) {
+    const { built, pick } = await scene([bracket()], bytes);
+    const points = skinnedIn(built)[0]?.geometry.getAttribute("position");
+    assert.ok(points);
+    let looked = 0;
+    const read = points.getX.bind(points);
+    points.getX = (nth) => (looked++, read(nth));
+    const press = (x: number) => ((looked = 0), { met: pick([x, 0.25, 5])?.node, looked: looked > 0 });
+    assert.deepEqual([drawnAt(built, stands), press(stands + 0.75)], [[true], { met: "bracket", looked: true }], as);
+    assert.deepEqual([drawnAt(built, stands + 20), press(stands + 20.75)], [[false], { met: undefined, looked: false }], as);
+  }
+});
+
 test("a press on a large morphed model looks at the few points near the ray, and drawing it looks at none", async () => {
   // Two morphs: one spreads the sheet out to every side, and one bows it.
   const { positions, order } = sheet();
