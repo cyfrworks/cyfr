@@ -15,7 +15,7 @@ import { People } from "../src/people.ts";
 import { threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
-import { begun } from "../../shared/src/names.ts";
+import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
@@ -1289,12 +1289,15 @@ test("groups that read alike in the list say when each was begun, and no other t
   const sits = (thread: string, more: Json) => ({ thread, kind: "group", seated: 1, others: [], archived: false, aqua_listens: true, ...more });
   const plans = { title: "Plans", seated: 5, others: [OTHER_PERSON] };
   const threads = [sits(at(1), plans), sits(at(2), plans), sits(at(3), { ...plans, seated: 4 }), sits(at(4), { title: "Alone" }), sits(at(5), { title: "Alone" }), sits(at(6), { kind: "pair", title: "Plans", seated: 2, others: [OTHER_PERSON] })];
+  // Two that were begun in one second, and in one millisecond.
+  const [same, twin] = [at(7), at(7).replace(/.{4}$/, "0000")] as [string, string];
+  threads.push(sits(same, { title: "Same" }), sits(twin, { title: "Same" }));
   const { body, heading, reading } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } }, "shared_thread.everyone": { everyone: { people: [{ person: OTHER_PERSON, name: "bob" }], more: false } } });
   const list = body.classed("threads")[0] as Page;
   const rows = () => (list.classed("thread-group").find((group) => group.tagged("h2")[0]?.textContent === "Shared threads") as Page).classed("thread-link");
   const beside = () => rows().map((row) => row.tagged("small").map(({ textContent }) => textContent).join(" · "));
-  assert.deepEqual(beside(), [`With @bob and 3 more · Begun ${begun(at(1))}`, `With @bob and 3 more · Begun ${begun(at(2))}`, "With @bob and 2 more", `Begun ${begun(at(4))}`, `Begun ${begun(at(5))}`, "With @bob"]);
-  assert.equal(new Set(rows().map((row) => row.getAttribute("title"))).size, 6);
+  assert.deepEqual(beside(), [`With @bob and 3 more · Begun ${begun(at(1))}`, `With @bob and 3 more · Begun ${begun(at(2))}`, "With @bob and 2 more", `Begun ${begun(at(4))}`, `Begun ${begun(at(5))}`, "With @bob", `Begun ${begun(at(7))} (2 of 2)`, `Begun ${begun(at(7))} (1 of 2)`].map(asRead));
+  assert.equal(new Set(rows().map((row) => row.getAttribute("title"))).size, 8);
   // It is heard as well as seen, and is the thread that its press opens.
   assert.equal(rows()[1]?.getAttribute("aria-description"), beside()[1]);
   rows()[1]?.click();

@@ -11,7 +11,7 @@ import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { isShared, why } from "./thread.ts";
-import { type Choice, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
+import { type Choice, apart, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
 export const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
@@ -418,8 +418,10 @@ export class Threads {
         return { id, label: title ?? seat ?? "Shared thread", seat, isPair: other !== undefined };
       });
       return rows.map(({ id, label, seat, isPair }) => {
-        const isAlike = !isPair && rows.some((other) => other.id !== id && !other.isPair && other.label === label && other.seat === seat);
-        return open(label, { page: "thread", thread: id }, isPair ? "person" : "shared", seat, isPair, isAlike ? `Begun ${begun(id)}` : "");
+        const alike = isPair ? [] : rows.filter((other) => !other.isPair && other.label === label && other.seat === seat);
+        // Those that were begun in one moment are numbered.
+        const since = alike.length > 1 ? apart(alike.map(({ id }) => [id, `Begun ${begun(id)}`]), []).find(([of]) => of === id)?.[1] : "";
+        return open(label, { page: "thread", thread: id }, isPair ? "person" : "shared", seat, isPair, since);
       });
     };
     const daily = open("Today", { page: "thread" }, "today");

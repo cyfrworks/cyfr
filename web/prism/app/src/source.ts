@@ -190,7 +190,9 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
         over: {
           async there() {
             const now = await stoodAt(path, () => `${path} was changed elsewhere since you opened it. ${KEPT}`);
-            return now.now ? now : { ...now, now: { says: `${path} was removed elsewhere since you opened it. ${KEPT}`, shown: [], send: "Write it again" } };
+            // A source is at no revision where there is none: what is written then begins it anew.
+            const gone = now.revision === 0 ? `The whole source of ${own}` : path;
+            return now.now ? now : { ...now, now: { says: `${gone} was removed elsewhere since you opened it. ${KEPT}`, shown: [], send: "Write it again" } };
           },
         },
       },

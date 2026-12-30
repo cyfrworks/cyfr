@@ -11,6 +11,7 @@ import { type Child, type View, button, el, sure } from "./dom.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
+import { endedAs, fielded } from "./lines.ts";
 import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
@@ -664,29 +665,6 @@ export function bytes(count: number): string {
   const at = count < 1000 ? 0 : Math.min(units.length - 1, Math.floor(Math.log10(count) / 3));
   if (count === 1) return "1 byte";
   return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
-}
-
-/** `text` with each line ended as a field of several lines ends it. */
-const fielded = (text: string) => text.replace(/\r\n?/g, "\n");
-
-/** `now`, which a field that held `text` says, with each line ended as `text` ends it: before the first change and after the last to the letter, and between them as its first line ends. */
-function endedAs(text: string, now: string): string {
-  const begun = fielded(text);
-  if (begun === text) return now;
-  const least = Math.min(begun.length, now.length);
-  let [head, tail] = [0, 0];
-  while (head < least && begun[head] === now[head]) head++;
-  while (tail < least - head && begun[begun.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-  /** Where in `text` stands what is at `at` in the field: a line that two characters end is one longer there. */
-  const inText = (at: number) => {
-    let more = 0;
-    for (const { index } of text.matchAll(/\r\n/g)) if (index - more < at) more++;
-    return at + more;
-  };
-  const end = /\r\n?|\n/.exec(text)?.[0] ?? "\n";
-  const ended = text.slice(0, inText(head)) + now.slice(head, now.length - tail).replaceAll("\n", end) + text.slice(inText(begun.length - tail));
-  // Of lines that end in several ways two ends may come to stand together and read as one: then a line would be lost.
-  return fielded(ended) === now ? ended : now;
 }
 
 /** Writes `text` into `field`, and reads what stands there. While nobody changed it that is `text` to the letter, and a text of several lines keeps the ends of its own: a field of several lines ends each its own way, and one of a single line leaves the ends out. */
