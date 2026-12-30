@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,13 +57,14 @@ var (
 	isMachines = regexp.MustCompile(`^(.*)/work/(?:rest/)?([a-z][a-z0-9]{0,15})/machines/keeper-[1-9][0-9]{0,9}/bound$`)
 )
 
+// notRoles are names of the tree's own, which no role has.
+var notRoles = []string{"keeper", "machines", "rest"}
+
 // ErrNoLocus is of a machine on which no Locus is seen to run. How many virtual machines run
 // is not known then: one that is not seen may have some.
 var ErrNoLocus = errors.New("no Locus is seen to run on this machine, by whose groups its virtual machines are counted")
 
 const (
-	// notRole is what is no role's name where a role's would be.
-	notRole = "rest"
 	// firstNamespace is the kernel's number of the process namespace that all others
 	// are in (PROC_PID_INIT_INO).
 	firstNamespace = "pid:[4026531836]"
@@ -242,7 +244,7 @@ func (m *Machine) isIn(pid string) (locus, group string, pages int64, err error)
 		return "", "", 0, errors.New("the kernel does not say whose it is")
 	}
 	of := isMachines.FindStringSubmatch(in)
-	if of == nil || of[2] == notRole {
+	if of == nil || slices.Contains(notRoles, of[2]) {
 		return "", "", 0, nil
 	}
 	if text, err = reads("statm"); err != nil {

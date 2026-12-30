@@ -32,7 +32,7 @@ type Credential struct {
 	// Live is whether the home may be known there.
 	Live bool
 	// Opening is the last opening of the home that By has said is its own, as the node that has
-	// the Locus heard: 0 on the node that has the home.
+	// the Locus heard: 0 where it has said none, and on the node that has the home.
 	Opening int64
 	// Silent is whether the home is known by By's word since something else than that word said
 	// so, as the node's operator, and By has yet to say of which opening it is. No handover that
@@ -205,8 +205,9 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 		if c.Term != was.Term || c.Epoch <= was.Epoch {
 			return &Behind{was.Term, was.Epoch}
 		}
+		// One that says no opening has not said which is its own.
 		says := c
-		says.Silent = false
+		says.Silent = was.Silent && c.Opening == 0
 		// It says less of itself than it did where its hostd.db was put back.
 		says.Opening = max(c.Opening, was.Opening)
 		return says.writes(tx)

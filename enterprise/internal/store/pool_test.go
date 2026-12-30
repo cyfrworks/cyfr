@@ -242,11 +242,11 @@ func TestAnOperatorSaysWhoseAHomeIsHere(t *testing.T) {
 	if err := heeds(s, of, "two", 7, true); !errors.As(err, &behind) || *behind != (Behind{Term: 1}) {
 		t.Errorf("it is heeded in the term before: %v", err)
 	}
-	must(t, s.Heed(Credential{Home: of, Node: "here", By: two, Term: 1, Epoch: 7, Live: true}, public("two"), true, nil))
+	must(t, s.Heed(Credential{Home: of, Node: "here", By: two, Term: 1, Epoch: 7, Live: true, Opening: 3}, public("two"), true, nil))
 	// It is that one's by now, and neither changes anything.
 	_, err := s.Unbind(of, "here", two)
 	must(t, errors.Join(err, s.Rebind(of, "here", two)))
-	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 1, 7, true, 0, false}) {
+	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 1, 7, true, 3, false}) {
 		t.Errorf("it is %+v", is)
 	}
 	own := home(1)
@@ -417,8 +417,14 @@ func TestWhomTheOperatorNamesIsHeardBeforeWhatItSigned(t *testing.T) {
 			s = open(t, path)
 			must(t, s.Rebind(of, "here", two.ID()))
 		}
-		must(t, s.Heed(Credential{Home: of, Node: "here", By: two.ID(), Term: term, Epoch: 1, Opening: own}, two.Public(), true, nil))
-		if is := boundAt(t, s, of); is != (Credential{of, "here", two.ID(), term, 1, false, own, false}) {
+		// It says something, and no opening: that is none.
+		must(t, s.Heed(Credential{Home: of, Node: "here", By: two.ID(), Term: term, Epoch: 1}, two.Public(), true, nil))
+		if is := boundAt(t, s, of); is != (Credential{of, "here", two.ID(), term, 1, false, 0, true}) {
+			t.Errorf("after %s, once it has said no opening, it is %+v", before, is)
+		}
+		third("once it has said no opening", own, false)
+		must(t, s.Heed(Credential{Home: of, Node: "here", By: two.ID(), Term: term, Epoch: 2, Opening: own}, two.Public(), true, nil))
+		if is := boundAt(t, s, of); is != (Credential{of, "here", two.ID(), term, 2, false, own, false}) {
 			t.Errorf("after %s, once it is heard, it is %+v", before, is)
 		}
 		third("once it is heard", own-1, false)

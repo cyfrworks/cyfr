@@ -586,12 +586,15 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 // of the next thing either.
 type unanswered struct{ error }
 
-// row is the home as it is written down.
+// row is the home as it is written down, or store.ErrRemoved where it is not.
 func (p *Pool) row(home string) (is store.Home, err error) {
 	all, err := p.Rows.Homes()
+	if err != nil {
+		return is, err // Which is no word of whether the home is here.
+	}
 	i := slices.IndexFunc(all, func(row store.Home) bool { return row.ID == home })
-	if err != nil || i < 0 {
-		return is, errors.Join(store.ErrRemoved, err)
+	if i < 0 {
+		return is, store.ErrRemoved
 	}
 	return all[i], nil
 }
@@ -618,16 +621,21 @@ func (p *Pool) lists(ctx context.Context, home, node string) error {
 // tells says one thing of the home's credential at the node, by the term and the epoch that are
 // drawn for it, and is what comes of it and what was said. Where the node is in another term, as
 // once the home has come to this one, or heard a later epoch than this one knows of, as from this
-// one before its hostd.db was put back, it is said once more by what is next there. Where it knows the home by another's word it is
-// shown, once, what those have signed that had the home before.
+// one before its hostd.db was put back, it is said once more by what is next there. Where it
+// knows the home by another's word it is shown, once, what those have signed that had the home
+// before.
 func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(heard *store.Behind) (term, epoch int64, err error)) (is reply, says ask, err error) {
+	// A home that has left this node is none of its own to say anything of but that it is known
+	// by this one's word no more: it has no opening of it, and shows nothing that would have its
+	// word count.
 	row, err := p.row(home)
-	if err != nil && !errors.Is(err, store.ErrRemoved) {
+	left := errors.Is(err, store.ErrRemoved)
+	if err != nil && !left {
 		return is, q, err
 	}
 	q.Opening = row.Generation
 	var heard *store.Behind
-	for behinds, shows := 0, p.Book != nil; ; {
+	for behinds, shows := 0, p.Book != nil && !left; ; {
 		if q.Term, q.Epoch, err = draws(heard); err != nil {
 			return is, q, err
 		}

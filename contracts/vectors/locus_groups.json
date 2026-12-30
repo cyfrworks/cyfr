@@ -16,6 +16,8 @@
     {"why": "what is around a VM's, in which no process is", "group": "/work/rest/backends/machines/keeper-40001"},
     {"why": "what a process within one could not make", "group": "/work/rest/backends/machines/keeper-40001/bound/machines/keeper-40002/bound"},
     {"why": "a role of that name, which there is none of", "group": "/work/rest/machines/keeper-40001/bound"},
+    {"why": "one of a role of that name", "group": "/work/rest/machines/machines/keeper-40001/bound"},
+    {"why": "one of a role that has the keeper's name, which there is none of", "group": "/work/rest/keeper/machines/keeper-40001/bound"},
     {"why": "one of that name in work", "group": "/work/machines/keeper-40001/bound"},
     {"why": "one that is not in work", "group": "/machines/keeper-40001/bound"},
     {"why": "the container's own", "group": "/"}

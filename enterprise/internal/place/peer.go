@@ -80,8 +80,8 @@ type ask struct {
 	Memory     int64 `json:"memory_bytes,omitempty"`
 	Processors int64 `json:"processors,omitempty"`
 	Pinned     bool  `json:"pinned,omitempty"`
-	// Opening is the last that the home had at the node that asks. No handover that one
-	// signed before it counts any more.
+	// Opening is the last that the home had at the node that asks, or 0 where that one says
+	// none. No handover that it signed before it counts any more.
 	Opening int64 `json:"opening,omitempty"`
 	// Handovers are what the nodes that had the home before signed, for one that knows it
 	// by the word of one of them.

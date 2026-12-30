@@ -4,6 +4,7 @@
 package place
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -1277,5 +1278,124 @@ func TestBothNodesCountAnewByTheOperatorsWord(t *testing.T) {
 				t.Errorf("it is counted by %+v", is)
 			}
 		})
+	}
+}
+
+// keepsake is the book of a node that shows what it has kept, and not what stands by the claim.
+type keepsake struct {
+	*places.Book
+	shown [][]byte
+}
+
+func (k *keepsake) Handovers(context.Context, string) ([][]byte, error) { return k.shown, nil }
+
+// A node had the home once and handed it to a fourth, which has kept what was signed for it. The
+// home went on, came to that node again and left it, while the one that keeps its disks was away.
+// Whoever of them speaks first once that is back, and whomever its operator named: what was signed
+// long ago has the fourth get nothing of the home, and who has the home is heeded.
+func TestAnOldHandoverIsOfNoUseWhoeverSpeaksFirst(t *testing.T) {
+	t.Parallel()
+	silent := func(*testing.T, *node, *node) {}
+	leaves := func(t *testing.T, b, _ *node) { b.settle(t.Context()) }
+	for what, one := range map[string]struct {
+		// names is whether the operator named the node between, and early whether that spoke
+		// while it had the home.
+		names, early bool
+		speaks       func(t *testing.T, b, c *node)
+	}{
+		"nobody has spoken yet":                     {speaks: silent},
+		"it spoke while it had the home":            {speaks: silent, early: true},
+		"the one that has the home spoke first":     {speaks: func(t *testing.T, b, c *node) { c.settle(t.Context()); b.settle(t.Context()) }},
+		"it speaks once the home has left it":       {speaks: leaves},
+		"so, and the operator had named it":         {speaks: leaves, names: true},
+		"it is named, and nobody has spoken of yet": {speaks: silent, names: true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			b, c, d := begins(t, "b", 0), begins(t, "c", 0), begins(t, "d", 0)
+			for _, one := range []*node{b, c, d} {
+				trust(t, one, k)
+			}
+			old := signs(t, b, home, d.self, 2)
+			goes(t, home, a, b)
+			if one.names {
+				must(t, k.Rebind(t.Context(), home, b.self))
+			}
+			if one.early {
+				b.settle(t.Context())
+			}
+			goes(t, home, b, c)
+			one.speaks(t, b, c)
+			d.has(home)
+			d.Book = &keepsake{d.book(), [][]byte{old}}
+			d.sees()
+			asks := d.opened(home)
+			if got := asks.place(question{node: k.self}); got.Is == placed || k.credential(home, k).By == d.self {
+				t.Errorf("it gets a place by what was signed two moves ago: %s, and the home is known by %+v", got.Is, k.credential(home, k))
+			}
+			d.over(asks.opening)
+			d.settle(t.Context())
+			defer k.passes()()
+			if err := d.Forget(t.Context(), home); !k.isKept(home) {
+				t.Errorf("it has had the home's disks deleted: %v", err)
+			}
+			c.settle(t.Context())
+			is := k.credential(home, k)
+			if (is.By != c.self) != one.names {
+				t.Errorf("the one that has the home is not heeded: %+v", is)
+			}
+			if one.names && !is.Silent {
+				t.Errorf("the one that the operator named has said no opening, and is taken to have: %+v", is)
+			}
+			// The operator names who has it, where they had named another.
+			must(t, k.Rebind(t.Context(), home, c.self))
+			c.sees()
+			has := c.opened(home)
+			has.is("who has the home", has.place(question{node: k.self}), placed, k)
+			c.over(has.opening)
+		})
+	}
+}
+
+// unread has the homes not be read, once.
+type unread struct {
+	Rows
+	was bool
+}
+
+func (r *unread) Homes() ([]store.Home, error) {
+	if !r.was {
+		r.was = true
+		return nil, errors.New("the disk says no")
+	}
+	return r.Rows.Homes()
+}
+
+// A node cannot read what homes it has at the moment that it is to say which opening it has one
+// by. It says nothing then, and says it the next time: that is not taken for a home that it has
+// not, nor for an opening.
+func TestWhatIsNotReadIsNotSaid(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	goes(t, home, a, b)
+	b.settle(t.Context())
+	old, err := b.Book.Handovers(t.Context(), home)
+	must(t, err)
+	taken(t, home, b, a)
+	must(t, k.Rebind(t.Context(), home, a.self))
+	was := k.credential(home, k)
+	rows := &unread{Rows: a.Rows}
+	a.Rows = rows
+	for _, when := range []string{"it is not read", "it is"} {
+		a.settle(t.Context())
+		if err := k.rows.Whose(home, k.self, b.self, true, old); !errors.As(err, new(*store.Elses)) {
+			t.Errorf("%s: what the node before was given counts: %v", when, err)
+		}
+		if is := k.credential(home, k); when == "it is not read" && (!rows.was || is != was || !a.credential(home, k).Live) || when == "it is" && (is.Silent || is.Opening != a.lastOf(home)) {
+			t.Errorf("%s: it is %+v there, and %+v here", when, is, a.credential(home, k))
+		}
 	}
 }
