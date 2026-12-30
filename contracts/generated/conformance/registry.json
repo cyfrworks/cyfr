@@ -9,10 +9,12 @@
             "registries": {
               "defaults": {
                 "namespaces": [],
-                "registries": []
+                "registries": [],
+                "revision": 0
               },
               "namespaces": [],
-              "registries": []
+              "registries": [],
+              "revision": 0
             }
           },
           "most": {
@@ -52,7 +54,8 @@
                     ],
                     16
                   ]
-                }
+                },
+                "revision": 9007199254740991
               },
               "namespaces": {
                 "$repeat": [
@@ -91,7 +94,8 @@
                   ],
                   16
                 ]
-              }
+              },
+              "revision": 9007199254740991
             }
           }
         }
@@ -252,11 +256,24 @@
     },
     "registry.defaults": {
       "answers": {
+        "changed": {
+          "least": {
+            "changed": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "changed": {
+              "revision": 9007199254740991
+            }
+          }
+        },
         "defaults": {
           "least": {
             "defaults": {
               "namespaces": [],
-              "registries": []
+              "registries": [],
+              "revision": 0
             }
           },
           "most": {
@@ -295,14 +312,19 @@
                   ],
                   16
                 ]
-              }
+              },
+              "revision": 9007199254740991
             }
           }
         }
       },
       "calls": [
         {
-          "args": {},
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 0
+          },
           "expect": "accepted",
           "why": "well formed"
         },
@@ -342,13 +364,17 @@
                 ],
                 16
               ]
-            }
+            },
+            "seen": 9007199254740991
           },
           "expect": "accepted",
           "why": "every argument at its most"
         },
         {
           "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 0,
             "x_unknown": 1
           },
           "expect": "refused",
@@ -390,26 +416,34 @@
                 ],
                 16
               ]
-            }
+            },
+            9007199254740991
           ],
           "expect": "refused",
           "why": "as a list of its members"
         },
         {
-          "args": {},
-          "expect": "accepted",
+          "args": {
+            "registries": [],
+            "seen": 0
+          },
+          "expect": "refused",
           "why": "namespaces left out"
         },
         {
           "args": {
-            "namespaces": null
+            "namespaces": null,
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces null"
         },
         {
           "args": {
-            "namespaces": []
+            "namespaces": [],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces empty"
@@ -426,14 +460,18 @@
                 ],
                 65
               ]
-            }
+            },
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces one item past its most"
         },
         {
           "args": {
-            "namespaces": {}
+            "namespaces": {},
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces an object"
@@ -446,7 +484,9 @@
                 "registry": "aaaaaaaa",
                 "x_unknown": 1
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item with a member it does not have"
@@ -469,7 +509,9 @@
                   ]
                 }
               ]
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item as a list of its members"
@@ -480,7 +522,9 @@
               {
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace left out"
@@ -492,7 +536,9 @@
                 "namespace": null,
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace null"
@@ -504,7 +550,9 @@
                 "namespace": "",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace empty"
@@ -516,7 +564,9 @@
                 "namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace one character past its most"
@@ -528,7 +578,9 @@
                 "namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item namespace at its most"
@@ -540,7 +592,9 @@
                 "namespace": 1,
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace a number"
@@ -551,7 +605,9 @@
               {
                 "namespace": "a"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry left out"
@@ -563,7 +619,9 @@
                 "namespace": "a",
                 "registry": null
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry null"
@@ -575,7 +633,9 @@
                 "namespace": "a",
                 "registry": ""
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry empty"
@@ -592,7 +652,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry one character past its most"
@@ -609,7 +671,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item registry at its most"
@@ -621,7 +685,9 @@
                 "namespace": "a",
                 "registry": 1
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry a number"
@@ -633,7 +699,9 @@
                 "namespace": "a",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item signer left out"
@@ -646,7 +714,9 @@
                 "registry": "aaaaaaaa",
                 "signer": null
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer null"
@@ -659,7 +729,9 @@
                 "registry": "aaaaaaaa",
                 "signer": ""
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer empty"
@@ -677,7 +749,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer one character past its most"
@@ -695,7 +769,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item signer at its most"
@@ -708,7 +784,9 @@
                 "registry": "aaaaaaaa",
                 "signer": 1
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer a number"
@@ -717,32 +795,42 @@
           "args": {
             "namespaces": [
               "x"
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item a text"
         },
         {
-          "args": {},
-          "expect": "accepted",
+          "args": {
+            "namespaces": [],
+            "seen": 0
+          },
+          "expect": "refused",
           "why": "registries left out"
         },
         {
           "args": {
-            "registries": null
+            "namespaces": [],
+            "registries": null,
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries null"
         },
         {
           "args": {
-            "registries": []
+            "namespaces": [],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "registries empty"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": {
               "$repeat": [
                 [
@@ -750,29 +838,35 @@
                 ],
                 17
               ]
-            }
+            },
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries one item past its most"
         },
         {
           "args": {
-            "registries": {}
+            "namespaces": [],
+            "registries": {},
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries an object"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               ""
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item empty"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "$repeat": [
@@ -780,13 +874,15 @@
                   281
                 ]
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item one character past its most"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "$repeat": [
@@ -794,27 +890,207 @@
                   280
                 ]
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "registries with an item at its most"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               1
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item a number"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": []
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": -1
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 0.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": "0"
+          },
+          "expect": "refused",
+          "why": "seen a text"
         }
       ],
       "refuses": [
         "namespace_invalid",
         "registry_address_invalid",
+        "registry_in_use",
         "registry_named_twice",
         "registry_not_chosen",
         "signer_invalid"
+      ]
+    },
+    "registry.inspect": {
+      "answers": {
+        "registries": {
+          "least": {
+            "registries": {
+              "defaults": {
+                "namespaces": [],
+                "registries": [],
+                "revision": 0
+              },
+              "namespaces": [],
+              "registries": [],
+              "revision": 0
+            }
+          },
+          "most": {
+            "registries": {
+              "defaults": {
+                "namespaces": {
+                  "$repeat": [
+                    [
+                      {
+                        "namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "registry": {
+                          "$repeat": [
+                            "a",
+                            280
+                          ]
+                        },
+                        "signer": {
+                          "$repeat": [
+                            "a",
+                            1024
+                          ]
+                        }
+                      }
+                    ],
+                    64
+                  ]
+                },
+                "registries": {
+                  "$repeat": [
+                    [
+                      {
+                        "$repeat": [
+                          "a",
+                          280
+                        ]
+                      }
+                    ],
+                    16
+                  ]
+                },
+                "revision": 9007199254740991
+              },
+              "namespaces": {
+                "$repeat": [
+                  [
+                    {
+                      "namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "registry": {
+                        "$repeat": [
+                          "a",
+                          280
+                        ]
+                      },
+                      "signer": {
+                        "$repeat": [
+                          "a",
+                          1024
+                        ]
+                      }
+                    }
+                  ],
+                  64
+                ]
+              },
+              "registries": {
+                "$repeat": [
+                  [
+                    {
+                      "address": {
+                        "$repeat": [
+                          "a",
+                          280
+                        ]
+                      },
+                      "credential": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+                    }
+                  ],
+                  16
+                ]
+              },
+              "revision": 9007199254740991
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [],
+          "expect": "refused",
+          "why": "as a list of its members"
+        }
       ]
     },
     "registry.offer": {
@@ -823,7 +1099,8 @@
           "least": {
             "defaults": {
               "namespaces": [],
-              "registries": []
+              "registries": [],
+              "revision": 0
             }
           },
           "most": {
@@ -862,7 +1139,8 @@
                   ],
                   16
                 ]
-              }
+              },
+              "revision": 9007199254740991
             }
           }
         }
@@ -965,15 +1243,29 @@
     },
     "registry.set": {
       "answers": {
+        "changed": {
+          "least": {
+            "changed": {
+              "revision": 0
+            }
+          },
+          "most": {
+            "changed": {
+              "revision": 9007199254740991
+            }
+          }
+        },
         "registries": {
           "least": {
             "registries": {
               "defaults": {
                 "namespaces": [],
-                "registries": []
+                "registries": [],
+                "revision": 0
               },
               "namespaces": [],
-              "registries": []
+              "registries": [],
+              "revision": 0
             }
           },
           "most": {
@@ -1013,7 +1305,8 @@
                     ],
                     16
                   ]
-                }
+                },
+                "revision": 9007199254740991
               },
               "namespaces": {
                 "$repeat": [
@@ -1052,14 +1345,19 @@
                   ],
                   16
                 ]
-              }
+              },
+              "revision": 9007199254740991
             }
           }
         }
       },
       "calls": [
         {
-          "args": {},
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 0
+          },
           "expect": "accepted",
           "why": "well formed"
         },
@@ -1102,13 +1400,17 @@
                 ],
                 16
               ]
-            }
+            },
+            "seen": 9007199254740991
           },
           "expect": "accepted",
           "why": "every argument at its most"
         },
         {
           "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 0,
             "x_unknown": 1
           },
           "expect": "refused",
@@ -1153,26 +1455,34 @@
                 ],
                 16
               ]
-            }
+            },
+            9007199254740991
           ],
           "expect": "refused",
           "why": "as a list of its members"
         },
         {
-          "args": {},
-          "expect": "accepted",
+          "args": {
+            "registries": [],
+            "seen": 0
+          },
+          "expect": "refused",
           "why": "namespaces left out"
         },
         {
           "args": {
-            "namespaces": null
+            "namespaces": null,
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces null"
         },
         {
           "args": {
-            "namespaces": []
+            "namespaces": [],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces empty"
@@ -1189,14 +1499,18 @@
                 ],
                 65
               ]
-            }
+            },
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces one item past its most"
         },
         {
           "args": {
-            "namespaces": {}
+            "namespaces": {},
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces an object"
@@ -1209,7 +1523,9 @@
                 "registry": "aaaaaaaa",
                 "x_unknown": 1
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item with a member it does not have"
@@ -1232,7 +1548,9 @@
                   ]
                 }
               ]
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item as a list of its members"
@@ -1243,7 +1561,9 @@
               {
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace left out"
@@ -1255,7 +1575,9 @@
                 "namespace": null,
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace null"
@@ -1267,7 +1589,9 @@
                 "namespace": "",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace empty"
@@ -1279,7 +1603,9 @@
                 "namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace one character past its most"
@@ -1291,7 +1617,9 @@
                 "namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item namespace at its most"
@@ -1303,7 +1631,9 @@
                 "namespace": 1,
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item namespace a number"
@@ -1314,7 +1644,9 @@
               {
                 "namespace": "a"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry left out"
@@ -1326,7 +1658,9 @@
                 "namespace": "a",
                 "registry": null
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry null"
@@ -1338,7 +1672,9 @@
                 "namespace": "a",
                 "registry": ""
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry empty"
@@ -1355,7 +1691,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry one character past its most"
@@ -1372,7 +1710,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item registry at its most"
@@ -1384,7 +1724,9 @@
                 "namespace": "a",
                 "registry": 1
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item registry a number"
@@ -1396,7 +1738,9 @@
                 "namespace": "a",
                 "registry": "aaaaaaaa"
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item signer left out"
@@ -1409,7 +1753,9 @@
                 "registry": "aaaaaaaa",
                 "signer": null
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer null"
@@ -1422,7 +1768,9 @@
                 "registry": "aaaaaaaa",
                 "signer": ""
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer empty"
@@ -1440,7 +1788,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer one character past its most"
@@ -1458,7 +1808,9 @@
                   ]
                 }
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "namespaces with an item signer at its most"
@@ -1471,7 +1823,9 @@
                 "registry": "aaaaaaaa",
                 "signer": 1
               }
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item signer a number"
@@ -1480,32 +1834,42 @@
           "args": {
             "namespaces": [
               "x"
-            ]
+            ],
+            "registries": [],
+            "seen": 0
           },
           "expect": "refused",
           "why": "namespaces with an item a text"
         },
         {
-          "args": {},
-          "expect": "accepted",
+          "args": {
+            "namespaces": [],
+            "seen": 0
+          },
+          "expect": "refused",
           "why": "registries left out"
         },
         {
           "args": {
-            "registries": null
+            "namespaces": [],
+            "registries": null,
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries null"
         },
         {
           "args": {
-            "registries": []
+            "namespaces": [],
+            "registries": [],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "registries empty"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": {
               "$repeat": [
                 [
@@ -1515,32 +1879,38 @@
                 ],
                 17
               ]
-            }
+            },
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries one item past its most"
         },
         {
           "args": {
-            "registries": {}
+            "namespaces": [],
+            "registries": {},
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries an object"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "x_unknown": 1
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item with a member it does not have"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               [
                 {
@@ -1551,44 +1921,52 @@
                 },
                 "ent_01a09fee-045b-770b-b745-a62792bb8798"
               ]
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item as a list of its members"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {}
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item address left out"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": null
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item address null"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": ""
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item address empty"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": {
@@ -1598,13 +1976,15 @@
                   ]
                 }
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item address one character past its most"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": {
@@ -1614,119 +1994,192 @@
                   ]
                 }
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "registries with an item address at its most"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": 1
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item address a number"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa"
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "accepted",
           "why": "registries with an item credential left out"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "credential": null
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item credential null"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "credential": ""
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item credential empty"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "credential": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item credential one character past its most"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "credential": "ent_01a09fee-045b-770b-b745-a62792bb8798a"
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item credential its example drawn out past its most"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "credential": "x"
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item credential of another kind"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               {
                 "address": "aaaaaaaa",
                 "credential": 1
               }
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item credential a number"
         },
         {
           "args": {
+            "namespaces": [],
             "registries": [
               "x"
-            ]
+            ],
+            "seen": 0
           },
           "expect": "refused",
           "why": "registries with an item a text"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": []
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": -1
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": 0.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "namespaces": [],
+            "registries": [],
+            "seen": "0"
+          },
+          "expect": "refused",
+          "why": "seen a text"
         }
       ],
       "refuses": [
         "namespace_invalid",
         "registry_address_invalid",
         "registry_credential_unfit",
+        "registry_in_use",
         "registry_named_twice",
         "registry_not_chosen",
         "signer_invalid"

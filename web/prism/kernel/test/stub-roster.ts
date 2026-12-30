@@ -102,8 +102,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":
       return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
-    case "registry.set":
-      return { registries: { registries: [], namespaces: [], defaults: { registries: ["https://registry.example"], namespaces: [] } } };
+    case "registry.inspect":
+      return { registries: { revision: 0, registries: [], namespaces: [], defaults: { revision: 0, registries: ["https://registry.example"], namespaces: [] } } };
     case "usage.read":
       return { usage: { others: [], yours: [{ day: 20_800, kind: "run", amount: 7_200_000 }] } };
     case "settings.get":

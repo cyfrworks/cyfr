@@ -26,6 +26,7 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
+use sanctum::outward::{CUT, ELSEWHERE, TOO_LONG};
 use sanctum::{Addresses, Attached, Items, OutwardHttp, Source, Unattached};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -40,11 +41,6 @@ const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// longer.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 
-const ELSEWHERE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("outward_address_refused"),
-    "The server is at an address CYFR does not send to.",
-);
 const UNSENT: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("outward_unreachable"),
@@ -54,16 +50,6 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("outward_uncertain"),
     "The request may or may not have been sent.",
-);
-const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_too_long"),
-    "The server answered more than CYFR reads.",
-);
-const CUT: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_cut"),
-    "The server's answer broke off.",
 );
 
 /// Who is taken for who they say they are: whoever the public authorities
