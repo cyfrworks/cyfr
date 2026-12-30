@@ -61,6 +61,41 @@ type rows struct {
 	// the home that closed last has of a lease.
 	last   int
 	leased int64
+	// declared are the homes whose restore was, while one of them all is under way, and
+	// nil where none is.
+	declared map[string]bool
+}
+
+func (r *rows) Restoring() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.declared != nil
+}
+
+func (r *rows) Held(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.declared != nil && !r.declared[id]
+}
+
+func (r *rows) BeginRestore() error {
+	err := r.write("restore begun")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		r.declared = map[string]bool{}
+	}
+	return err
+}
+
+func (r *rows) EndRestore() error {
+	err := r.write("restore over")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		r.declared = nil
+	}
+	return err
 }
 
 // breaks has nothing be written that begins as one of these does.
@@ -110,8 +145,16 @@ func (r *rows) Replicate(_ string, is bool) error {
 }
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
-func (r *rows) Declared(string) error               { return r.write("row declared") }
-func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
+func (r *rows) Declared(id string) error {
+	err := r.write("row declared")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil && r.declared != nil {
+		r.declared[id] = true
+	}
+	return err
+}
+func (r *rows) Opened(_, activation string) error { return r.write("row open " + activation) }
 func (r *rows) Closed(_ string, to store.State, said store.Said) error {
 	what := fmt.Sprintf("row %s %d", to, said.Generation)
 	if said.NextWake != nil && said.NextWake.Valid {

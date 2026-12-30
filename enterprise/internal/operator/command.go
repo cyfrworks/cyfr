@@ -249,6 +249,12 @@ is gone. Where none serves it says so, and changes nothing.`,
 files from a snapshot. Nobody opens a barred home, it has no setup link, and
 it is not removed.
 
+Without a name a restore of the whole machine begins, which a mark beside
+hostd.db says: each home of the hostd.db that is put back is held too. It is
+typed before anything is put back, also on a machine that has no home yet.
+With names nothing holds what a hostd.db that is put back has: put back the
+folders of those homes alone.
+
 The only way out is ` + "`node unbar`" + `, which declares a restore. That signs
 every person of the home out, and suspends their credentials, paired chats,
 schedules, webhooks and feeds until each person turns them on again. Bar a
@@ -260,7 +266,10 @@ home only to restore it.`,
 		more: `Declares that each barred home, or each one named, was restored, and lets
 it be opened again. It prints the restore's id for each
 (CYFR_RESTORE_ID=home:restore), and last how many were declared
-(CYFR_RESTORE_DECLARED=). Where there are homes and none is barred, it fails.
+(CYFR_RESTORE_DECLARED=). Where there are homes, none is barred and no restore
+of the whole machine is under way, it fails. That one ends once no home is
+barred any more. A cyfr-hostd that started before that has to do with no other
+node until it is started again.
 
 A declared restore is run as the home opens next. It signs every person out,
 ends their devices, shares, invitations and setup links, and suspends every

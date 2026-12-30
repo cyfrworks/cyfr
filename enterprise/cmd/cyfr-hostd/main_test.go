@@ -350,7 +350,7 @@ func types(t *testing.T, root string, args ...string) (out, said string, exit in
 // beside is what a command says beside what it prints, where it is done: the
 // line that writes it down, where no cyfr-hostd serves that would, and what
 // it tells its operator of what cannot be undone.
-var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there"}
+var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: a restore of this machine is under way", "cyfr-hostd: no home is here to be closed", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there"}
 
 // does is types, of a command that is done, and that says nothing else.
 func does(t *testing.T, root string, args ...string) string {
@@ -596,12 +596,35 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 		t.Errorf("it printed %q", out)
 	}
 	refuses(t, root, "no home is held", "node", "unbar")
-	// The next node is told of another one by its environment.
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "2026-12-26T02-10-44Z")
-	d = must(t, root)
-	if _, status := d.ask("first.example"); status != http.StatusServiceUnavailable {
-		t.Errorf("it answered %d", status)
+	// What is put back says that nobody is held, and each is all the same, by every node
+	// from then on.
+	database := filepath.Join(root, "hostd.db")
+	before, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
 	}
+	does(t, root, "node", "bar")
+	if err := os.WriteFile(database, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	holds := func(when string, held ...string) {
+		t.Helper()
+		for _, host := range []string{"first.example", "second.example"} {
+			want := http.StatusOK
+			if slices.Contains(held, host) {
+				want = http.StatusServiceUnavailable
+			}
+			if _, status := d.ask(host); status != want {
+				t.Errorf("%s: %s answered %d", when, host, status)
+			}
+		}
+	}
+	for _, when := range []string{"put back", "started again"} {
+		d = must(t, root)
+		holds(when, "first.example", "second.example")
+		d.ends(d.terminate)
+	}
+	d = must(t, root)
 	// No home is made that would open with nothing declared of it.
 	refuses(t, root, "a restore is under way", "home", "create", "--address", "https://new.example")
 	if _, status := d.ask("new.example"); status != http.StatusMisdirectedRequest {
@@ -610,18 +633,23 @@ func TestARestoreHoldsEveryHome(t *testing.T) {
 	if out := does(t, root, "node", "unbar", first); !strings.HasPrefix(out, "CYFR_RESTORE_ID="+first+":rst_2\n") {
 		t.Errorf("it printed %q", out)
 	}
-	if _, status := d.ask("first.example"); status != http.StatusOK {
-		t.Errorf("it answered %d", status)
-	}
-	if _, status := d.ask("second.example"); status != http.StatusServiceUnavailable {
-		t.Errorf("%s answered %d", second, status)
-	}
+	holds("the first declared", "second.example")
+	d.ends(d.terminate)
+	d = must(t, root)
+	holds("the first declared, and started again", "second.example")
+	// It is over with the last of them, whoever is named.
+	does(t, root, "node", "unbar", second)
+	holds("both declared")
+	creates(t, root, "new.example")
+	d.ends(d.terminate)
+	d = must(t, root)
+	holds("over, and started again")
 	d.ends(d.terminate)
 }
 
 // A snapshot is of what `node parts` lists, and nothing else is needed: on a
-// machine that has that alone every home is there, and opens as it was once
-// its restore is declared.
+// machine that has that alone, and that was told of the restore while it had nothing,
+// every home is there, and opens as it was once its restore is declared, and no sooner.
 func TestASnapshotIsWhole(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
@@ -656,9 +684,14 @@ func TestASnapshotIsWhole(t *testing.T) {
 		copies(one.Home, filepath.Join(snapshot, one.ID+"-home"))
 		copies(one.Teller, filepath.Join(snapshot, one.ID+"-teller"))
 	}
-	for _, name := range []string{"homes", "hostd.db", "settings.json"} {
+	for _, name := range []string{"homes", "hostd.db", "settings.json", "node.key", "certs", "locus"} {
 		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for _, at := range []string{root, filepath.Join(t.TempDir(), "new")} {
+		if out, said, exit := types(t, at, "node", "bar"); exit != operator.Done || out != "" || !strings.Contains(said, "every home that is here or is put back is held") {
+			t.Errorf("a machine that has nothing is told of a restore: %d, %q, %s", exit, out, said)
 		}
 	}
 	for _, folder := range append([]string{filepath.Join(root, "homes")}, func() (all []string) {
@@ -679,8 +712,12 @@ func TestASnapshotIsWhole(t *testing.T) {
 	if is := rows(t, root); !reflect.DeepEqual(is, was) || is["barred.example"].State != store.Barred {
 		t.Errorf("there is %+v, and was %+v", is, was)
 	}
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
 	d = must(t, root)
+	for host := range ids {
+		if _, status := d.ask(host); status != http.StatusServiceUnavailable {
+			t.Errorf("%s answered %d before its restore is declared", host, status)
+		}
+	}
 	if out := does(t, root, "node", "unbar"); !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=3\n") {
 		t.Errorf("it printed %q", out)
 	}
@@ -707,7 +744,7 @@ func TestWhatAHomeKeptInALocusIsKnownAfterARestore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
+	does(t, root, "node", "bar")
 	d = must(t, root)
 	d.ends(d.terminate)
 	parts := func() {
@@ -718,7 +755,6 @@ func TestWhatAHomeKeptInALocusIsKnownAfterARestore(t *testing.T) {
 	}
 	parts()
 	does(t, root, "node", "unbar")
-	t.Setenv("CYFR_RESTORE_INCOMPLETE", "")
 	parts()
 	d = must(t, root)
 	creates(t, root, "never.example")

@@ -42,6 +42,14 @@ type Rows interface {
 	// Replicate is of a home that is kept in object storage as well, or not.
 	Replicate(id string, is bool) error
 	Release(id string) error
+	// Restoring is whether a restore of all that this node has is under way, which is
+	// said beside the rows, since they are what is put back. Held is a home whose own
+	// was not declared since. BeginRestore has one be under way, with nobody's declared,
+	// and EndRestore none.
+	Restoring() bool
+	Held(id string) bool
+	BeginRestore() error
+	EndRestore() error
 	// Delete is of a home that is removed, which none is that is in a transfer,
 	// and Remove takes the row of one away of which nothing else is left.
 	Delete(id string) error
@@ -155,9 +163,6 @@ type Config struct {
 	// Quiet is how long an open home rests, with nobody connected to it,
 	// before it is drained.
 	Quiet time.Duration
-	// Barred is a machine on which a restore is under way: every home is held
-	// for its own to be declared, whatever its row says.
-	Barred bool
 	// Alone is a node that serves nobody, of an operator's command while no
 	// other runs: no home opens by itself, or for a request.
 	Alone bool
@@ -199,8 +204,8 @@ type Node struct {
 	ending context.Context
 	end    context.CancelFunc
 	work   sync.WaitGroup
-	// making is whoever makes a home, one at a time, which may take a while
-	// that nobody else waits for.
+	// making is whoever makes a home, or begins or ends a restore, one at a time,
+	// which may take a while that nobody else waits for.
 	making chan struct{}
 
 	mu     sync.RWMutex
@@ -259,7 +264,7 @@ func (h *Home) recover(ctx context.Context) error {
 		}
 		h.state, h.leased = state, leased
 	}
-	if h.node.Barred && h.state == store.Closed {
+	if h.state == store.Closed && h.node.Rows.Held(h.row.ID) {
 		return h.to(RestoreBegun, h.written)
 	}
 	return nil
@@ -307,7 +312,18 @@ func (n *Node) works(ctx context.Context) (_ context.Context, done func(), err e
 const cleanWithin = 10 * time.Second
 
 // errRestoring is of a machine that a restore is under way on.
-var errRestoring = errors.New("a restore is under way on this machine (" + RestoreBar + "), and no home is made before it is over")
+var errRestoring = errors.New("a restore is under way on this machine, and no home is made before `cyfr-hostd node unbar` ends it")
+
+// makes has whoever calls it be the only one that makes a home, or that begins or ends a
+// restore of them all, until done is called.
+func (n *Node) makes(ctx context.Context) (done func(), err error) {
+	select {
+	case n.making <- struct{}{}:
+		return func() { <-n.making }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
 
 // Create makes a new home at host, closed, and answers its id. Its row is
 // there before anything else of it, as that of a home that was removed:
@@ -318,20 +334,19 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if err := NewName(host); err != nil {
 		return "", err
 	}
-	if n.Barred {
-		return "", errRestoring
-	}
 	ctx, done, err := n.works(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer done()
-	select {
-	case n.making <- struct{}{}:
-	case <-ctx.Done():
-		return "", context.Cause(ctx)
+	made, err := n.makes(ctx)
+	if err != nil {
+		return "", err
 	}
-	defer func() { <-n.making }()
+	defer made()
+	if n.Rows.Restoring() {
+		return "", errRestoring
+	}
 	if left := n.leftAt(host); left != "" {
 		if err := n.Remove(ctx, left); err != nil {
 			return "", fmt.Errorf("what is left of the last home at %s: %w", host, err)

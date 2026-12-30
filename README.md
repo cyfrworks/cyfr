@@ -347,7 +347,15 @@ The commands, on the same machine as root:
 
 **Keeping a CYFR in a bucket.** What it commits is there about a second later. Whoever can read the bucket can read that CYFR, all but the secrets in its vault, so give it a bucket and a key of its own. A CYFR that cannot reach the bucket for 15 seconds closes, and opens again once it can. The bucket is no backup: what is deleted in the CYFR is deleted there within about eight days.
 
-**Backing the machine up.** Run `cyfr-hostd node stop`, then copy every path that `cyfr-hostd node parts` prints. To restore, run `cyfr-hostd node bar`, put the paths back, then run `cyfr-hostd node unbar`. That declares the restore, with the effects described [above](#backup-and-restore). `bar` and `unbar` take names, for one CYFR at a time.
+**Backing the machine up.** Run `cyfr-hostd node stop`, then copy every path that `cyfr-hostd node parts` prints. To restore, on the same machine or a new one:
+
+1. Run `cyfr-hostd node stop` if it still serves.
+2. Run `cyfr-hostd node bar`. Until step 5 it holds every CYFR that is there or comes back, so nobody can use what was revoked since the backup. On a new machine it works before anything is there.
+3. Put the paths back where they were. Leave everything else in `--root` alone: `restoring.json` there is what holds them.
+4. Start `cyfr-hostd serve` as before.
+5. Run `cyfr-hostd node unbar`. That declares the restore, with the effects described [above](#backup-and-restore).
+
+`bar` and `unbar` take names, for one CYFR at a time. Then put back that one's paths alone, and not the database.
 
 ## The repository
 

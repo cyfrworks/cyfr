@@ -6,7 +6,8 @@
 // trusts; one for each move of a home between two of them; one for each home
 // that one of them stands by for; and one for each home that is known to the Locus
 // of another node than its own. A row is on the disk before
-// cyfr-hostd acts on it. It names no person and nothing of what is in a home.
+// cyfr-hostd acts on it. It names no person and nothing of what is in a home. Beside it,
+// and no part of it, is the mark of a restore that is under way (BeginRestore).
 package store
 
 import (
@@ -196,6 +197,11 @@ type Store struct {
 	// is on the disk.
 	file *os.File
 	at   place
+	// mark is where a restore of the machine is said to be under way, and restoring
+	// what that says, or nil where none is.
+	mark      string
+	mu        sync.Mutex
+	restoring *restoring
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
@@ -222,6 +228,7 @@ func New(path string) (*Store, error) {
 
 // begin is called with ours.
 func begin(path string) (_ *Store, err error) {
+	mark := markOf(path)
 	path, err = destination(path)
 	if err != nil {
 		return nil, err
@@ -230,7 +237,7 @@ func begin(path string) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{file: file}
+	s := &Store{file: file, mark: mark}
 	defer func() {
 		if err != nil {
 			if s.db != nil {
@@ -267,7 +274,9 @@ func begin(path string) (_ *Store, err error) {
 	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
 		return nil, err
 	}
-	return s, nil
+	// Nobody else writes that by now but who has yet to be told of this process.
+	s.restoring, err = marked(mark)
+	return s, err
 }
 
 // opens has SQLite open the file at path, by one connection: a lock is a
@@ -467,12 +476,6 @@ func (s *Store) Due(id string, at sql.Null[int64]) error {
 // as well from now on.
 func (s *Store) Replicate(id string, is bool) error {
 	return s.change(id, "replicated = ?", is)
-}
-
-// Declared writes down that the restore of a home that was barred is
-// declared: it is closed, and its next opening runs the restore.
-func (s *Store) Declared(id string) error {
-	return s.change(id, "state = ?, declared = 1", Closed)
 }
 
 // Opened writes down that a home is open, and the id of the opening. A

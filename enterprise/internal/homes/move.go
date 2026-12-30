@@ -182,19 +182,18 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 		return err
 	}
 	defer done()
-	select {
-	case n.making <- struct{}{}:
-	case <-ctx.Done():
-		return context.Cause(ctx)
+	made, err := n.makes(ctx)
+	if err != nil {
+		return err
 	}
-	defer func() { <-n.making }()
+	defer made()
 	if !IsID(is.ID) {
 		return &Declined{errors.New("it is no home's id")}
 	}
 	if err := NewName(is.Host); err != nil {
 		return &Declined{err}
 	}
-	if n.Barred {
+	if n.Rows.Restoring() {
 		return &Declined{errRestoring}
 	}
 	if _, err := n.home(is.ID); err == nil {

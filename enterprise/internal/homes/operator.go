@@ -339,10 +339,22 @@ func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home) error 
 
 // Bar has the homes be closed and nobody open them before a restore of each
 // is declared, and answers once they are. Without an id it is every home but
-// those that are moving, on standby or removed. One that is barred is as it
-// was. held are those of them that are barred then, by their ids: each is by
-// itself, so some may be where another failed.
+// those that are moving, on standby or removed, and a restore of them all is under way
+// from then on: whichever rows are put back, each home of theirs is held too. One that
+// is barred is as it was. held are those of them that are barred then, by their ids:
+// each is by itself, so some may be where another failed.
 func (n *Node) Bar(ctx context.Context, ids ...string) (held []string, err error) {
+	if len(ids) == 0 {
+		// Nobody makes a home, and none ends the restore, before all are held.
+		done, err := n.makes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		if err := n.Rows.BeginRestore(); err != nil {
+			return nil, err
+		}
+	}
 	all, err := n.chosen(ids, store.Moving, store.Standby, store.Removed)
 	if err != nil {
 		return nil, err
@@ -374,7 +386,7 @@ type Declared struct{ Home, Restore string }
 // where there are homes and none is barred that is an error: whoever restored
 // them would take it that all is declared. Those that were declared before one
 // failed are answered too, and with every one there is also skipped: the ids of
-// the homes that were not barred.
+// the homes that were not barred. A restore of them all is over once none is barred.
 func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, skipped []string, err error) {
 	all, err := n.chosen(ids, store.Removed)
 	if err != nil {
@@ -389,7 +401,7 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			}
 			return !held
 		})
-		if there > 0 && len(all) == 0 {
+		if there > 0 && len(all) == 0 && !n.Rows.Restoring() {
 			return nil, skipped, errors.New("no home is held for a restore, and none was declared: `cyfr-hostd node bar` holds them")
 		}
 	}
@@ -409,7 +421,23 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (declared []Declared, s
 			return declared, skipped, fmt.Errorf("%s: %w", home.row.ID, err)
 		}
 	}
+	if err := n.restored(ctx); err != nil {
+		return declared, skipped, fmt.Errorf("the restore of this machine is not over yet: %w", err)
+	}
 	return declared, skipped, nil
+}
+
+// restored has a restore of all homes be over, if one is under way and holds none.
+func (n *Node) restored(ctx context.Context) error {
+	done, err := n.makes(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if in, _ := n.States(); !n.Rows.Restoring() || in[store.Barred] > 0 {
+		return nil
+	}
+	return n.Rows.EndRestore()
 }
 
 // chosen are the homes of these ids, or without any all but those in one of

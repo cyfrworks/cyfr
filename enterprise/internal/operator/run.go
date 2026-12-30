@@ -147,11 +147,18 @@ const (
 // that cannot be undone.
 const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
+	barsAll     = "a restore of this machine is under way until `cyfr-hostd node unbar` ends it: every home that is here or is put back is held, and none is made or comes from another node"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
 	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
+
+// Begun is the answer to `node bar` where no home can be looked at, and why that is: a
+// restore is under way all the same, and whatever home is put back is held.
+func Begun(why error) Answer {
+	return Answer{Err: Refusal(fmt.Errorf("no home is here to be closed: %w", why)).Err + "cyfr-hostd: " + barsAll + "\ncyfr-hostd: " + barsFor + "\n", Exit: Done}
+}
 
 // Record writes down a command that was done or refused: its name, the ids
 // of the homes it was of, and of the node and the transfer if it was of one, and
@@ -233,6 +240,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		var answer Answer
 		if err != nil {
 			answer = Refusal(err)
+		} else if len(of) == 0 {
+			answer.Err = "cyfr-hostd: " + barsAll + "\n"
 		}
 		if len(held) > 0 {
 			answer.Err += "cyfr-hostd: " + barsFor + "\n"

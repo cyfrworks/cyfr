@@ -800,12 +800,59 @@ func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
 	})
 }
 
+// A restore of them all is under way before any home is held, holds each that is not
+// declared by whichever node there is, and is over once nobody is held.
+func TestARestoreOfAllHomesIsOverOnceNoneIsHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		all := []store.Home{{ID: "one", Host: host, State: store.Closed}, {ID: "two", Host: "two.example", State: store.Closed}, {ID: "six", Host: "six.example", State: store.Moving}}
+		b := with(t, all, lives)
+		b.rows.breaks("restore begun")
+		if held, err := b.node.Bar(t.Context()); err == nil || len(held) != 0 {
+			t.Errorf("%v are held, and no restore is under way: %v", held, err)
+		}
+		b.did("restore begun")
+		b.rows.breaks()
+		if _, err := b.node.Bar(t.Context(), "one"); err != nil || b.rows.Restoring() {
+			t.Errorf("a restore of one is one of all: %v", err)
+		}
+		b.did("row barred")
+		if _, err := b.node.Bar(t.Context()); err != nil {
+			t.Error(err)
+		}
+		b.did("restore begun", "row barred")
+		if _, _, err := b.node.Unbar(t.Context(), "one"); err != nil || !b.rows.Restoring() {
+			t.Errorf("one of two is declared, and it is over: %v", err)
+		}
+		if _, err := b.node.Create(t.Context(), "new.example"); !errors.Is(err, errRestoring) {
+			t.Errorf("one is made meanwhile: %v", err)
+		}
+		// The next node has the rows of before, by which nobody is held.
+		next := changed(t, all, func(_ *Config, next bench) { next.rows.declared = b.rows.declared }, lives)
+		if one, two := next.node.all["one"].now(), next.node.all["two"].now(); one != store.Closed || two != store.Barred {
+			t.Errorf("the next node has one %s, and the other %s", one, two)
+		}
+		next.take()
+		if _, _, err := next.node.Unbar(t.Context(), "two"); err != nil {
+			t.Error(err)
+		}
+		next.did("declare", "row declared", "restore over")
+		if _, err := next.node.Create(t.Context(), "new.example"); err != nil {
+			t.Error(err)
+		}
+		// Where all that there is is moving nobody is declared, and it is over by that.
+		moves := changed(t, all[2:], func(_ *Config, b bench) { b.rows.declared = map[string]bool{} }, lives)
+		if declared, skipped, err := moves.node.Unbar(t.Context()); err != nil || len(declared) != 0 || !slices.Equal(skipped, []string{"six"}) || moves.rows.Restoring() {
+			t.Errorf("%v, and not %v, %v", declared, skipped, err)
+		}
+	})
+}
+
 func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := changed(t, []store.Home{
 			{ID: "one", Host: host, State: store.Open}, {ID: "two", Host: "two.example", State: store.Barred},
 			{ID: "six", Host: "six.example", State: store.Moving}, {ID: "ten", Host: "ten.example", State: store.Standby},
-		}, func(c *Config, _ bench) { c.Barred = true }, lives)
+		}, func(_ *Config, b bench) { b.rows.declared = map[string]bool{} }, lives)
 		b.is(store.Barred)
 		time.Sleep(time.Hour)
 		b.refused()
@@ -866,7 +913,6 @@ func TestTheListIsWhatAnOperatorMaySee(t *testing.T) {
 // barrier is contracts/vectors/restore_barrier.json, which every side that
 // spells any of a restore is held to.
 type barrier struct {
-	Name           string `json:"name"`
 	DeclaredPrefix string `json:"declared_prefix"`
 	CountPrefix    string `json:"count_prefix"`
 	IDPattern      string `json:"id_pattern"`
@@ -888,7 +934,7 @@ func TestADeclaredRestoreIsReadAndWrittenAsItIsPinned(t *testing.T) {
 	if err := json.Unmarshal(text, &pinned); err != nil {
 		t.Fatal(err)
 	}
-	if pinned.Name != RestoreBar || pinned.DeclaredPrefix != declaredPrefix || pinned.CountPrefix != countPrefix || regexp.MustCompile(pinned.IDPattern).String() != restoreID.String() {
+	if pinned.DeclaredPrefix != declaredPrefix || pinned.CountPrefix != countPrefix || regexp.MustCompile(pinned.IDPattern).String() != restoreID.String() {
 		t.Errorf("it is spelled another way: %+v", pinned)
 	}
 	if len(pinned.Outputs.Accepted) == 0 || len(pinned.Outputs.Refused) == 0 {
