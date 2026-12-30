@@ -137,6 +137,9 @@ export class FakeStore {
   removeItem = (key: string) => void this.held.delete(key);
 }
 
+/** Whether the tab keeps a call for `card`, to make again once the card is signed. */
+export const keeps = (store: FakeStore, card: string): boolean => Object.hasOwn(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), card);
+
 /** Sends the form open in `dialog` as its person does: by a press of its key. */
 export function send(dialog: FakeElement): void {
   const key = dialog.querySelectorAll("button").find((made) => made.getAttribute("type") === "submit");

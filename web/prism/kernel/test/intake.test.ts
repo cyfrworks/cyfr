@@ -7,7 +7,7 @@ import { mock, test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { GUARD_MS, Guard } from "../src/cards.ts";
-import { Confirmations } from "../src/confirm.ts";
+import { Confirmations, ELSEWHERE_DONE } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
@@ -472,6 +472,17 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That was not done");
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
 
+  // What gives nothing to pass on is said as its answer calls it, under what its card was called. Erasing that has begun is not said to be done.
+  for (const [op, answer, title, became] of [["program.create", "created", "Add this program", "It is there now."], ["athanor.erase", "erasing", "Erase this athanor", "Erasing has begun."]] as const) {
+    forms.done({ op, args: {}, idem: "k" }, { ok: { [answer]: {} } }, title);
+    assert.deepEqual(dialog.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2), [title, became]);
+    forms.end();
+  }
+  // Nothing is said of an answer there is no word for, or of a call no card named.
+  forms.done({ op: "program.create", args: {}, idem: "k" }, { ok: { made: {} } }, "Add this program");
+  forms.done({ op: "program.create", args: {}, idem: "k" }, { ok: { created: {} } });
+  assert.equal(dialog.open, false);
+
   // A pairing whose answer was lost is not sent again: its person may start another.
   const lost = { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } } as const;
   forms.done({ op: "vault.put", args: {}, idem: "k" }, lost);
@@ -605,6 +616,22 @@ test("the form for a secret takes the application down before it is drawn, whoev
   forms.end();
   void forms.share();
   assert.equal(down.length, 2);
+});
+
+test("what became of a change elsewhere is said as one thing, with nothing beside it that says it was not done", () => {
+  const { forms, dialog } = forms_();
+  const asked = { op: "program.update", args: { program: "notes" }, idem: "k" };
+  const over = { class: "conflict", reason: "card_settled", stage: "handler" } as const;
+  for (const refusal of [ELSEWHERE_DONE(), { ...over, message: "This card has expired." }, { ...over, message: "This card was withdrawn." }]) {
+    for (const of_ of [asked, undefined]) {
+      forms.done(of_, { refusal });
+      assert.deepEqual([dialog.querySelectorAll("h2").map((made) => made.textContent), dialog.querySelectorAll("p").map((made) => made.textContent).filter(Boolean), dialog.querySelectorAll("button").map((made) => made.textContent)], [[refusal.message], [], ["Close"]]);
+      forms.end();
+    }
+  }
+  // Anything else that was refused is said as not done, with why.
+  forms.done(asked, { refusal: { class: "rate_limited", reason: "too_many", message: "Wait a moment.", stage: "room" } });
+  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["That was not done", "Wait a moment."]);
 });
 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {

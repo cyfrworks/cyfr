@@ -8,7 +8,7 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
+import { type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
@@ -68,6 +68,19 @@ const CHOOSE = "Choose one";
 const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
+
+/** What an answer says became of what was signed for, by the answer's own name. */
+const BECAME: Record<string, string> = {
+  created: "It is there now.",
+  updated: "It was changed.",
+  removed: "It was removed.",
+  promoted: "They are an administrator now.",
+  readmitted: "It was let back in.",
+  broadened: "It is allowed for any reagent now.",
+  reenabled: "It is in use again.",
+  shared: "Who it is shared with was changed.",
+  erasing: "Erasing has begun.",
+};
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -409,8 +422,8 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it. */
-  done(asked: Asked | undefined, outcome: Outcome): void {
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
+  done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
     if (card !== undefined && this.#confirmations.holds(card)) return;
@@ -419,6 +432,8 @@ export class Forms {
       const isLost = outcome.refusal.class === "uncertain";
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
+      // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
+      if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
@@ -434,7 +449,8 @@ export class Forms {
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
-    const [title, what] = said[asked?.op ?? ""] ?? [];
+    const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
+    const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word, token } = given;
     const posts = word
@@ -493,7 +509,7 @@ export class Forms {
         this.status.textContent = outcome.refusal.message;
       });
     }, false, form);
-    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form, this.notice);
+    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
     if (!submit) close.focus();
