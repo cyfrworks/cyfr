@@ -155,9 +155,10 @@ pub(crate) struct Others {
 }
 
 impl Others {
-    /// Of `versions`, which run with `was` of the defaults changed now, and
-    /// would with `next`.
+    /// Of `versions` but the `chosen` one, which run with `was` of the
+    /// defaults changed now, and would with `next`.
     pub(crate) fn of(
+        chosen: &Manifest,
         versions: &[Manifest],
         was: Option<&Changes>,
         next: Option<&Changes>,
@@ -166,7 +167,7 @@ impl Others {
         if was == next {
             return Ok(others);
         }
-        for version in versions {
+        for version in versions.iter().filter(|it| it.entry != chosen.entry) {
             let Some(would) = version.reaches(next)? else {
                 continue;
             };
@@ -377,7 +378,7 @@ impl Manifest {
 
     /// Where a run of it that names it sends, with `changes` made of the
     /// defaults, or `None` where it is not run so.
-    fn reaches(&self, changes: Option<&Changes>) -> Result<Option<Sends>, Refusal> {
+    pub(crate) fn reaches(&self, changes: Option<&Changes>) -> Result<Option<Sends>, Refusal> {
         let follows = changes.map_or(Ok(()), |changes| self.follows(changes));
         match follows.and_then(|()| self.sends(changes.map(|it| &*it.text))) {
             Ok(sends) => Ok(Some(sends)),

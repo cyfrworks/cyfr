@@ -456,8 +456,8 @@ pub(crate) struct Changes {
     /// Those that are addresses of the version that runs, or that ran last
     /// where none does.
     pub(crate) used: BTreeSet<String>,
-    /// Those that are addresses of any version there was as they were changed:
-    /// all that their person was told of.
+    /// Those that are addresses of any version that could run as they were
+    /// changed: all that their person was told of.
     pub(crate) told: BTreeSet<String>,
 }
 
@@ -470,16 +470,23 @@ impl Changes {
         active: &Manifest,
         versions: &[Manifest],
     ) -> Result<Self, Refusal> {
-        let mut told = BTreeSet::new();
-        for version in versions {
-            told.append(&mut version.addressed(&text)?);
-        }
-        Ok(Self {
+        let mut changes = Self {
             used: active.addressed(&text)?,
-            told,
+            told: BTreeSet::new(),
             sources,
             text,
-        })
+        };
+        // One that is not run so sends nowhere, and nobody is told where it
+        // would.
+        let mut told = BTreeSet::new();
+        for version in versions {
+            changes.told = version.addressed(&changes.text)?;
+            if version.reaches(Some(&changes))?.is_some() {
+                told.append(&mut changes.told);
+            }
+        }
+        changes.told = told;
+        Ok(changes)
     }
 
     /// Whether it changes the same, whatever each was written from.
