@@ -112,7 +112,8 @@ fn moved(machine: Machine, state: &str, on: &str) -> String {
 }
 
 /// A row of `table` as a restore leaves it, or none where it leaves none.
-fn after(table: &str, mut row: Row) -> Option<Row> {
+/// `before` is all there was.
+fn after(before: &Kept, table: &str, mut row: Row) -> Option<Row> {
     match table {
         "sanctum_people" | "sanctum_athanors" | "sanctum_shared_threads" => {
             raised(&mut row, "security_rev");
@@ -158,8 +159,10 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
                 return None;
             }
             set(&mut row, "state", "suspended");
-            // As the snapshot had it of everyone's account.
-            set(&mut row, "read_before", "0");
+            // It is a way back once its person's account was read again.
+            let mut people = before["sanctum_people"].iter();
+            let its = people.find(|it| it["person_id"] == row["person_id"]);
+            set(&mut row, "read_before", &its.unwrap()["read_at"]);
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {
@@ -201,7 +204,7 @@ fn assert_restored(before: &Kept, now: &Kept, athanors: &[String]) {
             continue;
         }
         let rows = rows.iter().cloned();
-        let mut expected: Vec<_> = rows.filter_map(|row| after(table, row)).collect();
+        let mut expected: Vec<_> = rows.filter_map(|row| after(before, table, row)).collect();
         expected.sort();
         assert_eq!(now[table], expected, "{table}");
     }
@@ -382,7 +385,7 @@ async fn a_restore_takes_from_every_table_what_acts_by_itself_and_leaves_the_res
         let rows = &before[table];
         let stay = rows
             .iter()
-            .filter(|row| after(table, (*row).clone()).as_ref() == Some(*row));
+            .filter(|row| after(&before, table, (*row).clone()).as_ref() == Some(*row));
         assert!((1..rows.len()).contains(&stay.count()), "{table}");
     }
 

@@ -266,11 +266,11 @@ impl Home {
     }
 
     pub(super) async fn listed(&self, caller: &Caller) -> Value {
-        self.lists(caller, json!({})).await
+        self.listed_from(caller, json!({})).await
     }
 
     /// One page of it.
-    pub(super) async fn lists(&self, caller: &Caller, args: Value) -> Value {
+    pub(super) async fn listed_from(&self, caller: &Caller, args: Value) -> Value {
         let args = raw(args);
         let listed = call!(self, caller, SessionList, SessionHandlers::list, args);
         answer(listed)["listed"].clone()
@@ -691,8 +691,12 @@ async fn a_device_calls_itself_nothing_that_cannot_be_shown() {
     // One in another script is a name as any is.
     let greeted = home.says_hello_as(&alice, "المحمول").await;
     assert!(matches!(greeted, Ok(Greeted::LetIn(_))));
-    let listed = home.listed(&me).await;
-    assert_eq!(listed["devices"][0]["name"], "المحمول");
+    // Its person knows it by the one they let it in by, and is told both.
+    let device = home.listed(&me).await["devices"][0].clone();
+    assert_eq!(
+        (&device["name"], &device["calls_itself"]),
+        (&json!(LAPTOP), &json!("المحمول"))
+    );
 }
 
 /// Whoever has a person's device cannot keep them from removing it, by the
@@ -1240,6 +1244,7 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let device = json!({ "at": now, "device": kid, "name": LAPTOP, "state": "admitted" });
     let listed = json!({
         "devices": [device],
+        "more": false,
         "sessions": [
             by_device,
             said(&other, now - MINUTE_MS, false),

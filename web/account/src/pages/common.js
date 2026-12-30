@@ -9,6 +9,7 @@ import {doneFragment} from "../app_sign_in.js"
 import {Refusal, b64, directoryOrigin, jcs, refuse, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
 import {directory, readConfig, registry} from "../network.js"
+import {isHandle} from "../registry.js"
 import {only} from "../view.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
@@ -23,6 +24,13 @@ export async function here(env) {
   const config = await readConfig(env.origin, env.fetch)
   if (new URL(config.directory).origin !== env.origin) refuse("bad_config")
   return {config, directory: directory(config.directory, env.fetch), registry: registry(config.registry, env.fetch)}
+}
+
+/** The name `typed` spells, as a registry holds it: throws `name_empty` or `name_invalid`. */
+export function readName(typed) {
+  const name = typed.trim().toLowerCase()
+  if (!name) refuse("name_empty")
+  return isHandle(name) ? name : refuse("name_invalid")
 }
 
 const proofOf = ({authenticatorData, clientData, signature}) => ({authenticator_data: authenticatorData, client_data: clientData, signature})
@@ -75,7 +83,7 @@ export async function newPasskey(env, identifier, name, exclude = []) {
 /** End the app's sign-in `app` as `answer`, the account and the kid of its key this computer holds: the page says so, and its address tells the app. */
 export function endAppSignIn(doc, env, app, answer) {
   only(doc, "signed-in")
-  env.end(doneFragment(app, answer))
+  env.readdress(`#${doneFragment(app, answer)}`)
 }
 
 /**

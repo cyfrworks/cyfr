@@ -63,7 +63,6 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 			"To go back to release " + from + ", restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 			"  CYFR_FOLDER=" + s.project + " cyfr restore " + filepath.Join(backups, copy) + "\n" +
 			backups + held + "\n" +
-			"Where the CYFR app on another computer is behind, press Update app at the bottom of its window.\n" +
 			"CYFR is running on release " + updated + ".\n"
 	}
 	if end, want := s.updated(), closing("0.9.0", "0.8.0", "20261016T120000Z", " holds 1 copy (1 MiB). No update removes it, so remove it once you do not need it."); end != want {

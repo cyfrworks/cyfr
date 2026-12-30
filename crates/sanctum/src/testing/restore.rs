@@ -476,13 +476,14 @@ fn things(
         (3, None, true),
         (4, Some(3), false),
     ];
+    let read_before = rows.person(me)?.map(|person| person.read_at);
     for (at, device, suspended) in peers {
         rows.put_link_peer(&LinkPeerRow {
             key: PeerKey::parse(&format!("{at:02x}").repeat(32)).expect("a tunnel key"),
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
-            read_before: None,
+            read_before: read_before.filter(|_| suspended),
             at: 2,
         })?;
     }

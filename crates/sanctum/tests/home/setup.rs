@@ -34,7 +34,7 @@ async fn drops_nobody(channel: &mut LinkChannel) -> bool {
 }
 
 /// The installation whose tunnel key is `byte` all over.
-fn peer(byte: u8) -> PeerKey {
+pub(super) fn peer(byte: u8) -> PeerKey {
     PeerKey::parse(&format!("{byte:02x}").repeat(32)).unwrap()
 }
 
@@ -169,7 +169,7 @@ impl Home {
         listed.await.is_ok()
     }
 
-    async fn reach(&self, peer: &PeerKey) -> Reach {
+    pub(super) async fn reach(&self, peer: &PeerKey) -> Reach {
         self.sanctum.link().reach(peer).await.unwrap()
     }
 }
@@ -854,8 +854,9 @@ async fn a_newcomer_takes_over_nobodys_way_back() {
         .await;
     assert_eq!(why(taken), anothers);
     let people = home.sanctum.people().through(peer(1));
-    let joined = people.join(signed(&home, &bob()).await, &Secret::new(code.clone()));
-    assert_eq!(refused(joined.await), anothers);
+    let brought = Secret::new(code.clone());
+    let joined = people.join(signed(&home, &bob()).await, &brought).await;
+    assert_eq!(refused(joined), anothers);
     let device = home.listed(&me).await["devices"][0].clone();
     assert_eq!(device["state"], "suspended");
 
@@ -896,7 +897,7 @@ async fn a_device_that_may_come_back_is_listed_before_all_that_are_history() {
     };
     let mut all = page(&first);
     assert_eq!(all.len(), 64);
-    let rest = home.lists(&me, json!({ "after": all[63] })).await;
+    let rest = home.listed_from(&me, json!({ "after": all[63] })).await;
     assert_eq!(rest["more"], false);
     all.extend(page(&rest));
     assert_eq!(all.len(), 71);
@@ -952,6 +953,13 @@ async fn a_home_that_closes_to_newcomers_ends_at_once_what_a_stranger_holds() {
     let joining = home.holds_open(peer(4), true).await;
     demotes(&home, &admin, &bob()).await;
     let_go(joining, peer(4)).await;
+
+    // Or their account is closed.
+    invites(&home, &admin).await;
+    let joining = home.holds_open(peer(5), true).await;
+    home.directory.close(&alice().identifier);
+    testing::follow_all(&home.sanctum).await;
+    let_go(joining, peer(5)).await;
 }
 
 /// Keeps every thread that reads the home's file busy until what this

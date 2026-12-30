@@ -63,7 +63,7 @@ type session struct {
 	gate    gateKey
 	life    lifeKey
 	open    lb.Open
-	out     *output // under the buffers' lock
+	out     *output // framing belongs to run, and publication to the buffers' lock
 	// ctx is the session's own, on the role's, ended once the service ends
 	// the session or it holds nothing more: its ask for a place waits on it.
 	ctx    context.Context
