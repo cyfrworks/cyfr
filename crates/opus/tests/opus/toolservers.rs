@@ -1253,6 +1253,10 @@ async fn the_longest_change_of_a_server_is_shown_whole() {
     let some = [&tools("a")[..12], &tools("b")[..12]].concat();
     let templates = [(Some(long), "b"), (Some("{}".to_owned()), "a"), (None, "b")];
     for (seen, (template, end)) in (1..).zip(templates) {
+        // Its person has a key that goes where the server is said to read it.
+        let read_as = template.as_deref().unwrap_or("{}");
+        let placement = Placement::header("authorization", read_as).unwrap();
+        places(&home.sanctum, home.key, Some(placement)).await;
         let mut at = home.at(&url(end));
         match template {
             Some(template) => at["url"]["attached"]["template"] = json!(template),
