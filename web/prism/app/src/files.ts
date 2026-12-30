@@ -11,7 +11,7 @@ import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -279,12 +279,16 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       reading++;
       offer.hidden = thread.read() === undefined;
       if (offer.hidden) return shown.replaceChildren();
-      void whom.offer(others());
+      void whom.offer(seated(ground, thread.read() as string));
       return read();
     },
   });
   void threads.offer(sharedChoices(ground));
-  const others = async (): Promise<Choice[]> => (await seated(ground, thread.read() as string)).map(({ person, words }) => [person, words]);
+  // Somebody may be called something else by now.
+  people.says(thread.element, () => {
+    threads.anew();
+    whom.anew();
+  });
   const shown = el("div", { class: "rows" });
   let reading = 0;
   const read = async () => {

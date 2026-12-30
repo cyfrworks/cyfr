@@ -11,7 +11,7 @@ import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -740,6 +740,8 @@ test("another session's ready drops all that the last one showed, and shows what
   kernel.home.greet("app1");
   const app = application(kernel);
   app.send({ t: "host", id: 2, act: "share_form" });
+  await until(() => kernel.home.sent.some(({ op }) => op === "shared_thread.list"));
+  await opensShare(kernel.home);
   app.send({ t: "op", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" });
   await settle();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1" } }));
@@ -954,8 +956,9 @@ test("a call whose card nobody waits for here is not made again when the card is
   kernel.home.greet();
   const app = application(kernel);
   app.send({ t: "host", id: 2, act: "share_form" });
-  await until(() => kernel.form.open);
-  const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
+  await until(() => kernel.home.sent.some(({ op }) => op === "shared_thread.list"));
+  await opensShare(kernel.home);
+  const [what, , who] = kernel.form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
   [what.value, who.value] = [fixtureId("ent", 1), fixtureId("usr", 1)];
   kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");

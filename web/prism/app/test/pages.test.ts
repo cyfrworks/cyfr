@@ -16,7 +16,7 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import { type Choice, Choices, type Ground, picker, when } from "../src/parts.ts";
+import { Choices, type Ground, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
@@ -28,6 +28,7 @@ import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
+import type { Choice } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
 
@@ -1299,7 +1300,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   const seats = () => manage.classed("row").map((row) => row.textContent);
-  assert.deepEqual([first?.textContent, put(), heading.textContent, seats()], [`${nameless}hello`, `${nameless}’s Aqua`, nameless, ["YouLeave", `${nameless}Remove`]]);
+  assert.deepEqual([first?.textContent, put(), heading.textContent, seats()], [`${nameless}hello`, `${nameless}’s Aqua`, nameless, ["You", nameless]]);
   const body = made.tagged("textarea")[0] as Page;
   body.value = "half a thought";
 
@@ -1307,7 +1308,11 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   await on.people.refresh();
   // The same line, said anew: nothing was drawn again.
   assert.deepEqual([items()[0], items()[1]], [first, card]);
-  assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "@bob’s Aqua", "@bob", ["YouLeave", "@bobRemove"], "half a thought"]);
+  assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "@bob’s Aqua", "@bob", ["You", "@bob"], "half a thought"]);
+
+  // It stays between the two: nobody is added to it, and nothing offers to.
+  assert.equal(manage.tagged("button").some(({ textContent }) => textContent === "Add someone"), false);
+  assert.ok(manage.textContent.includes("This thread is between the two of you, and stays so."));
 
   // What two people's thread is called by is no title: it has none to send until someone writes one.
   const title = manage.tagged("input")[0] as Page;
@@ -1334,10 +1339,91 @@ test("whoever is seated or unseated by the person themselves is told to the list
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
-  (manage.tagged("input")[1] as Page).value = OTHER_PERSON;
+  assert.deepEqual([kernel.asked("shared_thread.add"), changes], [[], [{}]]);
+});
+
+test("someone is added to a group by what they are called, of those who are not in it", async () => {
+  const [EVE, NEW] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
+  const everyone = { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE }] as { person: string; name?: string }[] };
+  const sits = [ME, OTHER_PERSON];
+  const { ground: on, kernel } = await ground({
+    "shared_thread.everyone": () => ({ everyone }),
+    "shared_thread.people": () => ({ people: { more: false, people: [...sits] } }),
+    "shared_thread.add": ({ person }: Json) => (sits.push(person), { seated: { person, thread: SHARED } }),
+  });
+  const changes: Json[] = [];
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const opens = async (open: boolean) => {
+    manage.open = open;
+    manage.dispatch("toggle");
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  await opens(true);
+  const who = manage.tagged("select")[0] as Page;
+  const words = () => who.tagged("option").map((option) => option.textContent);
+  assert.deepEqual(words(), ["Choose one", "Someone (…87e1)"]);
   manage.button("Add someone").click();
   await settle();
-  assert.deepEqual([kernel.asked("shared_thread.add"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}, {}]]);
+  assert.deepEqual([manage.classed("trouble")[0]?.textContent, kernel.asked("shared_thread.add")], ["Choose who to add first.", []]);
+
+  // A name that comes later is said where the other was, and who was chosen stays chosen.
+  who.value = EVE;
+  who.dispatch("change");
+  everyone.people[2] = { person: EVE, name: "eve" };
+  await on.people.refresh();
+  assert.deepEqual([words(), who.value], [["Choose one", "@eve"], EVE]);
+  manage.button("Add someone").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([kernel.asked("shared_thread.add"), changes, words(), who.value], [[{ thread: SHARED, person: EVE }], [{}], ["Nobody is left to add."], ""]);
+
+  // Whoever came in since is there as it is opened again.
+  everyone.people.push({ person: NEW, name: "new" });
+  await opens(false);
+  await opens(true);
+  assert.deepEqual(words(), ["Choose one", "@new"]);
+  assert.doesNotMatch(manage.textContent, /usr_/);
+});
+
+test("what is shared is said by the names of the credential, the people and the thread, and one's own name as others here read it", async () => {
+  const share = (nth: number, subject: string, audience: Json) => ({ share: fixtureId("shr", nth), subject, audience, caps: {}, state: "live", used_today: 0 });
+  const [KEY, GONE] = [fixtureId("ent", 1), fixtureId("ent", 2)];
+  const everyone = { more: false, people: [{ person: ME }, { person: OTHER_PERSON }] as { person: string; name?: string }[] };
+  const { ground: on } = await ground({
+    "shared_thread.everyone": () => ({ everyone }),
+    "vault.list": { entries: { more: false, entries: [{ entry: KEY, name: "OpenAI" }] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: "pair", others: [OTHER_PERSON], seated: 2, archived: true }] } },
+    "share.list": { shares: { more: false, offered: [], yours: [share(1, KEY, { person: OTHER_PERSON }), share(2, KEY, { thread: SHARED }), share(3, GONE, { thread: fixtureId("sth", 9) }), share(4, KEY, { everyone: {} })] } },
+  });
+  const [made, own] = [await shown(settings(on, "shares")), await shown(settings(on, "home"))];
+  assert.match(own.textContent, /This CYFR has no name for you yet\./);
+  everyone.people = [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }];
+  await on.people.refresh();
+  const rows = made.classed("row").map((one) => [one.tagged("strong")[0]?.textContent, one.classed("setting-meta")[0]?.textContent]);
+  assert.deepEqual(rows, [
+    ["OpenAI", "Live@bob · 0 uses today"],
+    ["OpenAI", "Livewhoever sits in the thread “@bob” · 0 uses today"],
+    ["A credential that could not be read", "Livewhoever sits in a thread you are not in · 0 uses today"],
+    ["OpenAI", "Liveeveryone here · 0 uses today"],
+  ]);
+  assert.match(own.textContent, /Others here see you as @me\./);
+  for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
+});
+
+test("who is here to choose from is read again where it could not be", async () => {
+  let everyone: unknown = refusal("unavailable", "No.");
+  const { ground: on } = await ground({ "shared_thread.everyone": () => everyone });
+  const made = await shown(threadView(on, { kind: "group", known() {}, changed() {} }, SHARED));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const words = async () => {
+    manage.open = true;
+    manage.dispatch("toggle");
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return manage.tagged("option").map((option) => option.textContent);
+  };
+  assert.deepEqual(await words(), ["This list could not be read."]);
+  everyone = { everyone: { more: false, people: [{ person: ME }, { person: OTHER_PERSON, name: "bob" }, { person: OTHER_PERSON.replace(/.$/, "9"), name: "eve" }] } };
+  assert.deepEqual(await words(), ["Choose one", "@eve"]);
 });
 
 test("an open group that is titled as a pair is called never looks like the pair", async () => {
@@ -1723,12 +1809,13 @@ test("no two choices read alike, whatever people and threads are called and when
   // Three threads of one title, begun in the same second: two with somebody called alike, and one with the same person as the first.
   const id = (end: string) => `sth_01a09fee-045b-770b-b745-a62792bb87${end}`;
   const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
+  const everyone = { more: false, people: [{ person: ME, name: "me" }, { person: EVE, name: "eve" }, { person: OTHER_EVE, name: "eve" }] };
   const sits: Record<string, string[]> = { [id("01")]: [EVE], [id("02")]: [OTHER_EVE], [id("03")]: [EVE], [id("04")]: [EVE, OTHER_EVE] };
   const { ground: on, kernel } = await ground({
     "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false, others: sits[thread], seated: 1 + (sits[thread]?.length ?? 0) })) } },
     "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: sits[thread] ?? [] } }),
     // Two people hold one name: where a person becomes words they are told apart, by the end of their ids and by no account.
-    "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: EVE, name: "eve" }, { person: OTHER_EVE, name: "eve" }] } },
+    "shared_thread.everyone": () => ({ everyone }),
     "file.offers": { offers: { offers: [] } },
   });
   const view = files(on);
@@ -1748,6 +1835,11 @@ test("no two choices read alike, whatever people and threads are called and when
   await shown(view);
   assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…87e1)", "@eve (…87e2)"]);
   assert.equal(kernel.asked("file.offers").length, 1);
+  // Whoever is called something else by now is so in both lists, and what was chosen stays.
+  everyone.people[2] = { person: OTHER_EVE, name: "ada" };
+  await on.people.refresh();
+  assert.deepEqual([words(form(made, "Offer files to someone").tagged("select")[0] as Page), thread.value], [["Choose one", "@eve", "@ada"], id("04")]);
+  assert.equal(words(thread)[1], "Plans, with @eve, @ada");
 });
 
 test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {

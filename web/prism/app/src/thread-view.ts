@@ -17,7 +17,7 @@ import { aquaFace, brew, symbol } from "./icons.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
-import { type Ground, bytes, facts, row, when } from "./parts.ts";
+import { Choices, type Ground, bytes, facts, offersPeople, picker, row, when } from "./parts.ts";
 import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { UNANSWERED } from "./unanswered.ts";
@@ -599,7 +599,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
         more = page.more && page.people.length > 0;
       }
       seated = here;
-      presence.replaceChildren(symbol(kept.with !== undefined || kept.kind === "pair" ? "person" : "shared"), el("span", {}, `${seated.length} here`));
+      presence.replaceChildren(symbol(isPair ? "person" : "shared"), el("span", {}, `${seated.length} here`));
       presence.hidden = false;
       seats.replaceChildren(
         ...seated.map((person) => {
@@ -607,17 +607,25 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
           const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : (void read(), kept.changed({}))));
           const who = el("span", {});
           people.says(who, () => void (who.textContent = people.name(person)));
-          return row(who, "", sure(isMe ? "Leave" : "Remove", leaves));
+          return row(who, "", !isPair && sure(isMe ? "Leave" : "Remove", leaves));
         }),
       );
       whoSits();
+      others.anew();
       seatStatus.textContent = "";
     } catch (error) {
       if (mine === reading) seatStatus.textContent = why(error, "Seats could not be read.");
     }
   }
-  const person = el("input", { "aria-label": "Who to seat, by their id here", placeholder: "usr_…" });
-  const add = button("Add someone", () => person.value.trim() !== "" && does(() => kernel.call("shared_thread.add", { thread, person: person.value.trim() }), () => (void read(), kept.changed({}), void (person.value = ""))));
+  // Two people's thread stays theirs: nobody is seated beside them, and neither leaves it.
+  const isPair = kept.with !== undefined || kept.kind === "pair";
+  const others = new Choices("Nobody is left to add.");
+  const seat = picker("Who to add", others);
+  const add = button("Add someone", () => {
+    const person = seat.read();
+    if (person === undefined) return void (trouble.textContent = "Choose who to add first.");
+    return does(() => kernel.call("shared_thread.add", { thread, person }), () => (void read(), kept.changed({}), seat.clear()));
+  });
   const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
   const called = shared ? "People and settings" : "Thread settings";
   const folded = floating(el(
@@ -628,17 +636,17 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       el("label", {}, el("span", {}, "Thread title"), name),
       el("div", { class: "acts" }, rename, putAway),
       ...(shared ? [
-        el("p", { class: "quiet" }, "Anyone seated here can rename the thread, add someone, or remove a seat."),
+        el("p", { class: "quiet" }, isPair ? "This thread is between the two of you, and stays so. Either of you can rename it." : "Anyone seated here can rename the thread, add someone, or remove a seat."),
         seatStatus,
         seats,
-        el("label", {}, el("span", {}, "Person ID"), person),
-        el("div", { class: "acts" }, add),
+        ...(isPair ? [] : [el("label", {}, el("span", {}, "Who to add"), seat.element), el("div", { class: "acts" }, add)]),
         el("div", { class: "acts" }, listens(true), listens(false)),
       ] : []),
       trouble, feedback,
     ),
   ));
   if (shared) {
+    if (!isPair) offersPeople(ground, others, folded, () => seated);
     void read();
     folded.addEventListener("toggle", () => folded.open && void read());
   }

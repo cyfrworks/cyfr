@@ -14,6 +14,7 @@ import { type Credential, type Destination, type Held, destinationOf, documentOf
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
+import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -61,6 +62,8 @@ const BUNDLED = 16;
 
 /** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
 const OWN = "external";
+const NOTHING = "You have nothing to share yet. What can be shared is an API key that code may not see: store one under Credentials first.";
+const CHOOSE = "Choose one";
 const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
@@ -75,6 +78,12 @@ const line = (attributes: Record<string, string> = {}) => el("input", { autocomp
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
 const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
 const choice = (options: [value: string, label: string][]) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
+/** A choice of one among what a home lists, by what each is called: none is made for its person. */
+const among = (options: Choice[]) => {
+  const made = choice([["", CHOOSE], ...apart(options, [CHOOSE])]);
+  made.required = true;
+  return made;
+};
 
 export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
@@ -258,20 +267,50 @@ export class Forms {
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
   }
 
-  /** Asks what to share and who may use it: one person, a shared thread's members, or everyone here. */
-  share(called?: AbortSignal): Promise<Filled> {
-    const what = el("input", { required: "", maxlength: "200", autocomplete: "off" });
+  /** Asks which credential to share and who may use it: one person, a shared thread's members, or everyone here. Each is chosen by what it is called. */
+  async share(called?: AbortSignal): Promise<Filled> {
+    const before = this.#open;
+    const calls = this.#confirmations;
+    const [entries, own, everyone, threads] = await Promise.all([
+      calls.list("vault.list", "entries", "entry"),
+      calls.call("athanor.get", {}),
+      calls.list("shared_thread.everyone", "everyone", "person", "people"),
+      calls.list("shared_thread.list", "threads", "thread"),
+    ]);
+    // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+    if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+    const mine = "ok" in own && isObject(own.ok) && isObject(own.ok.athanor) ? own.ok.athanor.person : undefined;
+    if (!entries || !everyone || !threads || typeof mine !== "string") return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, called);
+    // What a home shares is a key that runs send and no code sees.
+    const held = entries.filter(({ kind, state, disclosable }) => kind === "api_key" && state === "live" && disclosable !== true);
+    if (held.length === 0) return this.ask("Share", NOTHING, [], undefined, called);
+    const names: Names = new Map(everyone.map(({ person, name }) => [String(person), typeof name === "string" ? name : undefined]));
+    const name = (person: string) => calledHere(person, names, mine);
+    const what = among(held.map(({ entry, name, hosts }) => [String(entry), `${String(name)}, sent to ${(hosts as string[]).join(", ")}`]));
+    const people = [...names.keys()].filter((person) => person !== mine).map((person): Choice => [person, name(person)]).sort(([, one], [, other]) => one.localeCompare(other));
+    const whom = { person: among(people), thread: among(sharedThreads(threads as unknown as Sits[], name)) };
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
-    const who = el("input", { required: "", maxlength: "200", autocomplete: "off" });
-    audience.addEventListener("change", () => void (who.disabled = audience.value === "everyone"));
+    const who = el("div");
+    const chosen = () => {
+      const of = audience.value;
+      this.status.textContent = "";
+      if (of === "person") who.replaceChildren(people.length > 0 ? field("Who", whom.person) : el("p", {}, "Nobody else is here yet."));
+      else if (of === "thread") who.replaceChildren(threads.length > 0 ? field("Which thread", whom.thread) : el("p", {}, "You sit in no shared thread."));
+      else who.replaceChildren();
+    };
+    audience.addEventListener("change", chosen);
+    chosen();
     return this.ask(
       "Share",
       "They can use it and never see what it holds. You can end the share at any time.",
-      [field("What", what), field("With", audience), field("Who, or which thread", who)],
-      () => {
-        const named = who.value.trim();
-        const whom = audience.value === "everyone" ? { everyone: {} } : audience.value === "thread" ? { thread: named } : { person: named };
-        return this.#confirmations.call("share.create", { subject: what.value.trim(), audience: whom });
+      [field("What", what), field("With", audience), who],
+      async () => {
+        const of = audience.value;
+        if (!what.value) return { refusal: refused("invalid_argument", "missing", "Choose what to share first.") };
+        if (of === "everyone") return calls.call("share.create", { subject: what.value, audience: { everyone: {} } });
+        const to = (of === "thread" ? whom.thread : whom.person).value;
+        if (!to) return { refusal: refused("invalid_argument", "missing", "Choose who to share it with first.") };
+        return calls.call("share.create", { subject: what.value, audience: of === "thread" ? { thread: to } : { person: to } });
       },
       called,
     );
@@ -338,7 +377,7 @@ export class Forms {
     }
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
-      "share.create": ["Shared", asked?.args.subject],
+      "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
       "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],

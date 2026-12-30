@@ -29,7 +29,9 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
 export function home(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   const { me } = people;
-  if (me) page.add(part("Your standing", facts({ id_here: me.person, administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
+  const called = el("p", { class: "quiet" });
+  people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
+  if (me) page.add(part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
   const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
   const caps = el("div", {}, loading);
   const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
