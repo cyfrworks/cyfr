@@ -739,7 +739,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 /// How often the scroll that ships is in use in the home in `folder`, and
 /// whether `mine` is told all that it was, and this release's soul.
 fn has_scroll_and_is_told(folder: &Folder, mine: prima::AthanorId) -> (usize, bool) {
-    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.0.0'";
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.1.0'";
     let told = [
         "name = 'ada' AND text = 'You count twice.'",
         "name = 'rules' AND text = 'Be kind.'",
