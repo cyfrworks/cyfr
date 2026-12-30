@@ -197,9 +197,25 @@ impl Core {
         blob: &BlobRef,
         looks: impl FnOnce(Vec<u8>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<T, Refusal> {
+        self.opens_both(blob, None, |archive, _| looks(archive))
+            .await
+    }
+
+    /// The same of two that are gone through together, where there is another:
+    /// neither is held by whoever waits for a place.
+    async fn opens_both<T: Send + 'static>(
+        &self,
+        blob: &BlobRef,
+        other: Option<&BlobRef>,
+        looks: impl FnOnce(Vec<u8>, Option<Vec<u8>>) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
         let place = place(&self.computing).await?;
         let archive = self.bytes(blob).await?;
-        self.computes_in(place, move || looks(archive)).await
+        let other = match other {
+            Some(other) => Some(self.bytes(other).await?),
+            None => None,
+        };
+        self.computes_in(place, move || looks(archive, other)).await
     }
 
     /// A place to take what a registry sends of a version, which is kept until
