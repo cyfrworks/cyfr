@@ -15,9 +15,10 @@ use arca::testkit::Clock;
 use compendium::Shipped;
 use compendium::ops::registry::Registry;
 use compendium::ops::{
-    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryDeactivateAnswer, EntryFork,
-    EntryHandlers, EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd,
-    RegistryHandlers, RegistryInspect, RegistrySearch, RegistrySet, SourceHandlers, SourceWrite,
+    BuildCompile, BuildHandlers, BuildValidate, EntryActivate, EntryDeactivate,
+    EntryDeactivateAnswer, EntryFork, EntryHandlers, EntryInspect, EntryPublish, EntryPull,
+    EntryRemove, EntrySearch, RegistryAdd, RegistryHandlers, RegistryInspect, RegistrySearch,
+    RegistrySet, SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
@@ -25,8 +26,7 @@ use prima::op::{CameTo, TurnApproval};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
 use prima::{
-    CardId, Catalog, EntryId, GateRejection, Generation, Refusal, ScopeId, ScopeSet, Seq,
-    SharedThreadId, TurnId,
+    CardId, Catalog, EntryId, Generation, Refusal, ScopeId, ScopeSet, Seq, SharedThreadId, TurnId,
 };
 use sanctum::ops::{
     SystemAnswers, SystemCards, SystemForget, SystemHandlers, SystemSettle, system,
@@ -35,7 +35,8 @@ use sanctum::testing::{
     self, FakeCustody, Parts, answers_kept, athanor_of, card_state, person, store,
 };
 use sanctum::{
-    Caller, Execution, ExecutionFences, RawCall, RawSubject, TurnClaim, VaultEntry, unrepeatable,
+    Caller, Execution, ExecutionFences, Outcome, RawCall, RawSubject, TurnClaim, VaultEntry,
+    unrepeatable,
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
@@ -274,7 +275,8 @@ impl Turned {
         args: Value,
         key: String,
     ) -> Result<Value, Refusal> {
-        let answered = self.answers(who, named, args, key).await?;
+        let answered = self.answers(who, named, args, key).await;
+        let answered = answered.map_err(|why| why.refusal().clone())?;
         Ok(serde_json::from_str(answered.get()).unwrap())
     }
 
@@ -291,13 +293,7 @@ impl Turned {
         answered.unwrap().read
     }
 
-    async fn answers(
-        &self,
-        who: &Caller,
-        named: &str,
-        args: Value,
-        key: String,
-    ) -> Result<sanctum::Answered, Refusal> {
+    async fn answers(&self, who: &Caller, named: &str, args: Value, key: String) -> Outcome {
         let raw = RawCall {
             idem: Some(key),
             ..RawCall::new(to_raw_value(&args).unwrap().into())
@@ -315,7 +311,7 @@ impl Turned {
                 .await
             };
         }
-        let answered = match named {
+        match named {
             "build.compile" => {
                 let repeats = |call| -> prima::task::BoxFuture<'static, _> {
                     Box::pin(async move { BuildHandlers::compile_repeat(&*again, call).await })
@@ -337,9 +333,18 @@ impl Turned {
             "registry.search" => answer!(RegistrySearch, RegistryHandlers::search),
             "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
+            "build.validate" => answer!(BuildValidate, BuildHandlers::validate),
+            "entry.search" => answer!(EntrySearch, EntryHandlers::search),
             _ => panic!("{named} is called by no test"),
-        };
-        answered.map_err(|why: GateRejection| why.refusal().clone())
+        }
+    }
+
+    /// Their turn does it once its person said yes.
+    async fn does_in_a_turn(&self, named: &str, args: &Value) {
+        let asked = self.calls(&self.turn, named, args.clone()).await.unwrap();
+        let card = CardId::parse(asked["asked"]["card"].as_str().unwrap()).unwrap();
+        self.says(card, "allow_once").await.unwrap();
+        self.goes(named, args).await;
     }
 
     /// Their registries with what `changes` says in place of what they have.
@@ -1585,6 +1590,205 @@ async fn a_turn_that_goes_as_its_person_is_asked_did_not_do_it() {
     let kept: Vec<_> = kept.iter().map(|it| (&*it.named, it.came_to)).collect();
     assert_eq!(kept, [("entry.deactivate", Some(CameTo::Asked))]);
     assert!(home.holds("r:local.kept").await.0.is_some());
+}
+
+/// What a turn writes into an entry it wrote from all it had read. That is said
+/// of the source, of what is built of it and how that went, and of what its
+/// person makes from it by their own hand, to whoever finds any of it.
+#[tokio::test]
+async fn an_entry_says_what_it_was_written_from_whatever_is_made_of_it() {
+    let home = Turned::new().await;
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let [clean, told] = [vec![own], vec![own, shared]].map(ScopeSet::from_iter);
+    let finds = async |of: Value| home.reads("entry.inspect", &of).await;
+    let made = json!({ "entry": "r:local.made" });
+    let file = json!({ "entry": "r:local.made", "file": "cyfr-manifest.json" });
+    for of in [&made, &file] {
+        assert_eq!(finds(of.clone()).await, clean);
+    }
+
+    home.has_read(shared);
+    let writes = json!({
+        "entry": "r:local.made", "at": NOW, "path": "cyfr-manifest.json",
+        "content": { "text": manifest("made", "1.1.0") },
+    });
+    let card = home.asked("source.write", &writes).await;
+    home.says(card, "allow_once").await.unwrap();
+    home.goes("source.write", &writes).await;
+    assert_eq!(finds(file).await, told);
+    assert_eq!(home.reads("build.validate", &made).await, told);
+
+    // From here on its person does everything.
+    let ordered = home.does("build.compile", made.clone()).await;
+    home.home.tasks.settle().await;
+    let log = json!({ "entry": "r:local.made", "log": ordered["build"]["build"] });
+    assert_eq!(finds(log).await, told);
+    let version = "r:local.made:1.1.0";
+    let functions = json!({ "entry": version, "functions": true });
+    assert_eq!(finds(functions).await, told);
+    let forks = json!({ "entry": version, "into": "r:alice.made" });
+    home.does("entry.fork", forks).await;
+    assert_eq!(finds(json!({ "entry": "r:alice.made" })).await, told);
+    for (text, read) in [("alice.made", &told), ("alice.sky", &clean)] {
+        let found = home.reads("entry.search", &json!({ "text": text })).await;
+        assert_eq!(found, *read, "{text}");
+    }
+    let runs = home.home.read(athanor_of(me()), |compendium, rows| {
+        let entry = entry("r:alice.made:1.1.0");
+        Ok(compendium.entries().runnable(rows, &entry)?.sources)
+    });
+    assert_eq!(runs.await.unwrap(), told);
+
+    // The other files of a source stay where they are from, whoever writes one
+    // more, and nothing is left of an entry that was removed.
+    let more = json!({ "entry": "r:local.made", "at": NOW, "path": "a.txt", "content": { "text": "Mine." } });
+    home.does("source.write", more).await;
+    assert_eq!(finds(made.clone()).await, told);
+    home.does("entry.remove", made.clone()).await;
+    home.writes_manifest("made", 0, "1.0.0").await;
+    assert_eq!(finds(made).await, clean);
+}
+
+/// A page of what is found says whether there is more, and a build that is
+/// refused says that its version is there: whoever is told either has read what
+/// the entry it is of was written from.
+#[tokio::test]
+async fn whoever_is_told_that_there_is_more_or_of_a_version_has_read_what_that_is_from() {
+    let home = Turned::new().await;
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let [clean, told] = [vec![own], vec![own, shared]].map(ScopeSet::from_iter);
+    let forks = |into: &str| json!({ "entry": "r:local.kept:1.0.0", "into": into });
+    for n in 0..50 {
+        home.does("entry.fork", forks(&format!("r:alice.n{n:02}")))
+            .await;
+    }
+    let found = json!({ "text": "alice.n" });
+    assert_eq!(home.reads("entry.search", &found).await, clean);
+    home.has_read(shared);
+    home.does_in_a_turn("entry.fork", &forks("r:alice.n50"))
+        .await;
+    assert_eq!(home.reads("entry.search", &found).await, told);
+
+    // Its person writes a source for it that is from nowhere.
+    let text = manifest("n50", "1.0.0").replace("local", "alice");
+    let writes = json!({
+        "entry": "r:alice.n50", "at": 0, "path": "cyfr-manifest.json",
+        "content": { "text": text },
+    });
+    home.does("source.write", writes).await;
+    let compiles = json!({ "entry": "r:alice.n50" });
+    let key = "stored".to_owned();
+    let refused = home
+        .answers(&home.turn, "build.compile", compiles, key)
+        .await;
+    let refused = refused.map(drop).unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "version_exists");
+    assert!(refused.read().contains(&shared));
+}
+
+/// A fork that is there already is answered with its source as it is now, and
+/// one into a name that a source has is refused: whoever is told either has
+/// read what that source was written from.
+#[tokio::test]
+async fn whoever_is_told_what_a_fork_finds_under_its_name_has_read_what_that_is_from() {
+    let home = Turned::new().await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let forks = |into: &str| json!({ "entry": "r:local.kept:1.0.0", "into": into });
+    let (made, taken) = (forks("r:alice.made"), forks("r:alice.taken"));
+    let there = home.does("entry.fork", made.clone()).await;
+    assert!(!home.reads("entry.fork", &made).await.contains(&shared));
+
+    home.has_read(shared);
+    for name in ["made", "taken"] {
+        let writes = json!({
+            "entry": format!("r:alice.{name}"), "at": 0, "path": "cyfr-manifest.json",
+            "content": { "text": manifest(name, "1.1.0").replace("local", "alice") },
+        });
+        home.does_in_a_turn("source.write", &writes).await;
+    }
+    assert_ne!(home.goes("entry.fork", &made).await, there);
+    assert!(home.reads("entry.fork", &made).await.contains(&shared));
+    let key = "taken".to_owned();
+    let refused = home.answers(&home.turn, "entry.fork", taken, key).await;
+    let refused = refused.map(drop).unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "entry_exists");
+    assert!(refused.read().contains(&shared));
+}
+
+/// That an entry runs at no version says that it is there, which whoever made
+/// it wrote from what they had read. One that never was says nothing.
+#[tokio::test]
+async fn whoever_is_told_that_an_entry_is_switched_off_has_read_what_it_is_from() {
+    let home = Turned::new().await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    home.has_read(shared);
+    let made = json!({ "entry": "r:local.kept:1.0.0", "into": "r:alice.off" });
+    home.does_in_a_turn("entry.fork", &made).await;
+    for (entry, reason) in [
+        ("r:alice.off", "entry_not_active"),
+        ("r:alice.never", "entry_not_found"),
+    ] {
+        let functions = json!({ "entry": entry, "functions": true });
+        let forks = json!({ "entry": entry, "into": "r:alice.next" });
+        for (named, args) in [("entry.inspect", functions), ("entry.fork", forks)] {
+            let key = format!("{named}-{reason}");
+            let refused = home.answers(&home.turn, named, args, key).await;
+            let refused = refused.map(drop).unwrap_err();
+            assert_eq!(refused.refusal().reason.as_str(), reason, "{named}");
+            let is_told = entry == "r:alice.off";
+            assert_eq!(refused.read().contains(&shared), is_told, "{named} {entry}");
+        }
+    }
+    // Nor does what a webhook may start of it say less.
+    let webhook = json!({ "entry": "r:alice.off", "webhook": "api#fetch" });
+    let read = home.reads("entry.inspect", &webhook).await;
+    assert!(read.contains(&shared));
+}
+
+/// A build takes a library as it was when it was ordered. One that was made
+/// anew from more, though its component is the same, is not built in.
+#[tokio::test]
+async fn a_library_that_was_made_anew_from_more_is_not_built_in() {
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:alice.lib" });
+    for (is_replaced, state) in [(true, "refused"), (false, "built")] {
+        let home = Turned::new().await;
+        home.has_read(shared);
+        home.does("entry.fork", forks.clone()).await;
+        let compiles = json!({ "entry": "r:local.made", "libraries": ["r:alice.lib:1.0.0"] });
+        let ordered = home.does("build.compile", compiles).await;
+        assert_eq!(ordered["build"]["state"], "queued");
+        if is_replaced {
+            home.does("entry.remove", json!({ "entry": "r:alice.lib" }))
+                .await;
+            home.does_in_a_turn("entry.fork", &forks).await;
+        }
+        home.home.tasks.settle().await;
+        let inspects = json!({ "entry": "r:local.made" });
+        let made = home.does("entry.inspect", inspects).await;
+        let build = &made["entry"]["build"];
+        assert_eq!(build["build"], ordered["build"]["build"]);
+        assert_eq!(build["state"], state, "{build}");
+    }
+}
+
+/// Which entry a turn pulls it chose from all it had read.
+#[tokio::test]
+async fn what_a_turn_pulls_says_what_the_turn_had_read() {
+    let (shelf, _) = published().await;
+    let home = Turned::new().await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    home.has_read(shared);
+    let args = json!({ "entry": "r:alice.weather:1.0.0" });
+    let card = home.asked("entry.pull", &args).await;
+    home.says(card, "allow_once").await.unwrap();
+    drop(shelf.pull(home.custody.clone(), "1.0.0", &shelf.parts("1.0.0")));
+    home.goes("entry.pull", &args).await;
+    let inspects = json!({ "entry": "r:alice.weather" });
+    let read = home.reads("entry.inspect", &inspects).await;
+    assert!(read.contains(&shared));
 }
 
 /// What was allowed for good that would have an entry run again is over once

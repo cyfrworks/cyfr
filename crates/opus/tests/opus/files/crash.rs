@@ -261,7 +261,7 @@ async fn a_home_that_is_another_process_s_by_now_accepts_nothing() {
 fn whoever_has_as_many_files_as_there_may_be_is_told_before_they_take_more() {
     let (case, offer) = left_at(Came::Received);
     let them = PersonId::mint(1, numbered(2));
-    has_many(&case.0, them, 99_997);
+    has_many(&case.0, them, 99_997, 1);
     runtime().block_on(async {
         let home = Home::within(&case.0, testkit::clock()).await;
         let files = async |named: &str, args: Value| home.asks(them, named, None, args).await;

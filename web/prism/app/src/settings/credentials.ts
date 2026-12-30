@@ -8,7 +8,7 @@
 import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
-import { type Choice, quoted } from "../../../shared/src/names.ts";
+import { type Choice, apart, quoted } from "../../../shared/src/names.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
@@ -39,11 +39,11 @@ export async function listed({ kernel }: Pick<Ground, "kernel">): Promise<Listed
   return found;
 }
 
-/** Those of `all` that are used and fit, to choose among: by what each is called and where it goes. The one that `stood` there stays what it is, also where it fits no more. */
-export function fitting(all: readonly Listed[], fits: (one: Listed) => boolean, stood = ""): Choice[] {
+/** Those of `all` that are used and fit, to choose among: by what each is called and where it goes, no two in the same words. The one that `stood` there stays what it is, also where it fits no more. */
+export function fitting(all: readonly Listed[], fits: (one: Listed) => boolean, stood = ""): readonly Choice[] {
   const called = (one: Listed) => [quoted(one.name), goes(one)].filter(Boolean).join(", ");
   const does = (one: Listed) => one.state === "live" && fits(one);
-  return all.filter((one) => does(one) || one.entry === stood).map((one): Choice => [one.entry, does(one) ? called(one) : `${quoted(one.name)}, which cannot be used here`]);
+  return apart(all.filter((one) => does(one) || one.entry === stood).map((one): Choice => [one.entry, does(one) ? called(one) : `${quoted(one.name)}, which cannot be used here`]), []);
 }
 
 /** Whether one that goes to `hosts` may go to `host`: to each by its name, and to every name under one that begins with `*.`. */
@@ -121,7 +121,7 @@ export class Stored {
   }
 
   /** Those that `now` gives of all there are, for as long as whoever chooses of them `isThere`. */
-  choices(none: string, now: (all: readonly Listed[]) => Choice[], isThere: () => boolean): Choices {
+  choices(none: string, now: (all: readonly Listed[]) => readonly Choice[], isThere: () => boolean): Choices {
     const choices = new Choices(none);
     this.#lists.set(choices, isThere);
     void choices.offer(() => this.#read().then(() => () => now(this.#all)));
@@ -187,7 +187,7 @@ export class Stored {
 }
 
 /** The credentials of `kind` to choose among. */
-export const credentialChoices = async (ground: Ground, kind: EntryKind): Promise<Choice[]> => fitting(await listed(ground), (one) => one.kind === kind);
+export const credentialChoices = async (ground: Ground, kind: EntryKind): Promise<readonly Choice[]> => fitting(await listed(ground), (one) => one.kind === kind);
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
@@ -208,6 +208,7 @@ export function credentials(ground: Ground, page: Page): void {
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
       ),
     "You stored none.",
+    ({ entry }) => entry,
   );
   const change = async (entry: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));

@@ -11,7 +11,7 @@ use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Va
 use compendium::{DELIVERY_ARGUMENT, takes_delivery};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
-use prima::{Class, Reason, Refusal, Revision, StandingId, ThreadId, b64};
+use prima::{Class, OpName, Operation, Reason, Refusal, Revision, ScopeSet, StandingId, b64};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, PresentedMac, Repeat, Verified};
@@ -19,13 +19,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Opus;
+use crate::card::said;
 use crate::core::fire;
 use crate::locus::random;
 use crate::ops::schedule::{Note, Reagent, Starts};
 use crate::ops::webhook::{self, Sent, Started, WebhookState};
 use crate::ops::{
-    WebhookCreate, WebhookCreateAnswer, WebhookDelete, WebhookDeleteAnswer, WebhookList,
-    WebhookListAnswer,
+    WebhookCreate, WebhookCreateAnswer, WebhookCreateArgs, WebhookDelete, WebhookDeleteAnswer,
+    WebhookList, WebhookListAnswer,
 };
 use crate::places::{SESSION_WAITS, Use};
 use crate::runs::{Begun, Origin, undecided};
@@ -40,13 +41,11 @@ use crate::triggers::{self, Acts, Count, Last, Named, keyed, stored, text};
 /// takes the delivery.
 pub const WEBHOOK_RECEIVED: RecordKind = RecordKind::new("opus.webhook.received");
 
-/// What a `WEBHOOK_RECEIVED` record says. What the note is, its owner reads
-/// by `Webhooks::note`.
+/// What a `WEBHOOK_RECEIVED` record says. What the note is and where it goes,
+/// its owner takes by `Opus::take_note`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookReceived {
     pub webhook: StandingId,
-    /// Where the note goes.
-    pub thread: ThreadId,
 }
 
 /// What became of a delivery.
@@ -231,6 +230,48 @@ fn starts(said: &webhook::Starts) -> Starts {
     }
 }
 
+/// What a webhook that is asked for starts, how its deliveries say who sent
+/// them, and the entry it is of, if `rows` have all it takes and room for it.
+fn judged(
+    rows: &impl ScopedRead,
+    args: &WebhookCreateArgs,
+) -> Result<(Sent, Starts, Option<String>), Refusal> {
+    let (sent, starts) = (sent(&args.sent)?, starts(&args.starts));
+    if let (Some(seen), Starts::Reagent(reagent)) = (&args.digest, &starts) {
+        match compendium::content(rows, &reagent.entry) {
+            Ok(now) if now.to_string() != *seen => return Err(CHANGED_SINCE),
+            // What is wrong with it is said below.
+            Ok(_) | Err(_) => {}
+        }
+    }
+    let reagent = triggers::reagent(rows, &starts)?;
+    if let Some((reagent, function)) = &reagent {
+        if reagent.input.value().get(DELIVERY_ARGUMENT).is_some() {
+            return Err(TAKEN_BY_IT);
+        }
+        if !takes_delivery(function) {
+            return Err(TAKES_NONE);
+        }
+    }
+    let entry = reagent.map(|(reagent, _)| reagent.entry.unversioned().to_string());
+    triggers::has_room(rows)?;
+    Ok((sent, starts, entry))
+}
+
+/// Refuses a call of `webhook.create` that would be refused once its person
+/// had signed, by the same rules. Any other operation is none of this. What it
+/// is signed with is Sanctum's to judge.
+pub(crate) fn may_be_made(
+    rows: &impl ScopedRead,
+    operation: &OpName,
+    args: &str,
+) -> Result<(), Refusal> {
+    if *operation == WebhookCreate::NAME {
+        drop(judged(rows, &said(args)?)?);
+    }
+    Ok(())
+}
+
 /// What came in one request, beside its body.
 struct Request {
     headers: Vec<(String, String)>,
@@ -354,18 +395,22 @@ impl Delivery {
                 }
             }
             Starts::Thread(note) => {
-                let received = WebhookReceived {
-                    webhook: id,
-                    thread: note.thread,
-                };
-                rows.emit(OutboxRecord {
+                let received = WebhookReceived { webhook: id };
+                let record = OutboxRecord {
                     kind: WEBHOOK_RECEIVED,
                     // Its sender's id for it is theirs to choose, and no
                     // record repeats what somebody wrote.
                     source_id: format!("{id}/{}", Digest::of(self.id.as_bytes()).hex()),
                     source_revision: Revision(1),
                     payload: json!(received),
-                })?;
+                };
+                // A person alone sets one, and says its note themselves.
+                triggers::says(
+                    rows,
+                    (id, live.revision()),
+                    (note, &ScopeSet::new()),
+                    record,
+                )?;
                 None
             }
         };
@@ -458,47 +503,16 @@ impl Webhooks<'_> {
         }
     }
 
-    /// What the note of a webhook says, for whoever consumes
-    /// `WEBHOOK_RECEIVED`, in the rows of the athanor its record is of. None
-    /// once the webhook is gone.
-    pub fn note(
-        &self,
-        rows: &impl ScopedRead,
-        webhook: StandingId,
-    ) -> Result<Option<Note>, Refusal> {
-        triggers::note(rows, webhook)
-    }
-
     pub(crate) async fn create(
         &self,
         op: Admitted<WebhookCreate>,
     ) -> Result<WebhookCreateAnswer, Refusal> {
-        let sent = sent(&op.args().sent)?;
         let (slug, opus) = (b64::encode_url(&random::<SLUG_BYTES>()?), self.opus.clone());
         let created = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             drop(op.consume_confirmation(tx)?);
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
-            let starts = starts(&args.starts);
-            if let (Some(seen), Starts::Reagent(reagent)) = (&args.digest, &starts) {
-                let entries = opus.compendium.entries();
-                match entries.content(&rows, &reagent.entry) {
-                    Ok(now) if now.to_string() != *seen => return Err(CHANGED_SINCE),
-                    // What is wrong with it is said below.
-                    Ok(_) | Err(_) => {}
-                }
-            }
-            let reagent = triggers::reagent(&opus, &rows, &starts)?;
-            if let Some((reagent, function)) = &reagent {
-                if reagent.input.value().get(DELIVERY_ARGUMENT).is_some() {
-                    return Err(TAKEN_BY_IT);
-                }
-                if !takes_delivery(function) {
-                    return Err(TAKES_NONE);
-                }
-            }
-            let entry = reagent.map(|(reagent, _)| reagent.entry.unversioned().to_string());
-            triggers::has_room(&rows)?;
+            let (sent, starts, entry) = judged(&rows, args)?;
             let standings = opus.sanctum.standings();
             let id = standings.mint(tx, &grant, StandingKind::Webhook)?;
             standings.sign_with(tx, &grant, id, args.signed_with)?;

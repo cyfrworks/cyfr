@@ -953,6 +953,35 @@ test("a key whose coming up is never told costs the one press after it, and stan
   assert.deepEqual(asked(), ["deny"]);
 });
 
+test("a key that goes down while the command key is held is no press, and costs no press after it", () => {
+  const { layer, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  wait(GUARD_MS);
+  // Its browser clicks nothing for it, and it presses nothing where it is told to come up.
+  const went = hand.enter(button("Always allow"), false, button("Always allow"), "Enter", true);
+  hand.release(button("Always allow"), "Enter");
+  assert.deepEqual([went.defaultPrevented, asked()], [true, []]);
+  // Where it is never told to come up, as a Mac does with that key held, the press after it is whole.
+  hand.enter(button("Always allow"), false, button("Always allow"), "Enter", true);
+  hand.down(button("Deny"));
+  hand.up(button("Deny"));
+  assert.deepEqual(asked(), ["deny"]);
+});
+
+test("a card with no safe answer has none of its answers under the focus", () => {
+  const { layer, dialog, button, store, document } = layered();
+  const approving: Card = { ...line, verdicts: ["allow_once"] };
+  // A card that can be set aside has that under the focus.
+  layer.take(approving);
+  assert.equal(document.activeElement, button("Later"));
+  layer.take({ ...approving, state: "withdrawn" });
+  // One whose call waits in this tab cannot be: the dialog itself has the focus, and Enter approves nothing.
+  store.setItem("cyfr.waiting", JSON.stringify({ [line.card]: { op: "share.create", args: {}, idem: "k1", session_id: SESSION } }));
+  layer.take({ ...approving, revision: 2 });
+  assert.deepEqual([dialog.querySelectorAll("button").map((made) => made.textContent), document.activeElement === dialog], [["Allow once"], true]);
+});
+
 test("the page losing the focus and having it back at once, with its window never without it, keeps nobody from answering", () => {
   const { layer, button, home, wait, hand, window } = layered();
   layer.take(line);
@@ -1090,7 +1119,7 @@ test("what was signed is not used in another session than asked for it: nothing 
 });
 
 test("the home alone says what is late: whatever the browser's clock says, a signature that comes back is handed to the home", async () => {
-  for (const clock of [-3_600_000, 3_600_000, 86_400_000 * 365]) {
+  for (const clock of [-3_600_000, 600_000, 3_600_000, 3_600_001, 86_400_000 * 365]) {
     const { later, back, day, store, kept } = await leftToSign();
     // Another call of this tab's, for a card that ran out while no page was there, and one whose card still has time.
     const others = { ["card_01a09fee-045b-770b-b745-a62792bb8701"]: { op: "share.create", args: {}, idem: "k2", session_id: SESSION, deadline: MINTED + 1 }, ["card_01a09fee-045b-770b-b745-a62792bb8702"]: { op: "share.create", args: {}, idem: "k3", session_id: SESSION, deadline: MINTED + 86_400_000 * 400 } };
@@ -1099,8 +1128,8 @@ test("the home alone says what is late: whatever the browser's clock says, a sig
     const page = back(SESSION);
     assert.deepEqual(page.returned(), { kind: "confirm", card: CARD, revision: 3 });
     page.hearing();
-    // What nobody came back for is thrown away once its card's deadline is past, by the only clock there is here. What they came back for is not.
-    assert.deepEqual(Object.keys(kept()).sort(), clock < 0 ? [CARD, ...Object.keys(others)].sort() : [CARD, "card_01a09fee-045b-770b-b745-a62792bb8702"].sort(), String(clock));
+    // What nobody came back for is thrown away once its card's deadline is an hour past, by the only clock there is here: one that is minutes fast throws nothing away. What they came back for is not.
+    assert.deepEqual(Object.keys(kept()).sort(), clock <= 3_600_000 ? [CARD, ...Object.keys(others)].sort() : [CARD, "card_01a09fee-045b-770b-b745-a62792bb8702"].sort(), String(clock));
     const signing = page.signed(CARD, 3, "c2lnbmVk");
     const settled = later.sent.at(-1) as Json;
     assert.deepEqual([settled.op, settled.args.card], ["system.settle", CARD], String(clock));
@@ -1292,7 +1321,7 @@ test("a call that another card is asked for is signed for again in the tab that 
     // What it says of the change came under the pointer: its approving answer waits anew.
     button("Sign").click();
     assert.equal(left.length, 0);
-    assert.equal(dialog.textContent.includes("Something changed since you signed"), isKept);
+    assert.equal(dialog.textContent.includes("something changed since you signed"), isKept);
     wait(GUARD_MS);
     button("Sign").click();
     assert.equal(left.length, isKept ? 1 : 0);

@@ -542,6 +542,12 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
 	}
+	// A folder that lost files of its CYFR may be one that was moved here.
+	if o.dir == "" {
+		if err := ownFolder(ctx, out); err != nil && !errors.Is(err, exec.ErrNotFound) {
+			return err
+		}
+	}
 	// One computer holds one CYFR: where Docker holds another CYFR's
 	// stack, by the networks the release's compose file fixes, the first
 	// run is refused before anything is written (access HeldBy).
@@ -1035,7 +1041,7 @@ var upCmd = &cobra.Command{
 // .env every start refuses refused (envRefused), and one a restore has
 // not declared (refuseUndeclaredRestore), --enterprise refused
 // (refuseEnterprise), a folder that is a copy of another CYFR's refused before
-// anything is written into it, with --force a CYFR another schema built
+// anything is written into it (ownFolder), with --force a CYFR another schema built
 // refused as cyfr update refuses it (updater.readSchema), the keys .env lacks added
 // (ensureEnvFileKeys), with --force the deploy files laid down again
 // (refetchDeployFiles), the .gitignore laid down where a person removed it
@@ -1053,12 +1059,8 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	if err := refuseEnterprise(o.enterprise); err != nil {
 		return err
 	}
-	e, err := openEngine(".")
-	if err == nil {
-		err = e.CheckOwner(ctx)
-	}
-	if err != nil {
-		return engineFailure(err)
+	if err := ownFolder(ctx, out); err != nil {
+		return err
 	}
 	if o.force && release.IsVersion(version.Version) {
 		u := &updater{ctx: ctx, command: "up --force", version: version.Version, out: io.Discard, errOut: io.Discard}
@@ -1085,6 +1087,40 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 		return err
 	}
 	return runUp(ctx, out, !o.noPull)
+}
+
+// ownFolder refuses the working directory where its project is another folder's, or
+// may be, before anything is written into it. Where Docker holds the project as of a
+// folder that has it no more, it asks at a terminal whether that CYFR was moved here,
+// and on a yes takes the project for this folder, the very one that was asked about;
+// what runs is taken by no answer.
+func ownFolder(ctx context.Context, out io.Writer) error {
+	e, err := openEngine(".")
+	if err != nil {
+		return engineFailure(err)
+	}
+	err = e.CheckOwner(ctx)
+	var moved *access.Moved
+	if !errors.As(err, &moved) || !askTerminal() {
+		return engineFailure(err)
+	}
+	fmt.Fprintf(out, "What Docker holds as %s is of the CYFR in %s, and that folder %s.\n"+
+		"If that CYFR was moved here, to %s, a yes goes on with it.\n"+
+		"If this folder is a copy, or the other is only away, as on a disk that is not plugged in, answer no. A yes would give this folder what Docker holds of that CYFR, the folders its programs keep and their sign-ins among it, and that CYFR would be refused once its folder is back.\n", moved.Project, moved.From, moved.Why, moved.Dir)
+	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Was that CYFR moved here? (yes/no)", "no")
+	if askErr != nil {
+		return interruption{errQuestionInterrupted}
+	}
+	if said = strings.ToLower(said); said != "yes" && said != "y" {
+		return engineFailure(err)
+	}
+	e.SayMoved(moved)
+	unlock, err := e.Lock("up")
+	if err != nil {
+		return engineFailure(err)
+	}
+	defer unlock()
+	return engineFailure(e.Take(ctx))
 }
 
 // runUp is cyfr up's start of the CYFR in the working directory. A first

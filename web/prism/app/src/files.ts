@@ -11,7 +11,7 @@ import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, Page, bytes, numbered, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -310,14 +310,16 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
+    const rows = found.map(({ offer, files, from, to, state, expires_at }): [string, HTMLElement] => {
+      const open = state === "offered";
+      const mine = from === people.me?.person;
+      const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
+      const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+      return [offer, row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read))];
+    });
+    numbered(rows);
     shown.replaceChildren(
-      ...found.map(({ offer, files, from, to, state, expires_at }) => {
-        const open = state === "offered";
-        const mine = from === people.me?.person;
-        const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
-        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
-        return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
-      }),
+      ...rows.map(([, made]) => made),
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };

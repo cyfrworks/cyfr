@@ -22,16 +22,21 @@ use opus::ops::{
     ToolserverDelete, ToolserverInspect, ToolserverList, ToolserverUpdate, UsageRead,
     WebhookCreate, WebhookDelete, WebhookList,
 };
+use prima::dest::{Destination, Scheme};
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
+use prima::teller::CredentialKind;
 use prima::testkit::contracts_json;
 use prima::{
-    Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
-    Refusal, RunId, Stage, Stream, TurnId,
+    Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
+    Plane, Refusal, RunId, Stage, Stream, TurnId,
 };
 use sanctum::authority::{CallerKind, StandingKind, tables};
-use sanctum::testing::{AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in};
+use sanctum::testing::{
+    AllowGate, Directory, LiveGate, Parts, alice, people, person, signs_in, store,
+};
 use sanctum::{
     Caller, Execution, ExecutionFences, RawCall, RawSubject, RunClaim, Sanctum, TurnClaim,
+    VaultEntry,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -171,6 +176,30 @@ fn working(somebody: PersonId) -> [Caller; 2] {
     ]
 }
 
+/// The credential that every example is given: what signs a webhook is judged
+/// before its person is asked.
+const ENTRY: &str = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+
+fn signing() -> VaultEntry {
+    VaultEntry {
+        entry: EntryId::parse(ENTRY).unwrap(),
+        revision: 1,
+        name: "GitHub signs".to_owned(),
+        destination: Destination {
+            hosts: Vec::new(),
+            scheme: Scheme::Https,
+            port: 443,
+            methods: Vec::new(),
+            paths: Vec::new(),
+        },
+        placement: None,
+        disclosable: false,
+        live: true,
+        entered: 1,
+        expires_at: None,
+    }
+}
+
 fn parts() -> Parts {
     let parts = Parts {
         catalog: opus::ops::declare(Catalog::default()),
@@ -194,7 +223,9 @@ impl Homes {
         let people = sanctum.people();
         let me = people.session(&session.token, ORIGIN, Ingress::Loopback);
         let me: Caller = me.await.unwrap().into();
-        let [run, turn] = working(me.person().unwrap());
+        let mine = me.person().unwrap();
+        store(&sanctum, mine, CredentialKind::Signing, signing()).await;
+        let [run, turn] = working(mine);
         let live_callers = vec![
             (CallerKind::Anonymous, Caller::Anonymous(Ingress::Loopback)),
             (CallerKind::Session, me),
@@ -340,20 +371,19 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
 async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
     let homes = Homes::new().await;
     let mut asked = BTreeSet::new();
-    let entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
     let thread = "thr_01a09fee-045b-770b-b745-a62792bb8798";
     let sent = json!({ "delivery": "x-github-delivery", "header": "x-hub-signature-256", "prefix": "sha256=" });
-    let webhook = |starts: Value| json!({ "sent": sent, "signed_with": entry, "starts": starts, "title": "Pushes" });
+    let webhook = |starts: Value| json!({ "sent": sent, "signed_with": ENTRY, "starts": starts, "title": "Pushes" });
     let input = json!({ "branch": "main", "labels": ["one", "two"], "deep": { "enough": true } });
     let reagent = json!({ "entry": "r:local.http", "function": "api#fetch", "input": input });
     let note = json!({ "note": "n".repeat(512), "thread": thread });
     let reached = json!({ "url": {
         "url": format!("https://tools.example/{}", "p".repeat(490)),
-        "attached": { "entry": entry, "header": "authorization", "template": "Bearer {}" },
+        "attached": { "entry": ENTRY, "header": "authorization", "template": "Bearer {}" },
     } });
     let tools = vec!["t".repeat(200); 24];
     let name = "N".repeat(64);
-    let shown = json!({ "credential": { "entry": entry, "field": "f".repeat(64) } });
+    let shown = json!({ "credential": { "entry": ENTRY, "field": "f".repeat(64) } });
     let mut environment = vec![json!({ "name": name, "is": { "text": "t".repeat(400) } }); 7];
     environment.extend(vec![json!({ "name": name, "is": shown }); 7]);
     let program = json!({

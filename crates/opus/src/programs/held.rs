@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use prima::digest::Digest;
 use prima::task::{Canceller, Token};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
@@ -20,6 +19,7 @@ use super::brain::Rests;
 use super::errors::Wrote;
 use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
+use super::packs::Given;
 use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
@@ -74,8 +74,8 @@ pub(crate) struct Live {
     pub(super) argv: Vec<String>,
     pub(super) size: Option<Size>,
     pub(super) asked: Mutex<Option<Asked>>,
-    /// The packs its process has, by the name of their set.
-    pub(super) packs: Mutex<Option<Digest>>,
+    /// The packs its process has.
+    pub(super) packs: Mutex<Option<Given>>,
     /// Whether a process that began now would be given something newer of its
     /// person's vault than its version was, or what that was has run out.
     pub(super) is_outdated: AtomicBool,

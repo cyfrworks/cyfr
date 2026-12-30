@@ -21,6 +21,8 @@ export interface Sits {
 
 /** The fewest letters of an id that tell apart two people nothing else does. */
 const TAIL = 4;
+/** How many letters of an account's id a host's own line ends with. */
+const LINE = 8;
 /** How many of those who sit somewhere one line names before it counts the rest. */
 const FEW = 3;
 
@@ -35,8 +37,8 @@ function tail(id: string, others: string[]): string {
   return its.slice(1);
 }
 
-/** An account as a host says who is signed in: by the name it holds, where it holds one, and always by a short end of its id, which tells apart two that are called the same and one that is called nothing. */
-export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(…${letters(person).slice(-TAIL)})`;
+/** An account as a host says who is signed in: by the name it holds, where it holds one, and always by the end of its id, which tells apart two that are called the same and two that are called nothing, unless their ids end alike. */
+export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(…${letters(person).slice(-LINE)})`;
 
 /** What `person` is called among everyone `names` has. Whoever reads it is `mine`, and is taken for nobody else. */
 export function called(person: string, names: Names, mine?: string): string {
@@ -128,5 +130,11 @@ export function apart(choices: readonly Choice[], own: readonly string[]): reado
   return read.map(([of, words]) => [of, shown.get(of) ?? words]);
 }
 
-/** `credentials`, each by its id and its name, to choose one to share from: by its name between marks, with a number behind them where another reads alike. */
+/** What stands behind each of `choices` once their words are made, where another reads alike: its number, as `apart` gives it, or nothing. They are compared as they are seen, so what nobody sees in them tells no two apart. Rows that open, change or end something are told apart by it, and whatever is chosen from is called by `apart` itself. */
+export function numbers(choices: readonly Choice[]): ReadonlyMap<string, string> {
+  const words = new Map(choices.map(([of, made]) => [of, titled(made) ?? ""]));
+  return new Map(apart([...words], []).map(([of, label]) => [of, label.slice(words.get(of)?.length)]));
+}
+
+/** `credentials`, each by its id and its name, for a list of them: by its name between marks, with a number behind them where another reads alike. */
 export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]), []);

@@ -16,7 +16,7 @@ import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
-import { type Choice, apart, asRead } from "../../shared/src/names.ts";
+import { type Choice, apart, asRead, numbers } from "../../shared/src/names.ts";
 
 /** What a page stands on. */
 export interface Ground {
@@ -539,7 +539,7 @@ export class Page implements View {
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string, of?: (item: Item) => string): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const more = button("More", () => read(from), { class: "more" });
@@ -551,6 +551,8 @@ export class Page implements View {
     let asks: (() => Promise<unknown>) | undefined;
     /** Which reading is the last one that was asked for: an older one's answer is dropped. */
     let reading = 0;
+    /** The rows there are, each by the id that `of` says of its thing. */
+    let there: [of: string, made: HTMLElement][] = [];
     const read = async (next?: string, before?: () => Promise<unknown>) => {
       const mine = ++reading;
       let asked = !before;
@@ -565,8 +567,16 @@ export class Page implements View {
         }
         const page = await load(next);
         if (mine !== reading) return;
-        if (next === undefined || page.anew) rows.replaceChildren();
-        rows.append(...page.items.map((item) => row(item, () => read())));
+        if (next === undefined || page.anew) {
+          rows.replaceChildren();
+          there = [];
+        }
+        for (const item of page.items) {
+          const made = row(item, () => read());
+          rows.append(made);
+          if (of) there.push([of(item), made]);
+        }
+        numbered(there);
         if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
         from = page.next;
         failed = undefined;
@@ -631,6 +641,13 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
     el("div", { class: "what" }, el("strong", {}, what), !!stands && el("span", { class: "quiet row-meta" }, stands)),
     acts.some((act) => act !== undefined && act !== false) && el("div", { class: "acts" }, ...acts),
   );
+}
+
+/** Has no two of `rows` stand in the same words, each by the id of its thing: those that read alike are numbered behind what they are, so that whoever opens, changes or ends one knows which. */
+export function numbered(rows: readonly (readonly [of: string, made: HTMLElement])[]): void {
+  for (const [, made] of rows) made.querySelector(".nth")?.remove();
+  const behind = numbers(rows.map(([of, made]) => [of, made.textContent ?? ""]));
+  for (const [of, made] of rows) if (behind.get(of)) made.querySelector("strong")?.append(el("span", { class: "nth" }, behind.get(of)));
 }
 
 /** A compact label for metadata or a state, in sentence case. */

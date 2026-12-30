@@ -31,8 +31,8 @@ use prima::task::{BoxFuture, Token};
 use prima::teller::{Answer, Envelope, IntakeKey, Job, RequestHead, SendLimits, VERSION};
 use prima::{
     Actor, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId,
-    Stream, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, Stage,
+    StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Defining, Definition, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
@@ -354,6 +354,7 @@ impl Definitions for Open {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }
@@ -1344,6 +1345,41 @@ async fn a_repeat_is_read_from_what_its_first_was_though_the_home_opened_again()
     let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
     let me = Caller::from(me.unwrap());
     again(&home, &me).await;
+}
+
+/// A call that its owner refused is refused so again under its key, from
+/// what the first refusal was told from: whatever the owner would find by
+/// then, and though the home was shut in between.
+#[tokio::test]
+async fn a_refusal_told_again_is_told_from_what_it_was_at_first() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let lent = ScopeId::Shared(SharedThreadId::mint(1, [4; 10]));
+    let asks = async |home: &Home, me: &Caller, finds: Option<ScopeId>| {
+        let first = move |call: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            call.drew_on(finds.expect("it is asked once"));
+            Box::pin(async { Err(Repeat::<Probe>::unanswerable()) })
+        };
+        let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let gate = home.sanctum.gate();
+        let refused = gate.answer::<Probe>(me, keyed("k1", json!({})), first, repeat);
+        refused.await.unwrap_err()
+    };
+    let refused = asks(&home, &me, Some(lent)).await;
+    assert_eq!(*refused.read(), ScopeSet::from_iter([lent]));
+    assert_eq!(asks(&home, &me, None).await, refused);
+
+    let Home { sanctum, file, .. } = home;
+    let (folder, lease) = file.unwrap();
+    drop(sanctum);
+    lease.release().await.unwrap();
+    let home = home_of(Some(folder));
+    let people = home.sanctum.people();
+    let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
+    let me = Caller::from(me.unwrap());
+    assert_eq!(asks(&home, &me, None).await, refused);
 }
 
 #[tokio::test]

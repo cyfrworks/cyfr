@@ -2715,12 +2715,12 @@ test("what is shared is said by the names of the credential, the people and the 
   assert.match(own.textContent, /This CYFR has no name for you yet\./);
   everyone.people = [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }];
   await on.people.refresh();
-  const rows = made.classed("row").map((one) => [one.tagged("strong")[0]?.textContent, one.classed("setting-meta")[0]?.textContent]);
+  const rows = made.classed("row").map((one) => [one.tagged("strong")[0]?.textContent, one.classed("setting-meta")[0]?.textContent?.replace(/ · Shared .*? (\(\d of 4\)) · /, " $1 ")]);
   assert.deepEqual(rows, [
-    ["OpenAI", "Live@bob · 0 uses today"],
-    ["OpenAI", "LiveWith @bob alone · 0 uses today"],
-    ["A credential you do not have any more", "Livea thread you are not in · 0 uses today"],
-    ["OpenAI", "Liveeveryone here · 0 uses today"],
+    ["OpenAI", "Live@bob · No daily limit (1 of 4) 0 uses today"],
+    ["OpenAI", "LiveWith @bob alone · No daily limit (2 of 4) 0 uses today"],
+    ["A credential you do not have any more", "Livea thread you are not in · No daily limit (3 of 4) 0 uses today"],
+    ["OpenAI", "Liveeveryone here · No daily limit (4 of 4) 0 uses today"],
     // What somebody else shares is called as they call it.
     ["Team key", undefined],
   ]);
@@ -2746,6 +2746,22 @@ test("a credential that is called like other words of the page is taken for none
   assert.equal(open.tagged("input")[0]?.value, name);
 });
 
+test("two credentials whose names read alike between quotes are two choices, and a registry says which of them it uses", async () => {
+  const of = (nth: number, name: string) => ({ entry: fixtureId("ent", nth), name, kind: "registry", state: "live", hosts: ["registry.example"], placement: "authorization: Bearer {}", revision: 1, default: false, disclosable: false });
+  const entries = [of(2, 'Build "west"'), of(1, "Build 'west'"), of(3, "Other")];
+  const words = ["“Build 'west'”, sent to registry.example (2 of 2)", "“Build 'west'”, sent to registry.example (1 of 2)", "“Other”, sent to registry.example"];
+  assert.deepEqual(fitting(entries as never, () => true), entries.map(({ entry }, nth) => [entry, words[nth]]));
+  // One that is there still, and cannot be used: it is told from its like too.
+  assert.equal(new Set(fitting(entries as never, () => false, entries[0]?.entry).concat(fitting(entries as never, ({ entry }) => entry !== entries[0]?.entry, entries[0]?.entry)).map(([, said]) => said)).size, 3);
+  const registries = [{ address: "https://registry.example", credential: fixtureId("ent", 2) }, { address: "https://other.example", credential: fixtureId("ent", 1) }];
+  const { ground: on } = await ground({
+    "vault.list": { entries: { entries, more: false } },
+    "registry.inspect": { registries: { revision: 1, registries, namespaces: [], defaults: { revision: 1, registries: [], namespaces: [] } } },
+  });
+  const made = await shown(settings(on, "registries"));
+  assert.deepEqual(made.classed("pill").map((pill) => pill.textContent).filter((said) => said?.startsWith("Uses")), ["Uses “Build 'west'” (2 of 2)", "Uses “Build 'west'” (1 of 2)"]);
+});
+
 test("no two shares stand in the same words, and each row ends the one it says", async () => {
   const people = [OTHER_PERSON, fixtureId("usr", 7), fixtureId("usr", 8), fixtureId("usr", 9)];
   // Two groups that were begun in one moment, whose titles are told apart only past what is said of them, and two keys whose names read alike.
@@ -2754,7 +2770,9 @@ test("no two shares stand in the same words, and each row ends the one it says",
   const yours = [
     ...groups.map(({ thread }) => ({ subject: entries[0]?.entry, audience: { thread } })),
     ...entries.map(({ entry }) => ({ subject: entry, audience: { everyone: {} } })),
-  ].map((share, nth) => ({ ...share, share: fixtureId("shr", nth + 1), caps: {}, state: "live", used_today: 0 }));
+    // One key with the same people more than once: with another limit, and with the same.
+    ...[{ each_person: 1 }, {}, {}].map((caps) => ({ subject: entries[0]?.entry, audience: { person: OTHER_PERSON }, caps })),
+  ].map((share, nth) => ({ caps: {}, ...share, share: fixtureId("shr", nth + 1), state: "live", used_today: 0 }));
   /** What each row says, by the share that its button ends. */
   const ends = async (listed: typeof yours) => {
     const said = new Map<string, string>();
@@ -2779,8 +2797,32 @@ test("no two shares stand in the same words, and each row ends the one it says",
   assert.equal(new Set(said.values()).size, yours.length);
   assert.match(said.get(fixtureId("shr", 1)) ?? "", /…”, begun .* \(1 of 2\)/);
   assert.match(said.get(fixtureId("shr", 4)) ?? "", /OpenAI \(2 of 2\)/);
+  assert.deepEqual([5, 6, 7].map((nth) => /@p1 · (.*?) · Shared/.exec(said.get(fixtureId("shr", nth)) ?? "")?.[1]), ["Each day 1 for each person, no limit in all", "No daily limit", "No daily limit"]);
   // In whatever order they come, each is called the same.
   for (const [share, words] of await ends([...yours].reverse())) assert.equal(words, said.get(share));
+});
+
+test("two things of a list that read alike are told apart, though the second comes with a later page, and each row ends its own", async () => {
+  const ids = { std: [fixtureId("std", 1), fixtureId("std", 2)], ent: [fixtureId("ent", 1), fixtureId("ent", 2)] } as const;
+  const paged = (kind: keyof typeof ids, of: (id: string, isLater: boolean) => Json, whole: (items: Json[], more: boolean) => Json) => (args: Json) => (args.after ? whole([of(ids[kind][1], true)], false) : whole([of(ids[kind][0], false)], true));
+  const lists: [page: string, reads: string, answer: (args: Json) => Json, ends: string, act: string, of: string][] = [
+    ["chats", "channel.list", paged("std", (channel) => ({ channel, platform: "telegram", state: "active", allow_once: false, made_at: 1 }), (channels, more) => ({ channels: { channels, more } })), "channel.revoke", words("channel.revoke").title, "channel"],
+    ["devices", "session.list", paged("std", (device) => ({ device, name: "Laptop", state: "admitted", at: 1 }), (devices, more) => ({ listed: { devices, sessions: [], more } })), "pairing.remove", words("pairing.remove").title, "device"],
+    ["credentials", "vault.list", paged("ent", (entry, isLater) => ({ entry, name: isLater ? "OpenAI\u200b" : "OpenAI", kind: "api_key", hosts: ["a.example"], placement: "?k={}", state: "live", default: false, disclosable: false, revision: 1 }), (entries, more) => ({ entries: { entries, more } })), "vault.revoke", words("vault.revoke").title, "entry"],
+  ];
+  for (const [name, reads, answer, ends, act, of] of lists) {
+    const { ground: on, kernel } = await ground({ [reads]: answer, "pairing.waiting": { waiting: { devices: [] } }, [ends]: {} });
+    const made = await shown(settings(on, name as never));
+    const [first] = made.classed("row") as [Page];
+    const alone = first.tagged("strong")[0]?.textContent;
+    made.button("More").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    const rows = made.classed("row");
+    assert.deepEqual(rows.map((row) => row.classed("nth")[0]?.textContent), [" (1 of 2)", " (2 of 2)"], name);
+    assert.equal(rows[0]?.tagged("strong")[0]?.textContent, `${alone} (1 of 2)`);
+    await twice(rows[1] as Page, act);
+    assert.deepEqual(kernel.asked(ends).map((args) => (args as Json)[of]), [ids[of === "entry" ? "ent" : "std"][1]], name);
+  }
 });
 
 test("what a share names and could not be read is said to be that, and never that it is gone", async () => {
@@ -2794,15 +2836,15 @@ test("what a share names and could not be read is said to be that, and never tha
   });
   const view = settings(on, "shares");
   const made = await shown(view);
-  const said = () => [made.classed("row")[0]?.tagged("strong")[0]?.textContent, made.classed("setting-meta")[0]?.textContent, made.button("Read again").parentElement?.hidden];
-  const unread = ["A credential that could not be read", "Livea thread that could not be read · 0 uses today", false];
+  const said = () => [made.classed("row")[0]?.tagged("strong")[0]?.textContent, made.classed("setting-meta")[0]?.textContent?.replace(/ · Shared .*? · /, " · "), made.button("Read again").parentElement?.hidden];
+  const unread = ["A credential that could not be read", "Livea thread that could not be read · No daily limit · 0 uses today", false];
   assert.deepEqual(said(), unread);
   assert.ok(made.button("Stop sharing"));
   threads = { threads: { more: false, threads: [{ thread: SHARED, kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2, archived: false }] } };
   held = { entries: { more: false, entries: [{ entry: KEY, name: "OpenAI" }] } };
   made.button("Read again").click();
   await shown(view);
-  assert.deepEqual(said(), ["OpenAI", "LiveGroup with @bob: “Plans” · 0 uses today", true]);
+  assert.deepEqual(said(), ["OpenAI", "LiveGroup with @bob: “Plans” · No daily limit · 0 uses today", true]);
   // A later reading that fails says nothing of what an earlier one had.
   threads = held = refusal("unavailable", "No.");
   await twice(made, "Stop sharing");

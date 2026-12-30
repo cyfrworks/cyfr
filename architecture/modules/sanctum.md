@@ -90,6 +90,8 @@ impl<O: Operation> Admitted<O> {
     pub fn enter<'x>(&self, tx: &impl Tx<'x>) -> Result<AthanorGrant<'x>, Refusal>;
     /// The person's live seat in an open shared thread, re-verifying live standing, session, and execution fence in `tx`.
     pub fn seat<'x>(&self, tx: &impl Tx<'x>, thread: SharedThreadId) -> Result<SeatCheck<'x>, Refusal>;
+    /// Fails for a turn that was not asked to act in `thread`, read under its live fence in `tx` (§4.12).
+    pub fn acts_in<'x>(&self, tx: &impl Tx<'x>, thread: ThreadRef) -> Result<(), Refusal>;
     /// Where a turn may act, read under its live fence in `tx`. None for a person's call (§4.12).
     pub fn place<'x>(&self, tx: &impl Tx<'x>) -> Result<Option<Place>, Refusal>;
     /// Says that the answer draws on `scope` beside the rows the call reached (§4.12).
@@ -103,8 +105,8 @@ pub struct Place { /* private: thread, beside */ }
 /// Read-only replay handle handed to `<action>_repeat` for an already-completed keyed call (`replay: keyed`).
 /// Cannot open a write transaction; retrieves the original result from caller-scoped rows by `CallKey { person, key }`.
 /// `read` gives the rows the first call reached only while the right it stood on stands in `tx`, the live seat of a
-/// shared thread included; `place` answers what `Admitted::place` does (§4.12).
-pub struct Repeat<O: Operation> { /* private: args, person, key, read(&ReadTx), place(&ReadTx), unanswerable */ }
+/// shared thread included; `acts_in` fails as `Admitted::acts_in` does (§4.12).
+pub struct Repeat<O: Operation> { /* private: args, person, key, read(&ReadTx), acts_in(&ReadTx, ThreadRef), unanswerable */ }
 
 /// Bound at admission to the parsed subject, resolved scope, revisions, and session/standing/seat revocation (`Ends { revoked, at }`).
 /// Exposes read-only (`Grant::read(&ReadTx<'x>)`, never `&WriteTx`) scoped access for the admitted scope alone, checking live revocation.
@@ -258,6 +260,7 @@ Seat membership is never cached across transactions. `Admitted::seat` reads the 
 | `Admitted::seat` / `seats` | Access a shared thread, or every one the caller sits in | Seat row, thread state `open`, person, standing, and originating session/fence as above |
 | `Repeat::enter` / `read` | Read the rows a keyed call reached, to answer it again | As `Admitted::enter`, and the live seat where the call was in a shared thread |
 | `Sanctum::enter_execution` / `seat_execution` | Continue an already-started asynchronous run or turn independent of an ephemeral browser cookie session | Person, athanor (`Live`), originating `Option<StandingId>` (`Live` if present), live `ExecutionFences::holds` for the `RunClaim`/`TurnClaim`, and (for `seat_execution`) live seat in an `open` shared thread |
+| `Standings::acting` | Whoever keeps something made by a standing asks by which of its revisions it acts, if it does: one suspended and given back acts by a later one | Standing, owning person, athanor |
 | `Standings::hold` | Scheduled or background execution with no person present (Opus calls this in the transaction that claims a due schedule, delivery, or feed to obtain the person, ceiling, and grant together) | Standing, owning person, athanor |
 | `Reactions::enter` | Outbox consumer processing a record | Named athanor, or every current seat for a shared thread (returns nothing when no one is seated) |
 | `Reactions::left` / `SharedThreads::due` | End what a person had begun in a shared thread, once a record says they lost their seat (`left`, which gives `Left::ending`) or its time is up (`due`) | The thread is there and is not being erased, the home knows the person, and the thing's own row says, in this transaction, that it is open, theirs, and older than the record or due. Whether they still sit there is not asked, so it mints no seat: an `EndingCap` ends that one thing as its owner declared it ([Arca](arca.md) §3.2), and opens nothing else |
@@ -511,25 +514,28 @@ pub struct Widening { pub thread: SharedThreadId, pub sources: ScopeSet, pub aud
 
 ### 4.12 A turn's place, repeats, and kept answers
 
-A live seat says that a person may be in a thread. It does not say that this turn was asked to act there, or that a call made again may read what the first one wrote. The Gate answers both for an owner, and Canvas holds every one of its handlers to them ([Canvas](canvas.md) §4.5).
+A live seat says that a person may be in a thread. It does not say that this turn was asked to act there, or that a call made again may read what the first one wrote. The Gate answers both for an owner. Canvas holds every one of its handlers to them ([Canvas](canvas.md) §4.5), and so do `file.offer`, `file.withdraw`, and `card.list`.
 
 **Where a turn may act.**
 
 - **The place is Aqua's fact, read under the fence.** `ExecutionFences::place(rows, execution)` answers a turn's own thread and the one shared thread it was asked beside, from the same row that holds its live fence, as `read_scopes` does. `aqua::ports::Fences` answers it.
 - **`Admitted::place(tx)`** gives that place to a handler inside its own transaction. A person's call has none: a person may name any own thread, or a shared thread they sit in.
-- **The owner compares before it opens.** A handler whose operation names a thread compares it with the place, and only then takes the `AthanorGrant` or the `SeatCheck`. A turn that names any other thread is answered `not_found`, whatever seats its person has. A turn that ended, or whose step was taken over, fails its fence first, and a seat lost since admission fails the last check.
+- **The owner asks before it opens.** A handler whose operation names a thread calls `Admitted::acts_in(tx, thread)`, which compares it with the place, and only then takes the `AthanorGrant` or the `SeatCheck`. It is asked before anything else is answered, what the call itself lacks included. A turn that names any other thread is answered `not_found`, whatever seats its person has. `schedule.set` alone does not ask it: a note a turn schedules goes into whichever own thread of its person's it names, once they said yes on a card that names the thread. A turn that ended, or whose step was taken over, fails its fence first, and a seat lost since admission fails the last check.
+- **Reading what is said in a shared thread is let more widely.** `SharedThreads::hears` also lets a turn in where its person has their Aqua listen, though it was asked elsewhere: `card.list`, `file.offers` and `memory.recall` ask that of a shared thread. Where its person sits there and does not have their Aqua listen, the turn is told so (`aqua_not_listening`).
 - **`place` mints nothing.** It is a fact read under the fence, not a witness, so the seven entry points of §4.2 stand.
 
 **A repeat is let in as the first call was.** A `keyed` call made again under its key reaches its owner as a `Repeat<O>`, which only reads:
 
-- `Repeat::place(tx)` answers what `Admitted::place` does, under the turn's live fence in the snapshot that reads the kept answer.
+- `Repeat::acts_in(tx, thread)` fails as `Admitted::acts_in` does, under the turn's live fence in the snapshot that reads the kept answer.
 - `Repeat::read(tx)` gives the rows the first call reached only while the right it stood on stands in `tx`. For a shared thread that is the caller's live seat.
+- A call that was refused is refused so again to whoever made it. For another turn its key is taken, since that turn may have been asked elsewhere.
 - A turn that ended, another turn of the same person that was asked elsewhere, and a seat lost since the first call therefore get what a first call would: a refusal, and nothing of the kept answer.
 
-**What an answer was read from.** A handler calls `Admitted::drew_on` for every scope its answer draws on beside the rows the call reached. The Gate records those with the call's completion and gives them with the answer, a card's ID answered as `asked` included, so a turn's `read_scopes` take them in before it waits. The Gate gives no sources with a refusal. An owner's refusal is therefore fixed words that say nothing of stored rows, and whatever depends on them is a typed answer.
+**What a call is told from.** A handler calls `Admitted::drew_on` for every scope that what it tells its caller draws on. The Gate records those with the call's completion and gives them with whatever the call is told, a card's ID answered as `asked` and a refusal included (`Answered::read`, `GateRejection::read`), so a turn's or a run's `read_scopes` take them in before it is told. An answer also draws on the rows the call reached. A refusal is told from what its owner said and nothing else, since the call may have got to none of those rows, so an owner says it **before** it may refuse for what it found. Only the home's own callers have that of a refusal: no surface writes it.
 
 **One key, one retention.**
 
+- **What a repeat is told from** is what the first call was, and beside that whatever its owner looks at as it is by then, which it names by `Repeat::drew_on` before it answers or refuses.
 - **One constant.** The Gate keeps a `keyed` call's decision record, with its key and `read_scopes`, for 30 days. Whoever repeats a call without knowing what came of the first says when that was (`RawCall::first_at`): 30 days after it, with no row left that holds the key, the call is `answer_lost` and not a new one. That is Sanctum's one idempotency-retention constant, and an owner keeps its answers to keyed calls by the same one (`canvas_answers`, [Canvas](canvas.md) §3.5).
 - **If the kept answer goes first,** a repeat is `uncertain`. **If the Gate's record goes first,** the key is free: the next call under it is a first call, and its answer replaces the row its owner kept.
 - **What a crash leaves is `uncertain`.** The Gate writes that a call ended, and what its answer was read from, after the handler's commit. If `cyfrd` ends between the two, the handler's write stands and the Gate cannot vouch for its answer: a repeat is refused as `uncertain`, and no owner answers in the Gate's place (§4.14). A call that only takes authority away has its ending in the handler's commit (§4.1), and leaves nothing uncertain.

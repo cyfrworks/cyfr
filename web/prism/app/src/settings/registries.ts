@@ -10,7 +10,7 @@ import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/re
 import type { Listed } from "../gen/vault.ts";
 import { Choices, type Field, type Ground, Missing, type Page, empty, part, picker, pill, row, turns } from "../parts.ts";
 import type { Me } from "../people.ts";
-import { quoted } from "../../../shared/src/names.ts";
+import { lendable } from "../../../shared/src/names.ts";
 import { UNREAD, fitting, goesTo, hostOf, listed, misfit, whole } from "./credentials.ts";
 import type { Viewer } from "./viewer.ts";
 
@@ -36,9 +36,10 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
 
     const yours = registries.map(({ address }) => address);
     const own = (change: Partial<RegistrySetArgs>) => ({ seen: revision, registries, namespaces, ...change });
+    const called = new Map(lendable(credentials.filter(({ kind, state }) => kind === "registry" && state === "live").map(({ entry, name }) => [entry, name])));
     const uses = (credential: string) => {
-      const name = credentials.find(({ entry, kind, state }) => entry === credential && kind === "registry" && state === "live")?.name;
-      return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${quoted(name)}`);
+      const name = called.get(credential);
+      return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${name}`);
     };
     /**
      * What a registry at `address` is asked with, of what its person keeps for one: chosen by what it is called and

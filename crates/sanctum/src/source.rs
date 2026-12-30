@@ -22,15 +22,35 @@ pub trait Items<T>: Send {
 }
 
 /// An open sequence of `T`. Dropping it ends it.
-pub struct Source<T>(Box<dyn Items<T>>);
+pub struct Source<T> {
+    items: Box<dyn Items<T>>,
+    from: Option<Seq>,
+}
 
 impl<T> Source<T> {
     pub fn new(items: impl Items<T> + 'static) -> Self {
-        Self(Box::new(items))
+        Self {
+            items: Box::new(items),
+            from: None,
+        }
+    }
+
+    /// The same, whose first item is the next there is after `place`: whoever
+    /// reads it has all of what comes behind that, also where nothing does yet.
+    pub fn after(self, place: Seq) -> Self {
+        Self {
+            from: Some(place),
+            ..self
+        }
+    }
+
+    /// The place it was opened from, where its owner says.
+    pub const fn from(&self) -> Option<Seq> {
+        self.from
     }
 
     pub async fn next(&mut self) -> Option<T> {
-        self.0.next().await
+        self.items.next().await
     }
 }
 
@@ -58,7 +78,11 @@ impl<T: Serialize + Send + 'static> Items<Event<Arc<RawValue>>> for AsJson<T> {
 
 impl<T: Serialize + Send + 'static> Source<Event<T>> {
     pub fn into_json(self) -> Source<Event<Arc<RawValue>>> {
-        Source::new(AsJson(self))
+        let from = self.from;
+        Source {
+            from,
+            ..Source::new(AsJson(self))
+        }
     }
 }
 
@@ -72,7 +96,7 @@ impl<T: Send> Items<T> for Until<T> {
     fn next(&mut self) -> BoxFuture<'_, Option<T>> {
         let Self { items, ends } = self;
         Box::pin(async move {
-            let (mut revoked, mut next) = (pin!(ends.revoked.cancelled()), items.0.next());
+            let (mut revoked, mut next) = (pin!(ends.revoked.cancelled()), items.items.next());
             std::future::poll_fn(|cx| {
                 if revoked.as_mut().poll(cx).is_ready() || ends.have_come() {
                     return Poll::Ready(None);
@@ -92,7 +116,11 @@ impl<T: Send + 'static> Source<T> {
     /// one is told at once that the right is gone. Nobody wakes them at the
     /// session's own end, which is looked at when there is an item.
     pub(crate) fn until(self, ends: Ends) -> Self {
-        Self::new(Until { items: self, ends })
+        let from = self.from;
+        Self {
+            from,
+            ..Self::new(Until { items: self, ends })
+        }
     }
 }
 

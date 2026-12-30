@@ -53,6 +53,8 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
                 asked_at: None,
                 due_at: Some(1),
                 failed: 0,
+                looks: 0,
+                heard: 0,
             };
             rows::add_ask(&home, grant.athanor(), &ask)
         });

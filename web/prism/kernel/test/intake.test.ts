@@ -532,6 +532,38 @@ function forms_(clock: () => number = unguarded()) {
   return { forms, dialog, home, store, left, clipboard, submit, button, ops, field, labels, choose, answer, said };
 }
 
+test("Enter on a list of a form is that list's own: a browser that sends the form as it goes down sends nothing", async (t) => {
+  t.after(() => mock.restoreAll());
+  const { forms, button } = forms_(() => performance.now());
+  const document = globalThis.document as unknown as FakeDocument;
+  const page = document.createElement("window");
+  forms.guard.watch(watchedBy(page), () => false);
+  const keys = hand(page);
+  const list = document.createElement("select");
+  let asked = 0;
+  void forms.ask("A choice", "Make one.", [list as unknown as HTMLElement], async () => (asked++, { refusal: refused("invalid_argument", "not_a_choice", "That is no choice.") }));
+  const key = button("Continue");
+  const sent = async () => (await settle(), asked);
+  const now = performance.now();
+  mock.method(performance, "now", () => now + GUARD_MS);
+  // The key is left to its browser, which opens the list or chooses in it. Where it sends the form with it, by a click on its key that no pointer made, that is no press.
+  const went = keys.enter(list, false, key);
+  assert.deepEqual([went.defaultPrevented, await sent()], [false, 0]);
+  // Once the key is up, such a click is a press again, as a screen reader's is.
+  keys.release(list, "Enter");
+  key.click();
+  assert.equal(await sent(), 1);
+  // Enter that opened the list comes up in the list, and the page never hears of it. The list is done with as another key comes up here, as Escape or Tab that closed it, or as a pointer goes down: a screen reader's press sends the form after either.
+  for (const closes of [() => void page.dispatch("keyup", { target: list, key: "Escape", code: "Escape" }), () => void page.dispatch("keyup", { target: key, key: "Tab", code: "Tab" }), () => keys.down(page)]) {
+    asked = 0;
+    keys.enter(list, false, key);
+    assert.equal(await sent(), 0);
+    closes();
+    key.click();
+    assert.equal(await sent(), 1);
+  }
+});
+
 test("a form is sent by a press of its key, or by Enter in a field as it comes up, once it has stood for its guard, and by no key held down", async (t) => {
   t.after(() => mock.restoreAll());
   const { forms, dialog, button } = forms_(() => performance.now());

@@ -4,12 +4,18 @@
 // What a person shares and with whom, and what others share with them.
 
 import { button, el } from "../dom.ts";
-import type { Audience } from "../gen/share.ts";
-import { type Choice, apart, titled } from "../../../shared/src/names.ts";
+import type { Audience, Offered, Share } from "../gen/share.ts";
+import { type Choice, apart, begun, titled } from "../../../shared/src/names.ts";
 import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
 import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
+
+/** How often a share may be used in a day, by each person and by all of them. */
+function limits({ each_person: each, everyone: all }: Share["caps"]): string {
+  if (each === undefined && all === undefined) return "No daily limit";
+  return `Each day ${each === undefined ? "no limit" : each.toLocaleString()} for each person, ${all === undefined ? "no limit" : all.toLocaleString()} in all`;
+}
 
 export function shares(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
@@ -27,6 +33,19 @@ export function shares(ground: Ground, page: Page): void {
     }
     // Each row ends a share of its own, so no two credentials stand there in the same words.
     return new Map(apart(found, []));
+  };
+  /** All they share and all that is shared with them. */
+  const all = async () => {
+    const [yours, others]: [Share[], Offered[]] = [[], []];
+    for (let after: string | undefined, more = true; more; ) {
+      const answer = await kernel.call("share.list", after ? { after } : {});
+      if (!("shares" in answer)) break;
+      yours.push(...answer.shares.yours);
+      others.push(...answer.shares.offered);
+      after = [answer.shares.yours.at(-1)?.share, answer.shares.offered.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
+      more = answer.shares.more && after !== undefined;
+    }
+    return { yours, others };
   };
   const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Not all of what these shares name could be read. Each can be ended all the same."), button("Read again", () => void list.again()));
   const read = async () => {
@@ -51,25 +70,23 @@ export function shares(ground: Ground, page: Page): void {
   const offered = el("div", { class: "rows" });
   const noOffers = empty("Nothing has been shared with you yet.");
   const list = page.list(
-    async (after) => {
-      if (after === undefined) await read();
-      const answer = await kernel.call("share.list", after ? { after } : {});
-      if (!("shares" in answer)) return { items: [] };
-      const { yours, offered: others, more } = answer.shares;
-      if (after === undefined) offered.replaceChildren(noOffers);
-      if (others.length > 0) noOffers.remove();
-      offered.append(...others.map(({ name, owner }) => row(titled(name) ?? "No name", people.shows(owner, (called) => `of ${called}`))));
-      const last = [yours.at(-1)?.share, others.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
-      return { items: yours, next: more ? last : undefined };
+    async () => {
+      await read();
+      const { yours, others } = await all();
+      // When each was made tells any two apart, whatever else is the same of them.
+      const made = new Map(apart(yours.map(({ share }) => [share, `Shared ${begun(share)}`]), []));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ name, owner }) => row(titled(name) ?? "No name", people.shows(owner, (called) => `of ${called}`))));
+      return { items: yours.map((share) => ({ ...share, made: made.get(share.share) })) };
     },
-    ({ share, subject, audience, state, used_today }, again) =>
+    ({ share, subject, audience, caps, state, used_today, made }, again) =>
       row(
         names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
-        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${usesToday(used_today)}`),
+        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),
     "You haven’t shared anything yet.",
+    ({ share }) => share,
   );
   page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", unread, list.element), uses, part("Shared with you", offered));
 }

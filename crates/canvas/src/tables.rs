@@ -41,6 +41,19 @@ arca::domain! {
         canvas_parked: Home,
     }
     blobs { canvas_assets.digest held_by holder }
+    sources {
+        canvas_nodes (node, props) from source_scopes,
+        canvas_assets (asset, names) from source_scopes,
+        canvas_acts (did) from source_scopes,
+    }
+    sourceless {
+        canvas_scenes: "A canvas's revision.",
+        canvas_gone: "Which nodes went, told to whoever names one.",
+        canvas_log: "Which nodes changed, each of which has its own.",
+        canvas_history: "What was there before, each node of it with its own.",
+        canvas_answers: "The Gate keeps what an answer was read from.",
+        canvas_told: "What is told says its own.",
+    }
 }
 
 arca::statements! { CanvasTables;

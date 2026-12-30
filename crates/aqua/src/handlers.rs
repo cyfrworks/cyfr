@@ -36,7 +36,7 @@ use crate::ops::{
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
-use crate::turns::{self, Begun};
+use crate::turns::Begun;
 use crate::{Aqua, canvas, events};
 
 const NOT_ASIDE: Refusal = Refusal::new(
@@ -99,7 +99,7 @@ fn receive(
     let beside = match (args.thread, args.aside.unwrap_or(false)) {
         (Some(at @ ThreadRef::Shared(thread)), false) => {
             let rows = tx.shared(&call.seat(tx, thread)?);
-            let (id, first) = messages::say(&rows, at, call, None, &message)?;
+            let (id, first) = messages::say(tx, (&rows, at), call, None, &message)?;
             if first {
                 messages::attach(&rows, id, files)?;
             }
@@ -115,10 +115,10 @@ fn receive(
     };
     let rows = tx.athanor(&call.enter(tx)?);
     let (id, first) = match beside {
-        None => (Messages::post(&rows, call, message)?, true),
+        None => (Messages::post(tx, &rows, call, message)?, true),
         Some(_) => {
             let thread = ThreadRef::Own(Threads::daily(&rows)?);
-            messages::say(&rows, thread, call, beside, &message)?
+            messages::say(tx, (&rows, thread), call, beside, &message)?
         }
     };
     // What a repeated call attaches is there already, or was never taken.
@@ -691,7 +691,7 @@ impl CardHandlers for Aqua {
                         let key = format!("home:card:{card}:{revision}");
                         let by = By::Home {
                             person: call.person(),
-                            standing: None,
+                            via: None,
                             surface: "card",
                             key: &key,
                             read: &done.read,
@@ -734,14 +734,10 @@ impl CardHandlers for Aqua {
                     (rows.scope(), list_cards(&rows, at, args, whole)?)
                 }
                 own => {
+                    let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
+                    let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
+                    call.acts_in(tx, thread)?;
                     let rows = tx.athanor(&call.enter(tx)?);
-                    let thread = match (own, call.execution()) {
-                        (Some(thread), _) => thread,
-                        (None, Some(Execution::Turn { turn, .. })) => {
-                            ThreadRef::Own(turns::thread(&rows, turn)?)
-                        }
-                        (None, _) => return Err(NO_THREAD_NAMED),
-                    };
                     (rows.scope(), list_cards(&rows, thread, args, whole)?)
                 }
             };
@@ -801,6 +797,7 @@ mod tests {
     use super::*;
     use crate::ops::{MessageSendArgs, ThreadStopArgs};
     use crate::tables::{LAST_TURN, TurnRow};
+    use crate::turns;
 
     fn aqua() -> (Arc<Sanctum>, Arc<Aqua>) {
         aqua_of(Parts::default())
@@ -1140,7 +1137,7 @@ mod tests {
             // Her first question is posted to a new session, which answers.
             let thread = says("One.").await;
             let answered = owed!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())?;
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
@@ -1156,7 +1153,7 @@ mod tests {
             // The session is gone, and one is begun in its place under the
             // same name. Nothing is posted to it before the home closes.
             let begun = owed!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())
             });
             assert_eq!(begun, Some(Some(0)));
             // Nor before she stops the turn: the next owes it all the same.
@@ -1179,7 +1176,7 @@ mod tests {
             );
             // One that is begun in its place is owed all of it again.
             let other = owed!(thread, |turns, open| {
-                turns.note_session(open, "s2", Vec::new(), true)
+                turns.note_session(open, "s2", Vec::new(), true, &ScopeSet::new())
             });
             assert_eq!(other, Some(Some(0)));
         });
@@ -1258,7 +1255,7 @@ mod tests {
             thinks_with(&sanctum, &aqua, me, a_program()).await;
             let thread = says("One.").await;
             let (session, ..) = begun!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())?;
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
