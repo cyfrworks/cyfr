@@ -13,6 +13,7 @@ import { el } from "./dom.ts";
 import type { AthanorGetAnswer } from "./gen/athanor.ts";
 import type { Author } from "./gen/thread.ts";
 import type { Kernel } from "./kernel.ts";
+import { type Choice, among, called } from "../../shared/src/names.ts";
 
 export type Me = AthanorGetAnswer["athanor"];
 
@@ -20,10 +21,6 @@ export type Me = AthanorGetAnswer["athanor"];
 export const AGAIN_MS = 5 * 60_000;
 /** How soon they are read again while someone shown has none: a home asks a registry about whoever just came in. After the last of these it is `AGAIN_MS`. */
 export const SOON_MS = [2_000, 10_000, 60_000];
-/** How many of those who sit somewhere one line names before it counts the rest. */
-const FEW = 3;
-/** The fewest letters of an id that tell apart two people nothing else does. */
-const TAIL = 4;
 
 /** Runs `run` once, `ms` from now, and answers what calls it off. */
 export type Later = (ms: number, run: () => void) => () => void;
@@ -39,6 +36,8 @@ export class People {
   me: Me | undefined;
   /** Everyone of the home, each by the name they hold, or by none. */
   #names = new Map<string, string | undefined>();
+  /** Whether the home said so once: until then nobody is known to be there, and nobody to be missing. */
+  #isRead = false;
   /** Whoever a page showed that the home had no name for. */
   readonly #nameless = new Set<string>();
   /** What says a name, each with what it is drawn on. */
@@ -87,6 +86,7 @@ export class People {
   #keep(names: Map<string, string | undefined>): void {
     const same = names.size === this.#names.size && [...names].every(([person, name]) => this.#names.has(person) && this.#names.get(person) === name);
     this.#names = names;
+    this.#isRead = true;
     for (const person of this.#nameless) if (names.get(person) !== undefined) this.#nameless.delete(person);
     // Whatever was left says nothing, and loads nothing, for a name that changes.
     this.tidy();
@@ -134,10 +134,29 @@ export class People {
     if (person === this.me?.person) return "You";
     const name = this.#names.get(person);
     if (name === undefined) this.#shown(person);
-    const alike = [...this.#names, ...[...this.#nameless].map((unknown): [string, undefined] => [unknown, undefined])].filter(([other, theirs]) => other !== person && other !== this.me?.person && theirs === name);
-    const called = name === undefined ? "Someone" : `@${name}`;
-    if (name !== undefined && alike.length === 0) return called;
-    return `${called} (…${tail(person, alike.map(([other]) => other))})`;
+    return called(person, new Map([...[...this.#nameless].map((unknown): [string, undefined] => [unknown, undefined]), ...this.#names]), this.me?.person);
+  }
+
+  /** The name this page's person holds, as everyone else here reads it. None while the home has none for them. */
+  get mine(): string | undefined {
+    const name = this.me && this.#names.get(this.me.person);
+    return name === undefined ? undefined : `@${name}`;
+  }
+
+  /** Whether `person` is here, as far as the home said who is. */
+  has(person: string): boolean {
+    return this.#names.has(person);
+  }
+
+  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. Who is here is read anew, and it fails where the home never said so. */
+  async others(but: () => readonly string[] = () => []): Promise<() => Choice[]> {
+    await this.refresh();
+    if (!this.#isRead) throw new Error("Nobody was read.");
+    return () => {
+      const left = [this.me?.person, ...but()];
+      const found = [...this.#names.keys()].filter((person) => !left.includes(person)).map((person): Choice => [person, this.name(person)]);
+      return found.sort(([, one], [, other]) => one.localeCompare(other));
+    };
   }
 
   /** Someone without a name was shown: the home may have read theirs since, and is asked sooner. */
@@ -150,10 +169,7 @@ export class People {
 
   /** Of the `all` others who sit somewhere, the first few of `some` and how many more there are, as one line: none where nobody else does. */
   among(some: string[], all: number): string | undefined {
-    if (some.length === 0) return undefined;
-    const few = some.slice(0, FEW);
-    const named = few.map((person) => this.name(person)).join(", ");
-    return all > few.length ? `${named} and ${all - few.length} more` : named;
+    return among(some, all, (person) => this.name(person));
   }
 
   /** Who said something. */
@@ -162,15 +178,4 @@ export class People {
     if ("home" in author) return "Your CYFR";
     return author.aqua === this.me?.person ? "Your Aqua" : `${this.name(author.aqua)}’s Aqua`;
   }
-}
-
-/** The end of `id` that none of `others` ends with, of `TAIL` letters at the least and never the whole of it. */
-function tail(id: string, others: string[]): string {
-  const letters = id.replace(/^[a-z]+_/, "").replaceAll("-", "");
-  const theirs = others.map((other) => other.replace(/^[a-z]+_/, "").replaceAll("-", ""));
-  for (let length = TAIL; length < letters.length; length++) {
-    const end = letters.slice(-length);
-    if (!theirs.some((other) => other.endsWith(end))) return end;
-  }
-  return letters.slice(1);
 }

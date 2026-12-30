@@ -41,10 +41,10 @@ test("the canvas, the bridge and all they bundle name no way to a network, and t
   });
   const code = outputFiles.map(({ text }) => text).join("\n");
   assert.deepEqual(network.filter((name) => code.includes(mark(name))), []);
-  // The whole of three's renderer is in it, and only the application's own files and its packages.
+  // The whole of three's renderer is in it, and only the application's own files, its packages, and what it shares with the kernel, which imports nothing.
   const inputs = Object.keys(metafile.inputs);
   assert.ok(inputs.some((file) => file.startsWith("node_modules/three/")));
-  assert.deepEqual(inputs.filter((file) => !file.startsWith("app/src/") && !file.startsWith("node_modules/")), []);
+  assert.deepEqual(inputs.filter((file) => !file.startsWith("app/src/") && !file.startsWith("shared/src/") && !file.startsWith("node_modules/")), []);
   // What draws 3D is reached by one import that waits: nothing of three is named by a module that is read at the start.
   const eager = (file: string, seen = new Set<string>()): Set<string> => {
     if (seen.has(file)) return seen;

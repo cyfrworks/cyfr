@@ -5,13 +5,41 @@
 
 import { button, el } from "../dom.ts";
 import type { Audience } from "../gen/share.ts";
+import type { Choice } from "../../../shared/src/names.ts";
 import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
+import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
 
 export function shares(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
-  const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? `whoever sits in ${audience.thread}` : "everyone here");
+  /** What this person's credentials are called, and the threads they sit in, as they were when the list was read. */
+  let names: Map<string, string> | undefined;
+  let threads: (() => Choice[]) | undefined;
+  const credentials = async () => {
+    const found = new Map<string, string>();
+    for (let after: string | undefined, more = true; more; ) {
+      const answer = await kernel.call("vault.list", after ? { after } : {});
+      if (!("entries" in answer)) break;
+      for (const { entry, name } of answer.entries.entries) found.set(entry, name);
+      after = answer.entries.entries.at(-1)?.entry;
+      more = answer.entries.more && after !== undefined;
+    }
+    return found;
+  };
+  const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Not all of what these shares name could be read. Each can be ended all the same."), button("Read again", () => void list.again()));
+  const read = async () => {
+    // A share is listed and can be ended whether or not what it names could be read. What an earlier reading had is not said for this one.
+    [names, threads] = await Promise.all([credentials().catch(() => undefined), sharedChoices(ground, true).catch(() => undefined)]);
+    unread.hidden = names !== undefined && threads !== undefined;
+  };
+  /** Those who sit in `thread`, by who they are and what it is called now. */
+  const sitters = (thread: string) => {
+    const shown = el("span", {});
+    people.says(shown, () => void (shown.textContent = threads === undefined ? "a thread that could not be read" : (threads().find(([of]) => of === thread)?.[1] ?? "a thread you are not in")));
+    return shown;
+  };
+  const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? sitters(audience.thread) : "everyone here");
   const uses = el("div", { class: "setting-detail" });
   const look = async (share: string) => {
     const answer = await page.does(() => kernel.call("share.list", { share }));
@@ -23,6 +51,7 @@ export function shares(ground: Ground, page: Page): void {
   const noOffers = empty("Nothing has been shared with you yet.");
   const list = page.list(
     async (after) => {
+      if (after === undefined) await read();
       const answer = await kernel.call("share.list", after ? { after } : {});
       if (!("shares" in answer)) return { items: [] };
       const { yours, offered: others, more } = answer.shares;
@@ -34,12 +63,12 @@ export function shares(ground: Ground, page: Page): void {
     },
     ({ share, subject, audience, state, used_today }, again) =>
       row(
-        subject,
+        names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
         el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${usesToday(used_today)}`),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),
     "You haven’t shared anything yet.",
   );
-  page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", list.element), uses, part("Shared with you", offered));
+  page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", unread, list.element), uses, part("Shared with you", offered));
 }

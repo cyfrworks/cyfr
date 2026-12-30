@@ -426,6 +426,46 @@ async fn a_place_in_use_is_asked_for_again_by_itself() {
     assert_eq!(group.released(), []);
 }
 
+/// What a node says of its service holds for that alone. One that calls its start
+/// what another does, which it says to whoever asks, takes nothing from that one:
+/// not as the leases are renewed, nor as it starts again, nor as it knows the home
+/// by another secret.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_takes_anothers_name_ends_nothing_there() {
+    for starts_again in [true, false] {
+        let group = Group::new().await;
+        let mut home = group.home();
+        home.opus.start();
+        let _speaks = home.runs("opus.programs");
+        let _places = home.runs("opus.places");
+        home.creates(&shell()).await.unwrap();
+        let mine = home.opens("shell").await.unwrap();
+        group.is_full(ONE, true);
+        group.at(OTHER).starts_again_as(group.at(ONE).boot());
+        as_the(&mut home, 1);
+        home.creates(&shell()).await.unwrap();
+        let theirs = home.opens("shell").await.unwrap();
+        let both = async |home: &mut Home| {
+            as_the(home, 0);
+            home.types("shell", mine, "typed").await.unwrap();
+            as_the(home, 1);
+            home.types("shell", theirs, "typed").await
+        };
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        both(&mut home).await.unwrap();
+        if starts_again {
+            group.at(OTHER).starts_again();
+        } else {
+            group.state().nodes[OTHER].0.has(usual(), [7; 32]);
+        }
+        both(&mut home).await.unwrap_err();
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        let no = both(&mut home).await.unwrap_err();
+        assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+        assert_eq!(group.at(ONE).running().len(), 1);
+    }
+}
+
 /// A place whose first use comes to nothing is let go of as well.
 #[tokio::test(start_paused = true)]
 async fn a_place_where_nothing_began_is_let_go_of() {
