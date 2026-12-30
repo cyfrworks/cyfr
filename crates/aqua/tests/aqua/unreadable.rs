@@ -24,6 +24,7 @@ use serde_json::json;
 
 use super::assistant::{admitted, fires, hears, owes, schedule, workspace};
 use super::pressed::{acts, controls, draws};
+use super::program::{texts, thinking, until_posted};
 use super::seed::{Place, Release};
 use super::turns::{Home, ended, home, in_a_word, me, says, turn, until_it_waits, waiting};
 
@@ -189,6 +190,45 @@ async fn one_who_does_not_read_undoes_no_answer_from_before() {
         );
         assert_eq!(home.runs.started().len(), 2);
     }
+}
+
+/// A program goes on with its session once its person's Aqua reads again, and
+/// is told nothing twice. That what they asked was not answered yet it did not
+/// say itself, and is told.
+#[tokio::test]
+async fn a_program_goes_on_with_its_session_after_a_turn_that_did_not_begin() {
+    let (home, program, _service) = thinking(|_| None).await;
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "One.").await;
+    let mut carried = home.carried().unwrap();
+    until_posted(&mut carried, &program, 1).await;
+    home.say("k2", "Two.").await;
+    is_at(&home, "aqua", 100).await;
+    assert_eq!(carried.await, Exit::Done);
+    assert!(home.begun().is_none());
+    let read = async || said(&home, &person(me()), thread).await;
+    let told = read().await;
+    let unbegun = told.iter().filter(|it| it.starts_with(UNBEGUN));
+    assert_eq!(unbegun.count(), 1, "{told:?}");
+
+    is_at(&home, "aqua", 1).await;
+    sets(
+        &home,
+        json!({ "name": "bob", "seen": 0, "text": "You are Bob." }),
+    )
+    .await;
+    home.carry().await;
+    let after = read().await;
+    assert_eq!(after.last().unwrap(), "Answered", "{after:?}");
+    let posts = program.heard("post");
+    assert_eq!(posts.len(), 2);
+    assert_eq!(texts(&posts[1]["content"]), ["Two."]);
+    let context = texts(&posts[1]["context"]);
+    assert_eq!(context.len(), 1, "{context:?}");
+    assert!(
+        context[0].contains("This is not answered yet"),
+        "{context:?}"
+    );
 }
 
 /// What waits in Ada's thread and in another begins as their person's account
