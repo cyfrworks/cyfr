@@ -80,7 +80,7 @@ fn another() -> EntryId {
 /// Has a source written at whichever revision it is at.
 const NOW: u64 = u64::MAX;
 /// Every entry a test touches.
-const ENTRIES: [&str; 15] = [
+const ENTRIES: [&str; 16] = [
     "r:local.kept",
     "r:local.other",
     "r:local.made",
@@ -94,6 +94,7 @@ const ENTRIES: [&str; 15] = [
     "t:local.built",
     "t:local.mine",
     "t:local.yours",
+    "t:local.longer",
     "s:local.kept",
     "s:local.pack",
 ];
@@ -121,9 +122,26 @@ fn builds() -> FakeBuilds {
             builds = builds.builds(sources, Ok(outputs));
         }
     }
-    let source = BUILT.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
     let page = vec![("dist/index.html".to_owned(), b"<p>".to_vec())];
-    builds.builds(FakeBuilds::sources(&source), Ok(page))
+    for source in [
+        BUILT.map(|(path, text)| (path, text.to_owned())).to_vec(),
+        full(),
+    ] {
+        let source = source.into_iter();
+        let source = source.map(|(path, text)| (path.to_owned(), text.into_bytes()));
+        let source: Vec<_> = source.collect();
+        builds = builds.builds(FakeBuilds::sources(&source), Ok(page.clone()));
+    }
+    builds
+}
+
+/// The same source with as much beside it as one holds, to the last byte.
+fn full() -> Vec<(&'static str, String)> {
+    let mut source = BUILT.map(|(path, text)| (path, text.to_owned())).to_vec();
+    source.push(("src/more.ts", "/".repeat(900_000)));
+    let bytes: usize = source.iter().map(|(_, text)| text.len()).sum();
+    source.push(("src/rest.ts", "/".repeat(1024 * 1024 - bytes)));
+    source
 }
 
 /// The source of a tincture that a tool builds.
@@ -1233,6 +1251,59 @@ async fn a_card_says_every_other_place_an_entry_would_send_to() {
         for (version, says) in &versions {
             home.ships_sending(version, says).await;
         }
+    }
+}
+
+/// An entry that is held to less than a pattern of hosts sends on to what is
+/// left of that, and its card says to which, beside what it sends to no more.
+#[tokio::test]
+async fn a_card_says_what_stays_of_a_pattern_that_is_narrowed() {
+    let (all, one, other) = ("*.fam.example", "x.fam.example", "y.other.example");
+    let any = "Any public host";
+    let versions = [
+        ("1.0.0", vec![all]),
+        ("1.1.0", vec![one]),
+        ("1.2.0", vec![one, other]),
+        ("1.3.0", vec!["*"]),
+        ("1.4.0", vec![other]),
+        ("1.5.0", vec!["*.x.fam.example", all]),
+    ];
+    let home = Turned::new().await;
+    for (version, hosts) in &versions {
+        let says = json!({ "caps": { "egress": { "domains": hosts } } });
+        home.ships_sending(version, &says).await;
+    }
+    let (sends_to, less, instead, stays) = (
+        "Sends requests to?",
+        "No longer sends to?",
+        "Instead of?",
+        "Still sends to?",
+    );
+    for (first, next, says) in [
+        ("1.0.0", "1.1.0", vec![(less, all), (stays, one)]),
+        (
+            "1.0.0",
+            "1.2.0",
+            vec![(sends_to, other), (instead, all), (stays, one)],
+        ),
+        // Of nothing that stays nothing is said, nor of what never went.
+        ("1.0.0", "1.4.0", vec![(sends_to, other), (instead, all)]),
+        ("1.2.0", "1.1.0", vec![(less, other)]),
+        ("1.5.0", "1.0.0", vec![]),
+        (
+            "1.3.0",
+            "1.1.0",
+            vec![("No longer sends to", any), (stays, one)],
+        ),
+    ] {
+        home.does("entry.activate", sends(first, None)).await;
+        let card = home.asked("entry.activate", &sends(next, None)).await;
+        let (_, _, facts) = home.shown(card).await;
+        let labels = [sends_to, "No longer sends to", less, instead, stays];
+        let places = facts.iter().filter(|(it, _)| labels.contains(&&**it));
+        let places: Vec<_> = places.map(|(it, value)| (&**it, &**value)).collect();
+        assert_eq!(places, says, "{first} {next}");
+        home.says(card, "deny").await.unwrap();
     }
 }
 
@@ -2376,6 +2447,33 @@ async fn what_is_copied_of_a_built_tincture_is_part_of_what_was_allowed() {
     assert_eq!(home.state(card).await, "settled");
     home.says(anew, "allow_once").await.unwrap();
     assert_eq!(copied(&home).await, pages);
+
+    // One that its new name alone makes too large is said to be that, and
+    // not its pages, which are a few letters.
+    let home = Turned::new().await;
+    for (at, (path, text)) in [0, NOW, NOW, NOW].into_iter().zip(full()) {
+        let content = json!({ "text": text });
+        let file = json!({ "entry": "t:local.built", "at": at, "path": path, "content": content });
+        home.does("source.write", file).await;
+    }
+    home.does("build.compile", json!({ "entry": "t:local.built" }))
+        .await;
+    home.home.tasks.settle().await;
+    for (into, says) in [
+        ("t:local.mine", "The source it was built from"),
+        (
+            "t:local.longer",
+            "Its pages. The source it was built from is too large under its new name to be \
+             changed here",
+        ),
+    ] {
+        let forks = json!({ "entry": "t:local.built:1.0.0", "into": into });
+        let card = home.asked("entry.fork", &forks).await;
+        let (_, _, facts) = home.shown(card).await;
+        let copies = facts.iter().find(|(label, _)| label == "Copies");
+        assert_eq!(copies.unwrap().1, says, "{into}");
+        home.says(card, "deny").await.unwrap();
+    }
 
     // A copy of a reagent is of its version, whatever its source is by then.
     let home = Turned::new().await;

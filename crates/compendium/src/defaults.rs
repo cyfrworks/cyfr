@@ -61,7 +61,25 @@ struct Places {
     hosts: BTreeSet<String>,
 }
 
+/// Whether `wider`, the name of a host or a pattern of them, has `host` in it.
+fn covers(wider: &str, host: &str) -> bool {
+    let is_within = match (HostPattern::parse(host), HostPattern::parse(wider)) {
+        (Ok(host), Ok(wider)) => host.is_within(&wider),
+        _ => false,
+    };
+    wider == "*" || wider == host || is_within
+}
+
 impl Places {
+    /// Those that one of `wider` has in it.
+    fn within(&self, wider: &BTreeSet<String>) -> BTreeSet<String> {
+        let is_within = |host: &str| wider.iter().any(|it| covers(it, host));
+        let addresses = self.addresses.keys();
+        let addresses = addresses.filter(|it| host_in(it).is_some_and(is_within));
+        let hosts = self.hosts.iter().filter(|it| is_within(it));
+        addresses.chain(hosts).cloned().collect()
+    }
+
     /// Those `before` did not have, as a person reads them.
     ///
     /// An address is another one by its path too: whoever answers there may be
@@ -78,17 +96,7 @@ impl Places {
             let named = **ships && before.hosts.contains(&host) && !has(before, &host);
             !before.addresses.contains_key(*address) && !named
         });
-        let is_within = |host: &str| {
-            let covers =
-                |wider: &String| match (HostPattern::parse(host), HostPattern::parse(wider)) {
-                    (Ok(host), Ok(wider)) => host.is_within(&wider),
-                    _ => false,
-                };
-            before
-                .hosts
-                .iter()
-                .any(|it| it == "*" || it == host || covers(it))
-        };
+        let is_within = |host: &str| before.hosts.iter().any(|it| covers(it, host));
         let shipped = |host: &str| {
             let mut addresses = before.addresses.iter();
             addresses.any(|(it, ships)| *ships && at(it).as_deref() == Some(host))
@@ -124,10 +132,12 @@ impl Sends {
             (sends.requests.beyond(&other.requests), keys.collect())
         };
         let (requests, keys) = of(self, before);
+        let left = before.requests.beyond(&self.requests);
         Elsewhere {
             requests,
             keys,
-            left: before.requests.beyond(&self.requests),
+            stays: self.requests.within(&left),
+            left,
             reads: self.reads,
             others: Others::default(),
         }
@@ -141,6 +151,8 @@ pub(crate) struct Elsewhere {
     keys: BTreeSet<String>,
     /// Where it would send no more.
     left: BTreeSet<String>,
+    /// Where it sends still, of what is within any of that.
+    stays: BTreeSet<String>,
     /// Whether its code is shown a secret.
     reads: bool,
     /// Where another of its versions would, which runs where it is named.
@@ -222,6 +234,8 @@ impl Elsewhere {
         };
         let mut facts = said("Sends requests to", &self.requests);
         facts.extend(said(left, &self.left));
+        let stays = self.stays.difference(&self.requests).cloned().collect();
+        facts.extend(said("Still sends to", &stays));
         facts.extend(said("Another version sends to", &others.requests));
         if self.reads && !self.requests.is_empty() || others.reads {
             let secret = "May be sent there too: nothing holds it to a host";
@@ -415,16 +429,22 @@ impl Manifest {
     /// Refuses to run this version where the one its person uses, or used
     /// last, sends to an address they gave it and this one knows of no such: it
     /// would go on sending where they moved it from. So it does where this one
-    /// alone takes for an address what they were not told is one.
+    /// alone takes for an address what they were not told is one, which it is
+    /// told by being chosen, or by the changes being made again.
     pub(crate) fn follows(&self, changes: &Changes) -> Result<(), Refusal> {
         let own = self.addressed(&changes.text)?;
         let lost = changes.used.difference(&own);
         let untold = own.difference(&changes.told);
-        let names: Vec<_> = lost.chain(untold).map(String::as_str).collect();
+        let names: Vec<_> = lost.clone().chain(untold).map(String::as_str).collect();
         if names.is_empty() {
             return Ok(());
         }
-        Err(self.cannot_be(&names))
+        if lost.count() > 0 {
+            return Err(self.cannot_be(&names));
+        }
+        // What is no address at all is to be changed, whoever is told.
+        self.given(Some(&changes.text))?;
+        Err(self.is_untold(&names))
     }
 
     /// Where a run of it that names it sends, with `changes` made of the
@@ -556,11 +576,29 @@ impl Manifest {
     /// The version cannot have what its person made of these defaults: which
     /// they are, and what to do about it.
     fn cannot_be(&self, names: &[&str]) -> Refusal {
+        self.does_not_fit(
+            names,
+            "cannot be run so. Change it again on its page under Entries, or save {} there to go \
+             back to what it ships with.",
+        )
+    }
+
+    /// The version would send where its person changed these defaults to, and
+    /// they were not told so: which they are, and how they are.
+    fn is_untold(&self, names: &[&str]) -> Refusal {
+        self.does_not_fit(
+            names,
+            "takes that for an address to send to, which you were not told when you changed it. \
+             Choose that version on its page under Entries, or save the changes there again, and \
+             it can be run.",
+        )
+    }
+
+    fn does_not_fit(&self, names: &[&str], why: &str) -> Refusal {
         let name = |name: &&str| -> String { name.escape_debug().take(MAX_NAMED_CHARS).collect() };
         let shown: Vec<_> = names.iter().take(MAX_NAMED).map(name).collect();
         let message = format!(
-            "You changed {} of {}, and version {} cannot be run so. Change it again on its page \
-             under Entries, or save {{}} there to go back to what it ships with.",
+            "You changed {} of {}, and version {} {why}",
             shown.join(", "),
             self.entry.unversioned(),
             self.entry.version().unwrap_or_default(),
@@ -749,7 +787,22 @@ mod tests {
         }
         // What only a version takes for an address that was not there yet.
         let before = changes(moved, &named, &[&named]);
-        assert!(addressed.follows(&before).is_err());
+        let why = addressed.follows(&before).unwrap_err();
+        assert_eq!(why.reason, DO_NOT_FIT);
+        assert_eq!(
+            why.message,
+            "You changed at of r:local.a, and version 1.0.0 takes that for an address to send to, \
+             which you were not told when you changed it. Choose that version on its page under \
+             Entries, or save the changes there again, and it can be run."
+        );
         assert_eq!(named.follows(&before), Ok(()));
+        // And it can, by either.
+        for used in both {
+            assert_eq!(addressed.follows(&changes(moved, used, &both)), Ok(()));
+        }
+        // What is no address is to be changed whoever is told.
+        let unfit = changes(r#"{"at":"nowhere"}"#, &named, &[&named]);
+        let why = addressed.follows(&unfit).unwrap_err();
+        assert!(why.message.contains("cannot be run so"), "{why:?}");
     }
 }

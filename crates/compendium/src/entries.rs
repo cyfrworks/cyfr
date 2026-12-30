@@ -869,7 +869,11 @@ impl Fork {
         let mut facts = vec![Fact::written("Made from", &self.from)];
         if made.entry.kind == EntryKind::Tincture {
             let copies = match (has_source, built) {
-                (false, _) => "Its pages. They are too large to be changed here",
+                (false, Some(_)) => {
+                    "Its pages. The source it was built from is too large under its new name to \
+                     be changed here"
+                }
+                (false, None) => "Its pages. They are too large to be changed here",
                 (true, Some(_)) => "The source it was built from",
                 (true, None) => "Its pages, which nothing builds",
             };
