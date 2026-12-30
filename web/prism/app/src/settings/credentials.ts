@@ -9,7 +9,7 @@ import { button, el } from "../dom.ts";
 import { type Ground, type Page, asks, part, row, several } from "../parts.ts";
 
 /** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
-const isPicked = ({ kind, provider }: { kind: string; provider?: string }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
+const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
