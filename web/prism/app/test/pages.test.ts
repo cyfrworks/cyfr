@@ -29,6 +29,7 @@ import { Page, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+const WHERE = "Or a note in this thread of yours";
 const SHARED = THREAD.replace("thr_", "sth_");
 
 /** What a page stands on, over the stub's roster and `answers`. */
@@ -300,7 +301,7 @@ test("a decision says what was asked, what came of it and why, in words a person
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
-  const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
+  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: "ent_1", name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
   await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
@@ -314,12 +315,85 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.http", Function: "api#fetch" });
+  assert.equal(kernel.asked("webhook.create")[0]?.signed_with, "ent_1");
   assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
+  const thread = (n: number) => `thr_01a09fee-045b-770b-b745-a62792bb000${n}`;
+  const entry = (n: number) => `ent_01a09fee-045b-770b-b745-a62792bb000${n}`;
+  const own = (n: number, more: Json): Json => ({ id: thread(n), kind: "workspace", title: "Workshop", archived: false, at: n, ...more });
+  const secret = (n: number, name: string, more: Json = {}): Json => ({ entry: entry(n), name, kind: "signing", state: "live", hosts: ["a.example"], ...more });
+  const { ground: on, kernel } = await ground({
+    // Each comes a page at a time, and all of it is there to choose from.
+    "thread.list": ({ before }: Json) => ({ threads: before ? { threads: [own(1, { title: "Garden" }), own(2, { kind: "crew", title: "Sums", member: "ada" })] } : { threads: [own(5, { kind: "daily", title: "Today" }), own(4, {}), own(3, {})], next: thread(3) } }),
+    "vault.list": ({ after }: Json) => ({ entries: after ? { entries: [secret(4, "gitlab")], more: false } : { entries: [secret(1, "github"), secret(2, "old", { state: "revoked" }), secret(3, "weather", { kind: "api_key" })], more: true } }),
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+  });
+  const made = await shown(automation(on));
+  const options = (title: string, label: string) => (form(made, title).tagged("label").find((held) => held.tagged("span")[0]?.textContent === label) as Page).tagged("option");
+  const offered = (title: string, label: string) => options(title, label).map((option) => option.textContent);
+  /** What a person sends by choosing what reads `words`. */
+  const choice = (label: string, words: string) => options("New webhook", label).find((option) => option.textContent === words)?.getAttribute("value") as string;
+  assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "github", "gitlab"]);
+  for (const title of ["New webhook", "New schedule"]) {
+    const [none, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string];
+    assert.deepEqual([none, ...rest], ["None", "Garden", "Sums, with ada"]);
+    // Two of one title are told apart.
+    assert.ok(one.startsWith("Workshop, begun ") && other.startsWith("Workshop") && one !== other, `${one} / ${other}`);
+  }
+  const [first, second] = offered("New webhook", WHERE).slice(1, 3) as [string, string];
+  const sent = [];
+  for (const [secret, words] of [["gitlab", "Garden"], ["github", first], ["github", second]] as const) {
+    await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", secret), [WHERE]: choice(WHERE, words), "Which says": "Look" });
+    const { signed_with, starts } = kernel.asked("webhook.create").at(-1) as Json;
+    sent.push([signed_with, starts]);
+  }
+  const note = (n: number) => ({ thread: { thread: thread(n), note: "Look" } });
+  assert.deepEqual(sent[0], [entry(4), note(1)]);
+  assert.deepEqual(new Set(sent.slice(1).map((one) => JSON.stringify(one))), new Set([3, 4].map((n) => JSON.stringify([entry(1), note(n)]))));
+});
+
+test("what a schedule or a webhook starts is one whole thing, and what is missing of it or too much is said", async () => {
+  const { ground: on, kernel } = await ground({
+    "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } },
+    "vault.list": { entries: { entries: [{ entry: "ent_1", name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
+    "schedule.set": { set: { schedule: "std" } },
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+  });
+  const made = await shown(automation(on));
+  const none = { Reagent: "", Function: "", [WHERE]: "", "Which says": "" };
+  for (const [title, op, first] of [["New schedule", "schedule.set", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", { Called: "Pushes", "Signed with": "ent_1" }]] as const) {
+    for (const [target, said] of [
+      [{}, /^What it starts is missing/],
+      [{ Reagent: "r:local.http" }, /^Which function/],
+      [{ Function: "api#fetch" }, /^Which reagent/],
+      [{ [WHERE]: THREAD }, /^What the note says/],
+      [{ "Which says": "Look" }, /^Which thread/],
+      [{ Reagent: "r:local.http", Function: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", Function: "api#fetch", "Which says": "Look" }, /clear the other/],
+    ] as [Record<string, string>, RegExp][]) {
+      await fill(made, title, { ...first, ...none, ...target });
+      assert.match(form(made, title).classed("trouble")[0]?.textContent ?? "", said, `${title} ${JSON.stringify(target)}`);
+    }
+    assert.deepEqual(kernel.asked(op), []);
+    // The draft is still there, and one thing taken out of it is enough.
+    await fill(made, title, { Reagent: "", Function: "", [WHERE]: THREAD });
+    assert.deepEqual(kernel.asked(op).map(({ starts }) => starts), [{ thread: { thread: THREAD, note: "Look" } }]);
+  }
+});
+
+test("what there is none of to choose says how to come by one", async () => {
+  const { ground: on } = await ground({ "thread.list": { threads: { threads: [] } } });
+  const made = await shown(automation(on));
+  const said = (label: string) => form(made, "New webhook").tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("option")[0]?.textContent;
+  assert.match(said("Signed with") ?? "", /Add one under Settings, Credentials/);
+  assert.match(said("Or a note in this thread of yours") ?? "", /Begin one first/);
 });
 
 /** Chooses between every one there is and only those named, in the field `legend` of a form. */

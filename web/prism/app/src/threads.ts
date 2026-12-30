@@ -63,6 +63,20 @@ export async function seated({ kernel, people }: Ground, thread: string): Promis
   return found;
 }
 
+/** The threads of a person's own to choose among, the newest first, and which of them is with whom of the crew. A Daily one is of its day alone, and what goes on is said in none. */
+export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
+  const found: { thread: string; words: string }[] = [];
+  for (let before: string | undefined, more = true; more; more = before !== undefined) {
+    const { threads: page } = await kernel.call("thread.list", before ? { before } : {});
+    for (const { id, kind, title, member } of page.threads) {
+      if (kind !== "daily") found.push({ thread: id, words: member ? `${title}, with ${member}` : title });
+    }
+    before = page.next;
+  }
+  await told(found, ({ thread }) => `, begun ${begun(thread)}`);
+  return found.map(({ thread, words }) => [thread, words]);
+}
+
 /** The shared threads to choose among. Those that read alike each say who else sits there, where that is alike too when they were begun, and then the accounts of who does. */
 export async function sharedChoices(ground: Ground): Promise<Choice[]> {
   const threads = [...(await shared(ground))].map(([thread, { title, seat }]) => ({ thread, words: seat && seat !== title ? `${title}, with ${seat}` : title }));
