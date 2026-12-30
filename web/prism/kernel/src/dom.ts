@@ -15,13 +15,6 @@ export function el<Tag extends keyof HTMLElementTagNameMap>(
   return made;
 }
 
-/** A button that does `press`, and is no form's to send unless it says so. */
-export function button(label: string, press: (event: MouseEvent) => void, attributes: Record<string, string> = {}): HTMLButtonElement {
-  const made = el("button", { type: "button", ...attributes }, label);
-  made.addEventListener("click", press);
-  return made;
-}
-
 /** Keeps Tab inside `within`, going round its controls. */
 export function trapFocus(within: HTMLElement, controls: () => HTMLElement[]): void {
   within.addEventListener("keydown", (event) => {
