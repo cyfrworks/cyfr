@@ -16,8 +16,8 @@ use crate::replica::bucket::{Bucket, CLAIM, Got, If, Put};
 
 /// The most bytes a record has.
 const MAX_RECORD: usize = 64 * 1024;
-/// A new opening needs room to add its own run while a copy is still due.
-const MAX_OPENING_RECORD: usize = MAX_RECORD / 2;
+/// A claim larger than this needs a fresh copy before the home serves.
+pub(crate) const SERVING_BYTES: usize = MAX_RECORD / 2;
 
 /// A place in the home's log. All that was committed up to there is in the
 /// storage once the record has it as `at`.
@@ -232,6 +232,10 @@ impl Record {
         });
         members.insert("runs".to_owned(), Value::List(runs.collect()));
         jcs::canonical(&Value::Object(members)).ok()
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.write().map_or(MAX_RECORD, |text| text.len())
     }
 
     /// The record `bytes` spell, in the one form there is of it. One that says
@@ -451,8 +455,7 @@ impl Held {
             .write()
             .filter(|_| next.is_whole())
             .ok_or(Unwritten::Unsettled)?;
-        let opening = next.generation != self.record.generation;
-        if text.len() > MAX_RECORD || opening && text.len() > MAX_OPENING_RECORD {
+        if text.len() > MAX_RECORD {
             return Err(Unwritten::TooLarge);
         }
         let when = self.version.as_deref().map_or(If::Absent, If::Is);

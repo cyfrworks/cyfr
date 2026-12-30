@@ -54,10 +54,11 @@ use crate::open::{self, Terms};
 use crate::store::{LeaseLost, OpenError, WallTime, Workers};
 use base::Copier;
 use bucket::{Bucket, If, Put, blob_place, mark};
-use claim::{Base, Found, Held, Place, Record, Right, Unwritten};
+use claim::{Base, Found, Held, Place, Record, Right, SERVING_BYTES, Unwritten};
 use ship::Shipper;
 use standing::Standing;
 
+pub(crate) use base::REPAIR;
 pub(crate) use journal::Tail;
 pub(crate) use pull::PULLED;
 pub(crate) use ship::Read;
@@ -140,8 +141,24 @@ pub struct Upkeep {
     /// When it is to be at that next. It stays the same until it was, and is
     /// past where it is to be now.
     pub due: WallTime,
-    /// The first failed copy of this opening since its last successful copy.
-    pub copy_failed_since: Option<WallTime>,
+}
+
+/// The size of a home's claim and how recently it named a whole copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyStatus {
+    /// Bytes of the current claim's canonical JSON.
+    pub claim_bytes: usize,
+    /// The home needs a new copy before serving above this size.
+    pub serving_limit_bytes: usize,
+    /// When the claim's current copy was made.
+    pub last_copy_at: Option<WallTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MadeCopy {
+    base: Base,
+    /// Where a snapshot reaches that the journal did not have to send.
+    at: Option<Place>,
 }
 
 /// What each waits for of the others.
@@ -159,7 +176,7 @@ struct Signals {
     /// has all of it up to there, and perhaps some that came after.
     folded: Option<Place>,
     /// A copy that is whole, for the record to name.
-    base: Option<Base>,
+    base: Option<MadeCopy>,
     /// Whether a copy is being made, or what is there is being looked through.
     tends: bool,
     /// When what is there is to be looked through again, in Unix milliseconds:
@@ -167,8 +184,6 @@ struct Signals {
     sweeps_at: Option<u64>,
     /// When what failed is to be tried again by a home that closes until then.
     put_off: Option<u64>,
-    /// When the current streak of failed copies began.
-    copy_failed_since: Option<WallTime>,
     /// Who waits for the last of it, where the home is to be let go of.
     closes: Option<oneshot::Sender<Result<(), LeaseLost>>>,
     /// Whether nobody sends any more.
@@ -242,6 +257,15 @@ impl Shared {
         lock(&self.record).clone()
     }
 
+    pub(crate) fn copy_status(&self) -> CopyStatus {
+        let record = lock(&self.record);
+        CopyStatus {
+            claim_bytes: record.bytes(),
+            serving_limit_bytes: SERVING_BYTES,
+            last_copy_at: record.base.map(|base| WallTime(base.made_at)),
+        }
+    }
+
     /// A mark that nothing was ever put there with, and that is greater than
     /// every one before.
     fn mark(&self) -> String {
@@ -265,7 +289,6 @@ impl Shared {
         Upkeep {
             goes_on: signals.tends,
             due: WallTime(signals.put_off.unwrap_or(next)),
-            copy_failed_since: signals.copy_failed_since,
         }
     }
 
@@ -563,6 +586,10 @@ fn claims_once(
         Some(record) if goes_on => record.opened(replica, generation),
         _ => Record::enrolled(terms.home, replica, generation, file.is_none()),
     };
+    let needs_copy = goes_on
+        && found
+            .as_ref()
+            .is_some_and(|record| record.bytes() > SERVING_BYTES);
     let mut held = Held::new(
         bucket.clone(),
         found.unwrap_or_else(|| next.clone()),
@@ -600,8 +627,11 @@ fn claims_once(
     };
     // From here on the claim is written again and again, however long the
     // opening takes.
-    let shipper = Shipper::new(shared, held);
+    let shipper = Shipper::new(shared.clone(), held);
     let ships = spawn("arca-ships", move || shipper.run()).map_err(unwritable)?;
     kept.threads.push(ships);
+    if needs_copy || shared.copy_status().claim_bytes > SERVING_BYTES {
+        Copier::new(shared).repair(place, names)?;
+    }
     Ok(Some((kept, generation)))
 }

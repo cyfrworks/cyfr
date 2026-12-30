@@ -23,7 +23,9 @@
 //! on only where nobody can have told it to go.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::os::unix::fs::FileExt as _;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,15 +33,18 @@ use prima::digest::Digest;
 use prima::jcs;
 use prima::json::{self, Value, object};
 
-use crate::engine::Engine;
-use crate::objects::Object;
+use crate::db::{Db, Site};
+use crate::disk;
+use crate::engine::{Engine, read_lease};
+use crate::guard::Names;
+use crate::objects::{Object, Objects};
 use crate::replica::bucket::{
     self, BASE, BLOBS, If, LOG, Listed, Put, blob_place, list_key, marked, piece_key, segment_key,
 };
-use crate::replica::claim::{Base, Record};
+use crate::replica::claim::{Base, Place, Record};
 use crate::replica::pull::{self, last_put};
-use crate::replica::{Home, SETTLES_WITHIN, Shared};
-use crate::store::{Lane, OpenError, WallTime};
+use crate::replica::{Home, MadeCopy, SETTLES_WITHIN, Shared};
+use crate::store::{Lane, OpenError};
 
 /// How long a piece of a copy is.
 pub(crate) const PIECE: u64 = 4 * 1024 * 1024;
@@ -68,6 +73,8 @@ const MOST_RUNS: usize = 64;
 /// How long something waits to be sent before a copy holds back for it. They
 /// share one line.
 const HOLDS_BACK_MS: u64 = 3_000;
+/// A private snapshot made before a long claim can serve.
+pub(crate) const REPAIR: &str = "replica-repair.part";
 
 /// When a copy is due, of a file of `size` bytes: in Unix milliseconds, or none
 /// where it is due already.
@@ -130,6 +137,14 @@ impl Pieces {
 /// It failed, and is begun again later.
 struct Undone;
 
+struct Snapshot<'a>(&'a Path);
+
+impl Drop for Snapshot<'_> {
+    fn drop(&mut self) {
+        let _ = disk::clear(self.0, REPAIR);
+    }
+}
+
 pub(crate) struct Copier {
     shared: Arc<Shared>,
 }
@@ -137,6 +152,63 @@ pub(crate) struct Copier {
 impl Copier {
     pub(crate) fn new(shared: Arc<Shared>) -> Self {
         Self { shared }
+    }
+
+    /// A long claim needs a whole copy before the local writer begins. The
+    /// snapshot replaces the acknowledged log at its current sequence, so
+    /// an unsuccessful repair adds no runs to the claim.
+    pub(crate) fn repair(&self, place: &Path, names: &Arc<Names>) -> Result<(), OpenError> {
+        let copied = self.snapshot(place, names);
+        self.shared.holds()?;
+        if copied.is_err() {
+            self.warn();
+            return Err(OpenError::ClaimTooLarge);
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self, place: &Path, names: &Arc<Names>) -> Result<(), Undone> {
+        let at = self.shared.record().at.ok_or(Undone)?;
+        disk::clear(place, REPAIR).map_err(|_| Undone)?;
+        let _cleanup = Snapshot(place);
+        let path = place.join(REPAIR);
+        drop(disk::file(&path).map_err(|_| Undone)?);
+        let home = place.join("home.db");
+        let db = Db::open(Site::Snapshot(&home), names.clone()).map_err(|_| Undone)?;
+        db.backup(&path, || self.goes_on().is_ok())
+            .map_err(|_| Undone)?;
+        drop(db);
+        let db = Db::open(Site::Still(&path), names.clone()).map_err(|_| Undone)?;
+        let lease = read_lease(&db).map_err(|_| Undone)?.ok_or(Undone)?;
+        let from = Place {
+            generation: lease.generation.ok_or(Undone)?,
+            fence: lease.fence,
+            ..at
+        };
+        let file = File::open(&path).map_err(|_| Undone)?;
+        let objects = Objects::open(place.join("blobs")).map_err(|_| Undone)?;
+        self.names(&file, from, Some(from), || {
+            let live = pull::live_blobs(&db).map_err(|_| Undone)?;
+            self.has_every_blob(&objects, live.into_iter().map(|(object, _)| object), |_| {
+                Ok(true)
+            })
+        })
+    }
+
+    fn warn(&self) {
+        let status = self.shared.copy_status();
+        let last = status.last_copy_at.map_or_else(
+            || "no copy has succeeded".to_owned(),
+            |at| format!("last successful copy at Unix millisecond {}", at.0),
+        );
+        eprintln!(
+            "arca: replication copy failed for home {}. The claim is {} bytes. A claim over {} bytes \
+             needs a successful copy before the home can serve. {}.",
+            self.shared.record().home.as_str(),
+            status.claim_bytes,
+            status.serving_limit_bytes,
+            last,
+        );
     }
 
     pub(crate) fn run(&self) {
@@ -166,14 +238,8 @@ impl Copier {
                 // it is, and rests until the next.
                 shared.signals(|signals| signals.tends = true);
                 let copied = if copies { self.copies(&home) } else { Ok(()) };
-                let copy_failed = copied.is_err();
-                if copy_failed && self.goes_on().is_ok() {
-                    eprintln!(
-                        "arca: replication copy failed for home {} ({} runs in its claim). \
-                         Check object storage and local blobs.",
-                        record.home.as_str(),
-                        record.runs.len(),
-                    );
+                if copied.is_err() && self.goes_on().is_ok() {
+                    self.warn();
                 }
                 let failed = copied.and_then(|()| self.sweeps(&home)).is_err();
                 fails = if failed { fails.saturating_add(1) } else { 0 };
@@ -183,10 +249,6 @@ impl Copier {
                     let put_off = signals.put_off.filter(|at| *at > now);
                     let next = now + PUT_OFF.as_millis() as u64;
                     signals.put_off = failed.then(|| put_off.unwrap_or(next));
-                    if copies {
-                        signals.copy_failed_since =
-                            copy_failed.then(|| signals.copy_failed_since.unwrap_or(WallTime(now)));
-                    }
                 });
             }
             shared.signals(|signals| signals.tends = false);
@@ -250,16 +312,29 @@ impl Copier {
             self.goes_on()?;
         }
         let from = shared.signals(|signals| signals.folded).ok_or(Undone)?;
-        let made_at = shared.machine.wall().0;
+        self.names(&home.file, from, None, || {
+            self.has_every_blob(&home.depot.objects, self.rows(home)?, |object| {
+                self.is_live(home, object)
+            })
+        })
+    }
+
+    /// Stores the pieces and has the claim name the copy.
+    fn names(
+        &self,
+        file: &File,
+        from: Place,
+        at: Option<Place>,
+        blobs: impl FnOnce() -> Result<(), Undone>,
+    ) -> Result<(), Undone> {
+        let shared = &self.shared;
         let mut there = self.pieces_there()?;
-        let size = home.file.metadata().map_err(|_| Undone)?.len();
+        let size = file.metadata().map_err(|_| Undone)?.len();
         let mut each = Vec::new();
         for start in (0..size).step_by(PIECE as usize) {
             let length = usize::try_from(PIECE.min(size - start)).map_err(|_| Undone)?;
             let mut piece = vec![0; length];
-            home.file
-                .read_exact_at(&mut piece, start)
-                .map_err(|_| Undone)?;
+            file.read_exact_at(&mut piece, start).map_err(|_| Undone)?;
             let digest = Digest::of(&piece);
             let mark = match there.get(&digest) {
                 Some(mark) => mark.clone(),
@@ -272,7 +347,7 @@ impl Copier {
             };
             each.push((digest, mark));
         }
-        self.has_every_blob(home)?;
+        blobs()?;
         let mark = shared.mark();
         let list = Pieces { mark, size, each }.write().ok_or(Undone)?;
         let pieces = Digest::of(list.as_bytes());
@@ -282,9 +357,9 @@ impl Copier {
             chain: from.chain,
             bytes: from.bytes,
             pieces,
-            made_at,
+            made_at: shared.machine.wall().0,
         };
-        shared.signals(|signals| signals.base = Some(base));
+        shared.signals(|signals| signals.base = Some(MadeCopy { base, at }));
         while shared.record().base != Some(base) {
             self.goes_on()?;
             shared.waits(shared.pace.again, |_| false);
@@ -343,7 +418,12 @@ impl Copier {
 
     /// Has the storage have every blob of the home: those that were there
     /// before it was kept in it, and any that went missing since.
-    fn has_every_blob(&self, home: &Home) -> Result<(), Undone> {
+    fn has_every_blob(
+        &self,
+        objects: &Objects,
+        rows: impl IntoIterator<Item = Object>,
+        is_live: impl Fn(Object) -> Result<bool, Undone>,
+    ) -> Result<(), Undone> {
         let shared = &self.shared;
         let record = shared.record();
         // A restore brings rows back whose blobs were swept, or were told to go.
@@ -357,19 +437,19 @@ impl Copier {
         let since = bucket::mark(since, 0);
         let there = self.lists(BLOBS)?;
         let there = last_put(&there);
-        for object in self.rows(home)? {
+        for object in rows {
             let last = there.get(&*blob_place(&object));
             if last.is_some_and(|key| *marked(key).1 >= *since) {
                 continue;
             }
-            match home.depot.objects.get(&object) {
+            match objects.get(&object) {
                 // One the disk changed is not sent for another.
                 Ok(bytes) if Digest::of(&bytes) == object.1 => {
                     self.puts(&shared.blob_key(&object), &bytes)?;
                 }
                 // Nobody holds it any more, or it is only being written: then it
                 // is there before anybody does.
-                _ if !self.is_live(home, object)? => {}
+                _ if !is_live(object)? => {}
                 // A copy without it is none that anybody has the home by.
                 _ => return Err(Undone),
             }
