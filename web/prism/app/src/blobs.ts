@@ -32,10 +32,10 @@ export function joined(pieces: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return whole;
 }
 
-/** The text `bytes` spell in UTF-8, or nothing where they spell none. */
-export function textOf(bytes: Uint8Array): string | undefined {
+/** The text `bytes` spell in UTF-8, or nothing where they spell none. A byte order mark they begin with is no letter of it, unless it is to be written back as it was. */
+export function textOf(bytes: Uint8Array, { keepsMark = false } = {}): string | undefined {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: keepsMark }).decode(bytes);
   } catch {
     return undefined;
   }
