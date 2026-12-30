@@ -363,7 +363,7 @@ test("a message to one's own Aqua alone that did not go never lends its words to
   type("The hedge is cut.");
   first.resolve(undefined);
   await at.turns();
-  assert.deepEqual([stands(), unsent()], [["The hedge is cut.", false], ["Not sent to your Aqua alone No message.send.what do you make of Bob?Send againDiscard"]]);
+  assert.deepEqual([stands(), unsent()], [["The hedge is cut.", false], ["Not sent. No message.send.For your Aqua alone: what do you make of Bob?Send againDiscard"]]);
   // It lies there still when its person comes back, and goes to whom it was for.
   await open("Move the blog");
   await open("Garden");

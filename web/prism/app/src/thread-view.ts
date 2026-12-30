@@ -228,12 +228,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** One that did not go, with whom it is for, as it was written: it is sent again as that, or dropped. */
   function drawUnsent(one: Unsent): HTMLElement {
-    const whom = !isShared(named) ? "" : one.draft.aside ? " to your Aqua alone" : " to everyone here";
+    const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
     const again = button("Send again", () => say(one));
     again.disabled = desk.sending !== undefined;
-    return el("div", { role: "group", "aria-label": `Not sent${whom}` },
-      el("p", { role: "alert" }, el("strong", {}, `Not sent${whom}`), ` ${one.why}`),
-      el("p", { class: "quiet" }, brief(one.draft)),
+    return el("div", { role: "group", "aria-label": "Not sent" },
+      el("p", { role: "alert" }, el("strong", {}, "Not sent."), ` ${one.why}`),
+      el("p", { class: "quiet" }, whom && el("strong", {}, whom), brief(one.draft)),
       el("div", { class: "acts" }, again, button("Discard", () => desk.drop(one))),
     );
   }
