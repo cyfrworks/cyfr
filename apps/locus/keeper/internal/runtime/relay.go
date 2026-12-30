@@ -51,6 +51,8 @@ type Shared struct {
 	starts, kills, waits *places
 	far                  chan struct{}
 	reads                chan struct{}
+	// within is how long a home has to send a question.
+	within time.Duration
 }
 
 const (
@@ -65,7 +67,7 @@ const (
 
 // NewShared is what a service and its relays share.
 func NewShared() *Shared {
-	return &Shared{asks: newAsks(), handshakes: roomOf(handshakesRoom, handshakesShare, handshakeStands), starts: newPlaces(startsRoom), kills: newPlaces(killsRoom), waits: newPlaces(waitsRoom), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce)}
+	return &Shared{asks: newAsks(), handshakes: roomOf(handshakesRoom, handshakesShare, handshakeStands), starts: newPlaces(startsRoom), kills: newPlaces(killsRoom), waits: newPlaces(waitsRoom), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce), within: bodyWithin}
 }
 
 // reading reads documents, in one of the places there are for that: do waits for

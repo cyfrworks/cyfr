@@ -19,7 +19,7 @@ import (
 )
 
 // bodyWithin is how long a home has to send a question, once it has asked, the wait for
-// its room among it.
+// its room among it (Shared.within).
 const bodyWithin = 30 * time.Second
 
 const (
@@ -126,7 +126,7 @@ func (s *Service) question(o *Opening, a *stream.Asked, max int) (body []byte, r
 		s.refuse(o, a, http.StatusRequestEntityTooLarge, "malformed")
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
+	ctx, cancel := context.WithTimeout(a.Context(), s.shared.within)
 	defer cancel()
 	asks, gives := s.shared.asks, func(*request) { cancel() }
 	// why is why it ends, where not because something else took what it had.
@@ -161,7 +161,7 @@ func (s *Service) question(o *Opening, a *stream.Asked, max int) (body []byte, r
 // kill reads a kill and serves it. It has a place of its own and waits for none, so it is
 // served whatever its home sends or runs, and whatever another does.
 func (s *Service) kill(o *Opening, a *stream.Asked) {
-	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
+	ctx, cancel := context.WithTimeout(a.Context(), s.shared.within)
 	defer cancel()
 	place := s.shared.kills.take(o.Home, killHolds, cancel)
 	if place == nil {

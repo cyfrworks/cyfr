@@ -185,6 +185,34 @@ func TestAStartWithNoPlaceIsToldThatItNeverBegan(t *testing.T) {
 	r.started(r.attempt(reagent(t, "echo.wasm")))
 }
 
+// A start whose time is over before it has room is told that none came, and one that has
+// room and does not come whole is told that; the operator reads the same of each.
+func TestAStartWhoseTimeIsOverIsToldWhatItLacked(t *testing.T) {
+	r := startService(t, func(o *ServiceOptions) {
+		pool := o.pool
+		o.pool = func(po *PoolOptions) { pool(po); po.Shared.within = 300 * time.Millisecond }
+	})
+	shared := r.svc.shared
+	room, ok := shared.asks.take(t.Context(), r.host.Home, shared.asks.share, nil)
+	if !ok {
+		t.Fatal("no room")
+	}
+	told := strings.Replace(noRoomAnswer(t), noRoom.Message, noneCame.Message, 1)
+	if status, answer := r.start(r.attempt(reagent(t, "echo.wasm"))); status != 503 || answer != told {
+		t.Fatalf("a start that found no room in time was answered %d %s", status, answer)
+	}
+	room.gone()
+	q := r.quietHome()
+	if status := q.answered(q.asks("start", 1_000, []byte("{")), standsStill); status != 503 {
+		t.Fatalf("a start that did not come whole was answered %d", status)
+	}
+	for _, why := range []string{noneCame.Message, neverCame.Message} {
+		if n := r.log.count("start refused: no_room (" + why + ")"); n != 1 {
+			t.Errorf("%q is in the log %d times", why, n)
+		}
+	}
+}
+
 // A home whose questions never come has its places and its share of the room, and no more:
 // one more is refused at once. Its own kill and another home's longest start are answered
 // meanwhile, and what stood still is told that it was not taken.

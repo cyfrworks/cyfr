@@ -55,7 +55,7 @@ pub fn timeout(budget_ms: u64) -> String {
     format!("Execution timeout after {budget_ms}ms")
 }
 
-/// A run stopped past its budget while a request of its, or of a run beside it,
+/// A run stopped past its budget while a request of its, or of a run it called,
 /// waited for a connection.
 pub fn timeout_unconnected(budget_ms: u64) -> String {
     let timeout = timeout(budget_ms);

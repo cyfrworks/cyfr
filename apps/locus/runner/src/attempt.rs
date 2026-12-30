@@ -70,7 +70,7 @@ use crate::engine::{Engine, Failure};
 use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
 use crate::imports::{Run, Ticket};
 use crate::recipient::Recipient;
-use crate::relay::Relay;
+use crate::relay::{Relay, Unconnected};
 use crate::wire::{Document, Json, request_body, scan};
 use crate::words;
 
@@ -88,6 +88,9 @@ pub struct Start {
     /// Whether the attempt is a child, which CYFR admitted under its
     /// parent and which does not attach; a root attaches.
     pub child: bool,
+    /// The fetches of the attempt's run, and of those it calls, that wait for
+    /// a connection.
+    pub unconnected: Arc<Unconnected>,
 }
 
 /// What an attempt's runner gives it.
@@ -161,11 +164,19 @@ pub struct Host {
     /// The attempt's stop: once it is given, no call of its guest's is
     /// posted.
     stop: crate::subtree::Stop,
+    unconnected: Arc<Unconnected>,
 }
 
 impl Host {
-    pub fn new(caller: Caller, relay: Relay, control: Writer, stop: crate::subtree::Stop) -> Host {
+    pub fn new(
+        caller: Caller,
+        relay: Relay,
+        control: Writer,
+        stop: crate::subtree::Stop,
+        unconnected: Arc<Unconnected>,
+    ) -> Host {
         Host {
+            unconnected,
             caller,
             relay,
             control,
@@ -424,6 +435,12 @@ impl Host {
         &self.relay
     }
 
+    /// Its run's fetches that wait for a connection, and those of the runs it
+    /// called.
+    pub fn unconnected(&self) -> &Arc<Unconnected> {
+        &self.unconnected
+    }
+
     pub fn attempt(&self) -> &str {
         &self.caller.keyed.attempt.attempt
     }
@@ -583,6 +600,7 @@ pub async fn run(start: Start, runner: Runner, stop: crate::subtree::Stop) -> (E
         runner.relay.clone(),
         runner.control.clone(),
         stop.clone(),
+        start.unconnected.clone(),
     ));
     let ended = attempt(&start, &runner, &host, &stop).await;
     host.noted();
@@ -679,7 +697,7 @@ async fn attempt(
             outcome
         }
         () = tokio::time::sleep(Duration::from_millis(budget_ms)) => {
-            Run_::Stopped(if runner.relay.lacks_connections() {
+            Run_::Stopped(if host.unconnected().any() {
                 words::timeout_unconnected(budget_ms)
             } else {
                 words::timeout(budget_ms)
