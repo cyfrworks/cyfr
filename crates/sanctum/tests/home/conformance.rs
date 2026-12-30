@@ -702,6 +702,8 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
     let operation = |file, decl: &OpDecl| {
         let mut filed = filed(file, decl.name.as_str());
         filed.remove("summary");
+        // It is of the answers, and what stands here has none of theirs.
+        filed.remove("comes_to");
         let of = |it: Resource| format!("{{ arg: {}, kind: {} }}", it.arg, it.kind);
         let planes: Vec<_> = decl.planes.iter().map(word_of).collect();
         let said = [
