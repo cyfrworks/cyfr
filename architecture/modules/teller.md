@@ -136,7 +136,7 @@ Every stored secret uses envelope format version `0x05`, authenticated against i
 - Each envelope uses a fresh random 256-bit data key with AES-256-GCM throughout.
 - The wrapping key is `HKDF-SHA256(master, salt = home id, info = "cyfr/v2/vault/" + kind)`.
 - Payload associated data is the version byte plus the canonical JSON of `Binding`; key-wrap associated data appends the master key label. An envelope moved to another athanor, entry, revision, or destination fails both decryption layers.
-- Rotating the master key rewraps only the data key under the new label while leaving the payload ciphertext unchanged. Narrowing a binding re-encrypts the payload under a fresh data key.
+- Master-key rotation is *(Not built yet)*: a keyring is created with one master key (`k1`) and no command adds a master key, changes `primary`, or rewraps a home's envelopes. When `rewrap` receives an equal binding for an older label it rewraps only the data key under the primary label while leaving the payload ciphertext unchanged; narrowing a binding re-encrypts the payload under a fresh data key.
 - Envelopes with any other version byte are rejected.
 
 ### 4.2 The floor
