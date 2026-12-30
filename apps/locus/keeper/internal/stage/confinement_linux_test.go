@@ -29,7 +29,7 @@ const releaseProfileName = "../../../../codex/internal/apparmor/name"
 // under its image's profile, enforced. A container that Docker confines by
 // SELinux refuses its start, and so does every other answer of an AppArmor
 // host: another profile, this one in complain mode, none, a label that
-// cannot be read and an image that names no profile.
+// cannot be read or is not there, and an image that names no profile.
 func TestTheKeeperStartsWithoutAppArmorOrUnderItsProfileAlone(t *testing.T) {
 	const profile = "cyfr-locus-0123456789ab"
 	const selinux = "system_u:system_r:container_runtime_t:s0\x00"
@@ -41,9 +41,14 @@ func TestTheKeeperStartsWithoutAppArmorOrUnderItsProfileAlone(t *testing.T) {
 		refusal  string
 	}{
 		{"SELinux, and a kernel without AppArmor", answers{modulesFile: selinux}, false, ""},
-		{"SELinux, and AppArmor off", answers{modulesFile: selinux, labelFile: unix.EINVAL}, false, ""},
+		{"SELinux, and AppArmor off", answers{modulesFile: selinux, labelFile: unix.EINVAL, enabledFile: "N\n"}, false, ""},
 		{"SELinux, and Docker with selinux-enabled", answers{modulesFile: "system_u:system_r:container_t:s0:c12,c345\x00"}, false, `Docker runs with selinux-enabled, and SELinux lets no program in this container have files of its own (label "system_u:system_r:container_t:s0:c12,c345")`},
 		{"no such module", answers{modulesFile: unix.EINVAL}, false, ""},
+		{"AppArmor off", answers{labelFile: unix.EINVAL, enabledFile: "N\n"}, false, ""},
+		{"AppArmor on, its label's file not there", answers{modulesFile: "docker-default (enforce)\n", enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
+		{"AppArmor on, its label refused as if it were off", answers{labelFile: unix.EINVAL, enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
+		{"AppArmor on, a blank label", answers{labelFile: "\n", enabledFile: "Y\n"}, true, "this host's AppArmor is on, and the container has no AppArmor label"},
+		{"no label, and a module that does not say", answers{enabledFile: unix.EACCES}, true, "whether this host's AppArmor is on cannot be read"},
 		{"AppArmor, this profile", answers{modulesFile: profile + " (enforce)\n", labelFile: profile + " (enforce)\n"}, true, ""},
 		{"AppArmor beside SELinux, this profile", answers{modulesFile: selinux, labelFile: profile + " (enforce)\n"}, true, ""},
 		{"AppArmor, Docker's own profile", answers{labelFile: "docker-default (enforce)\n"}, true, `the AppArmor label "docker-default (enforce)", not this release's profile ` + profile},

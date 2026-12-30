@@ -40,6 +40,10 @@ const LoadProfile = "cyfr apparmor-profile | sudo sh -c 'cat > /etc/apparmor.d/%
 // so a host with SELinux gives an SELinux label.
 const labelFile = "/proc/self/attr/apparmor/current"
 
+// enabledFile is where the AppArmor module says whether it is on, "Y" where it
+// is: the kernel's word beside the label's, where there is no label.
+const enabledFile = "/sys/module/apparmor/parameters/enabled"
+
 // modulesFile is where whichever module answers there says this process's
 // label. dockerSELinuxType is in it where Docker's daemon runs with
 // selinux-enabled: the type it gives a container, whose policy lets no space
@@ -51,17 +55,28 @@ const (
 )
 
 // appArmorLabel is this process's AppArmor label, or "" where the host
-// enforces no AppArmor: its kernel has none and so no such file, or has it
-// off and answers EINVAL. A label that cannot be read is an error, never "".
+// enforces no AppArmor, which two of the kernel's answers say together: there
+// is no label, its file not there, or EINVAL for a module that is off, and the
+// module is not on. A label that cannot be read, or is not there while the
+// module is on, is an error, never "".
 func appArmorLabel(read func(string) ([]byte, error)) (string, error) {
 	raw, err := read(labelFile)
-	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EINVAL) {
-		return "", nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.EINVAL) {
 		return "", fmt.Errorf("reading the container's AppArmor label: %w", err)
 	}
-	return strings.TrimRight(string(raw), "\x00\n"), nil
+	if label := strings.TrimRight(string(raw), "\x00\n"); label != "" {
+		return label, nil
+	}
+	on, err := read(enabledFile)
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("the container has no AppArmor label, and whether this host's AppArmor is on cannot be read: %w", err)
+	case strings.TrimSpace(string(on)) == "Y":
+		return "", errors.New("this host's AppArmor is on, and the container has no AppArmor label, so nothing shows that this release's profile is enforced. Start the stack again")
+	}
+	return "", nil
 }
 
 // profileName is the name of the profile the file at path names, "" when
