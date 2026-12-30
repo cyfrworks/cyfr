@@ -654,8 +654,8 @@ async fn a_session_leaves_room_for_another_of_a_home_that_takes_few() {
         200
     );
     held.push(Kernel::ready(&house, &crowds).await);
-    let refused = house.calls(&crowds, "message.send", &json!({ "body": "Hi" }));
-    let refused = refused.await;
+    let says = json!({ "body": "Hi" });
+    let refused = house.calls(&crowds, "message.send", &says).await;
     assert_eq!(
         (refused.status, refused.why().1.as_str()),
         (429, "too_many_at_once")

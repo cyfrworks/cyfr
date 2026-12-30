@@ -174,7 +174,7 @@ pub(crate) struct Kept<'a>(&'a Outbox);
 
 impl Kept<'_> {
     /// Gives it back to `state`, which is held.
-    fn is_given_back(self, state: &mut State) {
+    fn gives_back(self, state: &mut State) {
         state.kept -= LARGEST;
         std::mem::forget(self);
     }
@@ -258,7 +258,7 @@ impl Outbox {
         };
         self.change(|state| {
             if let Some(kept) = kept {
-                kept.is_given_back(state);
+                kept.gives_back(state);
             }
             state.add(lane, queued);
         });

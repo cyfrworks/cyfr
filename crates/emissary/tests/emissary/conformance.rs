@@ -153,15 +153,14 @@ impl Door {
     /// `args`, which an example has it `accepted` with, about the caller's own
     /// session where they end one: each home has another. What is to be
     /// refused is asked for as it is written.
-    async fn own(&self, name: &str, (args, accepted): (&Value, bool)) -> Value {
+    async fn own(&self, name: &str, args: &Value, accepted: bool) -> Value {
         match name == "session.end" && accepted && self.token.is_none() {
             true => self.house.ends(&self.cookie).await,
             false => args.clone(),
         }
     }
 
-    async fn by_http(&mut self, name: &str, args: (&Value, bool), key: &str) -> Came {
-        let args = &self.own(name, args).await;
+    async fn by_http(&mut self, name: &str, args: &Value, key: &str) -> Came {
         let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
         let ask = ask.header("idempotency-key", key);
         let ask = match &self.token {
@@ -178,9 +177,8 @@ impl Door {
         Came::Refused(said)
     }
 
-    async fn by_socket(&mut self, name: &str, args: (&Value, bool), key: &str) -> Came {
+    async fn by_socket(&mut self, name: &str, args: &Value, key: &str) -> Came {
         self.calls += 1;
-        let args = &self.own(name, args).await;
         let call = json!({
             "t": "call", "id": self.calls, "op": name, "args": args, "idem": key,
         });
@@ -212,8 +210,10 @@ async fn both_doors(chat: bool, names: &[&str]) -> usize {
             }
             made += 1;
             let key = format!("k{made}");
-            let over_http = http.by_http(name, (&args, accepted), &key).await;
-            let over_socket = socket.by_socket(name, (&args, accepted), &key).await;
+            let by_http = http.own(name, &args, accepted).await;
+            let by_socket = socket.own(name, &args, accepted).await;
+            let over_http = http.by_http(name, &by_http, &key).await;
+            let over_socket = socket.by_socket(name, &by_socket, &key).await;
             // What is no object is no body of a call's over HTTP, which says
             // so before the Gate reads it as no arguments of the operation.
             if !args.is_object() {
