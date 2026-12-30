@@ -23,7 +23,7 @@ use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits, Template};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
-use sanctum::{Admitted, Attach, Attached, Unattached};
+use sanctum::{Admitted, Attach, Attached, Unattached, Unheard};
 
 use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
@@ -55,6 +55,11 @@ const NO_ADDRESS: Refusal = Refusal::new(
     Reason::new("registry_unreachable"),
     "The registry could not be found. Check its address in Settings.",
 );
+const ADDRESS_REFUSED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("registry_address_refused"),
+    "This CYFR may not reach the registry's address. Whoever runs this CYFR can allow it.",
+);
 const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_credential_missing"),
@@ -78,7 +83,7 @@ const NOT_THERE: Refusal = Refusal::new(
 const BUSY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unavailable"),
-    "The registry cannot answer just now. Try again later.",
+    "The registry gave no answer just now. Try again later.",
 );
 const ANSWER_UNKNOWN: Refusal = Refusal::new(
     Class::Corrupt,
@@ -117,6 +122,7 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
 pub(super) const MET: &[Refusal] = &[
     NEVER_LOCAL,
     NO_ADDRESS,
+    ADDRESS_REFUSED,
     NO_CREDENTIAL,
     REFUSED,
     TAKEN_DOWN,
@@ -132,8 +138,8 @@ pub(super) const MET: &[Refusal] = &[
 const SOON_MS: u64 = 30_000;
 const LONG_MS: u64 = 5 * 60_000;
 const MAX_LIST_BYTES: usize = 1024 * 1024;
-/// What an answer whose body nobody reads may span.
-const MAX_WHY_NOT_BYTES: usize = 64 * 1024;
+/// More than one piece of an answer spans as it comes.
+const MAX_PIECE_BYTES: usize = 64 * 1024;
 /// The signatures of one image that are looked at.
 const MAX_SIGNATURES: usize = 8;
 
@@ -272,7 +278,9 @@ impl<O: Operation<Args: Sync>> Client<O> {
             address: self.pinned,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
-                response_bytes: request.most.max(MAX_WHY_NOT_BYTES) as u64,
+                // Past what is read, so that whoever carries it leaves it to
+                // this end to say that it is too long.
+                response_bytes: (request.most + MAX_PIECE_BYTES) as u64,
                 timeout_ms: request.within_ms,
             },
             body,
@@ -283,14 +291,17 @@ impl<O: Operation<Args: Sync>> Client<O> {
         };
         // What is only read may be asked for again, whatever became of it.
         let is_read = matches!(request.method, Method::Get | Method::Head);
-        let mut answer = answer.map_err(|why| match why.class {
-            Class::Unavailable | Class::Timeout | Class::Uncertain if is_read => BUSY,
+        let heard = |why: Refusal| match Unheard::of(&why) {
+            Some(Unheard::Elsewhere) => ADDRESS_REFUSED,
+            Some(Unheard::TooLong) if is_read => ANSWER_UNKNOWN,
+            Some(Unheard::NoAnswer) if is_read => BUSY,
             _ => why,
-        })?;
+        };
+        let mut answer = answer.map_err(heard)?;
         let mut body = Vec::new();
         let reads = request.most > 0 && (200..300).contains(&answer.status);
         while reads && let Some(chunk) = answer.body.next().await {
-            body.extend(chunk?);
+            body.extend(chunk.map_err(heard)?);
             if body.len() > request.most {
                 return Err(ANSWER_UNKNOWN);
             }
@@ -499,7 +510,7 @@ async fn place<O: Operation<Args: Sync>>(
     let (call, namespace) = (call.clone(), entry.namespace().to_owned());
     let placed = core.store().read(move |tx| {
         let (own, _) = super::own(&tx.athanor(&call.enter(tx)?))?;
-        let home = super::defaults(&tx.home())?;
+        let (home, _) = super::defaults(&tx.home())?;
         super::place(&own, &home, &namespace, asked.as_deref())
     });
     placed.await

@@ -26,7 +26,7 @@ use prima::net::FRAMING_HEADERS;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, Held, Job,
-    MAX_DATA_BYTES, Sealed, WireRefusal,
+    MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
@@ -40,7 +40,7 @@ use crate::cards::{
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
-    Reader, Reply, Rest, SOCKET_OVER, Said,
+    Reader, Reply, Rest, SOCKET_OVER, Said, refusal,
 };
 use crate::events::StandingChange;
 use crate::gate::{
@@ -1593,6 +1593,8 @@ struct Played {
     /// What is to be masked. All of it is taken before the end is said.
     raw: Option<Source<Raw>>,
     heard: Arc<Mutex<Vec<Frame>>>,
+    /// How much more of a request's answer the teller passes on.
+    left: u64,
 }
 
 impl Played {
@@ -1618,6 +1620,9 @@ impl Played {
             return Ok(None);
         }
         if let Some(piece) = self.pieces.pop_front() {
+            // As the teller's own: what was sent may have had its effect.
+            let left = self.left.checked_sub(piece.len() as u64);
+            self.left = left.ok_or_else(|| refusal(TellerRefusal::TooLarge, true))?;
             let read = self.wire.data(End::Teller, &piece);
             return read.map(Some).map_err(|_| NOT_ITS_ANSWER);
         }
@@ -1953,6 +1958,10 @@ impl FakeCustody {
             held,
             raw,
             heard: self.heard.clone(),
+            left: match &job {
+                Job::Send { limits, .. } => limits.response_bytes,
+                _ => u64::MAX,
+            },
         });
         Ok(Ok(Reply { answer, rest }))
     }

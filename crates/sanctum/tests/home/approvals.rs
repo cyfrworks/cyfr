@@ -680,7 +680,7 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
         ("Credential", "ghcr"),
         (
             "Always allows",
-            "Get this: r:acme.http at https://registry.example, with the credential ghcr",
+            "Get this with the credential ghcr: r:acme.http at https://registry.example",
         ),
     ];
     assert_eq!(facts(&shown), expected);
@@ -729,28 +729,34 @@ async fn a_registrys_standing_answers_say_what_goes_with_each() {
     let me = home.alice().await;
     home.stores(&me, a_key("ghcr", "registry", KEY, 1)).await;
     let aqua = home.step_of(person_of(&me), 1);
-    let with = || from_registry("r:acme.http", "2.0.4", AT, KEY);
+    // As long as each may be, and past what is shown of an answer.
+    let (on, at) = (
+        format!("r:acme.{}", "h".repeat(170)),
+        format!("https://{}.example", "a.".repeat(60) + "registry"),
+    );
+    let with = || from_registry(&on, "2.0.4", &at, KEY);
     let bare = || About {
         what: Doing::Operation {
-            on: "r:acme.http".to_owned(),
-            entry: EntryRef::parse("r:acme.http").ok(),
+            on: on.clone(),
+            entry: EntryRef::parse(&on).ok(),
             registry: Some(Registry {
-                address: AT.to_owned(),
+                address: at.clone(),
                 credential: None,
             }),
         },
-        ..about("r:acme.http", "2.0.4")
+        ..about(&on, "2.0.4")
     };
     for what in [with(), bare()] {
         let card = home.done_by::<Fetch>(&aqua, what).await.card();
         answer(home.says(&me, card, "allow_always").await);
     }
-    let whole = "Get this: r:acme.http at https://registry.example";
-    let (credential, none) = (
-        format!("{whole}, with the credential ghcr"),
-        format!("{whole}, without a credential"),
-    );
-    assert_eq!(home.abouts(&me).await, [credential.clone(), none.clone()]);
+    let abouts = home.abouts(&me).await;
+    let [credential, none] = &abouts[..] else {
+        panic!("two answers")
+    };
+    assert!(credential.starts_with("Get this with the credential ghcr: r:acme.hhh"));
+    assert!(none.starts_with("Get this without a credential: r:acme.hhh"));
+    let (credential, none) = (credential.clone(), none.clone());
     // The call that goes out bare is let out so, and with none that is kept.
     let call = home.calls::<Fetch>(&aqua).await;
     assert_eq!(home.does(&call, bare()).await, Came::Done);

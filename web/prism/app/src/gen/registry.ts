@@ -13,11 +13,16 @@ export type RegistryAddRefusal = "registries_full" | "registry_address_invalid" 
 
 /** The registries everyone here uses unless they choose others. */
 export interface RegistryDefaultsArgs {
-  namespaces?: Namespaces;
-  registries?: Array<Address>;
+  namespaces: Namespaces;
+  registries: Array<Address>;
+  seen: Revision;
 }
-export type RegistryDefaultsAnswer = { defaults: Defaults };
-export type RegistryDefaultsRefusal = "namespace_invalid" | "registry_address_invalid" | "registry_named_twice" | "registry_not_chosen" | "signer_invalid";
+export type RegistryDefaultsAnswer = { changed: Changed } | { defaults: Defaults };
+export type RegistryDefaultsRefusal = "namespace_invalid" | "registry_address_invalid" | "registry_in_use" | "registry_named_twice" | "registry_not_chosen" | "signer_invalid";
+
+/** Which registries you use, and what holds where you chose none. */
+export type RegistryInspectArgs = Record<string, never>;
+export type RegistryInspectAnswer = { registries: Standing };
 
 /** Have everyone here who chooses no other use this registry. */
 export interface RegistryOfferArgs {
@@ -28,17 +33,23 @@ export type RegistryOfferRefusal = "registries_full" | "registry_address_invalid
 
 /** Which of your registries you use, and which namespaces come from each. */
 export interface RegistrySetArgs {
-  namespaces?: Namespaces;
-  registries?: Registries;
+  namespaces: Namespaces;
+  registries: Registries;
+  seen: Revision;
 }
-export type RegistrySetAnswer = { registries: Standing };
-export type RegistrySetRefusal = "namespace_invalid" | "registry_address_invalid" | "registry_credential_unfit" | "registry_named_twice" | "registry_not_chosen" | "signer_invalid";
+export type RegistrySetAnswer = { changed: Changed } | { registries: Standing };
+export type RegistrySetRefusal = "namespace_invalid" | "registry_address_invalid" | "registry_credential_unfit" | "registry_in_use" | "registry_named_twice" | "registry_not_chosen" | "signer_invalid";
 
 export type Address = string;
+
+export interface Changed {
+  revision: Revision;
+}
 
 export interface Defaults {
   namespaces: Namespaces;
   registries: Array<Address>;
+  revision: Revision;
 }
 
 export type EntryId = string;
@@ -58,15 +69,19 @@ export interface Registry {
   credential?: EntryId;
 }
 
+export type Revision = number;
+
 export interface Standing {
   defaults: Defaults;
   namespaces: Namespaces;
   registries: Registries;
+  revision: Revision;
 }
 
 export interface Operations {
   "registry.add": { args: RegistryAddArgs; answer: RegistryAddAnswer };
   "registry.defaults": { args: RegistryDefaultsArgs; answer: RegistryDefaultsAnswer };
+  "registry.inspect": { args: RegistryInspectArgs; answer: RegistryInspectAnswer };
   "registry.offer": { args: RegistryOfferArgs; answer: RegistryOfferAnswer };
   "registry.set": { args: RegistrySetArgs; answer: RegistrySetAnswer };
 }
@@ -82,7 +97,7 @@ export const operations = {
         "address": "Address",
         "credential": "Credential"
       },
-      "sentence": "What you ask it for, and what you publish there, goes to this address.",
+      "sentence": "What you get and publish goes to this address. Your first registry is where every namespace you placed nowhere comes from, in place of the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
       "title": "Use a registry"
     }
   },
@@ -94,6 +109,13 @@ export const operations = {
         "registries": "Registries"
       },
       "title": "Registries for everyone"
+    }
+  },
+  "registry.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Your registries"
     }
   },
   "registry.offer": {

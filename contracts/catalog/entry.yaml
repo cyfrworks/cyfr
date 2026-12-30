@@ -145,8 +145,10 @@ operations:
     recorded: true
     resource: { arg: entry, kind: entry }
     refuses:
+      - credentials_unavailable
       - local_stays_home
       - pulls_open
+      - registry_address_refused
       - registry_answer_unknown
       - registry_credential_gone
       - registry_credential_missing

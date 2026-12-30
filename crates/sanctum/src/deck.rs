@@ -1372,18 +1372,19 @@ fn named(
             // Another credential is another answer's, also one that is kept
             // for the same registry, and so is none.
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
-            let with = match &offer {
-                Some(offer) => format!("with the credential {}", offer.entry.name),
-                None => "without a credential".to_owned(),
-            };
-            let at = address.map(|it| format!(" at {it}, {with}"));
-            let at = at.unwrap_or_default();
+            // Before what may be long, of which the end is cut off.
+            let with = registry.as_ref().map(|_| match &offer {
+                Some(offer) => format!(" with the credential {}", offer.entry.name),
+                None => " without a credential".to_owned(),
+            });
+            let with = with.unwrap_or_default();
+            let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
             let said = Digest::of(said.as_bytes());
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
                 line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
                 offer,
-                about: vec![format!("{}: {on}{at}", decl.title)],
+                about: vec![format!("{}{with}: {on}{at}", decl.title)],
             }])
         }
     }

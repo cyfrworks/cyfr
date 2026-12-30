@@ -11,7 +11,24 @@ owner: compendium
 # it, to wherever the address says. So an address that was not there before is
 # signed for (`registry.add`, `registry.offer`), and nothing else names one.
 operations:
+  registry.inspect:
+    summary: Which registries you use, and what holds where you chose none.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      registries: { $ref: "#/$defs/Standing" }
+    words:
+      title: Your registries
+
   # One that is there already is given the credential that is said, or none.
+  # Another is last of those there are.
   registry.add:
     summary: Use another registry.
     effect: write
@@ -36,12 +53,13 @@ operations:
       registries: { $ref: "#/$defs/Standing" }
     words:
       title: Use a registry
-      sentence: What you ask it for, and what you publish there, goes to this address.
+      sentence: What you get and publish goes to this address. Your first registry is where every namespace you placed nowhere comes from, in place of the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.
       labels: { address: Address, credential: Credential }
 
-  # What is left out stays as it is, so a call of nothing answers what stands.
-  # It orders what is there, takes it away, and changes its credential: an
-  # address that is not there is refused.
+  # The whole of it, as it is to stand, if it is as its person saw it. It
+  # orders what is there, takes it away, and changes its credential: an address
+  # that is not there is refused, and so is taking away one that a namespace
+  # still comes from.
   registry.set:
     summary: Which of your registries you use, and which namespaces come from each.
     effect: write
@@ -52,15 +70,20 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    refuses: [namespace_invalid, registry_address_invalid, registry_credential_unfit, registry_named_twice, registry_not_chosen, signer_invalid]
+    refuses: [namespace_invalid, registry_address_invalid, registry_credential_unfit, registry_in_use, registry_named_twice, registry_not_chosen, signer_invalid]
     args:
       type: object
       additionalProperties: false
+      required: [seen, registries, namespaces]
       properties:
+        # The revision it was changed from.
+        seen: { $ref: "#/$defs/Revision" }
         registries: { $ref: "#/$defs/Registries" }
         namespaces: { $ref: "#/$defs/Namespaces" }
     answers:
       registries: { $ref: "#/$defs/Standing" }
+      # It was changed since it was read, and nothing was done.
+      changed: { $ref: "#/$defs/Changed" }
     words:
       title: Registries
       labels: { registries: Registries, namespaces: Namespaces }
@@ -103,11 +126,14 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
-    refuses: [namespace_invalid, registry_address_invalid, registry_named_twice, registry_not_chosen, signer_invalid]
+    refuses: [namespace_invalid, registry_address_invalid, registry_in_use, registry_named_twice, registry_not_chosen, signer_invalid]
     args:
       type: object
       additionalProperties: false
+      required: [seen, registries, namespaces]
       properties:
+        # The revision it was changed from.
+        seen: { $ref: "#/$defs/Revision" }
         # The first is where a namespace nobody placed comes from.
         registries:
           type: array
@@ -116,11 +142,20 @@ operations:
         namespaces: { $ref: "#/$defs/Namespaces" }
     answers:
       defaults: { $ref: "#/$defs/Defaults" }
+      changed: { $ref: "#/$defs/Changed" }
     words:
       title: Registries for everyone
       labels: { registries: Registries, namespaces: Namespaces }
 
 $defs:
+  # 0 before anybody chose anything.
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Changed:
+    type: object
+    additionalProperties: false
+    required: [revision]
+    properties:
+      revision: { $ref: "#/$defs/Revision" }
   # `https://registry.example`, with a port where it has one of its own.
   Address: { type: string, minLength: 8, maxLength: 280 }
   EntryId:
@@ -133,8 +168,9 @@ $defs:
   Standing:
     type: object
     additionalProperties: false
-    required: [registries, namespaces, defaults]
+    required: [revision, registries, namespaces, defaults]
     properties:
+      revision: { $ref: "#/$defs/Revision" }
       registries: { $ref: "#/$defs/Registries" }
       namespaces: { $ref: "#/$defs/Namespaces" }
       defaults: { $ref: "#/$defs/Defaults" }
@@ -163,8 +199,9 @@ $defs:
   Defaults:
     type: object
     additionalProperties: false
-    required: [registries, namespaces]
+    required: [revision, registries, namespaces]
     properties:
+      revision: { $ref: "#/$defs/Revision" }
       registries:
         type: array
         maxItems: 16
