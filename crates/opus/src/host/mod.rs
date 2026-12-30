@@ -314,6 +314,9 @@ struct Guarded {
     facts: Vec<Fact>,
     /// What of `kind` and `facts` its guest wrote in another spelling.
     written: Vec<String>,
+    /// The default its person changed that has it go where it goes, of a
+    /// credential's.
+    moved: Option<Moved>,
     /// The revision of what it would do away with or write over, where an
     /// answer is of that alone. With something else there by then it is
     /// another question, under the same number of its run.
@@ -374,6 +377,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         facts,
         written,
         stands,
+        moved: _,
     } = guarded;
     let shown = || shown::text(&kind, &facts, &written);
     by.looked.holds(by.holder, shown)?;
@@ -442,10 +446,7 @@ fn decide(
     if let Standing::Allowed(pin) = standing {
         return Ok((None, pin));
     }
-    let moved = match &guarded.kind {
-        LineKind::Credential { to, .. } => runnable.moved.iter().find(|it| it.host == to.host),
-        _ => None,
-    };
+    let moved = guarded.moved.clone();
     let credential = matches!(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
@@ -456,7 +457,7 @@ fn decide(
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(match moved {
-                Some(Moved { default, host }) => unconnected(&format!(
+                Some(Moved { default, host, .. }) => unconnected(&format!(
                     "{} It goes to {host} because you changed {default}: keep a credential for \
                      that host, or go back to what the reagent ships with.",
                     why.message

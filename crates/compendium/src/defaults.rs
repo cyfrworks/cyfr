@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use prima::dest::{HostPattern, PathPrefix};
+use prima::entry::EntryKind;
 use prima::json::{self, Members, Value};
 use prima::locus::authority::Egress;
 use prima::net::domain_allowed;
@@ -31,6 +32,8 @@ const NOT_AN_ADDRESS: Refusal = Refusal::new(
 /// The most names a refusal says, and the most characters of each.
 const MAX_NAMED: usize = 4;
 const MAX_NAMED_CHARS: usize = 64;
+/// The most bytes of an address.
+const MAX_ADDRESS_BYTES: usize = 512;
 
 /// An address its person changed, whose host a manifest leaves to them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,16 +42,153 @@ pub struct Moved {
     pub default: String,
     /// Where it goes now.
     pub host: String,
+    /// The needs whose credential goes there for that reason alone, by name.
+    pub needs: Vec<String>,
+}
+
+/// Some of the places a version sends to.
+#[derive(Default)]
+struct Places {
+    /// Whole, each that is a default's, and whether that is as it ships.
+    addresses: BTreeMap<String, bool>,
+    /// The names of hosts, and patterns of them, that the manifest itself has.
+    hosts: BTreeSet<String>,
+}
+
+impl Places {
+    /// Those `before` did not have, as a person reads them.
+    ///
+    /// An address is another one by its path too: whoever answers there may be
+    /// somebody else. Only where a version calls a host by its name that
+    /// another has as an address, and nobody changed that, is it the same.
+    fn beyond(&self, before: &Self) -> BTreeSet<String> {
+        let at = |address: &str| host_in(address).map(str::to_owned);
+        let has = |places: &Self, host: &str| {
+            let mut addresses = places.addresses.keys();
+            addresses.any(|it| at(it).as_deref() == Some(host))
+        };
+        let addresses = self.addresses.iter().filter(|(address, ships)| {
+            let host = at(address).unwrap_or_default();
+            let named = **ships && before.hosts.contains(&host) && !has(before, &host);
+            !before.addresses.contains_key(*address) && !named
+        });
+        let is_within = |host: &str| {
+            let covers =
+                |wider: &String| match (HostPattern::parse(host), HostPattern::parse(wider)) {
+                    (Ok(host), Ok(wider)) => host.is_within(&wider),
+                    _ => false,
+                };
+            before
+                .hosts
+                .iter()
+                .any(|it| it == "*" || it == host || covers(it))
+        };
+        let shipped = |host: &str| {
+            let mut addresses = before.addresses.iter();
+            addresses.any(|(it, ships)| *ships && at(it).as_deref() == Some(host))
+        };
+        let hosts = self
+            .hosts
+            .iter()
+            .filter(|it| !is_within(it) && !shipped(it));
+        addresses.map(|(it, _)| it).chain(hosts).cloned().collect()
+    }
+}
+
+/// Where a version sends, as it stands with what was changed of it.
+#[derive(Default)]
+pub(crate) struct Sends {
+    requests: Places,
+    /// Where each kind of credential goes that is attached to a request.
+    keys: BTreeMap<String, Places>,
+    /// Whether its code is shown a secret, which it may send wherever it
+    /// sends.
+    reads: bool,
+}
+
+impl Sends {
+    /// What of it is somewhere else than `before` sent.
+    pub(crate) fn beyond(&self, before: &Self) -> Elsewhere {
+        let none = Places::default();
+        let of = |sends: &Self, other: &Self| {
+            let keys = sends.keys.iter().flat_map(|(kind, places)| {
+                let there = other.keys.get(kind).unwrap_or(&none);
+                places.beyond(there)
+            });
+            (sends.requests.beyond(&other.requests), keys.collect())
+        };
+        let (requests, keys) = of(self, before);
+        Elsewhere {
+            requests,
+            keys,
+            left: before.requests.beyond(&self.requests),
+            reads: self.reads,
+        }
+    }
+}
+
+/// Where an entry would send that it does not send now.
+pub(crate) struct Elsewhere {
+    requests: BTreeSet<String>,
+    keys: BTreeSet<String>,
+    /// Where it would send no more.
+    left: BTreeSet<String>,
+    /// Whether its code is shown a secret.
+    reads: bool,
+}
+
+impl Elsewhere {
+    /// What its person is told of it.
+    pub(crate) fn facts(&self) -> Vec<Fact> {
+        let said = |label: &str, places: &BTreeSet<String>| {
+            let mut places: Vec<_> = places.iter().cloned().collect();
+            match &mut places[..] {
+                [] => Vec::new(),
+                [one] if one == "*" => vec![Fact::said(label, "Any public host")],
+                [one] => vec![Fact::written(label, one)],
+                all => Fact::names(label, all),
+            }
+        };
+        let left = if self.requests.is_empty() {
+            "No longer sends to"
+        } else {
+            "Instead of"
+        };
+        let mut facts = said("Sends requests to", &self.requests);
+        facts.extend(said(left, &self.left));
+        if self.reads && !self.requests.is_empty() {
+            let secret = "May be sent there too: nothing holds it to a host";
+            facts.push(Fact::said("A secret it reads", secret));
+        }
+        if self.keys.is_empty() {
+            return facts;
+        }
+        if self.keys != self.requests {
+            facts.extend(said("Takes your key to", &self.keys));
+        }
+        let key = "Goes there only if you allowed it for that host";
+        facts.push(Fact::said("Your key", key));
+        facts
+    }
+
+    /// Whether there is any place among them.
+    pub(crate) fn is_any(&self) -> bool {
+        !self.requests.is_empty() || !self.keys.is_empty()
+    }
 }
 
 /// A version as it is run.
 pub(crate) struct Given {
     /// Every default, as its person has it.
     pub(crate) defaults: Members,
+    /// What of the changes is this version's, as RFC 8785 writes it.
+    pub(crate) changes: Option<String>,
+    /// The defaults that were changed and this version has none of.
+    pub(crate) unused: Vec<String>,
+    /// The addresses the manifest leaves to its person, as they have them.
+    pub(crate) addresses: Vec<String>,
     pub(crate) egress: Egress,
     pub(crate) needs: Vec<Need>,
-    /// The host of each address the manifest leaves to its person.
-    pub(crate) hosts: BTreeMap<String, String>,
     pub(crate) moved: Vec<Moved>,
 }
 
@@ -58,16 +198,21 @@ pub(crate) fn named(host: &str) -> Option<&str> {
 }
 
 /// The host of the address `value` is. An address of a number is none: it
-/// is of no host a credential is kept for.
-fn host_of(value: &Value) -> Option<&str> {
-    let rest = value.as_text()?.strip_prefix("https://")?;
+/// is of no host a credential is kept for, and one that a card has no room to
+/// show is none.
+fn host_in(address: &str) -> Option<&str> {
+    let rest = address.strip_prefix("https://")?;
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let last = host.rsplit('.').next()?;
     let is_name = matches!(HostPattern::parse(host), Ok(HostPattern::Exact(_)))
         && last.bytes().any(|b| b.is_ascii_alphabetic())
         && !last.starts_with("0x");
     let is_path = path.is_empty() || !path.ends_with('/') && PathPrefix::parse(path).is_ok();
-    (is_name && is_path).then_some(host)
+    (is_name && is_path && address.len() <= MAX_ADDRESS_BYTES).then_some(host)
+}
+
+fn host_of(value: &Value) -> Option<&str> {
+    host_in(value.as_text()?)
 }
 
 /// What kind of value one is, which no change of it is of another than.
@@ -116,9 +261,20 @@ impl Manifest {
     }
 
     /// What a person changes of the version's defaults, held to them: each
-    /// is one the version has, and a value it can be.
-    pub(crate) fn customized(&self, changes: &Value) -> Result<String, Refusal> {
+    /// is one the version has, and a value it can be, or stands so already for
+    /// another version.
+    pub(crate) fn customized(
+        &self,
+        changes: &Value,
+        stands: Option<&str>,
+    ) -> Result<String, Refusal> {
+        let stands = stands.map(|it| json::read(it.as_bytes())).transpose();
+        let stands = stands.map_err(|_| CORRUPT)?;
+        let stands = |name: &str| stands.as_ref().and_then(|it| it.get(name));
         for (name, value) in changes.as_object().ok_or(NO_DEFAULT)?.iter() {
+            if stands(name) == Some(value) {
+                continue;
+            }
             if let Some(why) = self.unfit(name, value) {
                 return Err(why);
             }
@@ -129,30 +285,69 @@ impl Manifest {
             .ok_or(TOO_LARGE)
     }
 
+    /// Refuses to run this version where `active`, which its person has run,
+    /// sends to an address they gave it and this one knows of no such: it
+    /// would go on sending where they moved it from.
+    pub(crate) fn follows(&self, active: &Self, changes: &str) -> Result<(), Refusal> {
+        let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
+        let own = self.addresses();
+        let moved = active.addresses().into_iter();
+        let lost: Vec<_> = moved
+            .filter(|name| changes.get(name).is_some() && !own.contains(name))
+            .collect();
+        if lost.is_empty() {
+            return Ok(());
+        }
+        Err(self.cannot_be(&lost))
+    }
+
     /// What it is run with where its person changed `changes`, of this
-    /// version or of another: refused where it cannot be that.
+    /// version or of another. What it has no such default for is left out.
+    /// An address that it cannot send to is not: it is refused, since it would
+    /// send somewhere they did not choose.
     pub(crate) fn given(&self, changes: Option<&str>) -> Result<Given, Refusal> {
         let changes = match changes {
             Some(changes) => json::read(changes.as_bytes()).map_err(|_| CORRUPT)?,
             None => Value::Object(Members::new()),
         };
-        let changes = changes.as_object().ok_or(CORRUPT)?;
-        let unfit = |(name, value): &(&str, &Value)| self.unfit(name, value).is_some();
-        let unfit: Vec<_> = changes.iter().filter(unfit).map(|(name, _)| name).collect();
+        let addresses = self.addresses();
+        let (mut own, mut unused, mut unfit) = (Members::new(), Vec::new(), Vec::new());
+        for (name, value) in changes.as_object().ok_or(CORRUPT)?.iter() {
+            if self.unfit(name, value).is_none() {
+                own.insert(name.to_owned(), value.clone());
+            } else if addresses.contains(name) {
+                unfit.push(name);
+            } else {
+                unused.push(name.to_owned());
+            }
+        }
         if !unfit.is_empty() {
             return Err(self.cannot_be(&unfit));
         }
+        let changes = &own;
         let mut defaults = self.defaults.clone();
         for (name, value) in changes.iter() {
             defaults.insert(name.to_owned(), value.clone());
         }
         let (mut of, mut moved) = (BTreeMap::new(), Vec::new());
+        // Whether a need's own word for a host, or another default's, is it.
+        let is_at = |word: &str, host: &str| match named(word) {
+            Some(other) => defaults.get(other).and_then(host_of) == Some(host),
+            None => domain_allowed(host, &[word.to_owned()]),
+        };
         for name in self.addresses() {
             let host = defaults.get(name).and_then(host_of).ok_or(CORRUPT)?;
             if self.defaults.get(name).and_then(host_of) != Some(host) {
+                let only = |need: &&Need| {
+                    let by_it = |it: &String| named(it) == Some(name);
+                    let anyway = |it: &String| named(it) != Some(name) && is_at(it, host);
+                    need.hosts.iter().any(by_it) && !need.hosts.iter().any(anyway)
+                };
+                let needs = self.needs.iter().filter(only);
                 moved.push(Moved {
                     default: name.to_owned(),
                     host: host.to_owned(),
+                    needs: needs.map(|need| need.name.clone()).collect(),
                 });
             }
             of.insert(name.to_owned(), host.to_owned());
@@ -172,48 +367,51 @@ impl Manifest {
             })
         });
         let needs = needs.collect::<Result<_, _>>()?;
+        let written = (!own.is_empty()).then(|| jcs::canonical(&Value::Object(own.clone())));
+        let has = |name: &&str| defaults.get(name).and_then(Value::as_text);
+        let addresses = addresses.iter().filter_map(has).map(str::to_owned);
+        let addresses = addresses.collect();
         let egress = Egress {
             domains: hosts(&self.egress.domains)?,
             ..self.egress.clone()
         };
         Ok(Given {
+            changes: written.transpose().map_err(|_| CORRUPT)?,
+            unused,
+            addresses,
             defaults,
             egress,
             needs,
-            hosts: of,
             moved,
         })
     }
 
-    /// What a person is told of where it sends requests once it is run as
-    /// `given`, where that is another host than now: `before` is the version
-    /// that runs and what was changed of it.
-    pub(crate) fn sends_elsewhere(
-        &self,
-        given: &Given,
-        before: Option<(&Self, Option<&str>)>,
-    ) -> Result<Vec<Fact>, Refusal> {
-        let ships = self.given(None)?.hosts;
-        let ran = match before {
-            Some((version, changes)) => version.given(changes)?.hosts,
-            None => BTreeMap::new(),
-        };
-        let mut facts = Vec::new();
-        for (name, host) in &given.hosts {
-            // One that left its person no such address sent where it ships to.
-            let was = ran.get(name).or(ships.get(name)).ok_or(CORRUPT)?;
-            if was == host {
-                continue;
-            }
-            facts.push(Fact::written("Sends requests to", host));
-            facts.push(Fact::written("Instead of", was));
-            let mut needed = self.needs.iter().flat_map(|need| &need.hosts);
-            if needed.any(|it| named(it) == Some(name)) {
-                let key = "Goes there only if you allowed it for that host";
-                facts.push(Fact::said("Your key", key));
-            }
+    /// Where a run of it sends, where `changes` were made of its defaults.
+    pub(crate) fn sends(&self, changes: Option<&str>) -> Result<Sends, Refusal> {
+        let given = self.given(changes)?;
+        let mut sends = Sends::default();
+        // Nothing but a reagent runs, whatever another says it reaches.
+        if self.entry.kind != EntryKind::Reagent {
+            return Ok(sends);
         }
-        Ok(facts)
+        let add = |places: &mut Places, host: &String| match named(host) {
+            Some(name) => {
+                let address = given.defaults.get(name);
+                let ships = self.defaults.get(name) == address;
+                let address = address.and_then(Value::as_text).unwrap_or_default();
+                *places.addresses.entry(address.to_owned()).or_default() |= ships;
+            }
+            None => drop(places.hosts.insert(host.clone())),
+        };
+        for host in &self.egress.domains {
+            add(&mut sends.requests, host);
+        }
+        sends.reads = self.needs.iter().any(|need| need.attach.is_none());
+        for need in self.needs.iter().filter(|need| need.attach.is_some()) {
+            let keys = sends.keys.entry(need.kind.clone()).or_default();
+            need.hosts.iter().for_each(|host| add(keys, host));
+        }
+        Ok(sends)
     }
 
     /// The version cannot have what its person made of these defaults: which
@@ -343,8 +541,16 @@ mod tests {
         let moved = Moved {
             default: "at".to_owned(),
             host: "gw.example".to_owned(),
+            needs: vec!["key".to_owned()],
         };
         assert_eq!(given.moved, [moved]);
+
+        // A need that names the host itself goes there whatever was changed.
+        let both = KEY.replace(r#"["{at}"]"#, r#"["{at}","gw.example"]"#);
+        let domains = r#"["{at}","gw.example"]"#;
+        let both = read(domains, &both, r#"{"at":"https://a.example"}"#).unwrap();
+        let given = both.given(Some(r#"{"at":"https://gw.example"}"#)).unwrap();
+        assert_eq!(given.moved[0].needs, Vec::<String>::new());
 
         // Another path of the same host is no other host.
         let same = manifest.given(Some(r#"{"at":"https://a.example/v2"}"#));
@@ -354,20 +560,46 @@ mod tests {
     #[test]
     fn what_a_version_cannot_be_is_said_by_name() {
         let manifest = addressed();
-        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap());
+        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap(), None);
         assert_eq!(changed(r#"{ "days": 4 }"#), Ok(r#"{"days":4}"#.to_owned()));
         assert_eq!(changed(r#"{"days":"4"}"#), Err(NO_DEFAULT));
         assert_eq!(changed(r#"{"weeks":4}"#), Err(NO_DEFAULT));
         assert_eq!(changed(r#"{"at":"http://localhost"}"#), Err(NOT_AN_ADDRESS));
 
-        let kept = r#"{"at":"http://localhost","days":4,"weeks":1}"#;
-        let Err(why) = manifest.given(Some(kept)) else {
+        // What stands already for another version may be said again with the
+        // rest, and is none of this one's.
+        let said = json::read(br#"{"days":4,"weeks":1}"#).unwrap();
+        assert_eq!(manifest.customized(&said, None), Err(NO_DEFAULT));
+        let whole = r#"{"days":4,"weeks":1}"#.to_owned();
+        assert_eq!(
+            manifest.customized(&said, Some(r#"{"weeks":1}"#)),
+            Ok(whole.clone())
+        );
+        let given = manifest.given(Some(&whole)).unwrap();
+        assert_eq!(given.changes.as_deref(), Some(r#"{"days":4}"#));
+        assert_eq!(given.unused, ["weeks"]);
+        assert_eq!(given.defaults.get("weeks"), None);
+
+        let Err(why) = manifest.given(Some(r#"{"at":"http://localhost","weeks":1}"#)) else {
             panic!("it cannot be run so")
         };
         assert_eq!(
             why.message,
-            "You changed at, weeks of r:local.a, and version 1.0.0 cannot be run so. Change it \
-             again on its page under Entries, or save {} there to go back to what it ships with."
+            "You changed at of r:local.a, and version 1.0.0 cannot be run so. Change it again on \
+             its page under Entries, or save {} there to go back to what it ships with."
         );
+    }
+
+    #[test]
+    fn a_version_that_knows_of_no_such_address_is_not_run_beside_one_that_moved() {
+        let (moved, days) = (r#"{"at":"https://gw.example"}"#, r#"{"days":4}"#);
+        let addressed = addressed();
+        // It has the default, and sends to a host of its own all the same.
+        let at = r#"{"at":"https://a.example","days":3}"#;
+        let own = KEY.replace("{at}", "a.example");
+        let named = read(r#"["a.example"]"#, &own, at).unwrap();
+        assert!(named.follows(&addressed, moved).is_err());
+        assert_eq!(named.follows(&addressed, days), Ok(()));
+        assert_eq!(addressed.follows(&named, moved), Ok(()));
     }
 }

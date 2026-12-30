@@ -77,7 +77,7 @@ impl Home {
 }
 
 /// A run's request to the address of `lendable`, with whatever fits it.
-fn to_send(person: PersonId, number: u64) -> Line {
+pub(super) fn to_send(person: PersonId, number: u64) -> Line {
     Line {
         kind: LineKind::Credential {
             need: "OpenAI".to_owned(),
@@ -676,6 +676,7 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
             kind: LineKind::Secret {
                 need: "openai".to_owned(),
                 field: field.to_owned(),
+                addresses: Vec::new(),
                 to: reader(1),
             },
             ..http(RunId::mint(1, [1; 10]), person, number, "a reagent")

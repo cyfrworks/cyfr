@@ -19,6 +19,7 @@ use crate::points::Point;
 use crate::reserve::Marks;
 use crate::schema::number;
 use crate::sql;
+use crate::storage::StorageAllowance;
 use crate::store::{Lane, ReserveState, WallTime};
 
 /// What `storage_reserve` calls the disk the home's folder is on.
@@ -77,7 +78,7 @@ impl Engine {
         }
     }
 
-    /// Charges `payer` for `bytes`, unless that is past `limit` with all they
+    /// Charges `payer` for `bytes`, unless that is past their ceiling with all they
     /// store and all they were charged for besides. What was staged for them
     /// and nobody has any more, and so nobody can publish, is not theirs to
     /// pay for while it waits to be collected. Where the disk has no room for
@@ -87,28 +88,21 @@ impl Engine {
         &self,
         payer: AthanorId,
         bytes: u64,
-        limit: Option<u64>,
-    ) -> Result<Option<Charge>, StoreError> {
-        self.transact(Point::Charge, Lane::Normal, |_| {
-            let room = limit.map_or(Ok(u64::MAX), |limit| {
-                let had = self.had();
-                let stored = self.own("blobs", |db| {
-                    let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
-                               WHERE charged_to = ?1 AND state IN ('staged', 'live') \
-                               AND (state = 'live' \
-                               OR instr(?2, char(10) || held_by || char(10)) > 0)";
-                    db.row(sum, params![payer.to_string(), had], |row| unsigned(row, 0))
-                });
-                Ok(limit.saturating_sub(stored?.unwrap_or(0)))
-            })?;
+        allowance: &StorageAllowance,
+    ) -> Result<Charge, StoreError> {
+        self.transact(Point::Charge, Lane::Normal, |tx| {
+            let room = match allowance.limit(&tx.read_only())? {
+                Some(limit) => limit.saturating_sub(self.stored_bytes(payer, &self.had())?),
+                None => u64::MAX,
+            };
             let free = self.reserve.free().unwrap_or(0);
             let free = free.saturating_sub(self.reserve.marks.mark);
             match self.depot.charge(payer, bytes, room, free) {
                 Ok(charge) => {
                     self.hold()?;
-                    Ok(Some(charge))
+                    Ok(charge)
                 }
-                Err(Unmet::Quota) => Ok(None),
+                Err(Unmet::Quota) => Err(StoreError::StorageQuota),
                 Err(Unmet::Disk) => Err(StoreError::Depleted),
             }
         })
@@ -307,7 +301,7 @@ impl Engine {
 
     /// Every staging somebody has, each on a line of its own, and a line
     /// before the first.
-    fn had(&self) -> String {
+    pub(crate) fn had(&self) -> String {
         let had = self.depot.stagings().into_iter();
         let had = had.map(|staging| staging + "\n");
         ["\n".to_owned()].into_iter().chain(had).collect()
@@ -561,6 +555,7 @@ mod tests {
                 digest: "kept",
                 holder: "by",
             }],
+            row_bytes: &[],
             search: &[],
             statements: &[],
             emits: &[],

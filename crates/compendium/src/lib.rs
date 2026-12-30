@@ -56,7 +56,7 @@ pub use builds::{
     Output, Plan, Toolchain,
 };
 pub use defaults::Moved;
-pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
+pub use entries::{Activation, Began, Entries, EntryView, Forked, Runnable};
 pub use events::{
     BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
     EntryActivated, EntryDeactivated, EntryRemoved,
@@ -123,13 +123,23 @@ impl Core {
         &self,
         rows: &impl arca::ScopedRead,
         entry: &EntryRef,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<rows::Changes>, Refusal> {
         #[cfg(feature = "testkit")]
         if self.listed.is_some() {
             return Ok(None);
         }
         let active = rows::activated(rows, entry)?;
         Ok(rows::last(rows, entry, active.as_ref())?.changes)
+    }
+
+    /// What the version of `entry` that runs says of itself, where one does.
+    fn active(
+        &self,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<Option<Manifest>, Refusal> {
+        let active = rows::find(rows, &entry.unversioned())?;
+        Ok(active.map(|it| it.manifest))
     }
 
     /// The bytes some row of this crate's said it holds.

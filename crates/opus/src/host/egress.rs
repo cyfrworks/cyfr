@@ -8,6 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
+use compendium::Moved;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -24,7 +25,7 @@ use sanctum::cards::{Allowed, Fact, LineKind, To};
 
 use super::{
     CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
-    standing_answer, unplaced, unread,
+    standing_answer, unconnected, unplaced, unread,
 };
 use crate::core::egress::chosen;
 use crate::core::{self, Asked, Standing, Url};
@@ -153,7 +154,7 @@ pub(super) const NAMED: &str =
 /// What a guest is told of an account whose token could not be renewed.
 pub(super) fn unrenewed(why: &Refusal) -> Answer {
     if why.class == Class::SetupRequired {
-        super::unconnected(&why.message)
+        unconnected(&why.message)
     } else {
         Answer::guest("request_failed", &why.message)
     }
@@ -288,6 +289,7 @@ impl Opus {
                 facts: vec![fact("Address", &asked.host, true)],
                 written: vec![written.clone()],
                 stands: None,
+                moved: None,
             };
             decide(tx, &at, &live, &runnable, looked, guarded)
         });
@@ -420,6 +422,8 @@ impl Opus {
             if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
                 return answered(refused);
             }
+            let by_it = |it: &&Moved| it.host == asked.name() && it.needs.contains(&need.name);
+            let moved = runnable.moved.iter().find(by_it);
             // Where the key may go is what its manifest names and nothing
             // more.
             let hosts = need.hosts.iter();
@@ -464,6 +468,7 @@ impl Opus {
                 ],
                 written: vec![written.clone()],
                 stands: None,
+                moved: moved.cloned(),
             };
             // The permission is used by the request it was given for, and the
             // request is one of the run's rate, which the keeper leaves to
@@ -544,13 +549,22 @@ impl Opus {
             // That transaction is the one that holds the home's lease.
             // It is written down there as sent, since it is from here on that
             // nobody can take it back: a home that goes away meanwhile finds
-            // it so.
+            // it so. What somebody else shares is handed over by the share it
+            // was allowed by, if that stands there too.
             let (at, post) = (of.clone(), post.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
-                Ok(rows::posted(&live.rows, at.run, &post, Known::Sent)?)
+                match at.sanctum.cards().stands(tx, &allowed) {
+                    Ok(()) => {}
+                    Err(why) if why.class == Class::NotFound => {
+                        return answered(unconnected(&why.message));
+                    }
+                    Err(why) => return Err(why.into()),
+                }
+                rows::posted(&live.rows, at.run, &post, Known::Sent)?;
+                Ok(allowed)
             });
-            still.await?;
+            let allowed = still.await?;
             Ok((place, allowed, attach, timeout_ms))
         };
         let ready = tokio::time::timeout(CALL_WITHIN, ready).await;

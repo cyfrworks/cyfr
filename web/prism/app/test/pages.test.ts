@@ -200,6 +200,17 @@ test("a run says what its person had changed of the reagent's defaults as it beg
   assert.equal(await said("exec_plain"), undefined);
 });
 
+test("an entry says which of the changed defaults its version does not use", async () => {
+  const of = (changes: Json) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes, described: { version: "1.0.0", digest: "sha256:0", manifest: { defaults: { at: "https://a.example", days: 3 } } }, versions: [] } });
+  const said = async (changes: Json) => {
+    const { ground: on } = await ground({ "entry.inspect": of(changes) });
+    const parts = (await shown(entry(on, "r:local.asks"))).classed("part");
+    return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent ?? "";
+  };
+  assert.match(await said({ at: "https://gw.example", weeks: 1, days: "3" }), /Not used by version 1\.0\.0: weeks, days\./);
+  assert.doesNotMatch(await said({ at: "https://gw.example" }), /Not used/);
+});
+
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
   const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
@@ -234,6 +245,18 @@ test("a program is given a provider's key by the provider's own address, or anot
     { provider: "openai", entry: credential, url: "https://gateway.example/v1" },
     { provider: "what is this", entry: "", url: "" },
   ]);
+  view.end?.();
+});
+
+test("a program that can no longer be used says so, and is there to be removed", async () => {
+  const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
+  await twice(made, "Remove this program");
+  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
   view.end?.();
 });
 
@@ -291,6 +314,24 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
   long.button("Its folder").click();
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+test("the file that keeps how a person's Prism looks says what it is, and is changed in Settings and not deleted", async () => {
+  const file = (name: string) => ({ file: { name, size: 47, revision: 1, written_at: 1 } });
+  const { ground: on, gone } = await ground({ "file.list": { files: { files: [file("notes.md"), file("prism-appearance.json")] } } });
+  const made = await shown(files(on));
+  const [notes, look] = made.classed("row") as [Page, Page];
+  assert.ok(notes.button("Delete this"));
+  assert.throws(() => look.button("Delete this"));
+  assert.match(look.textContent, /Your theme and thread view/);
+  look.button("Change in Settings").click();
+  assert.deepEqual(gone, [{ page: "settings", section: "appearance" }]);
+
+  // Its own page says what becomes of it, by the names Settings has for them, and no other file's does.
+  const its = await shown(files(on, "data/prism-appearance.json"));
+  const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
+  assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
+  assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {

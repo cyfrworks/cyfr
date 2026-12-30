@@ -15,7 +15,7 @@ use arca::{
     AthanorTx, Change, Changed, Head, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead,
     ScopedTx, StoreError, Value,
 };
-use compendium::{Entries, Runnable};
+use compendium::{Began, Entries, Runnable};
 use prima::digest::Digest;
 use prima::json;
 use prima::locus::authority::{Limits, parse_duration};
@@ -613,6 +613,9 @@ pub(crate) struct Run {
     pub(crate) id: RunId,
     /// What it runs, at its version.
     pub(crate) entry: EntryRef,
+    /// Which build of that it began with: of its manifest, and of its bytes.
+    pub(crate) manifest: Digest,
+    pub(crate) artifact: Option<Digest>,
     /// What its person had changed of the entry's defaults as it began.
     pub(crate) changes: Option<String>,
     pub(crate) function: String,
@@ -670,6 +673,10 @@ impl Record for Run {
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
+            manifest: Digest::parse(row.text("manifest")?).map_err(|_| CORRUPT)?,
+            artifact: optional(row, "artifact")?
+                .map(|digest| Digest::parse(&digest).map_err(|_| CORRUPT))
+                .transpose()?,
             changes: optional(row, "changes")?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
@@ -695,7 +702,13 @@ impl Run {
         entries: &Entries,
         rows: &impl ScopedRead,
     ) -> Result<Runnable, Refusal> {
-        entries.runnable_with(rows, &self.entry, self.changes.clone())
+        let began = Began {
+            manifest: self.manifest,
+            artifact: self.artifact.ok_or(CORRUPT)?,
+            changes: self.changes.clone(),
+            sources: self.read_scopes.clone(),
+        };
+        entries.began(rows, &self.entry, began)
     }
 }
 
@@ -789,6 +802,7 @@ pub(crate) struct Admits<'a> {
     pub(crate) id: RunId,
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
+    pub(crate) artifact: Digest,
     pub(crate) changes: Option<&'a str>,
     pub(crate) function: &'a str,
     pub(crate) origin: Origin,
@@ -815,6 +829,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         new.person.to_string(),
     );
     let (athanor, manifest) = (rows.scope().to_string(), new.manifest.to_string());
+    let artifact = new.artifact.to_string();
     let standing = new.standing.map(|standing| standing.to_string());
     let (parent, root, depth) = match new.under {
         Some((parent, root, depth)) => (Some(parent.to_string()), root.to_string(), depth),
@@ -829,6 +844,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
         ("manifest", Value::Text(&manifest)),
+        ("artifact", Value::Text(&artifact)),
         ("changes", new.changes.map_or(Value::Null, Value::Text)),
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),

@@ -5,10 +5,11 @@
 
 use opus::ops::{RunGet, RunGetAnswer, RunHandlers};
 use prima::locus::authority::Authority;
+use prima::{ScopeId, SharedThreadId};
 use sanctum::RawCall;
 use serde_json::value::to_raw_value;
 
-use super::children::{CHILD, PARENT, asks_for, family};
+use super::children::{CHILD, PARENT, asks_for, child, family};
 use super::*;
 
 const ASKS: &str = "r:local.asks";
@@ -141,32 +142,168 @@ async fn a_changed_address_that_no_credential_is_for_is_named() {
     assert!(home.custody.asked().is_empty());
 }
 
-/// What was changed is of whichever version runs. One that cannot be so is not
-/// run as it shipped, which its person changed it from.
+/// Nor is it named to whoever lacks a credential that goes there anyway.
 #[tokio::test]
-async fn a_version_that_cannot_be_what_was_changed_is_not_run() {
+async fn a_need_that_goes_there_by_itself_blames_no_change() {
+    let reason = prima::Reason::new("no_credential_fits");
+    let why = prima::Refusal::new(Class::NotFound, reason, "No credential fits.");
+    let (home, mut worker) = home(vec![LineAnswer::Refuse(why)], FakeCustody::default()).await;
+    let mut asks = addressed();
+    asks["caps"]["egress"]["domains"] = json!(["*"]);
+    asks["needs"]["key"]["hosts"] = json!(["example.com"]);
+    asks["needs"]["other"] = addressed()["needs"]["key"].clone();
+    home.holds_reagent("asks", asks).await;
+    home.changes(
+        "r:local.asks:1.0.0",
+        json!({ "at": "https://example.com/v1" }),
+    )
+    .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+    let refused = runner
+        .call(Callback::AttachedFetch, &asking(1, CALL_ONE, "example.com"))
+        .await;
+    let (_, fields) = refused.refused();
+    assert!(fields.contains("No credential fits.\""), "{fields}");
+}
+
+/// A run is of the build it began with. Its name may be another's by the time
+/// it calls, though its version and its manifest read the same.
+#[tokio::test]
+async fn a_run_goes_on_with_nothing_made_since_by_the_same_name() {
+    let of = |at: &str| {
+        let mut asks = addressed();
+        asks["defaults"]["at"] = json!(at);
+        asks
+    };
+    let (ships, other) = ("https://api.openai.com/v1", "https://example.com/v1");
+    for (says, bytes) in [
+        (of(other), b"\0asm\x0d\0\x01\0".to_vec()),
+        (of(ships), OTHER_BYTES.to_vec()),
+    ] {
+        let (home, mut worker) = family(vec![LineAnswer::Allow]).await;
+        home.holds_reagent("asks", of(ships)).await;
+        home.holds_reagent(
+            "asker",
+            json!({ "dependencies": { "static": ["r:local.asks:1.0.0"] } }),
+        )
+        .await;
+        let (_, _, mut above) = attached(&home, &mut worker, "r:local.asker", "api#go").await;
+        let asks = asks_for("ck_1", "r:local.asks:1.0.0");
+        let admitted = above.call(Callback::AdmitChild, &asks).await.ok();
+        let (_, mut below) = above.child(&admitted);
+        let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+
+        home.makes_anew("asks", says, &bytes).await;
+        let again = above.call(Callback::AdmitChild, &asks).await;
+        assert_eq!(again.refused().0, "unavailable");
+        for (runner, call) in [(&mut runner, CALL_ONE), (&mut below, CALL_TWO)] {
+            for host in ["api.openai.com", "example.com"] {
+                let sent = runner
+                    .call(Callback::AttachedFetch, &asking(1, call, host))
+                    .await;
+                assert_eq!(sent.refused().0, "unavailable", "{host}");
+            }
+        }
+        assert!(home.custody.asked().is_empty());
+        // One that begins by now begins with what is there.
+        assert!(home.run(run).await.is_some());
+        attached(&home, &mut worker, ASKS, "api#go").await;
+    }
+}
+
+/// A component with a custom section of no name, which does nothing either.
+const OTHER_BYTES: &[u8] = b"\0asm\x0d\0\x01\0\0\x01\0";
+
+/// Whoever starts with a default that was written from what others said has
+/// read that, and so has all that it starts, and whoever is told of it later.
+#[tokio::test]
+async fn a_run_has_read_what_its_defaults_were_written_from() {
+    let (home, mut worker) = family(vec![]).await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let own = ScopeId::Athanor(home.athanor);
+    home.changed_from(CHILD, json!({ "n": 2 }), &[own, shared])
+        .await;
+    let has_read = async |run| home.run(run).await.unwrap().read_scopes.contains(&shared);
+
+    let root = home.start(CHILD, "api#go", json!({})).await;
+    worker.started.recv().await.unwrap();
+    assert!(has_read(root).await);
+    let (parent, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    assert!(!has_read(parent).await);
+    let (child, _, _) = child(&mut runner, "ck_1", CHILD).await;
+    assert!(has_read(child).await);
+
+    // It is so of these for good, and of none that begins without it.
+    home.changes(CHILD, json!({})).await;
+    assert!(has_read(root).await && has_read(child).await);
+    let after = home.start(CHILD, "api#go", json!({})).await;
+    assert!(!has_read(after).await);
+}
+
+/// What was changed is of every version. One that does not have it runs as it
+/// ships, unless it is an address: it would send where its person moved from.
+#[tokio::test]
+async fn a_version_is_not_run_that_would_send_where_its_person_moved_from() {
     let (home, _worker) = home(vec![], FakeCustody::default()).await;
     let mut plain = addressed();
     plain["caps"]["egress"]["domains"] = json!(["api.openai.com"]);
     plain["needs"]["key"]["hosts"] = json!(["api.openai.com"]);
     home.holds_version("asks", "1.0.0", plain).await;
-    home.holds_version("asks", "2.0.0", addressed()).await;
-    home.changes(
-        "r:local.asks:1.0.0",
-        json!({ "at": "http://localhost:11434" }),
-    )
-    .await;
-    home.start("r:local.asks:1.0.0", "api#go", json!({})).await;
-    let refused = home.start_keyed(None, "r:local.asks:2.0.0", "api#go", json!({}));
-    let refused = refused.await.unwrap_err();
-    assert_eq!(refused.refusal().reason.as_str(), "changes_do_not_fit");
+    let mut more = addressed();
+    more["defaults"]["days"] = json!(3);
+    home.holds_version("asks", "2.0.0", more).await;
+    let (old, new) = ("r:local.asks:1.0.0", "r:local.asks:2.0.0");
+    let starts = async |entry: &str| {
+        let started = home.start_keyed(None, entry, "api#go", json!({})).await;
+        started.map_err(|why| why.refusal().clone())
+    };
+    let says = |version: &str| {
+        format!(
+            "You changed at of r:local.asks, and version {version} cannot be run so. Change it \
+             again on its page under Entries, or save {{}} there to go back to what it ships with."
+        )
+    };
+
+    // The old one runs with a default it never had, and says so.
+    home.changes(new, json!({ "days": 4, "tone": "dry" })).await;
+    let run = starts(old).await.unwrap();
+    assert_eq!(changed(&home, run).await, Some(json!({ "tone": "dry" })));
+
+    // It has the address among its defaults, and sends to a host of its own.
+    home.changes(new, json!({ "at": "https://example.com/v1" }))
+        .await;
+    let refused = starts(old).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "changes_do_not_fit");
+    assert_eq!(refused.message, says("1.0.0"));
+    starts(new).await.unwrap();
+    // Chosen itself, it is what its person has, and what it says of an
+    // address does nothing.
+    home.changes(old, json!({ "at": "http://localhost:11434" }))
+        .await;
+    starts(old).await.unwrap();
+    assert_eq!(starts(new).await.unwrap_err().message, says("2.0.0"));
+    home.changes(old, json!({})).await;
+    starts(new).await.unwrap();
+}
+
+/// What is named at an earlier version goes on for whoever changed what only a
+/// later one has.
+#[tokio::test]
+async fn what_depends_on_an_earlier_version_goes_on() {
+    let (home, mut worker) = family(vec![]).await;
+    home.holds_version("child", "2.0.0", json!({ "defaults": { "n": 1, "m": 1 } }))
+        .await;
+    home.changes("r:local.child:2.0.0", json!({ "n": 2, "m": 2 }))
+        .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let answer = runner
+        .call(Callback::AdmitChild, &asks_for("ck_1", CHILD))
+        .await
+        .ok();
     assert_eq!(
-        refused.refusal().message,
-        "You changed at of r:local.asks, and version 2.0.0 cannot be run so. Change it again on \
-         its page under Entries, or save {} there to go back to what it ships with."
+        answer.get("input").unwrap().as_text(),
+        Some(r#"{"args":{"n":1},"defaults":{"n":2},"function":"api#go"}"#)
     );
-    home.changes("r:local.asks:1.0.0", json!({})).await;
-    home.start("r:local.asks:2.0.0", "api#go", json!({})).await;
 }
 
 /// A child whose answer was lost is handed over again as it was admitted.

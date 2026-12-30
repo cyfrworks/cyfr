@@ -191,6 +191,7 @@ impl Opus {
             facts: aloud.words.clone(),
             written: Vec::new(),
             stands: None,
+            moved: None,
         };
         let by = Asker {
             sanctum,

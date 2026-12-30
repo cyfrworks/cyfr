@@ -14,9 +14,11 @@ arca::domain! {
         compendium_entries: Athanor,
         compendium_versions: Athanor,
         compendium_activations: Athanor,
+        compendium_changes: Athanor,
         compendium_seeded: Athanor,
         compendium_shipped: Home,
         compendium_sources: Athanor,
+        compendium_source_revisions: Athanor,
         compendium_builds: Athanor,
         compendium_orders: Home,
         compendium_registries: Athanor,
@@ -30,6 +32,7 @@ arca::domain! {
         compendium_builds.sources_digest held_by sources_holder,
         compendium_builds.log_digest held_by log_holder,
     }
+    row_bytes { compendium_changes.stored_bytes }
 }
 
 arca::statements! { CompendiumTables;
@@ -70,19 +73,26 @@ arca::statements! { CompendiumTables;
         provenance, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
-    ACTIVATION = query "SELECT a.version, a.follows, a.changes, a.revision
-        FROM own_compendium_activations a WHERE a.entry = :entry";
-    ADD_ACTIVATION = insert compendium_activations (entry, version, follows, changes, revision);
+    ACTIVATION = query "SELECT a.version, a.follows, c.changes, c.source_scopes, a.revision
+        FROM own_compendium_activations a LEFT JOIN own_compendium_changes c ON c.entry = a.entry
+        WHERE a.entry = :entry";
+    ADD_ACTIVATION = insert compendium_activations (entry, version, follows, revision);
     SET_ACTIVATION = update compendium_activations
-        set "version = :version, follows = :follows, changes = :changes, revision = :revision"
+        set "version = :version, follows = :follows, revision = :revision"
         where "entry = :entry";
     // What the last activation of an entry left, of one that runs no version.
-    SET_ASIDE = query "SELECT e.changes, coalesce(e.activation_revision, 0) AS activation_revision
-        FROM own_compendium_entries e WHERE e.entry = :entry";
+    SET_ASIDE = query "SELECT c.changes, c.source_scopes, coalesce(e.activation_revision, 0) AS activation_revision
+        FROM own_compendium_entries e LEFT JOIN own_compendium_changes c ON c.entry = e.entry
+        WHERE e.entry = :entry";
     SETS_ASIDE = update compendium_entries
-        set "changes = :changes, activation_revision = :activation_revision, revision = revision + 1"
+        set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
+    ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, stored_bytes);
+    SET_CHANGES = update compendium_changes
+        set "changes = :changes, source_scopes = :source_scopes, stored_bytes = :stored_bytes"
+        where "entry = :entry";
+    DROP_CHANGES = delete compendium_changes where "entry = :entry";
 
     SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
     ADD_SEEDED = insert compendium_seeded (entry);
@@ -99,6 +109,9 @@ arca::statements! { CompendiumTables;
     SET_SOURCE = update compendium_sources
         set "revision = :revision, files_digest = :files_digest, files_holder = :files_holder, files_bytes = :files_bytes"
         where "entry = :entry";
+    LAST_REVISION = query "SELECT r.revision AS n FROM own_compendium_source_revisions r";
+    ADD_REVISION = insert compendium_source_revisions (revision);
+    DROP_REVISIONS = delete compendium_source_revisions where "revision < :revision";
     DROP_SOURCE = delete compendium_sources where "entry = :entry";
 
     BUILD = query "SELECT b.build, b.entry, b.version, b.source_revision, b.sources_digest, b.sources_bytes,
