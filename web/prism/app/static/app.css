@@ -532,22 +532,28 @@ button:is(.primary, .send):hover:enabled, .form.primary > summary:hover {
 }
 button:is(.primary, .send):disabled { background: var(--surface-inset); color: var(--ink-secondary); }
 button.sure { border-color: var(--status-bad); color: var(--status-bad); }
-/* What a button asks as it is pressed once lies over the page, at the button: nothing moves by it. */
-:has(> .asks) { position: relative; }
+/* What a button says that is pressed once lies at it, over all of the page: nothing cuts it off or moves by it. */
 .asks {
-  position: absolute;
-  z-index: 3;
+  position: fixed;
+  inset: auto;
   width: max-content;
-  margin: var(--space-1) 0;
+  height: auto;
+  margin: 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--status-bad);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
+  color: var(--ink-primary);
   box-shadow: var(--shadow-raised);
   font-size: 13px;
+  font-weight: normal;
   text-align: start;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
+button.sure ~ .asks { border-color: var(--status-bad); }
 .asks > strong { display: block; color: var(--status-bad); }
 button.link {
   display: inline;
@@ -690,7 +696,6 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .thread-card > .acts { justify-content: end; font-size: 13px; }
 .talk > .tc-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
 .tc-goes { font-size: 13px; overflow-wrap: anywhere; }
-.tc-goes:empty { display: none; }
 .said > li[data-by]::before, .by {
   display: block;
   margin-bottom: var(--space-1);

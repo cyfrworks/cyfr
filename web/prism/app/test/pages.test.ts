@@ -332,7 +332,7 @@ test("what a first press reads is there before the second is asked for, and one 
   page();
   const done: string[] = [];
   const ready: ((found?: { label: string; seen: string }) => void)[] = [];
-  const made = sure<string>("Dismiss", (seen) => void done.push(seen), () => new Promise((resolve) => ready.push(resolve))) as unknown as Page;
+  const made = sure<string>("Dismiss", (seen) => void done.push(seen), { look: () => new Promise((resolve) => ready.push(resolve)) }) as unknown as Page;
   document.body.append(made as unknown as Node);
   const finds = async (look: number, seen?: string) => {
     ready[look]?.(seen === undefined ? undefined : { label: `Dismiss ${seen}`, seen });
@@ -1478,6 +1478,84 @@ test("what is downloaded before a file is replaced is the one that was described
   upload().button("Replace it unseen").click();
   await shown(view);
   assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
+});
+
+test("whatever turns a question away does so from the first press on, and what is read by then counts for nothing", async () => {
+  const away: [string, (made: Page) => void][] = [
+    ["another size", () => happens("resize")],
+    ["the button scrolled elsewhere", (made) => {
+      made.rect = { ...made.rect, y: made.rect.y - 40 };
+      happens("scroll");
+    }],
+    ["something else", (made) => made.dispatch("blur")],
+    ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
+  ];
+  for (const [how, turns] of away) {
+    const body = page();
+    const done: number[] = [];
+    let found = () => {};
+    let reads = 0;
+    const made = sure<number>("Delete this", (seen) => void done.push(seen), { reads: "Counting…", look: () => new Promise((resolve) => (found = () => resolve({ label: "Delete 14 files", seen: ++reads, comes: "All of them." }))) }) as unknown as Page;
+    body.append(made);
+    const note = () => body.classed("asks").map(({ textContent }) => textContent);
+    const press = async () => (made.click(), settle());
+    // While it is read, and once it is asked: each is over by it, and the next press is a first one.
+    await press();
+    // A scroll that was over before the press is told of after it, and moves the button no more.
+    happens("scroll");
+    assert.deepEqual(note(), ["Counting…"], how);
+    turns(made);
+    found();
+    await settle();
+    assert.deepEqual([note(), made.says, made.getAttribute("aria-describedby")], [[], "Delete this", null], how);
+    await press();
+    found();
+    await settle();
+    assert.deepEqual([note(), made.says, made.getAttribute("aria-describedby")], [["Delete 14 files: press againAll of them."], "Delete 14 files: press again", body.classed("asks")[0]?.getAttribute("id")], how);
+    turns(made);
+    assert.deepEqual([note(), made.says], [[], "Delete this"], how);
+    await press();
+    assert.deepEqual([note(), done], [["Counting…"], []], how);
+    found();
+    await settle();
+    await press();
+    assert.deepEqual([note(), done], [[], [3]], how);
+  }
+});
+
+test("a note is read to its end by the keys, and a key that is held down presses once", () => {
+  const body = page();
+  let done = 0;
+  const made = sure("Remove", () => void done++, { comes: "All of it." }) as unknown as Page;
+  body.append(made);
+  /** Whether the browser is kept from pressing by this one, as it does by each Enter it is told of. */
+  const keeps = (more: object) => {
+    let is = false;
+    made.dispatch("keydown", { ...more, preventDefault: () => (is = true) });
+    return is;
+  };
+  assert.equal(keeps({ key: "Enter", repeat: false }), false);
+  made.click();
+  assert.deepEqual([keeps({ key: "Enter", repeat: true }), keeps({ key: " ", repeat: true }), done], [true, true, 0]);
+  const note = body.classed("asks")[0] as Page;
+  assert.equal(keeps({ key: "PageDown" }), false);
+  Object.assign(note, { scrollHeight: 900, clientHeight: 300 });
+  assert.deepEqual([keeps({ key: "PageDown" }), keeps({ key: "ArrowUp" }), note.scrollTop], [true, true, 230]);
+  // The key was let go, and is pressed again.
+  assert.equal(keeps({ key: "Enter", repeat: false }), false);
+  made.click();
+  assert.equal(done, 1);
+});
+
+test("a folder that cannot be counted says so at the button that was pressed", async () => {
+  let isAway = true;
+  const { ground: on } = await ground({ "file.list": ({ whole }: Json) => (whole && isAway ? refusal("busy", "Try again in a moment.") : { files: { files: whole ? [] : [{ folder: "notes" }], ...(whole ? { whole: { files: 2, size: 1, digest: fixtureDigest(1) } } : {}) } }) });
+  const view = files(on);
+  const made = await shown(view);
+  const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
+  assert.deepEqual(await press(), [["Try again in a moment."], []]);
+  isAway = false;
+  assert.deepEqual(await press(), [["Delete 2 files in notes/: press again"], []]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {

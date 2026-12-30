@@ -255,6 +255,10 @@ export class Page {
     Object.assign(document, { activeElement: this });
   }
   scrollIntoView(): void {}
+  showPopover(): void {}
+  scrollBy(_: number, by: number): void {
+    this.scrollTop += by;
+  }
   setPointerCapture(): void {}
   get offsetWidth(): number {
     return this.rect.width;
@@ -263,7 +267,8 @@ export class Page {
     return this.rect.height;
   }
   getBoundingClientRect(): object {
-    return this.rect;
+    const { x, y, width, height } = this.rect;
+    return { ...this.rect, left: x, top: y, right: x + width, bottom: y + height };
   }
 }
 

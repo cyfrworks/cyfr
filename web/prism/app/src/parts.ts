@@ -292,7 +292,7 @@ export class Page implements View {
       if (changed(answer)) this.say(`This was changed elsewhere since this page read it, and nothing was done. ${OPEN_AGAIN}`);
       else then(answer as Done<Name>);
     };
-    const made = ENDS.test(op) ? sure(label, run, undefined, words(op).sentence) : button(label, run);
+    const made = ENDS.test(op) ? sure(label, run, { comes: words(op).sentence }) : button(label, run);
     return made;
   }
 
