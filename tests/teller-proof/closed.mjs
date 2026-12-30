@@ -14,15 +14,53 @@ export function clean(buffer, wanted, where) {
     assert.ok(!buffer.includes(bytes), where + " contains " + name);
   }
 }
-export function files(dir, wanted) {
+// `kept`, {name: bytes}, is what the home's folder has to hold for the search
+// to be one of what the home keeps: its files by their names, and a row it
+// wrote that is no secret.
+export function files(dir, wanted, kept) {
   const data = execFileSync("tar", ["-cf", "-", "-C", dir, "."], { maxBuffer: 128 << 20 });
-  assert.ok(data.includes("./home.db\0"));
+  for (const [name, bytes] of Object.entries(kept)) assert.ok(data.includes(bytes), "home holds no " + name);
   clean(data, wanted, "home");
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
   const wanted = inventory(JSON.parse(readFileSync(dir + "/canaries")));
-  files(dir + "/cell/home", wanted);
-  for (const file of ["boot.log", "locus.log"]) clean(readFileSync(dir + "/cell/" + file), wanted, file);
+  // A home that closed well may have removed its write-ahead log.
+  files(dir + "/cell/home", wanted, { "home.db": "./home.db\0", "planted row": readFileSync(dir + "/planted") });
+  let firstActivation;
+  for (const pass of ["first", "second"]) {
+    for (const role of ["boot", "teller", "locus"]) {
+      const file = role + "-" + pass + ".log";
+      const data = readFileSync(dir + "/cell/" + file);
+      const lines = data.toString().split("\n");
+      const start = lines.findLastIndex((line) => role === "boot"
+        ? line.startsWith('{"t":"ready",')
+        : line === "custody " + pass + " " + role + " start");
+      const stop = lines.findLastIndex((line) => role === "boot"
+        ? line.startsWith('{"t":"exit",')
+        : line === "custody " + pass + " " + role + " stop");
+      assert.ok(start >= 0, file + " lacks its start line");
+      assert.ok(stop > start, file + " lacks its stop line");
+      if (role === "boot") {
+        let ready;
+        try {
+          ready = JSON.parse(lines[start]);
+        } catch {
+          assert.fail(file + " has a malformed ready line");
+        }
+        assert.ok(typeof ready.activation === "string" && ready.activation.length > 0,
+          file + " lacks its activation");
+        if (pass === "first") {
+          firstActivation = ready.activation;
+        } else {
+          assert.ok(ready.activation !== firstActivation, file + " repeats the first activation");
+        }
+      } else if (role === "locus") {
+        assert.ok(lines.slice(start + 1, stop).some((line) => line.startsWith("[Locus] runtime ready on ")),
+          file + " lacks its readiness line");
+      }
+      clean(data, wanted, file);
+    }
+  }
 }

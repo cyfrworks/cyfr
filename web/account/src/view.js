@@ -22,9 +22,11 @@ const WORDS = {
   not_proven: "That passkey could not be checked. Try again.",
   no_passkey: "This account has no passkey. Add one with your recovery code first.",
   name_taken: "That name is taken. Choose another.",
+  name_empty: "Type your @name.",
   name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
   policy_changed: "The terms changed. Accept them to finish.",
   name_unknown: "No one has that @name yet. Check what you typed.",
+  code_empty: "Type your recovery code.",
   not_a_code: "That is not a recovery code. Check what you typed.",
   typo: "That recovery code has a typo. Check each group.",
   code_replaced: "That recovery code no longer works.",
@@ -75,16 +77,18 @@ const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
 export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR" : audience)
 
 /**
- * Say what went wrong in the element `id`. A CYFR's sign-in request past
- * its time, which the error then carries, also shows `start-again`, the
- * way to start the sign-in again at the CYFR that sent it, which it names.
+ * Say what went wrong in the element `id`, with the way back to the CYFR of
+ * a request past its time, which the error then carries.
  */
 export function tell(doc, id, error) {
   say(doc, id, words(error))
-  const request = error.detail?.request
-  if (request?.purpose !== "sign_in") return
+  if (error.detail?.request) showWayBack(doc, error.detail.request)
+}
+
+/** Show `start-again`, the way back to the CYFR that sent `request`, which it names. */
+export function showWayBack(doc, request) {
   const again = $(doc, "start-again")
-  again.textContent = `Start again at ${cyfrAt(request.audience)}`
+  again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`
   again.setAttribute("href", request.return)
   again.hidden = false
 }
@@ -96,21 +100,35 @@ export function tell(doc, id, error) {
 export const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
- * Run `action` with `button` disabled, showing what went wrong in the
- * element `errorId`. A request past its time takes no answer, so its button
- * goes.
+ * Run the `action` of `button`, showing what went wrong in the element
+ * `errorId`. One runs at a time: until it is over the page's other buttons
+ * are disabled, and `button` does nothing more. It says so and is not
+ * disabled, which would take the keyboard's focus from it. A request past
+ * its time takes no answer, so its button goes; where the button is not on
+ * screen any more, the focus goes to what is said.
  */
 export async function attempt(doc, button, errorId, action) {
-  button.disabled = true
+  if (button.getAttribute("aria-disabled") === "true") return
+  const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled)
+  for (const other of others) other.disabled = true
+  button.setAttribute("aria-disabled", "true")
   say(doc, errorId, "")
   try {
     await action()
   } catch (error) {
     tell(doc, errorId, error)
     button.hidden = Boolean(error.detail?.request)
+    if (button.offsetParent === null) focusOn($(doc, errorId))
   } finally {
-    button.disabled = false
+    button.removeAttribute("aria-disabled")
+    for (const other of others) other.disabled = false
   }
+}
+
+/** Take the keyboard's focus to `element`, which is only read. */
+export function focusOn(element) {
+  element.tabIndex = -1
+  element.focus()
 }
 
 /**

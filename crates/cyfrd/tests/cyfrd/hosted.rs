@@ -73,22 +73,22 @@ fn prism(at: &Path) {
         "kernel": {
             "document": "index.html",
             "account_directory": "the-directory",
-            "script": "_k/kernel.js",
+            "script": "_k/e3b0c44298fc1c14.js",
         },
-        "app": { "hash": "app", "root": "_app/app/", "files": ["inventory.json", "main.js"] },
+        "app": { "hash": "1dbd8e82f50180c0", "root": "_app/1dbd8e82f50180c0/", "files": ["inventory.json", "main.js"] },
     });
-    for folder in ["_k", "_app/app"] {
+    for folder in ["_k", "_app/1dbd8e82f50180c0"] {
         std::fs::create_dir_all(at.join(folder)).unwrap();
     }
     for (name, text) in [
         ("manifest.json", manifest.to_string()),
         ("index.html", "<!doctype html>the-directory".to_owned()),
-        ("_k/kernel.js", String::new()),
+        ("_k/e3b0c44298fc1c14.js", String::new()),
         (
-            "_app/app/inventory.json",
+            "_app/1dbd8e82f50180c0/inventory.json",
             r#"{"wasm":[],"workers":[]}"#.to_owned(),
         ),
-        ("_app/app/main.js", String::new()),
+        ("_app/1dbd8e82f50180c0/main.js", String::new()),
     ] {
         std::fs::write(at.join(name), text).unwrap();
     }

@@ -59,10 +59,18 @@ async function every(works) {
 }
 const text = async (done) => (await done).stdout.toString().trim();
 
-/** The two programs as they are shipped, static; Prism; and Locus's runner and role. What fails says why when it is run by itself. */
+/** The home's image whose programs, Prism and seed are the ones that run, where there is one. */
+const HOMES = process.env.RELEASE_BOOT_IMAGE;
+/** Locus's runner and role, and without an image the home's two programs as they are shipped, static, and Prism. What fails says why when it is run by itself. */
 async function build() {
-  console.log("building cyfrd and cyfr-teller, Prism and Locus, which takes minutes the first time");
   const unheard = { cwd: ROOT, stdio: "ignore" };
+  if (HOMES) await run("scripts/locus-bins.sh", ["build"], unheard);
+  const home = HOMES ? {} : await homes(unheard);
+  const [runner, role] = (await text(run("scripts/locus-bins.sh", ["pair"], { cwd: ROOT }))).split("\n");
+  return { ...home, runner, role };
+}
+async function homes(unheard) {
+  console.log("building cyfrd and cyfr-teller, Prism and Locus, which takes minutes the first time");
   const triple = (await text(run("rustc", ["-vV"]))).match(/^host: (.*)$/m)[1];
   const env = { ...process.env, RUSTFLAGS: "-C target-feature=+crt-static" };
   await every([
@@ -71,9 +79,8 @@ async function build() {
     run("scripts/locus-bins.sh", ["build"], unheard),
   ]);
   const { target_directory: target } = JSON.parse(await text(run("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: ROOT })));
-  const [runner, role] = (await text(run("scripts/locus-bins.sh", ["pair"], { cwd: ROOT }))).split("\n");
   const release = join(target, triple, "release");
-  return { cyfrd: join(release, "cyfrd"), "cyfr-teller": join(release, "cyfr-teller"), runner, role };
+  return { cyfrd: join(release, "cyfrd"), "cyfr-teller": join(release, "cyfr-teller") };
 }
 
 /** An authority of the proof's own, and one certificate of its for every name. */
@@ -127,9 +134,17 @@ export async function stack({ kept = false } = {}) {
         await chmod(join(scratch, folder, file), 0o755);
       }
     }
-    await cp(join(ROOT, "web/prism/dist"), join(scratch, "prism"), { recursive: true });
-    // The seed as a release lays it out.
-    for (const laid of ["entries", "aqua"]) await cp(join(ROOT, "seed", laid), join(scratch, "seed", laid), { recursive: true });
+    if (HOMES) {
+      // The very bytes that would be deployed.
+      const held = await text(docker("create", ...label, HOMES));
+      for (const program of ["cyfrd", "cyfr-teller"]) await docker("cp", `${held}:/usr/local/bin/${program}`, join(scratch, "built"));
+      for (const share of ["prism", "seed"]) await docker("cp", `${held}:/usr/share/cyfr/${share}`, join(scratch, share));
+      await docker("rm", held);
+    } else {
+      await cp(join(ROOT, "web/prism/dist"), join(scratch, "prism"), { recursive: true });
+      // The seed as a release lays it out.
+      for (const laid of ["entries", "aqua"]) await cp(join(ROOT, "seed", laid), join(scratch, "seed", laid), { recursive: true });
+    }
     const { root, spki } = await certificates(join(scratch, "tls"));
     await run("chmod", ["-R", "a+rX", scratch]);
     const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);

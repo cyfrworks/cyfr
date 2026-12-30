@@ -84,7 +84,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 | `GET /_k/<hash>.js`, `/_app/<hash>/*` | `ShellAssets` | The kernel script and the application bundle: static, content-hashed, served immutable | — |
 | `POST /auth/sign-in` | `SignIn` | Account's signed answer to this home's challenge; sets the session cookie | browser |
 | `POST /auth/setup` | `Setup` | One-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
-| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (`InvitePath`, `apps/codex/internal/link/grammar.go`) | browser |
+| `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
 | `POST /auth/device/complete` | `DeviceUnlock` | Redeems the device channel's one-use ticket (`device_unlock.json`) for a session, which the native host posts itself and keeps in process memory | browser |
 | `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: certificate and proof, or a first device's hello (§4.9) | machine |
 | `GET`, `POST /auth/oauth/callback` | `OAuthCallback` | `GET`: the kernel document (no cookie read). `POST`: submits `{state, code}` for one pending grant, under the session that asked for it (§4.8) | `POST`: browser |

@@ -58,7 +58,7 @@ const fn unused_for(way: Way) -> u64 {
     match way {
         Way::Terminal => 24 * 60 * MINUTE,
         Way::Mcp => 15 * MINUTE,
-        Way::Brain | Way::Browser => u64::MAX,
+        Way::Brain => u64::MAX,
     }
 }
 

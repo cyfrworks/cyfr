@@ -21,7 +21,7 @@ const ORIGIN: &str = "https://home.example";
 /// that takes 512 connections of one peer.
 const MOST: usize = 32;
 /// A file of the application that is longer than a connection holds of it.
-const STAGE: &str = "/_app/a1b2c3d4e5f60718/stage.js";
+const STAGE: &str = "/_app/d5f8d387d67793f9/stage.js";
 
 const CROWDS: &str = "203.0.113.9";
 const ELSEWHERE: &str = "203.0.113.10";
@@ -106,7 +106,7 @@ impl House {
         for ask in [asks_to_sign_in(), stops(), Ask::get(STAGE)] {
             is_crowded(&self.asks(PROXY, from(CROWDS, ask)).await);
         }
-        for path in ["/", "/invite", "/_k/0123456789abcdef.js"] {
+        for path in ["/", "/invite", "/_k/404fabe7b6d099cf.js"] {
             let page = self.asks(PROXY, from(CROWDS, Ask::get(path))).await;
             assert_eq!(page.status, 200, "{path}: {page:?}");
         }
