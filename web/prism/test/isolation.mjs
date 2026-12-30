@@ -477,6 +477,27 @@ async function hostile() {
   assert.equal(await typed(), "");
   step("the control: what its person types in the application is heard by the application, and not by the kernel");
 
+  // An application that takes nothing: the browser gives it the focus back whenever a card closes, and the next card may be there before anything else is.
+  const raises = (title) => home.raise({ kind: "line", title, verdicts: ["deny", "allow_once", "allow_always"] });
+  const isAsked = (title) => page.waitFor(KERNEL, `the card "${title}"`, (selector, title) => document.querySelector(selector)?.textContent === title, CARD, title);
+  await page.call(APP, () => void (globalThis.same = true));
+  for (const title of ["Send a first?", "Send a second?"]) {
+    const answered = raises(title);
+    await isAsked(title);
+    // Closed as Escape closes it, the card is back at once.
+    for (let nth = 0; nth < 5; nth++) {
+      await page.call(KERNEL, () => document.querySelector("dialog.system").close());
+      await isAsked(title);
+      await sleep(60);
+    }
+    await sleep(GUARD_MS);
+    await page.call(KERNEL, click, "dialog.system button", "Deny");
+    assert.equal(await within(answered, "the card's answer"), "deny");
+  }
+  await page.waitFor(KERNEL, "the last card closed", () => !document.querySelector("dialog.system").open);
+  assert.deepEqual([await page.call(APP, () => globalThis.same), await page.call(KERNEL, () => document.querySelector("dialog.system .notice").hidden)], [true, true]);
+  step("an application that has the focus and takes none stays as it is, however soon one card follows another");
+
   // The form for a secret. Its person is on another page of the application, which takes the focus fifty times a second and
   // keeps it, and the kernel is kept busy four fifths of the time. They type from the moment the form is there.
   await rail("Settings", "settings");
