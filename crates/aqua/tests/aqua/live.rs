@@ -634,7 +634,7 @@ async fn what_was_asked_behind_a_turn_waits_for_its_persons_account_when_that_en
 }
 
 /// The directory of `account` says that it is closed.
-async fn closes(home: &Home, account: &Account) {
+pub(crate) async fn closes(home: &Home, account: &Account) {
     let (sanctum, id) = (home.sanctum.clone(), account.identifier.clone());
     let closed = home.sanctum.store().write(Lane::Control, move |tx| {
         testing::closes_account(&sanctum, tx, &id)
