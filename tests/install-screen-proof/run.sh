@@ -211,6 +211,7 @@ installs_the_program() {
   check "it says it installs release $INSTALL_VERSION" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest "
   check "sudo's own prompt asked once, for cosign and the link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "the release's signature is verified" transcript_has script 'Signature verified'
+  check "the archive's checksum is verified" says script 'Checksum verified.'
   check "it linked cyfr onto PATH" transcript_has script '^Linked /usr/local/bin/cyfr to /home/proof/\.local/bin/cyfr, so cyfr is on your PATH\.'
   check "it names cyfr up" says script "Next: at a terminal, run cyfr up to set CYFR up and start it."
   check "no Docker installed, no docker group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
