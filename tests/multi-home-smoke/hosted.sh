@@ -7,8 +7,8 @@
 # many homes: enterprise.sh and enterprise-image.sh beside release.sh, and this
 # folder's run.sh. A run has one daemon.
 #
-# The daemon is the real one, built from enterprise/, and each home it opens is
-# the release's own `cyfrd` and `cyfr-teller`. It runs as root in a container
+# The daemon is a hosting machine's own, and each home it opens is `cyfrd` and
+# `cyfr-teller` as that machine's image has them. It runs as root in a container
 # with a cgroup of its own to share out, and gives every home two users. The
 # container is on this machine's network: the daemon listens at a port of
 # 127.0.0.1, as one behind a proxy does, and its homes ask the account
@@ -21,21 +21,28 @@
 # its folder has the `.env` that says where it is reached, the setup link its
 # operator was given and who signed in. Nothing of the home itself is in it.
 #
-#   hosted_build            the release and the daemon
+#   hosted_build            the image the daemon runs from, or its programs
 #   hosted_start FLAG...    starts the directory and the daemon, FLAG... beside
 #                           what `serve` needs
 #   hosted WORD...          the operator's command `cyfr-hostd WORD...`
+#   hosted_beside SCRIPT WORD...   sh's SCRIPT, by root in a container of its own
+#                           that sees the daemon's processes, and by /proc/1/root
+#                           the files and the groups they have
 #   hosted_home CELL HOST   has the operator make https://HOST, as the cell CELL
 #   hosted_stop             has the operator end the daemon, and fails unless
 #                           it ends well
 #   hosted_clear            leaves nothing of the daemon or the directory, and
 #                           fails if something of the daemon is left
 #
-# HOSTED_IMAGE names an image of a hosting machine (enterprise.Dockerfile),
-# whose daemon, programs, Prism and seed are then the ones that run, and nothing
-# is built.
+# HOSTED_IMAGE names an image of a hosting machine (enterprise.Dockerfile), a
+# release's own or one that scripts/release/hosting-image.sh made: it runs by its
+# own entrypoint, and nothing is built. Without it one is made on the home's image
+# that RELEASE_BOOT_IMAGE names, and removed after. Without either the programs
+# are built from this tree, and run in a container that has nothing else.
 
 HOSTED_IMAGE="${HOSTED_IMAGE:-}"
+# The image this run made, and has to remove.
+HOSTED_MADE=""
 HOSTED_PROGRAM="$WORK/cyfr-hostd"
 HOSTED_NAME="${PROOF_RUN_PREFIX:-}cyfr-hosted-$$"
 # The daemon's own folder: its log, and the directory every home of it asks.
@@ -50,14 +57,20 @@ HOSTED_KEEPS_TO_TLS="$(field "$(cat "$ROOT/contracts/vectors/transport_security.
 HOSTED_RUNS=()
 
 hosted_build() {
-  [ -z "$HOSTED_IMAGE" ] || return 0
-  if [ -n "${RELEASE_BOOT_IMAGE:-}" ]; then
-    # Nothing here is made by cyfr-fixture, so it is not built.
-    step "taking the release out of $RELEASE_BOOT_IMAGE"
-    release_unpack "$RELEASE_BOOT_IMAGE"
-  else
-    release_build
+  docker image inspect "$RUNS_IN" >/dev/null 2>&1 ||
+    "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$RUNS_IN" >/dev/null || fail "could not pull $RUNS_IN"
+  if [ -n "$HOSTED_IMAGE" ]; then
+    docker image inspect "$HOSTED_IMAGE" >/dev/null 2>&1 || fail "no local image $HOSTED_IMAGE"
+    return
   fi
+  if [ -n "${RELEASE_BOOT_IMAGE:-}" ]; then
+    step "the hosting machine's image, made on $RELEASE_BOOT_IMAGE as a release makes it"
+    docker image inspect "$RELEASE_BOOT_IMAGE" >/dev/null 2>&1 || fail "no local image $RELEASE_BOOT_IMAGE"
+    HOSTED_MADE="$HOSTED_NAME:made" HOSTED_IMAGE="$HOSTED_NAME:made"
+    "$ROOT/scripts/release/hosting-image.sh" "$RELEASE_BOOT_IMAGE" "$HOSTED_IMAGE" || fail "there is no hosting machine's image to run"
+    return
+  fi
+  release_build
   step "building cyfr-hostd, as enterprise.Dockerfile builds it"
   (cd "$ROOT/enterprise" && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-s -w' -o "$HOSTED_PROGRAM" ./cmd/cyfr-hostd) ||
     fail "cyfr-hostd did not build"
@@ -85,8 +98,6 @@ hosted_start() {
     # By its own entrypoint, which is the daemon.
     HOSTED_RUNS=("$HOSTED_IMAGE")
   else
-    docker image inspect "$RUNS_IN" >/dev/null 2>&1 ||
-      "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$RUNS_IN" >/dev/null || fail "could not pull $RUNS_IN"
     HOSTED_RUNS=(--volume "$HOSTED_PROGRAM:/usr/local/bin/cyfr-hostd:ro" --volume "$REL/bin/cyfrd:/usr/local/bin/cyfrd:ro"
       --volume "$REL/bin/cyfr-teller:/usr/local/bin/cyfr-teller:ro" --volume "$REL/share/cyfr:/usr/share/cyfr:ro"
       "$RUNS_IN" /usr/local/bin/cyfr-hostd)
@@ -109,6 +120,14 @@ hosted_start() {
 }
 
 hosted() { docker exec "$HOSTED_NAME" /usr/local/bin/cyfr-hostd "$@"; }
+
+# The image has no shell to look about with, and is given none.
+hosted_beside() {
+  local script="$1"
+  shift
+  docker run --rm --interactive --name "$HOSTED_NAME-beside" --network none --memory 256m --pid "container:$HOSTED_NAME" \
+    --cap-add SYS_PTRACE "$RUNS_IN" sh -c "$script" "$@"
+}
 
 # What the operator is told is two lines, the home's id and its setup link,
 # which is a credential: it is kept in the cell alone, until its use.
@@ -189,7 +208,7 @@ hosted_said() {
 # so: the volume is looked for.
 hosted_clear() {
   local containers volumes="" left cleared=0
-  containers="$(docker ps --all --quiet --filter "name=^$HOSTED_NAME(-stop)?\$")" || cleared=1
+  containers="$(docker ps --all --quiet --filter "name=^$HOSTED_NAME(-stop|-beside)?\$")" || cleared=1
   if [ -n "$containers" ]; then
     # shellcheck disable=SC2086
     volumes="$(docker inspect --format '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}' $containers | sed '/^$/d')" || cleared=1
@@ -205,6 +224,10 @@ hosted_clear() {
       echo "::error::cyfr-hostd's volume is left: $(paste -sd ' ' - <<<"$left")" >&2
       cleared=1
     fi
+  fi
+  if [ -n "$HOSTED_MADE" ] && docker image inspect "$HOSTED_MADE" >/dev/null 2>&1 && ! docker image rm "$HOSTED_MADE" >/dev/null; then
+    echo "::error::the hosting machine's image this run made, $HOSTED_MADE, could not be removed" >&2
+    cleared=1
   fi
   if [ -n "$HOSTED_LOG" ]; then
     # The log of a container that is left does not end by itself.

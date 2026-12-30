@@ -29,11 +29,12 @@
 #            TLS, and the other home is as it was. The daemon then ends well,
 #            and has written down no credential and no home's name.
 #
-# It needs Docker Engine 28 or later on a cgroup v2 host, Go, Node, Python and
-# what builds the release, which RELEASE_BOOT_IMAGE takes out of an image and
-# RELEASE_BOOT_SKIP_BUILD=1 reuses. Built, it takes about a quarter
-# of a minute. RELEASE_BOOT_READY_TIMEOUT bounds the seconds the daemon has to
-# serve (180), and RELEASE_BOOT_KEEP=1 keeps the scratch directory and its log.
+# It needs Docker Engine 28 or later on a cgroup v2 host, Node and Python, and
+# an image of a hosting machine (HOSTED_IMAGE) or of a home (RELEASE_BOOT_IMAGE),
+# or else Go and what builds the release, which RELEASE_BOOT_SKIP_BUILD=1 reuses.
+# Given an image, it takes about a quarter of a minute. RELEASE_BOOT_READY_TIMEOUT
+# bounds the seconds the daemon has to serve (180), and RELEASE_BOOT_KEEP=1 keeps
+# the scratch directory and its log.
 set -euo pipefail
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-release-hosting-XXXXXX")"
@@ -75,8 +76,8 @@ answers() {
 # traces CELL: whatever the daemon's machine has by the home's id: folders,
 # groups and processes.
 traces() {
-  docker exec --interactive "$HOSTED_NAME" sh -c 'read -r id
-    find "$0" /sys/fs/cgroup -name "*$id*"
+  hosted_beside 'read -r id
+    find "/proc/1/root$0" /proc/1/root/sys/fs/cgroup -name "*$id*"
     grep -l "$id" /proc/[0-9]*/cgroup 2>/dev/null || true' "$HOSTED_ROOT" <"$1/id"
 }
 
@@ -140,7 +141,7 @@ hosted home open "$(cat "$ALPHA/id")" || fail "the operator could not open alpha
 if hosted home remove "$(cat "$ALPHA/id")" >"$WORK/unmeant" 2>&1; then fail "a home was removed by a command that did not say it is meant"; fi
 grep -qF -- '--yes' "$WORK/unmeant" || fail "a removal that is refused does not name --yes: $(cat "$WORK/unmeant")"
 answers "$ALPHA" "$alice" 200 "alpha.test, whose removal was refused, is asked for by its person"
-for kind in "$HOSTED_ROOT/homes/" /sys/fs/cgroup/ /proc/; do
+for kind in "/proc/1/root$HOSTED_ROOT/homes/" /proc/1/root/sys/fs/cgroup/ /cgroup; do
   [[ "$(traces "$ALPHA")" == *"$kind"* ]] || fail "an open home has nothing below $kind, so that nothing is told of one that is gone"
 done
 # It is closed for that by the command itself, which names what it removed.

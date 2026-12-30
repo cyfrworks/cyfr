@@ -670,11 +670,6 @@ jobs:
       - name: Test what CI is guarded by
         run: bash tests/ci-guards-test.sh
 
-      # The test loads each image with its attestations, as the release's build
-      # does, and only that store keeps them. It restarts the daemon.
-      - name: Set Docker's image store
-        run: sudo scripts/ci/containerd-image-store.sh
-
       - name: Test how a release's images are published
         run: bash tests/ci-publish-test.sh
 
@@ -1543,12 +1538,20 @@ jobs:
       - *home-image-here
       - *home-candidate
 
-      - &hosting-go
-        name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # Made on the home's image as a release makes it. The builder of
+      # .github/actions/image-build has no image of Docker's to make it on.
+      - &hosting-image-here
+        name: Make the hosting machine's image
+        if: ${{ !inputs.candidate }}
+        run: scripts/release/hosting-image.sh cyfr:ci cyfr-enterprise:ci
+
+      - &hosting-candidate
+        name: Set out the release's hosting image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
         with:
-          go-version-file: enterprise/go.mod
-          cache-dependency-path: enterprise/go.sum
+          image: cyfr-enterprise
+          tag: cyfr-enterprise:ci
 
       - &hosting-node
         name: Set up Node
@@ -1560,22 +1563,13 @@ jobs:
       - name: Test that a home is made, set up, sleeps, wakes, is kept apart and is removed
         run: tests/release-boot/enterprise.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfr:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
 
-      - name: Set out the release's hosting image
-        if: inputs.candidate
-        uses: ./.github/actions/candidate-image
-        with:
-          image: cyfr-enterprise
-          tag: cyfr-enterprise:ci
-
-      # Given none, the proof makes the hosting machine's image on the home's
-      # itself, as a release does (scripts/release/rehearse.sh).
       - name: Test that the hosting machine's image is a home's and what hosting adds
-        run: tests/release-boot/enterprise-image.sh ${{ inputs.candidate && 'cyfr-enterprise:ci cyfr:ci' || '' }}
+        run: tests/release-boot/enterprise-image.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
-          RELEASE_BOOT_HOSTING_IMAGE: cyfr-enterprise:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
 
       - name: Test that it starts as a release holds it to
         run: scripts/ci/image-boots.sh cyfr-enterprise cyfr-enterprise:ci
@@ -1608,7 +1602,11 @@ jobs:
       - *home-image-here
       - *home-candidate
 
-      - *hosting-go
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
 
       - name: Set the image's two programs out
         run: |
@@ -1634,14 +1632,15 @@ jobs:
 
       - *home-image-here
       - *home-candidate
+      - *hosting-image-here
+      - *hosting-candidate
 
-      - *hosting-go
       - *hosting-node
 
       - name: Test that each home is its own to every browser
         run: tests/multi-home-smoke/run.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfr:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
           PROOF_OUT: ${{ runner.temp }}/proofs/multi-home-smoke
 
   # Which commit an older home is of, and its two images, each built from that
