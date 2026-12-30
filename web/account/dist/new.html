@@ -75,11 +75,22 @@
 </section>
 <section id="done-return" hidden>
 <h1>Your @name is ready</h1>
-<p>Use your passkey once more to sign in.</p>
+<p>Use its passkey to go on with this:</p>
+<p><strong class="account" id="return-what"></strong></p>
+<dl class="facts" id="return-what-facts"></dl>
+<p class="account" id="return-what-by"></p>
 <div class="actions"><button type="button" class="primary" id="continue">Open your CYFR</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
 </section>
-<p class="actions"><a class="button primary" id="start-again" hidden>Start again</a></p>
+<section id="done-late" hidden>
+<h1>Your @name is ready</h1>
+<p>The sign-in ran out of time meanwhile. Start it again with your new passkey:</p>
+</section>
+<p class="actions"><a class="button primary" id="start-again" data-in-place hidden>Start again</a></p>
 </main>
+<footer>
+<a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+<a href="/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+</footer>
 </body>
 </html>

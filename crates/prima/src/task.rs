@@ -130,6 +130,16 @@ impl Canceller {
     pub fn cancel(&self) {
         cancel(&self.0);
     }
+
+    /// Another of the tokens it cancels.
+    pub fn token(&self) -> Token {
+        Token(self.0.clone())
+    }
+
+    /// Whether anyone has a token it would cancel, or one made of such.
+    pub fn is_waited_for(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
 }
 
 /// `Token::cancelled`'s future. Dropping it leaves nothing of it with the
@@ -235,6 +245,21 @@ mod tests {
             drop(staying);
             assert!(lock(&token.0).waiting.is_empty());
         }
+    }
+
+    #[test]
+    fn a_canceller_knows_whether_anyone_waits_for_it() {
+        let (canceller, token) = Token::new();
+        let either = token.or(&Token::default());
+        assert!(canceller.is_waited_for());
+        drop(token);
+        assert!(canceller.is_waited_for());
+        drop(either);
+        assert!(!canceller.is_waited_for());
+        let again = canceller.token();
+        assert!(canceller.is_waited_for());
+        canceller.cancel();
+        assert!(again.is_cancelled());
     }
 
     #[test]

@@ -52,10 +52,11 @@ operations:
       sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
       labels: { platform: Chat app, bot: Bot, opened_with: Connects with, signed_with: Signed with }
 
-  # For a chat app this CYFR has no bridge to. Whoever carries its messages
-  # calls this home with the token, which reaches your Aqua and nothing else.
+  # For a script or an app of its person's own, and a chat app this CYFR has
+  # no bridge to. Whoever carries its messages calls this home with the token,
+  # which is let to what any chat is and to nothing else.
   channel.create:
-    summary: Let a chat app of your own choosing reach your Aqua.
+    summary: Let a script or an app of your own reach your Aqua.
     effect: write
     planes: [external]
     caller: person
@@ -81,9 +82,9 @@ operations:
           channel: { $ref: "#/$defs/StandingId" }
           token: { type: string, minLength: 22, maxLength: 128 }
     words:
-      title: Connect another chat app
-      sentence: Whoever holds the token can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.
-      labels: { label: Chat app }
+      title: Connect a script or app of your own
+      sentence: Whoever holds the token writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. They can stop your Aqua, and refuse whatever waits for your answer.
+      labels: { label: Name }
 
   channel.list:
     summary: The chats that reach your Aqua.

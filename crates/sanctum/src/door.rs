@@ -18,11 +18,11 @@ use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
-use crate::people::{Drawn, draw};
+use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
 use crate::rows::{AthanorState, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
-use crate::{Admitted, Core, Repeat, deck, entropy, shared_threads, shares, standings};
+use crate::{Admitted, Core, Repeat, deck, entropy, shared_threads, standings};
 
 /// How long an invitation waits for whoever it is for.
 pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
@@ -81,8 +81,7 @@ pub(crate) fn administrator<'x, O: Operation>(
 ) -> Result<PersonRow, Refusal> {
     drop(call.enter(tx)?);
     let row = core.rows(tx).person(call.person())?;
-    row.filter(|row| row.admitted && row.administrator)
-        .ok_or(NOWHERE)
+    row.filter(PersonRow::administers).ok_or(NOWHERE)
 }
 
 /// The same for a call that is made again under its key.
@@ -93,11 +92,11 @@ pub(crate) fn administrator_again<'x, O: Operation>(
 ) -> Result<PersonRow, Refusal> {
     call.stands(tx)?;
     let row = core.rows(tx).person(call.person())?;
-    row.filter(|row| row.admitted && row.administrator)
-        .ok_or(NOWHERE)
+    row.filter(PersonRow::administers).ok_or(NOWHERE)
 }
 
-/// Writes the rule of the door for `account`, in the place of any before.
+/// Writes the rule of the door for `account`, in the place of any other. One
+/// that is so already stays as it was made.
 fn rule(
     rows: &RowsMut<'_, '_>,
     account: &str,
@@ -105,6 +104,9 @@ fn rule(
     by: PersonId,
     at: u64,
 ) -> Result<(), Refusal> {
+    if rows.door(account)?.is_some_and(|row| row.door == door) {
+        return Ok(());
+    }
     let row = DoorRow {
         id: account.to_owned(),
         door,
@@ -165,10 +167,9 @@ pub(crate) fn allow(
 }
 
 /// Whether the home would be left with nobody to administer it once
-/// `person` did not. Whoever's account is closed administers nothing.
+/// `person` did not.
 fn is_last(rows: &RowsMut<'_, '_>, person: &PersonRow) -> Result<bool, Refusal> {
-    let administers = person.admitted && person.administrator && !person.is_closed();
-    Ok(administers && rows.administrators()? <= 1)
+    Ok(person.administers() && rows.administrators()? <= 1)
 }
 
 /// Lets `named` in no more. One commit ends everything they had here:
@@ -194,13 +195,12 @@ pub(crate) fn deny(
     Ok((named, known.map(|row| row.id)))
 }
 
-/// Ends, in the caller's transaction, everything `person` had in the home:
-/// their sessions, their devices, their seats, their open cards, their shares
+/// Ends, in the caller's transaction, everything `person` had in the home: what
+/// a closed account's ends (`people::end_all`), their seats, their open cards
 /// and the credentials their tool servers and programs were given, and
-/// suspends every standing of theirs. The invitations they gave that nobody
-/// has used are taken back. A pair they were of closes, and so does a group
-/// left empty. Their athanor is archived and stays as it is, unread. What they
-/// said in shared threads stays there.
+/// suspends every standing of theirs. A pair they were of closes, and so does a
+/// group left empty. Their athanor is archived and stays as it is, unread. What
+/// they said in shared threads stays there.
 pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let Some(mut person) = rows.person(id)? else {
@@ -210,19 +210,16 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     person.administrator = false;
     person.rev += 1;
     rows.set_person(&person)?;
-    rows.drop_invitations_of(id)?;
     // No installation is theirs any more: one that is let in again comes
     // back by none of them.
     rows.drop_link_peers_of(id)?;
-    crate::people::end_sessions(core, tx, id)?;
-    crate::devices::end_where(core, tx, id, |_| true)?;
+    people::end_all(core, tx, id)?;
     shared_threads::unseat_everywhere(core, tx, id)?;
     if let Some(mut athanor) = rows.athanor_of(id)? {
         for mut card in rows.cards_waiting(athanor.id)? {
             card.state = CardState::Withdrawn;
             deck::close(&rows, &mut card)?;
         }
-        shares::revoke_all(core, tx, athanor.id)?;
         standings::suspend_all(core, tx, athanor.id, standings::PERSON_DENIED)?;
         rows.drop_answers_signed(athanor.id)?;
         if athanor.state == AthanorState::Live {
@@ -233,10 +230,6 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
         rows.set_athanor(&athanor)?;
         place_changed(&rows, &person, athanor.id, StandingChange::Suspended)?;
     }
-    // Whatever they opened or started is told once this has committed, and
-    // so is whoever holds a socket an installation of theirs opened.
-    core.rights.end_person(tx, id);
-    core.link.changed(tx);
     Ok(())
 }
 

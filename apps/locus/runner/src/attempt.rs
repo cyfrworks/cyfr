@@ -24,8 +24,8 @@
 //!    JSON form, whatever its type says, or `fail` with a sentence
 //!    (`crate::words`), marked `abandoned` when the runner stopped the
 //!    reagent's call, at its budget or a lost lease, or with the
-//!    status `refused` when the call document is not one the function
-//!    takes and nothing of the reagent ran (`End`). A result whose
+//!    status `refused` and a reason when the JSON boundary rejects the call
+//!    before the reagent runs (`End`). A result whose
 //!    complete is past the host's bound on a call's body
 //!    (`prima::locus::envelope::MAX_BODY_BYTES`) is closed with `fail` instead. Either
 //!    names what the attempt cannot know the effect of (`uncertain`): each
@@ -51,15 +51,17 @@
 //! outstanding on the relay when it was stopped stays there until
 //! answered, and is discarded.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use prima::b64;
 use prima::digest::Digest;
 use prima::locus::authority::Authority;
-use prima::locus::envelope::Retry;
-use prima::locus::host_api::Callback;
+use prima::locus::envelope::{MAX_ARGUMENT_VALUES, Retry};
+use prima::locus::host_api::{BoundaryRefusal, Callback};
 use prima::locus::worker::{Assignment, Token};
+use serde::ser::{Serialize, SerializeMap as _, Serializer};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
@@ -69,7 +71,7 @@ use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
 use crate::imports::{Run, Ticket};
 use crate::recipient::Recipient;
 use crate::relay::Relay;
-use crate::wire::{Json, read};
+use crate::wire::{Document, Json, request_body, scan};
 use crate::words;
 
 /// How often a running attempt renews its lease.
@@ -214,8 +216,14 @@ impl Host {
     /// guest's output or content) are cleared once the call has ended: one
     /// of the runner's own, which takes none of its run's permits.
     pub async fn call(&self, op: Callback, args: Map<String, Value>) -> Outcome {
+        self.record(op, &written(op, args)).await
+    }
+
+    /// `call` with its body, which closes the attempt with what its guest
+    /// answered.
+    async fn record(&self, op: Callback, body: &str) -> Outcome {
         let mut poster = self.relay.poster(self.attempt());
-        self.posted(op, args, &mut poster).await
+        self.posted(op, body, &mut poster).await
     }
 
     /// Make the host call `op` with `args` for a guest's import, under the
@@ -235,7 +243,17 @@ impl Host {
         args: Map<String, Value>,
         ticket: &Ticket,
     ) -> (Outcome, crate::imports::Opening) {
-        self.post_batch(op, args, vec![ticket.clone()]).await
+        self.post_written(op, &written(op, args), ticket).await
+    }
+
+    /// `post` for a call whose body was written already.
+    pub async fn post_written(
+        &self,
+        op: Callback,
+        body: &str,
+        ticket: &Ticket,
+    ) -> (Outcome, crate::imports::Opening) {
+        self.ticketed(op, body, vec![ticket.clone()]).await
     }
 
     /// `post` for a call that carries several of the guest's operations (a
@@ -246,6 +264,15 @@ impl Host {
         args: Map<String, Value>,
         tickets: Vec<Ticket>,
     ) -> (Outcome, crate::imports::Opening) {
+        self.ticketed(op, &written(op, args), tickets).await
+    }
+
+    async fn ticketed(
+        &self,
+        op: Callback,
+        body: &str,
+        tickets: Vec<Ticket>,
+    ) -> (Outcome, crate::imports::Opening) {
         let mut poster = Ticketed {
             poster: self.relay.poster(self.attempt()),
             opening: tickets.first().map(|ticket| ticket.opening.clone()),
@@ -254,26 +281,17 @@ impl Host {
             turn: None,
             stop: self.stop.clone(),
         };
-        let outcome = self.posted(op, args, &mut poster).await;
+        let outcome = self.posted(op, body, &mut poster).await;
         (outcome, poster.turn.take())
     }
 
-    async fn posted(
-        &self,
-        op: Callback,
-        args: Map<String, Value>,
-        poster: &mut impl Post,
-    ) -> Outcome {
+    async fn posted(&self, op: Callback, body: &str, poster: &mut impl Post) -> Outcome {
         let mut naming = Naming {
             inner: poster,
             uncertain: &self.uncertain,
             nonce: None,
         };
-        let args = Json::from_value(Value::Object(args));
-        let Value::Object(members) = args.value() else {
-            unreachable!("an object")
-        };
-        let outcome = host::call(&mut naming, &self.caller, op, members).await;
+        let outcome = host::call(&mut naming, &self.caller, op, body).await;
         // A call never asked again stays named only when it ended
         // uncertain; any other end was read from CYFR's answer.
         if let (false, Some(nonce)) = (matches!(outcome, Outcome::Uncertain), naming.nonce) {
@@ -550,10 +568,10 @@ impl<P: Post> Post for Naming<'_, P> {
 
 /// What a run of the reagent came to.
 enum Run_ {
-    Output(Json),
+    Output(Document),
     Failed(String),
     /// Its call document was refused before anything of it ran.
-    CallRefused(String),
+    CallRefused(BoundaryRefusal),
     Stopped(String),
 }
 
@@ -784,20 +802,29 @@ async fn execute(
     };
     drop(turn);
     match engine.run(&component, imports, input).await {
-        // The result's text is the boundary's own JSON (`crate::boundary`):
-        // nested no deeper than the component model's types, far under the
-        // depth a document is read to, and no integer past 20 digits.
-        Ok(output) => match read(output.as_bytes()) {
-            Ok(json) => Run_::Output(json),
-            Err(_) => unreachable!("the boundary writes JSON a reader reads"),
+        Ok(output) => match recorded(&output) {
+            Ok(output) => Run_::Output(output),
+            Err(sentence) => Run_::Failed(sentence),
         },
         Err(Failure::Ended(sentence)) => Run_::Failed(sentence),
         // A call its stop kept from being sent: closed as the stop closes
         // it, whichever of the two the attempt reads first.
         Err(Failure::Stopped) => Run_::Stopped(words::CANCELLED.to_owned()),
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
-        Err(Failure::Call(sentence)) => Run_::CallRefused(sentence),
+        Err(Failure::Call(reason)) => Run_::CallRefused(reason),
     }
+}
+
+/// A reagent's result `output` as its attempt records it, or the sentence
+/// that says why CYFR would read none of it. Its text is the boundary's own
+/// JSON (`crate::boundary`): nested no deeper than the component model's
+/// types, far under the depth a document is read to, and no integer past 20
+/// digits.
+pub fn recorded(output: &str) -> Result<Document, String> {
+    if scan(output.as_bytes()).values > MAX_ARGUMENT_VALUES {
+        return Err(words::output_too_many());
+    }
+    Ok(Document::of(output).expect("the boundary writes JSON a reader reads"))
 }
 
 // The reagent's bytes, by its digest, only when they hash to it.
@@ -831,9 +858,9 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     host.settle_children().await;
     host.settle_fetches().await;
     let end = match outcome {
-        Run_::Output(mut output) => End::Completed(output.take_value()),
+        Run_::Output(output) => End::Completed(output),
         Run_::Failed(sentence) => End::Failed(sentence),
-        Run_::CallRefused(sentence) => End::Refused(sentence),
+        Run_::CallRefused(reason) => End::Refused(reason),
         Run_::Stopped(sentence) => End::Abandoned(sentence),
     };
     let stopped = matches!(end, End::Abandoned(_));
@@ -906,12 +933,11 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
 #[derive(Debug)]
 pub enum End {
     /// The reagent's function returned: its result's JSON form.
-    Completed(Value),
+    Completed(Document),
     /// The run ended in this sentence.
     Failed(String),
-    /// The call itself was refused, its function or an argument, in this
-    /// sentence, before anything of the reagent ran.
-    Refused(String),
+    /// The boundary refused the call before anything of the reagent ran.
+    Refused(BoundaryRefusal),
     /// The runner stopped the reagent's call, in this sentence.
     Abandoned(String),
 }
@@ -935,9 +961,11 @@ impl End {
         execution_id: &str,
         fence: u64,
         uncertain: &Value,
-    ) -> Map<String, Value> {
+    ) -> Closing {
         let end = match self {
-            End::Refused(sentence) if *uncertain != Value::Array(vec![]) => End::Failed(sentence),
+            End::Refused(reason) if *uncertain != Value::Array(vec![]) => {
+                End::Failed(reason.message().to_owned())
+            }
             end => end,
         };
         let text = |text: &str| Value::String(text.to_owned());
@@ -947,33 +975,65 @@ impl End {
             ("fence", Value::from(fence)),
             ("uncertain", uncertain.clone()),
         ]);
+        let mut output = None;
         outcome.extend(args(match end {
-            End::Completed(output) => vec![("status", text("completed")), ("output", output)],
+            End::Completed(document) => {
+                output = Some(document);
+                vec![("status", text("completed"))]
+            }
             End::Failed(sentence) => vec![
                 ("status", text("failed")),
                 ("error", Value::String(sentence)),
                 ("abandoned", Value::Bool(false)),
             ],
-            End::Refused(sentence) => vec![
-                ("status", text("refused")),
-                ("error", Value::String(sentence)),
-            ],
+            End::Refused(reason) => {
+                vec![("status", text("refused")), ("reason", text(reason.name()))]
+            }
             End::Abandoned(sentence) => vec![
                 ("status", text("failed")),
                 ("error", Value::String(sentence)),
                 ("abandoned", Value::Bool(true)),
             ],
         }));
-        outcome
+        Closing { outcome, output }
     }
+}
+
+/// An attempt's outcome as its close says it, with the output it completed
+/// with.
+pub struct Closing {
+    outcome: Map<String, Value>,
+    output: Option<Document>,
+}
+
+impl Serialize for Closing {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let output = self.output.iter().map(|output| ("output", output));
+        let mut members = serializer.serialize_map(None)?;
+        for (name, value) in &self.outcome {
+            members.serialize_entry(name, value)?;
+        }
+        for (name, output) in output {
+            members.serialize_entry(name, output)?;
+        }
+        members.end()
+    }
+}
+
+/// The body of the call `op` with `args`, whose strings are cleared as they
+/// are let go of here: a call that waits holds its body alone.
+fn written(op: Callback, args: Map<String, Value>) -> Zeroizing<String> {
+    let args = Json::from_value(Value::Object(args));
+    request_body(op.name(), args.value())
 }
 
 // Close the attempt with `end`, and what it cannot know the effect of.
 async fn record(host: &Host, end: End, uncertain: &Value) -> Outcome {
     let op = end.op();
     let outcome = end.outcome(host.attempt(), host.execution_id(), host.fence(), uncertain);
-    host.call(op, args([("outcome", Value::Object(outcome))]))
-        .await
+    let body = request_body(op.name(), &BTreeMap::from([("outcome", &outcome)]));
+    drop(outcome);
+    host.record(op, &body).await
 }
 
 /// The JSON object `members` as host call args.
@@ -1005,10 +1065,13 @@ pub async fn renew(
         post,
         caller,
         Callback::Renew,
-        &args([(
-            "attempts",
-            Value::Array(vec![Value::String(attempt.to_owned())]),
-        )]),
+        &written(
+            Callback::Renew,
+            args([(
+                "attempts",
+                Value::Array(vec![Value::String(attempt.to_owned())]),
+            )]),
+        ),
     )
     .await;
     match renewal {
