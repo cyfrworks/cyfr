@@ -123,6 +123,9 @@ pub mod note {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Gather what was written.
     pub struct NoteGather;
@@ -187,6 +190,14 @@ pub mod note {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteGatherAnswer::Asked(..) => ::prima::op::CameTo::Begun,
+                    NoteGatherAnswer::Gathered { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     impl ::prima::op::Keyed for NoteGather {}
     /// Show a note to everyone here.
@@ -212,7 +223,7 @@ pub mod note {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum NotePublishAnswer {
         #[serde(rename = "published")]
-        Published { note: Note },
+        Published { failed: bool, note: Note },
     }
     ::prima::object_only!(NotePublishAnswer);
     impl ::std::fmt::Debug for NotePublishAnswer {
@@ -252,6 +263,16 @@ pub mod note {
         type Answer = NotePublishAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NotePublishAnswer::Published { failed, .. } if *failed => {
+                        ::prima::op::CameTo::Failed
+                    }
+                    NotePublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     /// What was pointed at, a piece at a time.
@@ -320,6 +341,9 @@ pub mod note {
         type Answer = NoteShowAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// Write a note — “anything”, in any language.
@@ -553,6 +577,17 @@ pub mod note {
         type Answer = NoteWriteAnswer;
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteWriteAnswer::Asked(..) => ::prima::op::CameTo::Begun,
+                    NoteWriteAnswer::Kept(..) => ::prima::op::CameTo::Done,
+                    NoteWriteAnswer::Sent(..) => ::prima::op::CameTo::Begun,
+                    NoteWriteAnswer::Unchanged { .. } => ::prima::op::CameTo::Nothing,
+                    NoteWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     impl ::prima::op::Keyed for NoteWrite {}

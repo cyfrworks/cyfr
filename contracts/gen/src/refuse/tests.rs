@@ -118,7 +118,9 @@ fn planted(changes: Vec<Change>) -> Value {
             parent.insert(name.to_owned(), change);
         }
     }
-    if !says_itself && let Some(operations) = value["operations"].as_object_mut() {
+    let operations = value.get_mut("operations");
+    let operations = operations.and_then(Value::as_object_mut);
+    if !says_itself && let Some(operations) = operations {
         for operation in operations.values_mut() {
             let is_recorded = operation["recorded"] != json!(false);
             let answers = operation["answers"].as_object().into_iter().flatten();

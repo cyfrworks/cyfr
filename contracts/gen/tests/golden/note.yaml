@@ -200,6 +200,7 @@ operations:
         properties:
           piece: { type: string, maxLength: 100 }
           still: { $ref: "#/$defs/Pointing" }
+    comes_to: { shown: done }
     words:
       title: Show it
 
@@ -219,6 +220,7 @@ operations:
     answers:
       gathered: { type: object, additionalProperties: false }
       asked: { $ref: "#/$defs/Asked" }
+    comes_to: { gathered: done, asked: begun }
     words: { title: Gather }
 
 streams:

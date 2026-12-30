@@ -1347,6 +1347,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                         // A call that was let in is its owner's to end, and
                         // nobody answered it here.
                         ended: refusal.is_some() || decl.stream,
+                        came_to: None,
                         refusal,
                         more: 0,
                     });
