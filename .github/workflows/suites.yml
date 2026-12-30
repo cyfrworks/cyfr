@@ -105,25 +105,12 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+        uses: ./.github/actions/rust
 
       # What the workspace depends on, as main built it (fast-product.yml).
       - &cargo-cache
         name: Set out Cargo's cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
-          restore-keys: |
-            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-
+        uses: ./.github/actions/cargo-cache
 
       - name: Check the generated files and what the workspace is held to
         run: |
