@@ -461,7 +461,7 @@ async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
 async fn nobody_is_asked_about_an_address_that_is_refused_as_it_is_written() {
     let lines = vec![LineAnswer::Ask(card())];
     let (home, mut worker) = home(lines, FakeCustody::default()).await;
-    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let (run, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
     for (ask_no, url, refused) in [
         (1, "http://localhost:11434/", "denied"),
         (2, "http://LOCALHOST./", "denied"),
@@ -470,10 +470,87 @@ async fn nobody_is_asked_about_an_address_that_is_refused_as_it_is_written() {
         (5, "http://192.168.1.1/", "denied"),
         (6, "http://[::1]:8080/", "denied"),
         (7, "http://169.254.169.254/latest", "metadata"),
-        (8, "http://unlisted.test/", "asked"),
+        (8, "http://127.1/", "denied"),
+        (9, "http://2130706433/", "denied"),
+        (10, "http://0x7f000001/", "denied"),
+        (11, "http://192.168.257/", "denied"),
+        (12, "http://unlisted.test/", "asked"),
     ] {
         let answer = runner.call(Callback::EgressPin, &pin(ask_no, url)).await;
         assert_eq!(answer.refused().0, refused, "{url}");
+    }
+    // Whoever watches the run is told of each, and each is one of its rate.
+    let told = value(r#"{"denied":"private_ip_blocked"}"#);
+    assert_eq!(home.events(run).await, vec![told; 11]);
+    let rate = r#"{"bucket":"http:r:local.http:2.0.4"}"#;
+    for _ in 11..60 {
+        let taken = runner.call(Callback::TakeRate, rate).await;
+        assert_eq!(taken.ok(), value("true"));
+    }
+    let spent = runner.call(Callback::TakeRate, rate).await.refused();
+    assert!(spent.1.contains("rate_limited"));
+}
+
+/// A name the operator listed may be another machine's, also one below
+/// `localhost`: it is looked up once its person has said yes.
+#[tokio::test]
+async fn a_listed_name_below_localhost_is_asked_about_and_looked_up() {
+    let mut worker = Worker::serve();
+    let name = "models.localhost";
+    let hosts = Hosts::default().at(name, "10.9.9.9".parse().unwrap());
+    let lines = vec![LineAnswer::Ask(card()), LineAnswer::Allow];
+    let egress = listed(&[name]);
+    let home = Home::open(
+        &worker.runtime,
+        lines,
+        hosts,
+        egress,
+        FakeCustody::default(),
+    )
+    .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let first = pin(1, "http://models.localhost:8080/");
+    let asked = runner.call(Callback::EgressPin, &first).await.refused();
+    assert_eq!(asked.0, "asked");
+    assert!(home.hosts.looked_up().is_empty());
+    home.settle(card(), true).await;
+    let pinned = runner.call(Callback::EgressPin, &first).await.ok();
+    assert_eq!(pinned.get("ip").unwrap().as_text(), Some("10.9.9.9"));
+}
+
+/// The same of a request that carries a credential, which is handed to nobody.
+#[tokio::test]
+async fn nobody_is_asked_about_a_credential_for_an_address_that_is_refused_as_it_is_written() {
+    for (host, expected) in [
+        ("192.168.1.1", "private_ip_blocked"),
+        ("localhost", "private_ip_blocked"),
+        ("api.localhost", "private_ip_blocked"),
+        ("example.com", "asked"),
+    ] {
+        let (home, mut worker) = home(vec![LineAnswer::Ask(card())], FakeCustody::default()).await;
+        let declares = json!({
+            "caps": { "egress": { "domains": [host] } },
+            "needs": { "said": {
+                "type": "api_key:example.com", "reason": "to send", "fields": [], "hosts": [host],
+                "attach": { "in": "header", "name": "X-Tenant", "template": "{value}" },
+            } },
+        });
+        home.holds_reagent("sends", declares).await;
+        let (run, _, mut runner) = attached(&home, &mut worker, "r:local.sends", "api#go").await;
+        let request = json!({
+            "ask_no": 1, "call_id": call_id(1), "connection": "said", "headers": [],
+            "method": "GET", "purpose": "fetch", "url": format!("https://{host}/items"),
+        })
+        .to_string();
+        let answer = runner.call(Callback::AttachedFetch, &request);
+        let (error, fields) = answer.await.refused();
+        assert!(error == expected || fields.contains(expected), "{host}");
+        let told = match expected {
+            "asked" => vec![],
+            why => vec![value(&json!({ "denied": why }).to_string())],
+        };
+        assert_eq!(home.events(run).await, told, "{host}");
+        assert!(home.custody.asked().is_empty() && home.hosts.looked_up().is_empty());
     }
 }
 

@@ -8,7 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
-use compendium::Moved;
+use compendium::{Moved, Runnable};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -25,8 +25,8 @@ use sanctum::Attach;
 use sanctum::cards::{Allowed, Fact, LineKind, To};
 
 use super::{
-    CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
-    standing_answer, unconnected, unplaced, unread,
+    CALL_WITHIN, Guarded, LOST, Live, Of, Step, answered, by_number, decide, denied, once,
+    provider, standing_answer, unconnected, unplaced, unread,
 };
 use crate::core::egress::chosen;
 use crate::core::{self, Asked, Standing, Url};
@@ -88,6 +88,15 @@ fn blocked(addresses: &[(IpAddr, Verdict)]) -> &'static str {
     } else {
         "denied"
     }
+}
+
+/// Has the `run` say that it was refused a request nobody was asked about, for
+/// where that would go, and counts the request as one of its rate.
+fn unasked(live: &Live<'_, '_>, run: &Of, runnable: &Runnable) -> Result<(), Refusal> {
+    denied(live, "private_ip_blocked")?;
+    let bucket = format!("http:{}", runnable.entry);
+    rows::take(&live.rows, run.run, &bucket, &runnable.limits, now_ms())?;
+    Ok(())
 }
 
 /// What code is told whose credential goes nowhere, by the name `why` of what
@@ -224,17 +233,18 @@ impl Opus {
     /// The addresses `host` is at, or the one it is itself, each as the one
     /// rule judges it.
     async fn judged(&self, host: &str) -> Vec<(IpAddr, Verdict)> {
-        if let Some(judged) = self.egress.known(host) {
-            return judged;
-        }
-        let addresses = self.names.lookup(host).await;
+        let addresses = match self.egress.known(host) {
+            Some(addresses) => addresses,
+            None => self.names.lookup(host).await,
+        };
         self.egress.judge(host, addresses)
     }
 
     /// Why no request goes to `url`, where that is known before its host is
     /// looked up: nobody is asked about one that is refused all the same.
     fn is_refused(&self, url: &Url) -> Option<&'static str> {
-        let judged = self.egress.known(url.name())?;
+        let addresses = self.egress.known(url.name())?;
+        let judged = self.egress.judge(url.name(), addresses);
         chosen(&judged).is_none().then(|| blocked(&judged))
     }
 
@@ -278,6 +288,7 @@ impl Opus {
                 return answered(Answer::refused(why));
             }
             if let Some(why) = refused {
+                unasked(&live, &at, &runnable)?;
                 return answered(Answer::refused(why));
             }
             let guarded = Guarded {
@@ -449,6 +460,7 @@ impl Opus {
                 return answered(Answer::guest("domain_blocked", message));
             }
             if let Some(why) = refused_at {
+                unasked(&live, &at, &runnable)?;
                 return answered(not_sent_to(why));
             }
             let guarded = Guarded {

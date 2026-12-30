@@ -203,7 +203,9 @@ impl Home {
             entries: Arc::new(compendium::ports::Facts),
             fences: Arc::new(Open(fences.clone(), steps.clone())),
             tools: Arc::new(opus::ports::ToolTable),
-            definitions: Arc::new(opus::ports::DefinitionTable),
+            definitions: Arc::new(opus::ports::DefinitionTable {
+                egress: egress.clone(),
+            }),
             directory: Arc::new(Directory::holding(&[&alice()])),
             ..Parts::default()
         };
@@ -641,35 +643,6 @@ async fn a_server_that_is_not_defined_as_one_may_be_is_not_connected() {
         (named("GitHub"), "server_name_invalid"),
         (named("a:b"), "server_name_invalid"),
         (offers(json!(["*.list"])), "server_tools_invalid"),
-        (
-            at(home.at("http://tools.example/mcp")),
-            "server_address_invalid",
-        ),
-        (
-            at(home.at("https://me:x@tools.example/")),
-            "server_address_invalid",
-        ),
-        (
-            at(home.at("https://tools.example/?api_key=planted")),
-            "server_address_names_secret",
-        ),
-        // What is an address already is judged at once.
-        (
-            at(home.at("https://169.254.169.254/latest")),
-            "tool_server_address_refused",
-        ),
-        (
-            at(home.at("https://[::1]/mcp")),
-            "tool_server_address_refused",
-        ),
-        (
-            at(home.at("https://93.184.216.7/mcp")),
-            "tool_server_address_refused",
-        ),
-        (
-            at(home.at("https://10.0.0.7/mcp")),
-            "tool_server_address_refused",
-        ),
         // A credential that ended, is for elsewhere or is somebody else's is
         // told apart from none by nobody.
         (at(with(2)), "server_credential_elsewhere"),
@@ -709,6 +682,41 @@ async fn a_server_that_is_not_defined_as_one_may_be_is_not_connected() {
     let listed = home.list(me, json!({})).await.unwrap();
     assert_eq!(listed, json!({ "servers": { "servers": [] } }));
     assert!(home.hosts.looked_up().is_empty() && home.sent().is_empty());
+}
+
+/// Where nothing is ever sent is said as the address is given, connected or
+/// changed, and nobody signs for it first.
+#[tokio::test]
+async fn a_server_at_an_address_nothing_goes_to_is_refused_before_anybody_signs() {
+    let home = Home::with(json!([])).await;
+    let who = person(home.me);
+    let looked_up = home.hosts.looked_up();
+    for (url, expected) in [
+        ("http://tools.example/mcp", "server_address_invalid"),
+        ("https://me:x@tools.example/", "server_address_invalid"),
+        (
+            "https://tools.example/?api_key=planted",
+            "server_address_names_secret",
+        ),
+        (
+            "https://169.254.169.254/latest",
+            "tool_server_address_refused",
+        ),
+        ("https://[::1]/mcp", "tool_server_address_refused"),
+        ("https://93.184.216.7/mcp", "tool_server_address_refused"),
+        ("https://10.0.0.7/mcp", "tool_server_address_refused"),
+        ("https://127.1/mcp", "tool_server_address_refused"),
+        ("https://localhost/mcp", "tool_server_address_refused"),
+        ("https://mcp.localhost/", "tool_server_address_refused"),
+    ] {
+        let made = json!({ "server": "mine", "at": home.at(url) });
+        let refused = home.create(&who, raw(None, &made)).await;
+        assert_eq!(reason(refused), expected, "{url}");
+        let moved = json!({ "server": "github", "seen": 1, "at": home.at(url) });
+        let refused = home.update(&who, raw(None, &moved)).await;
+        assert_eq!(reason(refused), expected, "{url}");
+    }
+    assert_eq!(home.hosts.looked_up(), looked_up);
 }
 
 #[tokio::test]

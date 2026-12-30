@@ -25,34 +25,39 @@ pub struct EgressPolicy {
 }
 
 impl EgressPolicy {
+    /// Whether the operator listed `host` as one of their own.
+    pub(crate) fn is_listed(&self, host: &str) -> bool {
+        let is_it = |private: &String| private.eq_ignore_ascii_case(host);
+        self.private_hosts.iter().any(is_it)
+    }
+
     /// The `addresses` of `host`, each as the one rule judges it.
     pub(crate) fn judge(
         &self,
         host: &str,
         addresses: impl IntoIterator<Item = IpAddr>,
     ) -> Vec<(IpAddr, Verdict)> {
-        let listed = |private: &String| private.eq_ignore_ascii_case(host);
         let reach = Reach {
             own: &self.own,
-            private_host: self.private_hosts.iter().any(listed),
+            private_host: self.is_listed(host),
         };
         let judge = |address| (address, net::judge(address, reach));
         addresses.into_iter().map(judge).collect()
     }
 
-    /// The same of the addresses that `host` is known to be at before anyone
-    /// looks it up: it is one itself, or a name of this machine's
-    /// own (RFC 6761 §6.3). None for any other.
-    pub(crate) fn known(&self, host: &str) -> Option<Vec<(IpAddr, Verdict)>> {
-        let is_here = |name: &str| name == "localhost" || name.ends_with(".localhost");
-        let addresses = match host.parse() {
-            Ok(address) => vec![address],
-            Err(_) if is_here(host.strip_suffix('.').unwrap_or(host)) => {
-                vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
-            }
-            Err(_) => return None,
-        };
-        Some(self.judge(host, addresses))
+    /// The addresses that `host` is known to be at before anyone looks it up:
+    /// it is one itself, however it is spelled, or a name of this machine's own
+    /// (RFC 6761 §6.3). None for any other, and for a name the operator
+    /// listed: theirs may be another machine's.
+    pub(crate) fn known(&self, host: &str) -> Option<Vec<IpAddr>> {
+        let spelled = host.parse().ok().or_else(|| numbers(host).map(IpAddr::V4));
+        if let Some(address) = spelled {
+            return Some(vec![address]);
+        }
+        let name = host.strip_suffix('.').unwrap_or(host);
+        let is_here = name == "localhost" || name.ends_with(".localhost");
+        (is_here && !self.is_listed(host))
+            .then(|| vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()])
     }
 
     /// The one of the `addresses` of `host` that a request there is sent
@@ -78,6 +83,33 @@ impl EgressPolicy {
         judged.retain(|it| is_over_tls || stays(it));
         chosen(&judged)
     }
+}
+
+/// The IPv4 address that `host` spells to whatever looks names up, which reads
+/// one as `inet_aton` does: one to four numbers, each decimal, octal behind a
+/// `0` or hexadecimal behind a `0x`, of which the last one fills what
+/// the others leave.
+fn numbers(host: &str) -> Option<Ipv4Addr> {
+    let number = |part: &str| {
+        let (digits, radix) = match part.strip_prefix("0x").or(part.strip_prefix("0X")) {
+            Some(digits) => (digits, 16),
+            None if part.len() > 1 && part.starts_with('0') => (part, 8),
+            None => (part, 10),
+        };
+        // A sign is none of a number's digits here.
+        let whole = digits.bytes().all(|b| b.is_ascii_hexdigit());
+        whole.then(|| u32::from_str_radix(digits, radix).ok())?
+    };
+    let parts: Option<Vec<u32>> = host.split('.').map(number).collect();
+    let parts = parts?;
+    let (last, before) = parts.split_last()?;
+    let left = 32 - 8 * u32::try_from(before.len()).ok().filter(|many| *many < 4)?;
+    let fits = before.iter().all(|part| *part < 256) && u64::from(*last) < 1 << left;
+    let begun = before
+        .iter()
+        .fold(0, |all, part| (all << 8) | u64::from(*part));
+    let whole = u32::try_from((begun << left) | u64::from(*last)).ok()?;
+    fits.then(|| Ipv4Addr::from(whole))
 }
 
 /// The address a request is pinned to, among those `judged`: one that may
@@ -125,6 +157,55 @@ mod tests {
             methods: vec!["GET".to_owned()],
             schemes: vec!["https".to_owned(), "http".to_owned()],
             private_ips: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_host_is_known_by_every_spelling_that_is_looked_up_as_an_address() {
+        let policy = EgressPolicy {
+            private_hosts: vec!["models.localhost".to_owned(), "10.1.2.5".to_owned()],
+            own: Vec::new(),
+        };
+        for (host, address) in [
+            ("127.0.0.1", "127.0.0.1"),
+            ("127.1", "127.0.0.1"),
+            ("2130706433", "127.0.0.1"),
+            ("0x7f000001", "127.0.0.1"),
+            ("0x7f.0.0x1", "127.0.0.1"),
+            ("0177.0.0.01", "127.0.0.1"),
+            ("192.168.257", "192.168.1.1"),
+            ("0", "0.0.0.0"),
+            ("4294967295", "255.255.255.255"),
+            ("10.1.2.5", "10.1.2.5"),
+            ("::1", "::1"),
+        ] {
+            let address = address.parse().unwrap();
+            assert_eq!(policy.known(host), Some(vec![address]), "{host}");
+        }
+        let here = ["localhost", "localhost.", "api.localhost"];
+        for host in here {
+            assert_eq!(policy.known(host).unwrap().len(), 2, "{host}");
+        }
+        for host in [
+            "models.localhost",
+            "mylocalhost",
+            "localhost.example.com",
+            "example.com",
+            "4294967296",
+            "1.2.3.256",
+            "1.256.3",
+            "1.16777216",
+            "1.2.3.4.5",
+            "1..2",
+            "127.1.",
+            "08.0.0.1",
+            "0x",
+            "0x7g",
+            "a.1",
+            "+1",
+            "",
+        ] {
+            assert_eq!(policy.known(host), None, "{host}");
         }
     }
 

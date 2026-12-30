@@ -55,7 +55,7 @@ use crate::ops::{
 };
 use crate::revisions;
 use crate::tables::OpusTables;
-use crate::{Opus, Programs};
+use crate::{EgressPolicy, Opus, Programs};
 use allowed::{LEAVE_OVER, Using};
 use asks::ASKS;
 use reach::Whose;
@@ -318,8 +318,10 @@ pub(crate) fn declared(
 /// part that is another than it was, what it was stands beside it. `lost` says
 /// whether the server is not given its credential any more: one that its person
 /// took back is given again by a change that names it. It is the server they
-/// looked at, and `update` changes no other.
+/// looked at, and `update` changes no other. One at an address that `egress`
+/// lets nothing go to is refused, and nobody is asked to sign for it.
 pub(crate) fn shows(
+    egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
@@ -343,9 +345,14 @@ pub(crate) fn shows(
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
+    let goes = |at: &At| match at {
+        At::Program(_) => Ok(()),
+        At::Url(address) => is_reached(egress, &address.url),
+    };
     let every = || text("tools", "Tools", "Every tool it offers");
     if *operation == ToolserverCreate::NAME {
         let args: ToolserverCreateArgs = said(args)?;
+        goes(&args.at)?;
         let mut shown = match &args.tools {
             None => vec![every()],
             Some(patterns) => tools(patterns, &|_| true),
@@ -357,6 +364,7 @@ pub(crate) fn shows(
         return Ok(None);
     }
     let args: ToolserverUpdateArgs = said(args)?;
+    goes(&args.at)?;
     let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
     if was.revision != args.seen {
         return Err(CHANGED_SINCE);
@@ -395,6 +403,17 @@ pub(crate) fn shows(
         shown.push(text("sent", "Credential", "None"));
     }
     Ok(Some(gives(&args.at, shown)))
+}
+
+/// Refuses `address` where nothing is ever sent to a server there, as far as
+/// that is known by how it is written. A name is looked up before each
+/// request, and judged then.
+fn is_reached(egress: &EgressPolicy, address: &str) -> Result<(), Refusal> {
+    let url = tools::address(address, |host| egress.is_listed(host))?;
+    match egress.known(url.name()) {
+        Some(at) => reach::picked(egress, &url, &at).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// Where a server is, for its person to read.
@@ -755,17 +774,7 @@ impl ToolServers<'_> {
         let at = match at {
             At::Program(program) => At::Program(program.clone()),
             At::Url(address) => {
-                let egress = &self.opus.egress;
-                let listed = |host: &str| {
-                    let private = |it: &String| it.eq_ignore_ascii_case(host);
-                    egress.private_hosts.iter().any(private)
-                };
-                let url = tools::address(&address.url, listed)?;
-                // A name is looked up before each request. What is an
-                // address already is refused here.
-                if let Some(literal) = url.literal() {
-                    reach::picked(egress, &url, &[literal])?;
-                }
+                is_reached(&self.opus.egress, &address.url)?;
                 let attached = address.attached.as_ref().map(|attached| {
                     let header = attached.header.to_ascii_lowercase();
                     placed(attached)?;
