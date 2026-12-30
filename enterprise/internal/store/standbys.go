@@ -11,7 +11,7 @@ import (
 
 // StandbyState is how far it has come that a node stands by for a home. The node
 // that has the home has it be one of the first three, and the one that stands by
-// has it be standing, or taking.
+// has it be standing, taking, or leaving.
 type StandbyState string
 
 const (
@@ -24,6 +24,9 @@ const (
 	// StandbyTaking is from before the node first tries to take the home over until it
 	// has, or until nothing that it wrote for that can be done any more.
 	StandbyTaking StandbyState = "taking"
+	// StandbyLeaving is from before the node first takes away what it made for the home,
+	// which it is not to stand by for any more, until all of that is gone.
+	StandbyLeaving StandbyState = "leaving"
 	// StandbyTaken is over since the node took the home over, and StandbyCleared
 	// since it is not to stand by any more.
 	StandbyTaken   StandbyState = "taken"

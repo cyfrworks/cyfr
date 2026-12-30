@@ -134,6 +134,21 @@ func Misuse(why error) Answer {
 	return Answer{Err: said, Exit: Misused}
 }
 
+// leaving is the home that this node takes away, by its id or its hostname, as one that it
+// stands by for no more: it may have no row of its own by then. Else it is why it is not found.
+func leaving(node Node, named string, why error) (homes.Found, error) {
+	all, err := node.Standbys()
+	if err != nil {
+		return homes.Found{}, err
+	}
+	for _, one := range all {
+		if one.State == store.StandbyLeaving && (one.Home == named || one.Host == named) {
+			return homes.Found{ID: one.Home, Host: one.Host}, nil
+		}
+	}
+	return homes.Found{}, why
+}
+
 // The lines a program finds a new home by.
 const (
 	idLine   = "CYFR_HOME_ID="
@@ -183,6 +198,9 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	of = make([]string, len(c.Homes))
 	for i, named := range c.Homes {
 		home, err := node.Find(named)
+		if err != nil && c.Do == "standby clear" {
+			home, err = leaving(node, named, err)
+		}
 		if err != nil && len(c.Homes) > 1 {
 			err = fmt.Errorf("%s: %w", named, err)
 		}

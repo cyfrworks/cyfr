@@ -307,7 +307,26 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		return e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
 	}
 	defer done()
-	claim, version, err := e.Group.Claim(ctx, home)
+	if row.State != store.StandbyLeaving {
+		if err := e.leavable(ctx, row); err != nil {
+			return err
+		}
+	}
+	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
+		if e.row(t).State == store.StandbyLeaving {
+			err = fmt.Errorf("it is written down, and goes on by itself: `cyfr-hostd standby list` says how far it is. For now it waits: %w", err)
+		}
+		return err
+	}
+	if err := e.refuses(e.row(t)); err != nil {
+		e.Log.Warn("the other node is told later that this one does not stand by", "standby", row.ID, "why", err)
+	}
+	return nil
+}
+
+// leavable fails where the home may be this node's, which stands by for it.
+func (e *Standbys) leavable(ctx context.Context, row store.Stand) error {
+	claim, version, err := e.Group.Claim(ctx, row.Home)
 	if err != nil {
 		return fmt.Errorf("whose the home is by now is not known: %w", err)
 	}
@@ -318,13 +337,6 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		return errForged
 	case row.State == store.StandbyTaking && version == row.Pinned:
 		return errors.New("this node began to take the home over, and may have it at any time while the home's claim stands as it did then: `cyfr-hostd standby takeover` goes on with that")
-	}
-	row.State, row.Pinned = store.StandbyStanding, ""
-	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
-		return err
-	}
-	if err := e.refuses(row); err != nil {
-		e.Log.Warn("the other node is told later that this one does not stand by", "standby", row.ID, "why", err)
 	}
 	return nil
 }
@@ -345,10 +357,12 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 	}
 	defer done()
 	row := e.row(t)
-	if row.State.Finished() {
+	switch row.State {
+	case store.StandbyTaken, store.StandbyCleared:
 		return ErrNone
-	}
-	if row.State == store.StandbyTaking {
+	case store.StandbyLeaving:
+		return errors.New("this node stands by for the home no more, and takes away what it made for it: `cyfr-hostd standby list` says how far it is")
+	case store.StandbyTaking:
 		// It was begun before. Where the home is this node's by that, or opens still,
 		// that goes on. Else it is as if it had not been, but for what it wrote.
 		claim, _, err := e.Group.Claim(ctx, home)

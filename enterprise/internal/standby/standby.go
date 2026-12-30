@@ -11,6 +11,7 @@
 //	clearing  until the claim names nobody any more
 //	standing  on the node that stands by: it has what the teller keeps, and watches
 //	taking    from before it first tries to take the home over, until it has or cannot
+//	leaving   from before it first takes away what it made for the home, until that is gone
 //	taken     over: the home is the other's, by its claim
 //	cleared   over: the node stands by no more
 //
@@ -153,12 +154,14 @@ type under struct {
 	over chan struct{}
 
 	// These are the Standbys' mu's: the standby as its row has it, why its last step
-	// failed, why the home did not open as it was last taken over, what the home's
+	// failed, why the home did not open as it was last taken over, why this node leaves
+	// it, what the home's
 	// teller keeps by its own last word and the opening it was so after, and since when
 	// the claim stands.
 	store.Stand
 	why    string
 	shut   string
+	left   string
 	now    store.Custody
 	covers int64
 	watch  watch
@@ -207,7 +210,8 @@ func Start(config Config) (*Standbys, error) {
 // own is whether this node is one of the two, by the state that the row is in too.
 // hostd.db may be a copy of another node's: what that has to say is not this one's.
 func (e *Standbys) own(row store.Stand) bool {
-	if row.State == store.StandbyStanding || row.State == store.StandbyTaking {
+	switch row.State {
+	case store.StandbyStanding, store.StandbyTaking, store.StandbyLeaving:
 		return row.Node == e.self
 	}
 	return row.Primary == e.self
@@ -740,6 +744,11 @@ func heeds(row store.Stand, now *said) (store.Stand, bool) {
 
 // stands is what there is to do on the node that stands by.
 func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error {
+	if row.State == store.StandbyLeaving {
+		// It was begun, and this node ended, or not all of it went. The other node is told
+		// once it is over (clears), if it does not know.
+		return e.leaves(ctx, t, row, "")
+	}
 	claim, version, err := e.looksAt(ctx, t, row.Home)
 	if err != nil {
 		return err
@@ -917,12 +926,27 @@ func (e *Standbys) awaits(ctx context.Context, t *under, row store.Stand) (err e
 }
 
 // leaves takes away what is here of a home that this node is not to stand by for
-// any more, which the caller knows not to be this node's.
+// any more, which the caller knows not to be this node's. That it does is on the disk
+// first: nobody takes the home over from then on, and where this ends in the middle it goes
+// on by itself, with a home that may be gone by then. Asked again of one that is leaving it
+// is over since why it was at first.
 func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why string) error {
+	if row.State != store.StandbyLeaving {
+		row.State, row.Pinned = store.StandbyLeaving, ""
+		if err := e.is(t, row); err != nil {
+			return err
+		}
+		e.mu.Lock()
+		t.left = why
+		e.mu.Unlock()
+	}
 	if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
-		return err
+		return fmt.Errorf("this node stands by no more, and not all that it made for the home is gone: %w", err)
 	}
 	row.State = store.StandbyCleared
+	e.mu.Lock()
+	why = t.left
+	e.mu.Unlock()
 	return e.ends(t, row, why)
 }
 

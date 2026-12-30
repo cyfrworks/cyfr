@@ -476,7 +476,8 @@ of the home there once it hears of it. The home is closed for this once.
 Typed on the node that stands by it does the same from there: what was made of the
 home there is deleted, and the node that has the home clears its claim once it hears
 of it. The home itself is left as it is. It is refused there while a takeover that
-began may still come to something.
+began may still come to something. Where not all of it can be deleted it goes on by
+itself, also once cyfr-hostd is started again.
 
 What the home's programs keep on the node that stands by is the home's, which was
 placed there: it stays, and goes with the home.
@@ -492,8 +493,9 @@ another node that this one does, the oldest first, those that are over too.
 STATE is, on the node that has the home, naming (its claim does not name the other
 node yet), named (it does), or clearing (it names it still). On the node that
 stands by it is standing, or taking from when a takeover began until the home is
-open there: ` + "`standby takeover`" + ` again goes on with one that failed. Afterwards it is
-taken (that node took the home over) or cleared.
+open there: ` + "`standby takeover`" + ` again goes on with one that failed. It is leaving
+while that node takes away what it made for a home that it stands by for no more.
+Afterwards it is taken (that node took the home over) or cleared.
 
 KEYS is whether the node that stands by has what the home's teller keeps: current,
 behind (what that keeps is another by now), or none. UNCHANGED is how long the

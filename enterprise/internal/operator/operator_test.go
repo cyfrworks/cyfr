@@ -240,6 +240,8 @@ func (n *node) Standbys() ([]standby.Listed, error) {
 		row(one, "home.example", otherNode, unknownNode, store.StandbyNamed, first, second, 0, ""),
 		row(two, "refuses.example", unknownNode, otherNode, store.StandbyStanding, second, second, 12345*time.Millisecond, ""),
 		row(two, "refuses.example", unknownNode, otherNode, store.StandbyCleared, store.Custody{}, store.Custody{}, 0, "no room"),
+		// Its home has no row any more, and it is not over.
+		row("cdefghijklmnopqr", "leaves.example", unknownNode, otherNode, store.StandbyLeaving, second, second, 0, "a folder is not to be deleted"),
 	}, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -179,6 +180,57 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 		t.Errorf("it is %+v", is)
 	}
 	refused(second, "start cyfr-hostd first", "standby", "clear", home)
+}
+
+// What a node made for a home that it stands by for no more is gone but for a certificate, which
+// cannot be deleted. The command goes on with that as it is typed again, by the home's name, and
+// by itself once cyfr-hostd is started again; and the other node is trusted for as long.
+func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
+	t.Parallel()
+	for _, again := range []bool{false, true} {
+		t.Run(fmt.Sprintf("started again: %v", again), func(t *testing.T) {
+			t.Parallel()
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			to := knows(t, first, second)
+			from := knows(t, second, first)
+			does(t, first, "home", "replicate", home)
+			does(t, first, "standby", "set", home, "--to", to)
+			a.ask("home.example")
+			current(t, first, second)
+			stays := filepath.Join(second, "certs", "home.example")
+			if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				refuses(t, second, "goes on by itself", "standby", "clear", "home.example")
+				if is := standsBy(t, second); is.State != "leaving" {
+					t.Errorf("it is listed as %+v", is)
+				}
+				if _, err := os.Lstat(filepath.Join(second, "homes", home)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the home is there: %v", err)
+				}
+			}
+			refuses(t, second, "stands by for a home", "node", "untrust", from)
+			if again {
+				b.ends(b.terminate)
+			}
+			if err := os.RemoveAll(stays); err != nil {
+				t.Fatal(err)
+			}
+			if again {
+				// It takes such a certificate away by itself as it starts.
+				b = must(t, second, others...)
+			}
+			eventually(t, "it is over", func() bool { return standsBy(t, second).State == "cleared" && standsBy(t, first).State == "cleared" })
+			does(t, second, "node", "untrust", from)
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
 }
 
 // frozen stops the process and all that it started, and is what has them go on: a

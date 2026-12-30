@@ -324,7 +324,7 @@ func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 // nothing is left that is to be deleted.
 func whose(tx *sql.Tx, home string) (own bool, has string, err error) {
 	err = tx.QueryRow(`SELECT NOT `+theirs+`, coalesce(
-		(SELECT primary_node FROM standbys WHERE home_id = homes.id AND standbys.state = 'standing'),
+		(SELECT primary_node FROM standbys WHERE home_id = homes.id AND standbys.state IN ('standing', 'leaving')),
 		(SELECT from_node FROM transfers WHERE home_id = homes.id AND transfers.state = 'preparing'), '') FROM homes WHERE id = ?`, home).Scan(&own, &has)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", nil

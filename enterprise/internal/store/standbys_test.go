@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-var standing = []StandbyState{StandbyNaming, StandbyNamed, StandbyClearing, StandbyStanding, StandbyTaking}
+var standing = []StandbyState{StandbyNaming, StandbyNamed, StandbyClearing, StandbyStanding, StandbyTaking, StandbyLeaving}
 
 func stand(id, home string) Stand {
 	return Stand{ID: id, Home: home, Host: home + ".example", Primary: node("one").ID, Node: node("two").ID, State: StandbyNaming, Started: 1789305249602}

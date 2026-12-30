@@ -1788,6 +1788,39 @@
       "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\n"
     },
     {
+      "why": "one that goes on, whose home is gone here already",
+      "args": [
+        "standby",
+        "clear",
+        "leaves.example"
+      ],
+      "exit": 0,
+      "stdout": "cleared: cdefghijklmnopqr leaves.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "the same, by its id",
+      "args": [
+        "standby",
+        "clear",
+        "cdefghijklmnopqr"
+      ],
+      "exit": 0,
+      "stdout": "cleared: cdefghijklmnopqr leaves.example\n",
+      "stderr": ""
+    },
+    {
+      "why": "and no other command finds it",
+      "args": [
+        "standby",
+        "takeover",
+        "leaves.example"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cyfr-hostd: no home has this name\n"
+    },
+    {
       "why": "a home is taken over",
       "args": [
         "standby",
@@ -1816,7 +1849,7 @@
         "list"
       ],
       "exit": 0,
-      "stdout": "HOME              HOST             PRIMARY                           STANDBY                           STATE     KEYS     UNCHANGED  STARTED               WHY\nabcdefghijklmnop  home.example     0123456789abcdef0123456789abcdef  ffffffffffffffffffffffffffffffff  named     behind   -          2027-01-01T00:00:00Z  -\nqrstuvwxyz234567  refuses.example  ffffffffffffffffffffffffffffffff  0123456789abcdef0123456789abcdef  standing  current  12s        2027-01-01T00:00:00Z  -\nqrstuvwxyz234567  refuses.example  ffffffffffffffffffffffffffffffff  0123456789abcdef0123456789abcdef  cleared   none     -          2027-01-01T00:00:00Z  no room\n",
+      "stdout": "HOME              HOST             PRIMARY                           STANDBY                           STATE     KEYS     UNCHANGED  STARTED               WHY\nabcdefghijklmnop  home.example     0123456789abcdef0123456789abcdef  ffffffffffffffffffffffffffffffff  named     behind   -          2027-01-01T00:00:00Z  -\nqrstuvwxyz234567  refuses.example  ffffffffffffffffffffffffffffffff  0123456789abcdef0123456789abcdef  standing  current  12s        2027-01-01T00:00:00Z  -\nqrstuvwxyz234567  refuses.example  ffffffffffffffffffffffffffffffff  0123456789abcdef0123456789abcdef  cleared   none     -          2027-01-01T00:00:00Z  no room\ncdefghijklmnopqr  leaves.example   ffffffffffffffffffffffffffffffff  0123456789abcdef0123456789abcdef  leaving   current  -          2027-01-01T00:00:00Z  a folder is not to be deleted\n",
       "stderr": ""
     },
     {
@@ -1827,7 +1860,7 @@
         "--json"
       ],
       "exit": 0,
-      "stdout": "[\n  {\n    \"home\": \"abcdefghijklmnop\",\n    \"host\": \"home.example\",\n    \"primary\": \"0123456789abcdef0123456789abcdef\",\n    \"standby\": \"ffffffffffffffffffffffffffffffff\",\n    \"state\": \"named\",\n    \"keys\": \"behind\",\n    \"unchanged_ms\": null,\n    \"started_at\": 1798761600000\n  },\n  {\n    \"home\": \"qrstuvwxyz234567\",\n    \"host\": \"refuses.example\",\n    \"primary\": \"ffffffffffffffffffffffffffffffff\",\n    \"standby\": \"0123456789abcdef0123456789abcdef\",\n    \"state\": \"standing\",\n    \"keys\": \"current\",\n    \"unchanged_ms\": 12345,\n    \"started_at\": 1798761600000\n  },\n  {\n    \"home\": \"qrstuvwxyz234567\",\n    \"host\": \"refuses.example\",\n    \"primary\": \"ffffffffffffffffffffffffffffffff\",\n    \"standby\": \"0123456789abcdef0123456789abcdef\",\n    \"state\": \"cleared\",\n    \"keys\": \"none\",\n    \"unchanged_ms\": null,\n    \"started_at\": 1798761600000,\n    \"why\": \"no room\"\n  }\n]\n",
+      "stdout": "[\n  {\n    \"home\": \"abcdefghijklmnop\",\n    \"host\": \"home.example\",\n    \"primary\": \"0123456789abcdef0123456789abcdef\",\n    \"standby\": \"ffffffffffffffffffffffffffffffff\",\n    \"state\": \"named\",\n    \"keys\": \"behind\",\n    \"unchanged_ms\": null,\n    \"started_at\": 1798761600000\n  },\n  {\n    \"home\": \"qrstuvwxyz234567\",\n    \"host\": \"refuses.example\",\n    \"primary\": \"ffffffffffffffffffffffffffffffff\",\n    \"standby\": \"0123456789abcdef0123456789abcdef\",\n    \"state\": \"standing\",\n    \"keys\": \"current\",\n    \"unchanged_ms\": 12345,\n    \"started_at\": 1798761600000\n  },\n  {\n    \"home\": \"qrstuvwxyz234567\",\n    \"host\": \"refuses.example\",\n    \"primary\": \"ffffffffffffffffffffffffffffffff\",\n    \"standby\": \"0123456789abcdef0123456789abcdef\",\n    \"state\": \"cleared\",\n    \"keys\": \"none\",\n    \"unchanged_ms\": null,\n    \"started_at\": 1798761600000,\n    \"why\": \"no room\"\n  },\n  {\n    \"home\": \"cdefghijklmnopqr\",\n    \"host\": \"leaves.example\",\n    \"primary\": \"ffffffffffffffffffffffffffffffff\",\n    \"standby\": \"0123456789abcdef0123456789abcdef\",\n    \"state\": \"leaving\",\n    \"keys\": \"current\",\n    \"unchanged_ms\": null,\n    \"started_at\": 1798761600000,\n    \"why\": \"a folder is not to be deleted\"\n  }\n]\n",
       "stderr": ""
     },
     {
@@ -1860,7 +1893,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd standby clear HOME [--root FOLDER]\n\nHas no node stand by for the home any more, and answers once the home's claim says\nso: from then on no other node can take it over. The other node deletes what was made\nof the home there once it hears of it. The home is closed for this once.\n\nTyped on the node that stands by it does the same from there: what was made of the\nhome there is deleted, and the node that has the home clears its claim once it hears\nof it. The home itself is left as it is. It is refused there while a takeover that\nbegan may still come to something.\n\nWhat the home's programs keep on the node that stands by is the home's, which was\nplaced there: it stays, and goes with the home.\n\nIt takes a cyfr-hostd that serves the homes, and object storage that answers.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd standby clear HOME [--root FOLDER]\n\nHas no node stand by for the home any more, and answers once the home's claim says\nso: from then on no other node can take it over. The other node deletes what was made\nof the home there once it hears of it. The home is closed for this once.\n\nTyped on the node that stands by it does the same from there: what was made of the\nhome there is deleted, and the node that has the home clears its claim once it hears\nof it. The home itself is left as it is. It is refused there while a takeover that\nbegan may still come to something. Where not all of it can be deleted it goes on by\nitself, also once cyfr-hostd is started again.\n\nWhat the home's programs keep on the node that stands by is the home's, which was\nplaced there: it stays, and goes with the home.\n\nIt takes a cyfr-hostd that serves the homes, and object storage that answers.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -1871,7 +1904,7 @@
         "clear"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd standby clear HOME [--root FOLDER]\n\nHas no node stand by for the home any more, and answers once the home's claim says\nso: from then on no other node can take it over. The other node deletes what was made\nof the home there once it hears of it. The home is closed for this once.\n\nTyped on the node that stands by it does the same from there: what was made of the\nhome there is deleted, and the node that has the home clears its claim once it hears\nof it. The home itself is left as it is. It is refused there while a takeover that\nbegan may still come to something.\n\nWhat the home's programs keep on the node that stands by is the home's, which was\nplaced there: it stays, and goes with the home.\n\nIt takes a cyfr-hostd that serves the homes, and object storage that answers.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd standby clear HOME [--root FOLDER]\n\nHas no node stand by for the home any more, and answers once the home's claim says\nso: from then on no other node can take it over. The other node deletes what was made\nof the home there once it hears of it. The home is closed for this once.\n\nTyped on the node that stands by it does the same from there: what was made of the\nhome there is deleted, and the node that has the home clears its claim once it hears\nof it. The home itself is left as it is. It is refused there while a takeover that\nbegan may still come to something. Where not all of it can be deleted it goes on by\nitself, also once cyfr-hostd is started again.\n\nWhat the home's programs keep on the node that stands by is the home's, which was\nplaced there: it stays, and goes with the home.\n\nIt takes a cyfr-hostd that serves the homes, and object storage that answers.\n\nHOME is a home's id, or its hostname.\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -1882,7 +1915,7 @@
         "--help"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd standby list [--json] [--root FOLDER]\n\nPrints every home of this node that another stands by for, and every one of\nanother node that this one does, the oldest first, those that are over too.\n\nSTATE is, on the node that has the home, naming (its claim does not name the other\nnode yet), named (it does), or clearing (it names it still). On the node that\nstands by it is standing, or taking from when a takeover began until the home is\nopen there: `standby takeover` again goes on with one that failed. Afterwards it is\ntaken (that node took the home over) or cleared.\n\nKEYS is whether the node that stands by has what the home's teller keeps: current,\nbehind (what that keeps is another by now), or none. UNCHANGED is how long the\nhome's claim has stood as it is, on the node that stands by, by its own clock: one\nthat is at work changes it every few seconds.\n\nWHY is what it waits for, or why it is over. It is known to the cyfr-hostd that\nserves, for as long as it does.\n\n--json prints the same for a program: home, host, primary, standby, state, keys,\nunchanged_ms, started_at in Unix milliseconds, and why.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd standby list [--json] [--root FOLDER]\n\nPrints every home of this node that another stands by for, and every one of\nanother node that this one does, the oldest first, those that are over too.\n\nSTATE is, on the node that has the home, naming (its claim does not name the other\nnode yet), named (it does), or clearing (it names it still). On the node that\nstands by it is standing, or taking from when a takeover began until the home is\nopen there: `standby takeover` again goes on with one that failed. It is leaving\nwhile that node takes away what it made for a home that it stands by for no more.\nAfterwards it is taken (that node took the home over) or cleared.\n\nKEYS is whether the node that stands by has what the home's teller keeps: current,\nbehind (what that keeps is another by now), or none. UNCHANGED is how long the\nhome's claim has stood as it is, on the node that stands by, by its own clock: one\nthat is at work changes it every few seconds.\n\nWHY is what it waits for, or why it is over. It is known to the cyfr-hostd that\nserves, for as long as it does.\n\n--json prints the same for a program: home, host, primary, standby, state, keys,\nunchanged_ms, started_at in Unix milliseconds, and why.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
@@ -1893,7 +1926,7 @@
         "list"
       ],
       "exit": 0,
-      "stdout": "usage: cyfr-hostd standby list [--json] [--root FOLDER]\n\nPrints every home of this node that another stands by for, and every one of\nanother node that this one does, the oldest first, those that are over too.\n\nSTATE is, on the node that has the home, naming (its claim does not name the other\nnode yet), named (it does), or clearing (it names it still). On the node that\nstands by it is standing, or taking from when a takeover began until the home is\nopen there: `standby takeover` again goes on with one that failed. Afterwards it is\ntaken (that node took the home over) or cleared.\n\nKEYS is whether the node that stands by has what the home's teller keeps: current,\nbehind (what that keeps is another by now), or none. UNCHANGED is how long the\nhome's claim has stood as it is, on the node that stands by, by its own clock: one\nthat is at work changes it every few seconds.\n\nWHY is what it waits for, or why it is over. It is known to the cyfr-hostd that\nserves, for as long as it does.\n\n--json prints the same for a program: home, host, primary, standby, state, keys,\nunchanged_ms, started_at in Unix milliseconds, and why.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
+      "stdout": "usage: cyfr-hostd standby list [--json] [--root FOLDER]\n\nPrints every home of this node that another stands by for, and every one of\nanother node that this one does, the oldest first, those that are over too.\n\nSTATE is, on the node that has the home, naming (its claim does not name the other\nnode yet), named (it does), or clearing (it names it still). On the node that\nstands by it is standing, or taking from when a takeover began until the home is\nopen there: `standby takeover` again goes on with one that failed. It is leaving\nwhile that node takes away what it made for a home that it stands by for no more.\nAfterwards it is taken (that node took the home over) or cleared.\n\nKEYS is whether the node that stands by has what the home's teller keeps: current,\nbehind (what that keeps is another by now), or none. UNCHANGED is how long the\nhome's claim has stood as it is, on the node that stands by, by its own clock: one\nthat is at work changes it every few seconds.\n\nWHY is what it waits for, or why it is over. It is known to the cyfr-hostd that\nserves, for as long as it does.\n\n--json prints the same for a program: home, host, primary, standby, state, keys,\nunchanged_ms, started_at in Unix milliseconds, and why.\n\n--root FOLDER is the folder of hostd.db and of the homes (default /var/lib/cyfr-hostd).\n",
       "stderr": ""
     },
     {
