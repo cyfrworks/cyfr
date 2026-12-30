@@ -82,6 +82,7 @@ pub mod webhook {
                 ("starts.thread.thread", "Writes in the thread"),
                 ("title", "Called"),
             ],
+            whether: &[],
             as_written: &["sent.prefix", "starts.reagent.input"],
             summary: "Let another service start something by sending to an address of its own.",
             args_schema: None,
@@ -155,6 +156,7 @@ pub mod webhook {
                 kind: "webhook",
             }),
             labels: &[("webhook", "Webhook")],
+            whether: &[],
             as_written: &[],
             summary: "End a webhook for good.",
             args_schema: Some(
@@ -244,6 +246,7 @@ pub mod webhook {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            whether: &[],
             as_written: &[],
             summary: "What other services start for you by sending to an address.",
             args_schema: Some(

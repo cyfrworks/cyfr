@@ -583,6 +583,24 @@ fn of_operations() -> Vec<Planted> {
             "fresh needs the external plane: nobody else can sign",
         ),
         (
+            "signed for, and a turn's without its person asked each time",
+            vec![
+                op("planes", json!(["external", "turn"])),
+                op("turn_approval", json!("scoped")),
+                op("fresh", fresh.clone()),
+            ],
+            "what is signed for and open to a turn has its person asked each time: it needs \
+             turn_approval: once_only",
+        ),
+        (
+            "signed for, and open to a run",
+            vec![
+                op("planes", json!(["external", "run"])),
+                op("fresh", fresh.clone()),
+            ],
+            "what is signed for is not open to a run: nobody would be asked",
+        ),
+        (
             "a keyed read",
             vec![op("effect", json!("read"))],
             "a read is asked again as it is: replay: keyed is for what does something",
@@ -681,6 +699,45 @@ fn of_operations() -> Vec<Planted> {
             "a label for no member",
             vec![op("words/labels/title.other", json!("Other"))],
             "words label an argument there is none of",
+        ),
+        (
+            "whether an argument came that there is none of",
+            vec![op(
+                "words/whether",
+                json!({ "titled": { "of": "other", "label": "Whether" } }),
+            )],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
+        ),
+        (
+            "whether an argument came that is shown itself",
+            vec![op(
+                "words/whether",
+                json!({ "titled": { "of": "title", "label": "Whether" } }),
+            )],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
+        ),
+        (
+            "whether an argument came that always does",
+            vec![op(
+                "words/whether",
+                json!({ "threaded": { "of": "thread", "label": "Whether" } }),
+            )],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
+        ),
+        (
+            "whether an argument came, under an argument's name",
+            vec![
+                op("words/labels", json!({})),
+                op(
+                    "words/whether",
+                    json!({ "title": { "of": "title", "label": "Whether" } }),
+                ),
+            ],
+            "words say whether an argument came that is none, that may not be left out or that \
+             has a label, or say it under an argument's name",
         ),
         (
             "a label for a member alone",
@@ -1180,6 +1237,7 @@ fn what_is_signed_for_names_its_row() {
         ("channel", "sanctum", "channel.create", "channel_pairing"),
         ("channel", "sanctum", "channel.pair", "channel_pairing"),
         ("door", "sanctum", "door.promote", "platform_admin_marking"),
+        ("entry", "compendium", "entry.publish", "publication"),
         (
             "pairing",
             "sanctum",
@@ -1725,6 +1783,9 @@ fn every_rule_has_a_violation_planted() {
     );
 }
 
+const SIGNED_EACH_TIME: &str = "what is signed for and open to a turn has its person asked each \
+                                time: it needs turn_approval: once_only";
+
 /// What a turn is to publish is its person's to allow each time, whatever
 /// they allowed before. It is so of the one name, and of no other write.
 #[test]
@@ -1734,17 +1795,25 @@ fn what_a_turn_publishes_is_asked_about_each_time() {
         if approval != "none" {
             changes.push(asked());
         }
+        // Its person signs for it too, where they publish it themselves.
+        if name == "entry.publish" {
+            changes.push(op("fresh", json!("publication")));
+        }
         let refused = named("entry", "compendium", name, changes);
         let said = said_of(&refused, name);
         said.into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
     for approval in ["none", "scoped"] {
-        assert_eq!(publishes("entry.publish", approval), [PUBLISHES]);
+        assert_eq!(
+            publishes("entry.publish", approval),
+            [PUBLISHES, SIGNED_EACH_TIME]
+        );
         assert_eq!(publishes("entry.pull", approval), [] as [&str; 0]);
     }
     assert_eq!(publishes("entry.publish", "once_only"), [] as [&str; 0]);
-    // Nobody's turn does it, so there is nobody to ask.
-    assert_eq!(named("entry", "compendium", "entry.publish", vec![]), "");
+    // Nobody's turn does it, so there is nobody to ask: its person signs.
+    let signed = vec![op("fresh", json!("publication"))];
+    assert_eq!(named("entry", "compendium", "entry.publish", signed), "");
 }
 
 /// A caller class that a chat is of goes with a chat's ceiling, both ways:

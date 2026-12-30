@@ -41,7 +41,7 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; refused?: { op: string; args: Record<string, unknown> } } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
 export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;
@@ -67,10 +67,17 @@ export function portTransport(port: Pick<MessagePort, "postMessage" | "start"> &
   };
 }
 
+/** A call of this application's that its person signed for and the home then refused, with what it was sent with and why, in the home's words. */
+export interface Handed {
+  op: string;
+  args: Record<string, unknown>;
+  why: string;
+}
+
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message may carry a draft, and the page its person was on. A new session or activation sets `restarted`. */
-  home(home: Home, more: { draft?: string; page?: Page; restarted: boolean }): void;
+  /** The home as it changes. The first message may carry a draft, and the page its person was on. Any may carry a call that is handed back, once. A new session or activation sets `restarted`. */
+  home(home: Home, more: { draft?: string; page?: Page; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
   closed(refusal: Refusal): void;
@@ -173,7 +180,9 @@ export class HostBridge {
         for (const msg of waiting) this.post(msg);
       }
       const page = first ? PAGES.find((name) => name === message.page) : undefined;
-      this.#to.home(home, { ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), restarted });
+      const { refused } = message;
+      const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};
+      this.#to.home(home, { ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...handed, restarted });
       return;
     }
     if (message.t === "sys_state") return this.#to.heard(message as { t: "sys_state"; open: boolean; waiting: number });

@@ -1334,3 +1334,35 @@ test("a call that another card is asked for is signed for again in the tab that 
   stranger.button("Sign").click();
   assert.deepEqual([stranger.left, stranger.dialog.textContent.includes("Something changed"), stranger.dialog.textContent.includes(elsewhere().message)], [[], false, true]);
 });
+
+test("a publication whose connection goes while it is at work is asked again under its key and its card, and its person is told what the home says became of the first", async () => {
+  const refused = { class: "forbidden", reason: "publishing_refused", message: "The registry did not take this.", stage: "handler" };
+  const atWork = { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" };
+  for (const refusal of [refused, atWork]) {
+    const { sync, home, clock } = wired();
+    sync.start();
+    home.greet();
+    const page = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
+    page.session(SESSION);
+    page.hearing();
+    const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` };
+    const waits = page.held("entry.publish", args, "k1", new AbortController().signal, "app1");
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+    await settle();
+    void page.heard({ ...fresh, state: "settled", verdict: "sign", revision: 4 });
+    await settle();
+    const calls = () => home.sent.filter(({ t, op }) => t === "call" && op === "entry.publish").map(({ idem, confirmation }) => [idem, confirmation]);
+    assert.deepEqual(calls().at(-1), ["k1", fresh.card]);
+    // It is at work at the home. The connection goes, and comes back.
+    home.last.heard.close();
+    clock.advance(250);
+    home.greet();
+    await settle();
+    // The new connection is sent the one call, as it was.
+    assert.deepEqual(calls(), [["k1", fresh.card]]);
+    home.say({ t: "ret", id: home.sent.filter(({ t }) => t === "call").at(-1)?.id, refusal });
+    await settle();
+    // Not that it was done in another window: what the home says the first came to, or that it is still at work.
+    assert.deepEqual(await waits, { refusal });
+  }
+});

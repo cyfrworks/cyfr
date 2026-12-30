@@ -21,7 +21,7 @@ type Json = Record<string, any>;
 function setup(answers: Record<string, unknown>) {
   page();
   const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
-  return { kernel, ground: { kernel: kernel.as, go() {} } as unknown as Ground };
+  return { kernel, ground: { kernel: kernel.as, go() {}, handed: () => undefined } as unknown as Ground };
 }
 const rest = async () => {
   for (let turn = 0; turn < 8; turn++) await settle();

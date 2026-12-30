@@ -532,6 +532,54 @@ test("back from the account's pages, only the tab that asked settles the card an
   for (const kernel of [origin, stranger, plain]) kernel.end();
 });
 
+test("whoever comes back from signing for a publication hears how it ended: where it is public, whether this call put its signature beside it, did not or is not known, and that a version was taken down", async () => {
+  const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}`, signature: "{}" };
+  const { signature: _, ...made } = args;
+  const where = `${args.entry} at ${args.registry}, as ${args.digest}`;
+  const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
+  const no = (reason: string, message: string, class_ = "conflict") => ({ refusal: { class: class_, reason, message, stage: "handler" } });
+  const NOT_YET = "This version is public, but its signature is not beside it yet. Publish it again to finish.";
+  const UNKNOWN = "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it is not known. Publish it again to make sure.";
+  const DOWN = "The registry took this version down. It is not public there, and takes nothing more.";
+  const cases: [outcome: Json, title: string, says: string][] = [
+    [{ ok: { published: { ...made, signed: true } } }, "Published, signed", `${where}. Its signature is public beside it.`],
+    // What this call did: a signature that stands beside the version from a call before is not said to be missing.
+    [{ ok: { published: { ...made, signed: false } } }, "The version is public", `You sent no signature this time. It is ${where}.`],
+    [no("signature_not_published", NOT_YET, "unavailable"), "Published, without its signature", `${NOT_YET} It is ${where}.`],
+    [no("signatures_full", "This one was not added."), "Published, without this signature", `This one was not added. It is ${where}.`],
+    [no("signature_unknown", UNKNOWN, "uncertain"), "Published, signature not known", `${UNKNOWN} It is ${where}.`],
+    [no("release_not_taken", DOWN), "The registry took this version down", `${DOWN} It is ${where}.`],
+    [no("release_not_there", "It has none such."), "The registry has this version no more", `It has none such. It is ${where}.`],
+    // The same call again, of which the home cannot say what the first came to: never that it was done.
+    [no("call_in_progress", "This is still being done. Ask again in a moment.", "unavailable"), "Whether this was published is not known", `Your CYFR is still publishing it. ${look}`],
+    [no("answer_lost", "What was asked may or may not have happened.", "uncertain"), "Whether this was published is not known", look],
+    [no("confirmation_used", "This confirmation was already used."), "Whether this was published is not known", `Another window sent it, and what became of it is said there. ${look}`],
+    // Once the release was handed over, anything but that it was taken or a plain no is not known.
+    [no("release_unknown", "No clear answer.", "uncertain"), "Whether this was published is not known", `The registry was handed it and gave no clear answer. ${look}`],
+    [no("send_uncertain", "The request may or may not have been sent.", "uncertain"), "Whether this was published is not known", `No answer came from the registry. ${look}`],
+    // Nothing is public of what the registry refused, or could not answer before the release was handed over.
+    [no("registry_unavailable", "The registry gave no answer just now. Try again later.", "unavailable"), "That was not done", "The registry gave no answer just now. Try again later."],
+    [no("publishing_refused", "The registry did not take this.", "forbidden"), "That was not done", "The registry did not take this."],
+  ];
+  for (const [outcome, title, says] of cases) {
+    const store = new FakeStore();
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "entry.publish", args, idem: "k1", session_id: SESSION } }));
+    store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
+    const back = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+    back.home.greet();
+    await settle();
+    back.home.say({ t: "ret", id: (calledBy(back.home).at(-1) as Json).id, ok: {} });
+    await settle();
+    const again = calledBy(back.home).at(-1) as Json;
+    assert.deepEqual([again.op, again.args, again.idem, again.confirmation], ["entry.publish", args, "k1", CARD]);
+    back.home.say({ t: "ret", id: again.id, ...outcome });
+    await settle();
+    const said = back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
+    assert.deepEqual([back.form.open, said.slice(0, 2)], [true, [title, says]], title);
+    back.end();
+  }
+});
+
 /** A tab that comes back from the account's pages with a signature for the call `kept`, into the session `session`. */
 async function comesBack(kept: Json, session = SESSION) {
   const store = new FakeStore();
@@ -572,7 +620,7 @@ test("a call of the application's that is refused once it was signed for is hand
   };
   // The application that asked hears its home first, and then once more with its own call, as it was sent. The kernel says why it was refused.
   const mine = await returns("app1", "app1", { refusal: no });
-  assert.deepEqual([mine.told(), mine.said], [[undefined, kept], ["That was not done", no.message]]);
+  assert.deepEqual([mine.told(), mine.said], [[undefined, { ...kept, why: no.message }], ["That was not done", no.message]]);
   // An application that takes the focus under the kernel's word of it is taken down, as any is. The call is kept for it all the same: the one that is loaded anew, once that word is closed, hears of it.
   const taken = await (async () => {
     const store = new FakeStore();
@@ -596,14 +644,14 @@ test("a call of the application's that is refused once it was signed for is hand
     await until(() => anew.messages.some(({ refused }) => refused));
     return { kernel, told: anew.messages.flatMap(({ refused }) => (refused ? [refused] : [])) };
   })();
-  assert.deepEqual(taken.told, [kept]);
+  assert.deepEqual(taken.told, [{ ...kept, why: no.message }]);
   taken.kernel.end();
   // It is told once: whatever its home says after says nothing of it, and neither does the tab, loaded anew.
   mine.kernel.home.last.heard.close();
   mine.kernel.clock.advance(250);
   mine.kernel.home.greet("app1");
   await settle();
-  assert.deepEqual([mine.told().filter(Boolean), mine.kernel.store.getItem("cyfr.waiting")], [[kept], "{}"]);
+  assert.deepEqual([mine.told().filter(Boolean), mine.kernel.store.getItem("cyfr.waiting")], [[{ ...kept, why: no.message }], "{}"]);
   mine.kernel.end();
   // Another application than the one that asked is told nothing of it, and neither is any of what the kernel asked for itself.
   for (const [from, app] of [["app1", "app2"], [undefined, "app1"]] as const) {
@@ -1787,7 +1835,7 @@ test("only what the home itself refused is handed back, also where it was too bu
       await settle();
       const returned = seen.messages.flatMap(({ refused }) => refused ? [refused] : []);
       t.diagnostic(JSON.stringify({ kind, count: returned.length, says: kernel.said(), open: kernel.system.open }));
-      assert.deepEqual(returned, ["declined", "busy", "closing"].includes(kind) ? [{ op: repeated.op, args: repeated.args }] : [], kind);
+      assert.deepEqual(returned, ["declined", "busy", "closing"].includes(kind) ? [{ op: repeated.op, args: repeated.args, why: reply.refusal.message }] : [], kind);
       kernel.end();
     });
   }
@@ -1902,7 +1950,7 @@ test("a refused call is handed to the first frame of its application that speaks
   loaded.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 1 });
   await until(() => loaded.messages.some(m => m.t === "home") && k.status.textContent === "");
   await settle();
-  assert.deepEqual(loaded.messages.filter(m => m.t === "home" && m.refused).map(m => m.refused), [{ op: "pairing.remove", args: { device: "key-1" } }]);
+  assert.deepEqual(loaded.messages.filter(m => m.t === "home" && m.refused).map(m => m.refused), [{ op: "pairing.remove", args: { device: "key-1" }, why: "Correct this." }]);
   k.end();
 });
 
@@ -1939,7 +1987,7 @@ test("a refused call is handed over once the last of the kernel's dialogs has cl
     assert.deepEqual(loaded.messages.filter(m => m.t === "sys_state").at(-1)?.waiting, withCard ? 1 : 0);
     const got = loaded.messages.filter(m => m.refused).map(m => m.refused);
     t.diagnostic(JSON.stringify({ withCard, got, frames: k.fetched() }));
-    assert.deepEqual(got, [call]);
+    assert.deepEqual(got, [{ ...call, why: "Correct this." }]);
     k.end();
   });
 });

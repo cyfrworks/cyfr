@@ -492,6 +492,7 @@ impl Builds {
             from: None,
             functions: None,
             log,
+            release: None,
             webhook: None,
         };
         let call = self.admit::<EntryInspect>(args).await;

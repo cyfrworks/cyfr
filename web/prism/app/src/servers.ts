@@ -6,10 +6,11 @@
 
 import { button, el } from "./dom.ts";
 import type { At, FailingFor, Patterns, ServerState } from "./gen/toolserver.ts";
+import { Refused } from "./kernel.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
-import { credentialChoices } from "./settings/credentials.ts";
+import { credentialChoices, listed } from "./settings/credentials.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
 
@@ -89,6 +90,12 @@ export function servers(ground: Ground, page: Page): void {
     offers = undefined;
     return detail.chooses();
   };
+  /** The form that stands in the detail, and what it is there for. */
+  let editing: { form: HTMLElement; says: string } | undefined;
+  /** `form` was to be shown: one that another took the place of meanwhile stands nowhere. */
+  const edits = (form: HTMLElement, says = "A change is open"): void => {
+    if (form.isConnected) editing = { form, says };
+  };
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
@@ -104,6 +111,7 @@ export function servers(ground: Ground, page: Page): void {
         const form = page.form("toolserver.update", fieldsOf(has, is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shows(form);
+        edits(form);
       };
       const meta = el("span", { class: "setting-meta" });
       const tells = (stands: Stands) => {
@@ -177,14 +185,72 @@ export function servers(ground: Ground, page: Page): void {
     });
     form.setAttribute("open", "");
     shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));
+    edits(form, `${title} is open to try`);
   }
-  const connect = page.form(
-    "toolserver.create",
-    [{ name: "server", like: "search" }, ...fieldsOf(has)],
-    (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
-    () => list.again(),
-  );
-  page.add(part("Your servers", list.element, connect), detail.element);
+  /** The form that connects a server, begun empty or `filled` in with what was handed back, for a server of that name. */
+  const connects = (filled?: { server: string; at: At; tools?: Patterns }) =>
+    page.form(
+      "toolserver.create",
+      [{ name: "server", like: "search", value: filled?.server ?? "" }, ...fieldsOf(has, filled)],
+      (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
+      () => list.again(),
+    );
+  /** The form that connects a server, as it stands now. */
+  let connect = connects();
+  const connecting = el("div", {}, connect);
+  /** What was sent of a server, as text to take over by hand: its credential by what it is called. */
+  const sentOf = ({ at, tools }: { at: At; tools?: Patterns }, called: (entry: string) => string, server?: string) =>
+    facts({
+      ...(server === undefined ? {} : { server }),
+      reached: "url" in at ? at.url.url : `Program: ${at.program}`,
+      credential: "url" in at && at.url.attached ? `${called(at.url.attached.entry)}, in ${at.url.attached.header}${at.url.attached.template ? ` as ${at.url.attached.template}` : ""}` : "None",
+      tools: tools ? tools.join(", ") || "None" : "All it offers",
+    });
+  /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
+  const unleft = (): string | undefined => {
+    const open = editing?.form.isConnected && editing.form.hasAttribute("open") ? editing.says : connect.hasAttribute("open") ? "Connect this server is open" : undefined;
+    return open && `${open}, and what you filled in there is still there. Send or close it, and then open this again.`;
+  };
+  /**
+   * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
+   * server at the revision it was sent for, and the credential it names still the very same. Anywhere else the form opens
+   * on what is there now, and what was sent stands above it as text. Resolves to why it was not opened.
+   */
+  async function reopens(sent: { server: string; seen?: number; at: At; tools?: Patterns }, isWanted: () => boolean): Promise<string | undefined> {
+    const { server, seen, ...filled } = sent;
+    const entry = "url" in filled.at ? filled.at.url.attached?.entry : undefined;
+    const [all, inspected] = await Promise.all([
+      listed(ground),
+      seen === undefined ? undefined : kernel.call("toolserver.inspect", { server }).catch((error: unknown) => (error instanceof Refused && error.refusal.class === "not_found" ? undefined : Promise.reject(error))),
+    ]);
+    // A credential is chosen in the form by what it is called, so the form's own list is read too.
+    if (entry !== undefined) await has.credentials.again();
+    if (!isWanted()) return undefined;
+    if (entry !== undefined && has.credentials.state !== "whole") return "Your credentials could not be read just now.";
+    // Whatever was opened or typed while that was read stays as it is.
+    const open = unleft();
+    if (open) return open;
+    const called = (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that cannot be read any more";
+    const isHeld = entry === undefined || all.some((one) => one.entry === entry);
+    const is = inspected && "server" in inspected ? inspected.server : undefined;
+    if (seen !== undefined && inspected && !is) return "It could not be read just now.";
+    if (is) {
+      const isAsSent = is.revision === seen && isHeld;
+      const { shows } = chooses();
+      const form = page.form("toolserver.update", fieldsOf(has, isAsSent ? filled : is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), list.again()), `Change ${server}`, undefined, { of: () => server });
+      shows(form);
+      edits(form);
+      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `The credential you gave ${server} is not the same any more.` : `${server} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
+      return undefined;
+    }
+    const isAsSent = seen === undefined && isHeld;
+    connect = isAsSent ? connects({ ...filled, server }) : connects();
+    connecting.replaceChildren(connect);
+    page.again(connect, isAsSent ? undefined : { why: seen === undefined ? "The credential you gave it is not the same any more." : `${server} is gone, so this is the form for a new server.`, was: sentOf(filled, called, server) });
+    return undefined;
+  }
+  for (const op of ["toolserver.create", "toolserver.update"] as const) page.hands(op, ({ server }) => server, reopens);
+  page.add(part("Your servers", list.element, connecting), detail.element);
   page.returns(() => {
     void list.again();
     void offers?.list.again();

@@ -206,26 +206,31 @@ pub(super) fn signature(bundle: Part, image: Part) -> Result<Vec<u8>, Refusal> {
 }
 
 /// The manifests an index of an image's referrers lists as signatures, up to
-/// `most`.
-pub(super) fn signatures(index: &[u8], most: usize) -> Vec<Part> {
-    let read = json::read(index).ok();
-    let listed = read.as_ref().and_then(|it| it.get("manifests")?.as_list());
+/// `most`. None where it is no such index: what lists nothing is one, and
+/// what does not read is none.
+pub(super) fn signatures(index: &[u8], most: usize) -> Option<Vec<Part>> {
+    let read = json::read(index).ok()?;
+    let listed = read.get("manifests")?.as_list()?;
     let is_bundle = |it: &&Value| {
         let kind = it.get("artifactType").and_then(Value::as_text);
         kind.is_some_and(|kind| kind.starts_with("application/vnd.dev.sigstore.bundle"))
     };
-    let listed = listed.unwrap_or_default().iter().filter(is_bundle);
-    listed.filter_map(Part::of).take(most).collect()
+    let listed = listed.iter().filter(is_bundle);
+    Some(listed.filter_map(Part::of).take(most).collect())
 }
 
-/// The bundle a signature's manifest holds, if it is of `image`.
-pub(super) fn bundle(manifest: &[u8], image: Digest) -> Option<Part> {
-    let manifest = json::read(manifest).ok()?;
-    let of = Part::of(manifest.get("subject")?)?;
-    let [layer] = manifest.get("layers")?.as_list()? else {
-        return None;
+/// The bundle a signature's manifest holds, if it is of `image`, and none if
+/// it is of another. It fails where the manifest is none that says what it
+/// signs and holds one bundle.
+pub(super) fn bundle(manifest: &[u8], image: Digest) -> Result<Option<Part>, ()> {
+    let manifest = json::read(manifest).map_err(drop)?;
+    let of = manifest.get("subject").and_then(Part::of).ok_or(())?;
+    let layers = manifest.get("layers").and_then(Value::as_list);
+    let [layer] = layers.ok_or(())? else {
+        return Err(());
     };
-    (of.digest == image).then(|| Part::of(layer)).flatten()
+    let bundle = Part::of(layer).ok_or(())?;
+    Ok((of.digest == image).then_some(bundle))
 }
 
 /// The versions a list of tags names.
@@ -244,6 +249,40 @@ mod tests {
 
     fn value(of: &serde_json::Value) -> Value {
         json::read(of.to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_signatures_manifest_is_the_one_the_registry_takes() {
+        let wire = vectors("registry_wire").section("oci");
+        let wire = &wire["signature"];
+        let bytes = |of: &serde_json::Value| of.as_str().unwrap().as_bytes().to_vec();
+        assert_eq!(wire["artifact_type"], BUNDLE);
+        assert_eq!(wire["config_media_type"], EMPTY);
+        assert_eq!(bytes(&wire["config_bytes"]), EMPTY_BYTES);
+        let most = super::super::signature::MAX_BUNDLE_BYTES as u64;
+        assert_eq!(wire["bundle_max_bytes"], most);
+        let example = &wire["example"];
+        let (bundle, release) = (bytes(&example["bundle"]), bytes(&example["release"]));
+        let manifest = signature(Part::to(&bundle), Part::to(&release)).unwrap();
+        assert_eq!(manifest, bytes(&example["manifest"]));
+        assert_eq!(example["digest"], Digest::of(&manifest).to_string());
+        // It is read back as the signature of that release, and of no other.
+        let of = |image: &[u8]| super::bundle(&manifest, Digest::of(image));
+        assert_eq!(of(&release), Ok(Some(Part::to(&bundle))));
+        assert_eq!(of(&bundle), Ok(None));
+        // What is no such manifest fails, and what is no index is none, which
+        // an index of nothing is not.
+        for unread in ["", "<html>", "{}", r#"{"subject":{},"layers":[]}"#] {
+            assert_eq!(
+                super::bundle(unread.as_bytes(), Digest::of(&release)),
+                Err(()),
+                "{unread}"
+            );
+        }
+        for none in ["", "<html>", "[]", r#"{"manifests":{}}"#] {
+            assert_eq!(signatures(none.as_bytes(), 8), None, "{none}");
+        }
+        assert_eq!(signatures(br#"{"manifests":[]}"#, 8), Some(Vec::new()));
     }
 
     #[test]
@@ -339,8 +378,9 @@ mod tests {
 
         let of = Part::to(&written);
         let signed = signature(Part::to(b"bundle"), of).unwrap();
-        assert_eq!(bundle(&signed, of.digest), Some(Part::to(b"bundle")));
-        assert_eq!(bundle(&signed, Digest::of(b"another")), None);
-        assert_eq!(bundle(&written, of.digest), None);
+        assert_eq!(bundle(&signed, of.digest), Ok(Some(Part::to(b"bundle"))));
+        assert_eq!(bundle(&signed, Digest::of(b"another")), Ok(None));
+        // An entry's own image signs nothing.
+        assert_eq!(bundle(&written, of.digest), Err(()));
     }
 }

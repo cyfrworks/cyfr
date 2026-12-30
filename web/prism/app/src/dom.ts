@@ -213,4 +213,6 @@ export interface View {
   end?(): void;
   /** The home is in reach, or out of it, and may have begun again since. */
   reach?(live: boolean, restarted: boolean): void;
+  /** A call was handed back that is said on this page, or the one that was is gone with its session: the page says so in place, and nothing else of it moves. */
+  handed?(): void;
 }

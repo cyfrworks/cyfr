@@ -75,6 +75,7 @@ pub mod build {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry"), ("libraries", "Built in")],
+            whether: &[],
             as_written: &[],
             summary: "Build a version of an entry from its source.",
             args_schema: Some(
@@ -149,6 +150,7 @@ pub mod build {
             recorded: false,
             resource: None,
             labels: &[],
+            whether: &[],
             as_written: &[],
             summary: "What this CYFR can build with, where that is known yet. A build waits for no such word.",
             args_schema: Some(
@@ -217,6 +219,7 @@ pub mod build {
                 kind: "entry",
             }),
             labels: &[("entry", "Entry")],
+            whether: &[],
             as_written: &[],
             summary: "Whether an entry's source can be built.",
             args_schema: Some(

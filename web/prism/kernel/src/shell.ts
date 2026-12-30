@@ -383,7 +383,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
         // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
-        if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args } };
+        if (asked && from !== undefined && "refusal" in outcome && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
         forms.done(asked, outcome, title);
         hand();
         layer.raise();
