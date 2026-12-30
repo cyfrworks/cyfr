@@ -374,7 +374,7 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 
 **Provider grants.** `vault.authorize` connects an account its person signs in to at a provider. One shape serves both hosts, pinned by `oauth_return.json`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8, [Emissary](emissary.md) §4.8):
 
-- **What the pending grant holds.** Its person, the `session_id` that asked, the entry, the provider client, `returns`, and its expiry, 10 minutes after it was asked.
+- **What the pending grant holds.** Its person, the `session_id` that asked, the entry, the provider client, and its expiry, 10 minutes after it was asked. `returns` is said by `state` alone.
 - **`state`** is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. Sanctum stores its SHA-256 hash, and it is good once.
 - **PKCE.** Teller makes the verifier at `begin` and never releases it; the provider URL in `authorizing` carries only the challenge ([Teller](teller.md) §4.5).
 - **What the callback checks.** `POST /auth/oauth/callback {state, code}` arrives under a session. Sanctum requires that the posting session is the session that asked, that the grant is pending and unexpired, and that the `state` is unused. Anything else is refused, and the grant stays pending until it expires. Only then does Teller redeem the code with the verifier.

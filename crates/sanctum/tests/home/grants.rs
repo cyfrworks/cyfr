@@ -7,6 +7,7 @@
 use std::net::SocketAddr;
 
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
+use prima::testkit::{integer, own_vectors, text};
 use sanctum::ops::VaultAuthorize;
 use sanctum::testing::answers_kept;
 use sanctum::{Addresses, CameBack};
@@ -79,7 +80,7 @@ fn an_account(entry: &str, revision: u64) -> Value {
     json!({
         "entry": entry, "revision": revision, "name": "Mail", "provider": "example",
         "destination": a_key("It", "api_key", KEY, 1)["destination"],
-        "scopes": ["mail.read", "mail.send"],
+        "scopes": ["mail.read", "mail.send"], "returns": "browser",
     })
 }
 
@@ -249,7 +250,8 @@ async fn an_account_is_authorized_connected_and_attached() {
     } });
     assert_eq!(begun, expected);
     // 256 bits nobody guesses, and the home keeps only their hash.
-    assert_eq!(prima::b64::decode_url(&state).unwrap().len(), 32);
+    let drawn = state.strip_prefix("b.").unwrap();
+    assert_eq!(prima::b64::decode_url(drawn).unwrap().len(), 32);
     assert!(home.keeps(&Digest::of(state.as_bytes()).to_string()));
     // It is not there until its person is back.
     let missing = home.vault_list(&me, json!({ "entry": ACCOUNT })).await;
@@ -324,11 +326,12 @@ async fn an_account_is_authorized_connected_and_attached() {
     }
 }
 
-/// A grant is spent once, by its own person, in its time. Whoever else
-/// brings it, whoever brings it again or late, and whoever brings what never
-/// was is told the same, and changes nothing.
+/// A grant is spent once, in the session that asked for it, in its time.
+/// Whoever else brings it, its own person in another session of theirs too,
+/// whoever brings it again or late, and whoever brings what never was is told
+/// the same, and changes nothing.
 #[tokio::test]
-async fn a_grant_is_spent_once_by_its_own_person_and_in_its_time() {
+async fn a_grant_is_spent_once_in_its_own_session_and_in_its_time() {
     let home = home();
     let me = home.alice().await;
     testing::let_in(&home.sanctum, &bob()).await;
@@ -348,11 +351,13 @@ async fn a_grant_is_spent_once_by_its_own_person_and_in_its_time() {
     }
     assert_eq!(home.back(&me, "another state").await, refused());
     assert_eq!(home.back(&me, "").await, refused());
-    // It is still its person's to spend, in another session of theirs too.
+    // It still waits for the session that asked, and for no other of its
+    // person's.
     home.clock.advance_ms(GRANT_MS - 1);
     let again = home.alice().await;
+    assert_eq!(home.back(&again, &state).await, refused());
     home.tells(tokens("tokens 1", None, None));
-    assert_eq!(home.back(&again, &state).await.unwrap().revision, 1);
+    assert_eq!(home.back(&me, &state).await.unwrap().revision, 1);
     let connected = home.whole(&me, ACCOUNT).await;
     assert_eq!(home.back(&me, &state).await, refused());
     assert_eq!(home.whole(&me, ACCOUNT).await, connected);
@@ -382,6 +387,40 @@ async fn a_grant_is_spent_once_by_its_own_person_and_in_its_time() {
     // The teller was asked to trade one code, and no other.
     let traded = |(_, grant): &(Held, Grant)| matches!(grant, Grant::Code { .. });
     assert_eq!(home.grants().iter().filter(|it| traded(it)).count(), 1);
+}
+
+/// A grant's state says for which of Prism's hosts it was asked, in the shape
+/// that the page a provider sends its person back to reads and the native
+/// host takes. What it brings is good for the session that asked alone.
+#[tokio::test]
+async fn a_grants_state_says_which_host_its_person_comes_back_to() {
+    let vectors = own_vectors("oauth_return");
+    let long = integer(&vectors.section("limits")["state_chars"]);
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let states = vectors.section("states").as_object().unwrap();
+    let mut seen = Vec::new();
+    for (revision, (returns, prefix)) in (1..).zip(states) {
+        let mut args = an_account(ACCOUNT, revision);
+        args["returns"] = json!(returns);
+        let state = home.sent(&me, args).await;
+        let drawn = state.strip_prefix(text(prefix)).expect("it says which");
+        assert_eq!(prima::b64::decode_url(drawn).unwrap().len(), 32);
+        assert_eq!(state.len() as u64, long);
+        // Another host's is another grant's.
+        for (_, other) in states {
+            if other != prefix {
+                let other = format!("{}{drawn}", text(other));
+                assert_eq!(home.back(&me, &other).await, Err(no_grant()));
+            }
+        }
+        home.tells(tokens("tokens", None, None));
+        let connected = home.back(&me, &state).await.unwrap();
+        assert_eq!(connected.revision, revision);
+        seen.push(returns);
+    }
+    assert_eq!(seen, ["browser", "native"]);
 }
 
 /// Two that come back with one grant at once are one: the other finds

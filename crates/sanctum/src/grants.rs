@@ -21,7 +21,7 @@ use prima::identity::grammar::Home;
 use prima::secret::eq_ct;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
-use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, StandingId};
+use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, SessionId, StandingId};
 use tokio::sync::Mutex as Turns;
 
 use crate::authority::StandingKind;
@@ -33,6 +33,7 @@ use crate::custody::{
 use crate::entropy;
 use crate::gate::{Basis, Caller};
 use crate::live::whose;
+use crate::ops::vault::Returns;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer};
 use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
 use crate::tables::{Rows, RowsMut};
@@ -498,8 +499,18 @@ fn asked<'x>(
         oauth,
         scopes,
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
+        session: session.id,
     };
     Ok((athanor, asked, sign_in_url))
+}
+
+/// How a grant's `state` begins, for whom its person comes back to. The page
+/// of `CALLBACK_PATH` reads that, and nothing else of it.
+const fn prefix(returns: Returns) -> &'static str {
+    match returns {
+        Returns::Browser => "b.",
+        Returns::Native => "n.",
+    }
 }
 
 /// Begins the grant `call` asks for: its person is to go to the address this
@@ -522,7 +533,8 @@ pub(crate) async fn begin(
     else {
         return Err(NOT_ITS_ANSWER);
     };
-    let state = b64::encode_url(&entropy::bytes::<32>()?);
+    let drawn = b64::encode_url(&entropy::bytes::<32>()?);
+    let state = format!("{}{drawn}", prefix(call.args().returns));
     let url = page(&sign_in_url, &before, &state, &challenge)?;
     let hash = Digest::of(state.as_bytes());
     let begun = core.store.write(Lane::Normal, {
@@ -611,7 +623,7 @@ fn tokens(came_to: Exchanged) -> Result<Granted, Refusal> {
 impl Vault {
     /// Connects the account a person authorized, once they are back from
     /// their provider's page. `caller` is whoever brought `came`: a grant is
-    /// spent by the person who asked for it, signed in, and by nobody they
+    /// spent in the session that asked for it, and by nobody that its person
     /// or anyone else handed it to. It is spent before the provider is
     /// asked, so that what came of it is never asked twice; where the
     /// provider then hands over nothing, an account that was there is as it
@@ -626,22 +638,26 @@ impl Vault {
         let Caller::Person(caller) = caller else {
             return Err(NO_GRANT);
         };
-        let (person, session) = (caller.person(), caller.session().cloned());
+        let session = caller.session().cloned().ok_or(NO_GRANT)?;
+        let person = caller.person();
         let device = caller.device().cloned();
         let hash = Digest::of(came.state.as_bytes());
         let looked = core.store.read({
             let core = core.clone();
             move |tx| {
                 let rows = core.rows(tx);
+                let asks = session.id();
                 let basis = Basis {
                     found: core.judge.whose(&rows, person, None)?,
-                    session,
+                    session: Some(session),
                     device,
                     execution: None,
                     reduces: false,
                 };
                 let athanor = core.enter(tx, &basis)?.athanor();
-                let waits = core.judge.waiting(&rows, athanor, &hash, tx.now().0)?;
+                let waits = core
+                    .judge
+                    .waiting(&rows, athanor, asks, &hash, tx.now().0)?;
                 Ok::<_, Refusal>((basis, waits))
             }
         });
@@ -831,19 +847,20 @@ fn finished<T>(came_to: Result<T, Refusal>) -> Result<T, Refusal> {
     })
 }
 
-/// The account of `athanor` whose person is back with what hashes to
-/// `brought`, and what they asked for, if it waits for them at `now`
-/// (`Keeping::waiting`).
+/// The account of `athanor` whose person is back in `session` with what
+/// hashes to `brought`, and what they asked for, if it waits for that at
+/// `now` (`Keeping::waiting`).
 pub(crate) fn waiting(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
+    session: SessionId,
     brought: &Digest,
     now: u64,
 ) -> Result<(EntryId, AskedGrant), Refusal> {
     let row = rows.entry_of_grant(brought)?;
     let row = row.filter(|row| row.athanor == athanor).ok_or(NO_GRANT)?;
-    let grant = row.grant.filter(|grant| now < grant.expires_at);
-    let grant = grant.ok_or(NO_GRANT)?;
+    let waits = |it: &PendingGrant| it.asked.session == session && now < it.expires_at;
+    let grant = row.grant.filter(waits).ok_or(NO_GRANT)?;
     // Said before the grant is spent on it.
     vault::free(rows, athanor, row.id, &grant.asked.name)?;
     Ok((row.id, grant.asked))
@@ -935,6 +952,7 @@ mod tests {
             },
             scopes: scopes.iter().map(ToString::to_string).collect(),
             redirect_uri: "https://home.example/auth/oauth/callback".to_owned(),
+            session: SessionId::mint(1, [1; 10]),
         };
         let own = "response_type=code&client_id=a%20client%26id\
                    &redirect_uri=https%3A%2F%2Fhome.example%2Fauth%2Foauth%2Fcallback\
