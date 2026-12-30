@@ -518,7 +518,7 @@ func TestTheFirstRunEndsOnTheAppThenAsksForAnotherWayIn(t *testing.T) {
 				want := "CYFR is running.\n" +
 					"\nNext: make yourself its first person\n" +
 					"  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n" +
-					"  2. " + linkSaid(t, linkLine, l.String())
+					"  2. " + linkSaid(t, setupLine, l.String())
 				if !remote {
 					want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
 				}

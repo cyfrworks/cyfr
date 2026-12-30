@@ -27,7 +27,7 @@ var rootCmd = &cobra.Command{
 	Short: "CYFR on this computer: set it up, start it, reach it, and keep it",
 	Long: `cyfr sets a CYFR up on this computer and looks after it: it starts and stops
 it, updates it, takes a snapshot of it and puts one back, and says how it is
-reached. What a person does in their CYFR they do in the CYFR app or a browser.
+reached. What a person does in their CYFR they do in a browser.
 
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
 restore or access started CYFR on this machine only, because

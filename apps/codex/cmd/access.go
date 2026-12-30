@@ -702,7 +702,7 @@ func changedRows(p access.Preview) []string {
 		lines = append(lines, "Tailnet machine: "+old.Host+" → a new machine, "+next.Host)
 	}
 	if p.OldWords.Link != p.NewWords.Link {
-		lines = append(lines, "Link for the CYFR app: "+p.OldWords.Link+" → "+p.NewWords.Link)
+		lines = append(lines, "CYFR's link: "+p.OldWords.Link+" → "+p.NewWords.Link)
 	}
 	if p.OldWords.CertificateEmail != p.NewWords.CertificateEmail {
 		lines = append(lines, "Certificate email: "+cmp.Or(p.OldWords.CertificateEmail, "none")+" → "+cmp.Or(p.NewWords.CertificateEmail, "none"))
@@ -754,7 +754,7 @@ var accessCmd = &cobra.Command{
 
 Typed alone at a terminal, it says how CYFR is reached and asks whether you want another way in: Tailscale, a domain or your own proxy. It starts the one you choose, and Enter changes nothing.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off the link the CYFR app reaches it through, prints the link, or gives it a new one. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate>' turns on or off its link, the way in through a relay, prints the link, or gives it a new one. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
 	Example: `  cyfr access
   cyfr access browser tailnet
   cyfr access link show
@@ -844,7 +844,7 @@ func oneWord(name string, words, args []string) error {
 var accessStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show how CYFR is reached and what runs, changing nothing",
-	Long:  "Show how CYFR is reached, as .env says, the stack's containers, why the link for the CYFR app is not connected, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
+	Long:  "Show how CYFR is reached, as .env says, the stack's containers, why CYFR's link is not connected, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -1214,7 +1214,7 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 			fmt.Fprintf(out, "  %s (%s): %s\n", c.Service, c.Name, c.State)
 		}
 		if said := linkSays(ctx, e, st.Containers); said != "" {
-			fmt.Fprintln(out, "The link for the CYFR app is not connected; the link service last said: "+said+". It goes on trying by itself, and `cyfr access link off` turns it off.")
+			fmt.Fprintln(out, "CYFR's link is not connected; the link service last said: "+said+". It goes on trying by itself, and `cyfr access link off` turns it off.")
 		}
 	}
 	for _, line := range st.Health {

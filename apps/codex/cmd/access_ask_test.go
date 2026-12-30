@@ -149,7 +149,7 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	askTerminal = func() bool { return true }
 	askInput = typed(t, "")
 	out, err := runCommand(t, t.Context(), "access")
-	want := "CYFR is reached as .env says:\n  Who can reach CYFR: this computer, and the CYFR app on the devices you approve\n  Address on this computer: " + projectPrivate(t) + "\n"
+	want := "CYFR is reached as .env says:\n  Who can reach CYFR: this computer, and the devices you approve through CYFR's link\n  Address on this computer: " + projectPrivate(t) + "\n"
 	if err != nil || !strings.HasPrefix(out, want) || !strings.Contains(out, "\nDo you want another way in?\n  1. No, leave it as it is\n  2. Tailscale") || len(s.switches) != 0 {
 		t.Errorf("cyfr access answered %v after the switches %+v:\n%s", err, s.switches, out)
 	}

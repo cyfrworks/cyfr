@@ -15,9 +15,9 @@ import (
 // address the server's own machine reaches it at, which every server has;
 // Browser is its browser address, "" with none, and said only when it has
 // one, as Forward is said with proxy alone; Link is "on" or "off", the
-// link the CYFR app reaches the server through. CertificateEmail is the
-// email a domain's certificates are asked for under, "" with none, and
-// said only when there is one. Certificate is what a domain's public
+// tunnel the devices a person approves reach the server through.
+// CertificateEmail is the email a domain's certificates are asked for under,
+// "" with none, and said only when there is one. Certificate is what a domain's public
 // certificate needs of the ports, "" where the ports are the ones it is asked
 // for by.
 type Words struct {
@@ -83,7 +83,7 @@ func Describe(h Head, private string) Words {
 	case BrowserNone:
 		w.Who = "only this computer"
 		if h.Link() {
-			w.Who = "this computer, and the CYFR app on the devices you approve"
+			w.Who = "this computer, and the devices you approve through CYFR's link"
 		}
 	case BrowserTailnet:
 		w.Who = "your devices on Tailscale, and people you share this machine with"
@@ -121,7 +121,7 @@ func (w Words) Sentences() []string {
 	if w.Browser != "" {
 		lines = append(lines, "Browser address: "+w.Browser)
 	}
-	lines = append(lines, "Link for the CYFR app: "+w.Link)
+	lines = append(lines, "CYFR's link: "+w.Link)
 	if w.CertificateEmail != "" {
 		lines = append(lines, "Certificate email: "+w.CertificateEmail)
 	}
@@ -138,8 +138,8 @@ func (w Words) Sentences() []string {
 // settingForms is the form each setting a start reads strictly must take.
 var settingForms = map[string]string{
 	"CYFR_PORT":                "a port from 1 to 65535",
-	"CYFR_TRUSTED_PROXY_HOPS":  "a whole number of proxy hops from 0 to 16",
-	"CYFR_TRUSTED_PROXY_CIDRS": "a comma-separated list of IP addresses and CIDRs",
+	"CYFR_TRUSTED_PROXY_HOPS":  hopsRule,
+	"CYFR_TRUSTED_PROXY_CIDRS": "a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone",
 	"CYFR_PROXY_PUBLISH":       "an IPv4 loopback address and a port, as 127.0.0.1:4001",
 	"CYFR_LINK":                "on or off",
 }

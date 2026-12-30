@@ -505,6 +505,42 @@ func standInDpkg(t *testing.T, owned map[string]string, failing bool) {
 	}
 }
 
+// A cyfr inside the CYFR app is never rewritten, reached by its own path or by
+// a link, and nothing is downloaded for it: the refusal says whose it is and
+// where a cyfr of its own is had. One beside the app is updated.
+func TestUpdateLeavesTheCyfrInsideAnApp(t *testing.T) {
+	for name, at := range appLayouts(t) {
+		for _, byLink := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, by a link %v", name, byLink), func(t *testing.T) {
+				s := newProgramScenario(t, "1.0.0", "1.1.0")
+				runs := at[1]
+				if byLink {
+					runs = filepath.Join(t.TempDir(), "cyfr")
+					if err := os.Symlink(at[1], runs); err != nil {
+						t.Fatal(err)
+					}
+				}
+				selfExecutable = func() (string, error) { return runs, nil }
+				_, err := s.run(updateOptions{})
+				want := "This cyfr, " + at[1] + ", is inside the CYFR app at " + at[0] + ", which cyfr update does not change; nothing was changed. Install cyfr by itself from " + releasesPage + ", then run that one's 'cyfr update'"
+				if err == nil || err.Error() != want {
+					t.Errorf("cyfr update answered\n%v\nwant\n%s", err, want)
+				}
+				if data, _ := os.ReadFile(at[1]); string(data) != "the app's cyfr" || len(s.fetched) != 0 || len(s.handed) != 0 {
+					t.Errorf("the app's cyfr holds %q, after the downloads %v and handovers %v", data, s.fetched, s.handed)
+				}
+			})
+		}
+		beside := filepath.Join(filepath.Dir(at[0]), "cyfr.exe")
+		if err := os.WriteFile(beside, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if app := appHolding(beside); app != "" {
+			t.Errorf("%s: the program beside the app is taken for one inside %s", name, app)
+		}
+	}
+}
+
 // A cyfr the package records name as another package's is never
 // rewritten, reached by its own path or by a link, and the refusal names
 // the second command exactly: that program by its own path, with

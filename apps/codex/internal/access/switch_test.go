@@ -298,7 +298,8 @@ func TestAuthKeyFingerprintIsTheTrimmedKeys(t *testing.T) {
 }
 
 // A switch refuses a stated trust every start would refuse, by the start's
-// own refusal and with the stack stopped, before .env is written: each
+// own refusal and with the stack stopped, before .env is written, and takes
+// the one trust CYFR holds to in its place where it is stated: each
 // .env among the vectors the trust's rule refuses (contracts/vectors/access.json) is
 // the input, to every kind with a proxy listener.
 func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
@@ -333,6 +334,20 @@ func TestStoppedSwitchRefusesTheTrustEveryStartRefuses(t *testing.T) {
 			}
 			if h.env() != before {
 				t.Errorf("%s: the refused switch to %s wrote .env:\n%s", v.Name, target.Browser, h.env())
+			}
+			if target.Browser != BrowserProxy {
+				continue
+			}
+			// The one trust CYFR holds to, stated anew, takes its place.
+			target.Hops = "1"
+			if _, err := h.e.Switch(bg, h.request(id(2), target, "")); err != nil {
+				t.Errorf("%s: the switch that states the one trust answered %v", v.Name, err)
+			}
+			if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=1\n") || strings.Contains(env, "CYFR_TRUSTED_PROXY_CIDRS=") || strings.Count(env, "CYFR_TRUSTED_PROXY_HOPS=") != 1 {
+				t.Errorf("%s: .env states another trust than the one asked for:\n%s", v.Name, env)
+			}
+			if _, err := h.e.Head(); err != nil {
+				t.Errorf("%s: a start of the repaired .env answers %v", v.Name, err)
 			}
 		}
 	}

@@ -153,16 +153,6 @@ func privateAddress(port int) string {
 	return "http://localhost:" + strconv.Itoa(port)
 }
 
-// checkTrust refuses a trust in a proxy, as .env's values state it, that CYFR
-// cannot hold to: it believes the last proxy in front of it, the one that
-// calls it, about who is calling, and none before that one.
-func checkTrust(values map[string]string) error {
-	if strings.TrimSpace(values["CYFR_TRUSTED_PROXY_CIDRS"]) == "" && strings.TrimSpace(values["CYFR_TRUSTED_PROXY_HOPS"]) == "1" {
-		return nil
-	}
-	return errors.New("with proxy, CYFR believes the one proxy that calls it about who is calling, and no other, so it is the only trust to state: --proxy-hops 1 (CYFR_TRUSTED_PROXY_HOPS=1 in .env, and no CYFR_TRUSTED_PROXY_CIDRS)")
-}
-
 // overlaid is whether h has a compose file of its own (overlay): every head
 // does but the selection of a stack's services by their profiles alone.
 func overlaid(h Head) bool { return h.Browser != "" }
@@ -487,9 +477,6 @@ func describeHome(values map[string]string, h Head, at addresses, roots []string
 	name, _, _ := strings.Cut(h.Host, ":")
 	switch h.Browser {
 	case BrowserProxy:
-		if err := checkTrust(values); err != nil {
-			return Description{}, err
-		}
 		d.Listeners.Proxy.Hosts = append(d.Listeners.Proxy.Hosts, name)
 	case BrowserDomain, BrowserTailnet:
 		d.Listeners.Home = &SocketListener{Socket: edgeSocket, Hosts: []string{name}}
