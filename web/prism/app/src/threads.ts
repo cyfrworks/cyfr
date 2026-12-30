@@ -11,11 +11,13 @@ import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { isShared, why } from "./thread.ts";
-import { type Choice, begun, sharedThreads, titled, told } from "../../shared/src/names.ts";
+import { type Choice, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
 export const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
 export const day = (): number => Math.floor(Date.now() / DAY_MS);
+/** The day of a thread that is one of a day: its home made it on that day, and its id says when. */
+export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DAY_MS);
 /** What the thread of a day is called, once that is over. */
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
@@ -322,9 +324,9 @@ export class Threads {
     this.#draw();
   }
 
-  /** `thread` was made by what its person said today: it is today's, whatever can be read of it by now. */
+  /** `thread` is one of a day, whatever can be read of it by now. The word of it may come on the next day. */
   begun(thread: string): void {
-    if (!this.#said.has(thread)) this.#said.set(thread, { day: day() });
+    if (!this.#said.has(thread)) this.#said.set(thread, { day: dayIn(thread) });
   }
 
   /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */

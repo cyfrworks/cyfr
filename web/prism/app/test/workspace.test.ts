@@ -944,13 +944,14 @@ test("a page that is left open overnight says the day of the thread it writes to
 });
 
 test("which day's thread is open is known whatever the list shows: one that was begun while those put away are listed is of its day the next morning", async (t) => {
-  const row = { id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 };
+  const begun = idAt("thr", day * 86_400_000 + 80_000_000);
+  const row = { id: begun, kind: "daily", day, title: "", archived: false, at: 1 };
   const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
   for (const how of ["back again", "nothing lost", "back again, and it cannot be read by itself"]) {
     const isRefused = how.endsWith("itself");
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 80_000_000 });
-    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": { sent: { message: "m1", seq: 1, thread: begun } } };
     const at = await opened(1200, answers);
     const { type, stands } = composer(at);
     const list = at.body.classed("threads")[0] as Page;
@@ -971,7 +972,44 @@ test("which day's thread is open is known whatever the list shows: one that was 
     const current = () => list.classed("thread-link").filter((link) => link.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
     assert.deepEqual([at.heading(), stands()[0], current()], [that, "a late thought", []], how);
     await at.press("Send");
-    assert.deepEqual(at.asked("message.send").at(-1), { thread: THREAD, body: "a late thought" });
+    assert.deepEqual(at.asked("message.send").at(-1), { thread: begun, body: "a late thought" });
+  }
+});
+
+test("a first message that is answered after midnight is in the thread of the day its home had it, and Today is another", async (t) => {
+  const midnight = (day + 1) * 86_400_000;
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  const [begun, next] = [idAt("thr", midnight - 80), idAt("thr", midnight + 5000)];
+  for (const reads of [true, false]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: midnight - 100 });
+    const answered = later<unknown>();
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": answered.promise };
+    const at = await opened(1200, answers);
+    const { type, stands, open } = composer(at);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Show those put away", list);
+    // The list that is shown is read, and it by itself is not.
+    answers["thread.list"] = ({ archived, before }: Json) => (before !== undefined && !reads ? undefined : { threads: { threads: archived ? [] : [{ id: begun, kind: "daily", day, title: "", archived: false, at: 1 }] } });
+    type("good evening");
+    await at.press("Send");
+    t.mock.timers.tick(210);
+    answered.resolve({ sent: { message: idAt("msg", midnight - 80), seq: 1, thread: begun } });
+    await at.turns();
+    assert.equal(at.heading(), that);
+    // Also once the page itself has seen the day end.
+    t.mock.timers.tick(2000);
+    await at.turns();
+    assert.equal(at.heading(), that);
+    type("still of yesterday");
+    // Today is one that is not begun yet, with nothing in its box, and what is said there goes to no other.
+    await open("Today");
+    assert.deepEqual([at.heading(), stands()[0]], ["Today", ""]);
+    answers["message.send"] = { sent: { message: idAt("msg", midnight + 5000), seq: 1, thread: next } };
+    type("good morning");
+    await at.press("Send");
+    assert.deepEqual([at.asked("message.send"), at.heading()], [[{ body: "good evening" }, { body: "good morning" }], "Today"]);
+    assert.equal(at.draft(), held([begun, "still of yesterday"]));
   }
 });
 
