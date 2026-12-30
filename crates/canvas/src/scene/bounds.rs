@@ -179,14 +179,24 @@ fn within(all: bool, why: Refusal) -> Result<(), Refusal> {
     if all { Ok(()) } else { Err(why) }
 }
 
-/// Holds the whole canvas to its bounds. `brought` are assets this batch
-/// brings in, whether or not a node names them yet.
-pub(crate) fn hold(doc: &Doc, brought: &BTreeSet<String>) -> Result<(), Refusal> {
+/// Holds the whole canvas to its bounds, and each scene to its own where one of
+/// `touched` is in it. Any other holds what it held before the batch, and so
+/// does one that something was only taken out of. `brought` are assets this
+/// batch brings in, whether or not a node names them yet.
+pub(crate) fn hold(
+    doc: &Doc,
+    brought: &BTreeSet<String>,
+    touched: &BTreeSet<NodeId>,
+) -> Result<(), Refusal> {
     within(doc.len() <= MAX_NODES, no::NODES)?;
     let bytes: u64 = doc.nodes().map(|node| node.weight.bytes).sum();
     within(bytes <= MAX_BYTES, no::BYTES)?;
     within(doc.count_within(None) <= MAX_CHILDREN, no::CHILDREN)?;
-    let mut scenes: BTreeMap<&NodeId, Scene<'_>> = BTreeMap::new();
+    let around = |id: &NodeId| doc.above(id).find(|it| it.kind == OutlinedKind::Scene);
+    let asked = touched.iter().filter_map(around);
+    let mut asked: BTreeMap<&NodeId, Scene<'_>> =
+        asked.map(|it| (&it.id, Scene::default())).collect();
+    let mut scenes = 0;
     let mut named: BTreeSet<&str> = brought.iter().map(String::as_str).collect();
     for node in doc.nodes() {
         within(
@@ -195,15 +205,16 @@ pub(crate) fn hold(doc: &Doc, brought: &BTreeSet<String>) -> Result<(), Refusal>
         )?;
         within(doc.above(&node.id).count() <= MAX_DEPTH, no::DEPTH)?;
         named.extend(node.assets.iter().map(String::as_str));
-        if let Some(scene) = doc.scene_of(&node.id) {
-            let scene = scenes.entry(&scene.id).or_default();
-            if node.kind != OutlinedKind::Scene {
-                scene.adds(doc, node);
-            }
+        scenes += usize::from(node.kind == OutlinedKind::Scene);
+        if asked.is_empty() {
+            continue;
+        }
+        if let Some(scene) = around(&node.id).and_then(|it| asked.get_mut(&it.id)) {
+            scene.adds(doc, node);
         }
     }
-    within(scenes.len() <= MAX_SCENES, no::SCENES)?;
-    scenes.values().try_for_each(|it| it.holds(doc))?;
+    within(scenes <= MAX_SCENES, no::SCENES)?;
+    asked.values().try_for_each(|it| it.holds(doc))?;
     let assets = named.iter().filter_map(|it| doc.assets.get(*it));
     let size: u64 = assets.map(|it| it.size).sum();
     within(named.len() <= MAX_ASSETS, no::ASSETS)?;

@@ -440,7 +440,7 @@ Every division rounds down. No side is under 1 or over 20,000. What is wider or 
 
 ### 4.4 Bounds
 
-Every bound is checked against the whole canvas as the batch would leave it. A batch that would pass one is refused whole, naming the bound. All are **Default**s of the release, and no caller raises one:
+Every bound is checked against the whole canvas as the batch would leave it. A scene is held to its own only by a batch that did something to a thing in it as it is then: what is written beside a scene neither waits for its sum nor is refused for it, and a scene that is past a bound can be emptied bit by bit. A batch that would pass one is refused whole, naming the bound. All are **Default**s of the release, and no caller raises one:
 
 | Bound | Value |
 |---|---|

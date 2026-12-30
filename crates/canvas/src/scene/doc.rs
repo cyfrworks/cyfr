@@ -223,6 +223,12 @@ impl Bag {
         })
     }
 
+    /// Whether it was asked for at all.
+    #[cfg(test)]
+    pub(crate) fn is_read(&self) -> bool {
+        self.read.get().is_some()
+    }
+
     /// Whether what was stored was asked for and did not read.
     fn is_corrupt(&self) -> bool {
         self.read.get().is_some_and(Option::is_none)
