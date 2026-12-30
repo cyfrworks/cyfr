@@ -128,7 +128,7 @@ arca::statements! { AquaTables;
         settled_call, settled_allowed, stopped_by, at, record
     );
     SAVE_TURN = update aqua_turns
-        set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
+        set "seq = :seq, asked = :asked, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
             brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
@@ -195,6 +195,8 @@ arca::statements! { AquaTables;
     SETTLE_STEP = update aqua_steps set "outcome = :outcome"
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
     NOTE_RUN = update aqua_steps set "run_id = :run_id"
+        where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
+    HAND_OUT = update aqua_steps set "handed_out = 1"
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
     NOTE_PICTURE = update aqua_steps set "picture = :picture"
         where "turn_id = :turn AND seq = :seq";
@@ -652,6 +654,8 @@ pub(crate) struct StepRow {
     pub(crate) call: Option<String>,
     pub(crate) idem: String,
     pub(crate) run: Option<RunId>,
+    /// Whether its call was handed out, and so may have been made.
+    pub(crate) handed_out: bool,
     /// When it was written.
     pub(crate) at: WallTime,
 }
@@ -664,6 +668,7 @@ impl Record for StepRow {
             call: text(row, "call_id")?,
             idem: row.text("idem")?.to_owned(),
             run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
+            handed_out: flag(row, "handed_out")?,
             at: WallTime(number(row, "at")?),
         })
     }

@@ -289,7 +289,7 @@ test("a call answered with another card once its person signed waits for that on
   const refusal = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: NEXT };
   const shown = { card: NEXT, revision: 1, kind: "fresh_confirmation", state: "open", title: "Store this credential", facts: [], verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
   const entry = fixtureId("ent", 1);
-  const of = { entry, revision: 2, name: "OpenAI", provider: "example" };
+  const of = { entry, revision: 2, name: "OpenAI", provider: "example", placement: "authorization: Bearer {}" };
   const done: [string, Json, Json, string][] = [
     ["vault.put", { ...of, kind: "api_key", disclosable: false, sealed: { kid: "k1", enc: "e".repeat(87), ciphertext: "c".repeat(22) } }, { stored: { entry, revision: 2 } }, "Stored"],
     ["vault.authorize", { ...of, destination: { scheme: "https", hosts: ["id.example"], port: 443, methods: ["GET"], paths: [] }, returns: "browser" }, { sign_in: { url: "https://id.example/authorize", expires_at: 1 } }, "Sign in at example"],

@@ -191,7 +191,6 @@ func checkContents(s *snapshotFiles) error {
 		if err == nil {
 			err = usableRoots(data)
 		}
-		s.rootsHeld = data
 		if err != nil {
 			return fmt.Errorf("its %s is no file of certificates: %v", rootsPart, err)
 		}
@@ -241,7 +240,8 @@ func checkContents(s *snapshotFiles) error {
 
 // readRestoredConfig reads the configuration the snapshot's compose file and
 // .env give, and checks that the snapshot fits it: a stack whose folders and
-// kept homes cyfr can write (readStack), whose CYFR takes the bar.
+// kept homes cyfr can write (readStack), whose CYFR takes the bar: from the
+// restore's record, or from .env.
 func (r *restorer) readRestoredConfig() error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give CYFR: %s", fmt.Sprintf(format, args...))
@@ -257,7 +257,7 @@ func (r *restorer) readRestoredConfig() error {
 	case err != nil:
 		return refuse("%v", err)
 	case barredBy != r.snap.dir:
-		return refuse("the %s service does not take %s from .env, so nothing would bar it from starting before the restore is declared", access.CyfrService, restoreBarrier)
+		return refuse("the %s service takes %s neither from %s nor from .env, so nothing would bar it from starting before the restore is declared", access.CyfrService, restoreBarrier, access.RestoreRecord)
 	case c.kept == nil:
 		return refuse("it holds the folders programs keep, but its configuration runs no Locus service that mounts them")
 	}

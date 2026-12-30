@@ -185,8 +185,10 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement | undefined];
   name.value = named;
   secret.value = typed;
-  // A signing secret is sent nowhere, and is asked for no address.
+  // A signing secret is sent nowhere, and is asked for no address. Where in a
+  // request any other goes the form fills in, as the hosts are typed.
   if (hosts) hosts.value = host;
+  hosts?.dispatch("input");
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
 
@@ -222,6 +224,7 @@ test("the kernel seals and stores a secret under a signature", async () => {
         revision: 1,
         kind: "api_key",
         destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+        placement: "authorization: Bearer {}",
         disclosable: false,
       },
       fields: { value: SECRET },
@@ -244,7 +247,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   // The bot's token is stored through the same form, as a credential of its own kind.
   const bot = await stored("chat", "Telegram bot", "api.telegram.org", TOKEN);
   assert.deepEqual(home.opened.at(-1)?.fields, { value: TOKEN });
-  assert.equal(home.opened.at(-1)?.binding.kind, "chat");
+  assert.deepEqual([home.opened.at(-1)?.binding.kind, home.opened.at(-1)?.binding.placement], ["chat", "/bot{}"]);
 
   // The form offers that bot, and no other credential.
   const first = rings(bot.store);

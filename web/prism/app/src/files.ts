@@ -284,7 +284,7 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
     },
   });
   void threads.offer(sharedChoices(ground));
-  // Somebody may be called something else by now.
+  // Somebody may be called something else by now, or somebody else what they are.
   people.says(thread.element, () => {
     threads.anew();
     whom.anew();

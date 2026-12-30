@@ -152,7 +152,7 @@ test("an element is never given what could run or load something", () => {
 });
 
 test("a credential is shown by its name and where it goes; a new one is the kernel's to ask for, and the page learns how that ended", async () => {
-  const listed = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const listed = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], placement: "authorization: Bearer {}", default: true, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["api.openai.com", "b.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
   const { ground: on, kernel } = await ground({
     "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
@@ -169,6 +169,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 
   made.button("Change").click();
   await settle();
+  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}"));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change OpenAI", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
@@ -202,6 +203,20 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
   await settle();
   await fill(made, "Change  OpenAI ", { "Code may see it": false });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), disclosable: false }]);
+});
+
+test("a credential that says no place in a request is not said to be sent, and is given again where it is", async () => {
+  const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true })];
+  const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries: listed, more: false } } });
+  const made = await shown(settings(on, "credentials"));
+  const rows = made.classed("row") as Page[];
+  const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined]);
+  rows[0]!.button("Replace").click();
+  rows[1]!.button("Connect again").click();
+  await settle();
+  assert.deepEqual(kernel.hosted, [["secret_form", "key"], ["secret_form", "account"]]);
 });
 
 test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
@@ -1827,6 +1842,55 @@ test("no two choices read alike, whatever people and threads are called and when
   assert.equal(words(thread)[1], "Plans, with @eve, @ada");
 });
 
+test("an open form of Files says who somebody is as that changes, and keeps who was chosen and what was written", async () => {
+  const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb8702", "usr_01a09fee-045b-770b-b745-a62792ba8702"];
+  const [pair, group, late] = [fixtureId("sth", 1), fixtureId("sth", 2), fixtureId("sth", 3)];
+  const everyone = { more: false, people: [{ person: ME, name: "me" }, { person: EVE, name: "eve" }, { person: OTHER_EVE }] as { person: string; name?: string }[] };
+  let come: (people: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.everyone": () => ({ everyone }),
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: pair, kind: "pair", archived: false, others: [EVE], seated: 2 }, { thread: group, kind: "group", title: "Plans", archived: false, others: [EVE, OTHER_EVE], seated: 3 }, { thread: late, kind: "group", title: "Late", archived: false, others: [EVE], seated: 2 }] } },
+    "shared_thread.people": ({ thread }: Json) => (thread === late ? new Promise((resolve) => (come = resolve)) : { people: { more: false, people: [ME, EVE, OTHER_EVE] } }),
+    "file.offers": { offers: { offers: [] } },
+    "file.offer": { offered: { offer: fixtureId("ofr", 1), expires_at: 1 } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (from: Page, of: string) => {
+    from.value = of;
+    from.dispatch("change");
+    await shown(view);
+  };
+  await chooses(thread, group);
+  const open = form(made, "Offer files to someone");
+  open.open = true;
+  const [to, paths] = [open.tagged("select")[0] as Page, open.tagged("input")[0] as Page];
+  await chooses(to, EVE);
+  paths.value = "plans/week.md";
+  const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const nobody = "Someone (…8702)";
+  assert.deepEqual([words(thread), words(to)], [["Choose one", "@eve", "Plans", "Late"], ["Choose one", "@eve", nobody]]);
+
+  // Somebody else holds the same name by now: both are told apart, in either list.
+  everyone.people[2] = { person: OTHER_EVE, name: "eve" };
+  await on.people.refresh();
+  assert.deepEqual([words(thread), words(to)], [["Choose one", "@eve (…b8702)", "Plans", "Late"], ["Choose one", "@eve (…b8702)", "@eve (…a8702)"]]);
+  assert.deepEqual([thread.value, to.value, paths.value, open.open], [group, EVE, "plans/week.md", true]);
+  open.button("Offer files to someone").click();
+  await shown(view);
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: group, to: EVE, files: ["plans/week.md"] }]);
+
+  // While who sits in another thread is still being read, a name that changes brings back nobody of the last one.
+  await chooses(thread, late);
+  everyone.people[2] = { person: OTHER_EVE, name: "ada" };
+  await on.people.refresh();
+  assert.deepEqual([words(to), to.value, words(thread)[1]], [["Loading…"], "", "@eve"]);
+  come({ people: { more: false, people: [ME, EVE] } });
+  await shown(view);
+  assert.deepEqual(words(to), ["Choose one", "@eve"]);
+});
+
 test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {
   page();
   const choices = new Choices("You have none.");
@@ -1897,6 +1961,13 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   const made = await shown(settings(on, "chats"));
   assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Matrix"]);
   assert.deepEqual(made.classed("pill").map((label) => label.textContent), Array(5).fill("Active"));
+});
+
+test("a chat that is active and silent says why, and what brings it back", async () => {
+  const chat = { channel: "std_1", platform: "telegram", state: "active", reason: "token_unfit", allow_once: false, made_at: 1 };
+  const { ground: on } = await ground({ "channel.list": { channels: { channels: [chat], more: false } } });
+  const made = await shown(settings(on, "chats"));
+  assert.match(made.classed("row")[0]?.textContent ?? "", /silent: its token cannot be used\. Replace it under Credentials, or pair the chat again with another/);
 });
 
 test("a list refusal stays with that list, and Retry reads it again", async () => {

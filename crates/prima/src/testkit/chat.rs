@@ -21,10 +21,10 @@ use super::{parse, text_of};
 use crate::StandingId;
 use crate::chat::{
     BridgeCx, BridgeError, BridgeRequest, BridgeResponse, Came, ChatBridge, Delivered, Inbound,
-    Outbound, RawPush, Sender, Sink, Socket, SocketRequest,
+    Need, Outbound, RawPush, Sender, Sink, Socket, SocketRequest,
 };
+use crate::placement::Place;
 use crate::task::BoxFuture;
-use crate::teller::Placement;
 
 /// `work`, which waits for nothing where a transcript answers it.
 pub fn done<T>(work: impl Future<Output = T>) -> T {
@@ -199,8 +199,10 @@ impl Transcript {
         asked.map(|step| step.said["body"].clone()).collect()
     }
 
-    pub fn plays(self) -> Arc<Played> {
+    /// The platform, for `bridge` to go through this with.
+    pub fn plays(self, bridge: &dyn ChatBridge) -> Arc<Played> {
         Arc::new(Played {
+            needs: bridge.needs(),
             left: Arc::new(Left {
                 name: self.name,
                 steps: Mutex::new(self.steps),
@@ -251,6 +253,8 @@ impl Left {
 /// A platform that has a transcript to go through, and the home a bridge
 /// hands on to.
 pub struct Played {
+    /// Where each of the channel's tokens goes in a request.
+    needs: Vec<Need>,
     left: Arc<Left>,
     /// Each message, with the place it was at.
     pub taken: Mutex<Vec<(Inbound, Option<String>)>>,
@@ -307,23 +311,25 @@ impl Played {
     }
 }
 
-/// `request` as a transcript writes one: its address with a token's place in
-/// it, and every header.
-fn written(request: &BridgeRequest) -> (String, Vec<(String, String)>) {
+/// `request` as a transcript writes one: its address and every header, with
+/// the place of the token it goes with, which is one of `needs`, in either.
+fn written(request: &BridgeRequest, needs: &[Need]) -> (String, Vec<(String, String)>) {
     let mut headers = request.headers.clone();
     let mut url = request.url.clone();
-    match &request.placement {
-        Placement::Path { template } => {
-            url = format!(
-                "{}{}",
-                url.trim_end_matches('/'),
-                String::from(template.clone())
-            );
+    let need = needs.iter().find(|need| need.with == request.credential);
+    match need.expect("a token the bridge needs").placement.place() {
+        Place::Path {
+            around: (before, after),
+        } => {
+            let host = url.strip_prefix("https://").and_then(|rest| rest.find('/'));
+            let at = "https://".len() + host.expect("an address with a path");
+            url.insert_str(at, &format!("{before}{{}}{after}"));
         }
-        Placement::Header { name, template } => {
-            headers.push((name.clone(), template.clone().into()));
-        }
-        Placement::Query { .. } => panic!("no platform takes a token there"),
+        Place::Header {
+            name,
+            around: (before, after),
+        } => headers.push((name.to_owned(), format!("{before}{{}}{after}"))),
+        Place::Query { .. } => panic!("no platform takes a token there"),
     }
     headers.sort();
     (url, headers)
@@ -341,7 +347,7 @@ impl Sender for Played {
             return Box::pin(async { Err(BridgeError::Ended) });
         }
         let asked = left.next(true, "http");
-        let (url, headers) = written(&request);
+        let (url, headers) = written(&request, &self.needs);
         assert_eq!(asked["url"], url, "{}", left.name);
         let method = serde_json::to_value(request.method).unwrap();
         assert_eq!(asked["method"], method, "{}", left.name);

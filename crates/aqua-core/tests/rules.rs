@@ -145,6 +145,7 @@ fn idle() -> TurnState {
             brain_calls: 4,
             tool_calls: 4,
         },
+        history: 0,
         transcript: Transcript::default(),
         saying: Delta::default(),
         answering: false,
@@ -355,6 +356,7 @@ fn a_message_asks_the_brain_and_its_answer_ends_the_turn() {
     let request = BrainRequest {
         transcript: Transcript(vec![person("Hi")]),
         tools: idle().offered,
+        history: 0,
     };
     assert_eq!(decided, [Decision::CallBrain(request)]);
     assert_eq!(
@@ -880,6 +882,7 @@ fn a_home_that_opens_again_repeats_what_is_safe_and_says_what_is_not_known() {
         Decision::CallBrain(BrainRequest {
             transcript: state.transcript.clone(),
             tools: state.offered.clone(),
+            history: state.history,
         })
     };
     // The brain was being asked: it is asked again, the same.
@@ -982,10 +985,41 @@ fn a_transcript_is_shortened_a_question_at_a_time() {
         person("b"),
         answer("2"),
     ];
-    let shorter = Transcript(whole.to_vec()).shorter().unwrap();
-    assert_eq!(shorter.0, whole[3..]);
-    assert_eq!(shorter.shorter(), None);
-    assert_eq!(Transcript::default().shorter(), None);
+    assert_eq!(Transcript(whole.to_vec()).history_cut(3), Some(1));
+    assert_eq!(Transcript(whole[1..].to_vec()).history_cut(2), Some(2));
+    assert_eq!(Transcript(whole[3..].to_vec()).history_cut(0), None);
+}
+
+#[test]
+fn shortening_keeps_the_context_and_calls_of_the_remaining_exchange() {
+    let keep = [
+        Message::Context {
+            body: "The shared thread".to_owned(),
+        },
+        person("What were they discussing?"),
+        Message::Aqua {
+            body: String::new(),
+            calls: vec![call("c1")],
+        },
+        Message::Tool {
+            call: CallId("c1".to_owned()),
+            outcome: ToolOutcome::Uncertain,
+        },
+    ];
+    let mut whole = vec![
+        Message::Note {
+            body: "A webhook".to_owned(),
+        },
+        Message::Aqua {
+            body: "An earlier reply".to_owned(),
+            calls: Vec::new(),
+        },
+    ];
+    whole.extend_from_slice(&keep);
+    let transcript = Transcript(whole);
+    let cut = transcript.history_cut(2).unwrap();
+    assert_eq!(transcript.0[cut..], keep);
+    assert_eq!(Transcript(keep.to_vec()).history_cut(0), None);
 }
 
 #[test]
@@ -1170,6 +1204,7 @@ fn nothing_a_brain_wrote_is_printed() {
         Decision::CallBrain(BrainRequest {
             transcript: state.transcript.clone(),
             tools: idle().offered,
+            history: state.history,
         }),
         Decision::PostMessage(NewMessage { body: text() }),
         Decision::SayAloud {

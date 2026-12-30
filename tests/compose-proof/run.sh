@@ -36,7 +36,7 @@
 #            machine alone, and the preview shows one head to the other.
 #   shutdown `docker compose stop cyfrd` ends within its grace, on its own, while
 #            it holds a /sync stream and a tool call its upstream never answers.
-#   restore  a home with the restore's bar in .env does not open, and the one-off
+#   restore  a home with the restore's record there does not open, and the one-off
 #            declaration `cyfr restore` runs lifts it.
 #   restore-person
 #            `cyfr backup` and `cyfr restore` by a person who is not root: what
@@ -1936,10 +1936,10 @@ restore_case() {
   snapshot="/srv/cyfr/backups/20261018T000000Z"
   home_id="$(env_value CYFR_INSTANCE_ID)"
 
-  step "restore: stopping and removing cyfrd, setting $name in .env"
+  step "restore: stopping and removing cyfrd, writing $name in .cyfr/restore.env"
   compose stop cyfrd >"$WORK/stop.log" 2>&1 || fail "compose stop cyfrd failed"
   compose rm --force cyfrd >"$WORK/rm.log" 2>&1 || fail "compose rm cyfrd failed"
-  printf "%s='%s'\n" "$name" "$snapshot" >>"$WORK/.env"
+  printf "%s='%s'\n" "$name" "$snapshot" >"$WORK/.cyfr/restore.env"
 
   step "restore: starting barred cyfrd refuses with exit $barred_exit"
   compose up --no-start --no-deps cyfrd >"$WORK/up.log" 2>&1 || fail "compose up --no-start cyfrd failed"
@@ -2029,7 +2029,7 @@ PY
   for f in .env docker-compose.yml; do
     [ "$(stat -c %u "$WORK/$f")" = "$(id -u)" ] || fail "$f not owned by person after restore"
   done
-  [ -z "$(env_value CYFR_RESTORE_INCOMPLETE)" ] || fail "CYFR_RESTORE_INCOMPLETE left in .env"
+  [ ! -e "$WORK/.cyfr/restore.env" ] || fail "the restore's record is left"
   ok "restore-person passed: snapshot notes restored, owners 10001:10001 / 10002:10001, config owned by person"
 }
 

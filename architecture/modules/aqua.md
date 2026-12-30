@@ -185,7 +185,7 @@ Eleven outbox consumers run across the two persistence crates—eight in `crates
 | `aqua.memory.publish` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Waits behind `aqua.memory`'s cursor (waking on capture commit or parked capture), embeds outside any transaction, and commits FTS5 and vector rows fenced by lease fence and base revision |
 | `aqua.memory.purge` | `crates/aqua-memory` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every `AquaMemoryTables` row (items, source sets, tombstones, FTS5 entries, vectors) and blob reference for that scope under Arca's `PurgeCap<'x>`, then advances `aqua_memory_outbox_cursors` |
 
-Every consumer reaction and its cursor update commit in one transaction. Outbox records grant no authority. Aqua does not consume a card-raised event: the turn learns the card ID directly from the call that raised it.
+Every consumer reaction and its cursor update commit in one transaction. A reaction passes a record whose thread, turn, or standing is gone; one that cannot be read is an error, and the record is owed again. Outbox records grant no authority. Aqua does not consume a card-raised event: the turn learns the card ID directly from the call that raised it.
 
 ## 4. Core mechanics and invariants
 
@@ -304,15 +304,15 @@ The one-hour deadline runs from the start of the turn. When a person answers a c
 
 ### 4.5 Crash recovery
 
-When a home starts up, each own thread whose turn is non-terminal receives `Recovered(steps)`. Any `done` step is replayed into state without re-executing its side effect. Any replay-safe `pending` step—a read, a message post with its idempotency key, or a brain call—is executed again under the same key. Every other `pending` step, except a `canvas.apply` (below), is marked `uncertain`: the brain is told the outcome is unknown, and the action is never repeated silently.
+When a home starts up, each own thread whose turn is non-terminal receives `Recovered(steps)`. Any `done` step is replayed into state without re-executing its side effect. A `pending` step whose run is written down waits for that run. A `pending` read, message post with its idempotency key, or brain call is executed again under the same key. A `pending` tool call goes by its operation's `replay`: `safe` is made again, `keyed` as below, and `never` is not. Every step that is not made again is marked `uncertain`: the brain is told the outcome is unknown, and the action is never repeated silently. Whenever nobody knows whether a tool call was done, after a restart or not, the person is told so in the thread too, once and in fixed words that name the operation, whatever the brain says of it.
 
-**`canvas.apply` is keyed, not replay-safe.** Automatic recovery re-sends a `pending` `canvas.apply` under the same key only within the 30-day idempotency retention window ([sanctum.md](sanctum.md) §4.12, [canvas.md](canvas.md) §4.5); past that window, or whenever prior execution cannot be excluded (including an expired owner answer), the step is marked `uncertain` instead of re-sending. Within the window, the Gate says what that key is:
+**A keyed call is made again only while its key is kept.** Every call of a step, a model's run among them, goes to the Gate with the time the step was written (`RawCall::first_at`). The Gate keeps a key for the 30-day idempotency retention window ([sanctum.md](sanctum.md) §4.12); past it the key is free and the same would be done twice, so the Gate lets the call in no more, in the very write that would admit it, and the step is `uncertain`. A model's run that is refused so ends the turn as `model_unsure`. The Gate refuses whoever may not ask now before it looks at the key, as one who has left the shared thread the call reached: of a call that may have been made before, that says nothing of the first, and the step is `uncertain` too. The step itself says whether it may have been: its call is marked as handed out (`aqua_steps.handed_out`) in a commit of its own before it goes, and no clock is asked. Within the window, the Gate says what that key is:
 
 | What the Gate has of the key | What comes of it |
 |---|---|
 | Nothing, within the 30-day window | The first call never reached the Gate; it runs as the first call |
 | That the first call ended, and the kept owner answer is still retained | A repeat, which only reads and gives the kept answer |
-| That the first call ended, but the kept owner answer expired, or that it was let in and not that it ended | `uncertain`, also when the batch committed. Nothing is drawn again; the brain reads the canvas, where the revision and its writer say whether it was drawn |
+| That the first call ended, but the kept owner answer expired, or that it was let in and not that it ended | `uncertain`, also when the batch committed. Nothing is done again; after a `canvas.apply` the brain reads the canvas, where the revision and its writer say whether it was drawn |
 
 ### 4.6 Authority inside a turn
 
@@ -386,7 +386,7 @@ Aqua's part in a thread's canvas is what a turn asks of it, what a person's mess
 
 - **A turn keeps a reference**: path, revision, and hash, and never the bytes. A result has at most one, and a request carries only the newest of the turn; an older one is named in words.
 - **The bytes are read as the brain is asked**, through `opus::Files::at` and Arca. A model reagent gets the result as text, then a user message with the home's words naming that call and one `prima::model::Block::Image`. A program brain gets the same two in its `BrainPost`, as `BrainBlock::Text` and `BrainBlock::File`.
-- **It counts toward the 262,144 bytes `run.start` takes.** What was said longest ago is left out first. If there is still no room, the picture is left out and the result says so.
+- **It counts toward the 262,144 bytes `run.start` takes.** A model turn takes the oldest pending messages that fit together. The rest wait for the next turn. To make room, the model request drops any leading replies whose trigger fell outside the history window, then the oldest whole exchanges. An exchange starts with a person's message or a home note and keeps the context beside that trigger and what came of it. The pending messages and their calls and results stay together. If the request omits a person's earlier messages, Aqua says so once in the thread. If there is still no room, the picture is left out and the result says so.
 - **What cannot be shown is said.** A model whose `media_types` lack the picture's kind, and a file that changed or went since, are each named in the result, and nothing is shown in the picture's place.
 
 ## 5. Security rules

@@ -75,6 +75,23 @@ func ReplaceFile(from, to string) error {
 	}
 }
 
+// PlaceFile renames from to the name to, written through to the disk, where
+// nothing is at it, and is fs.ErrExist where something is.
+func PlaceFile(from, to string) error {
+	f, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		return err
+	}
+	t, err := windows.UTF16PtrFromString(to)
+	if err != nil {
+		return err
+	}
+	if err := windows.MoveFileEx(f, t, windows.MOVEFILE_WRITE_THROUGH); err != nil {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+	}
+	return nil
+}
+
 // SyncDir is nothing on Windows: ReplaceFile writes the rename through,
 // and a directory handle cannot be flushed.
 func SyncDir(string) error { return nil }

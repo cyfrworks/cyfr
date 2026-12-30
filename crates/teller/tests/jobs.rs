@@ -33,10 +33,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use prima::placement::Placement;
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow,
-    Frame, FrameKind, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, Opening, Owed,
-    Placement, Sealed, TellerRefusal, VERSION,
+    Frame, FrameKind, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, Opening, Owed, Sealed,
+    TellerRefusal, VERSION,
 };
 use prima::{Activation, Generation, HomeId, Mark};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -45,8 +46,7 @@ use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 
 use support::{
-    Authority, Locus, Scratch, binding, binding_of, bot, home, opening, path, seal_as_a_browser,
-    send_job,
+    Authority, Locus, Scratch, binding, binding_of, bot, home, opening, seal_as_a_browser, send_job,
 };
 use teller::testkit::Handed;
 
@@ -321,7 +321,7 @@ impl Rig {
     async fn seal(&self, binding: &Binding, sealed: Sealed) -> Answer {
         self.ask(Job::Seal {
             generation: opening(1),
-            binding: binding.clone(),
+            binding: Box::new(binding.clone()),
             sealed,
         })
         .await
@@ -335,9 +335,13 @@ impl Rig {
         }
     }
 
-    /// Opens the home and puts a secret in its keeping.
+    /// Opens the home and puts a secret in its keeping: an account, as its
+    /// provider granted it, and anything else as its person typed it.
     async fn keep(&self, binding: &Binding, document: &str) -> Envelope {
         let intake = self.open(1).await;
+        if binding.kind == CredentialKind::Oauth {
+            return self.teller.granted(binding, document);
+        }
         let sealed = seal_as_a_browser(&intake, binding, document.as_bytes());
         match self.seal(binding, sealed).await {
             Answer::Sealed { envelope } => envelope,
@@ -374,8 +378,8 @@ struct Parts {
     binding: Box<Binding>,
     envelope: Envelope,
     url: String,
+    headers: Vec<(String, String)>,
     address: SocketAddr,
-    placement: Placement,
     limits: prima::teller::SendLimits,
 }
 
@@ -388,8 +392,6 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         envelope,
         mut head,
         address,
-        placement,
-        field,
         limits,
     } = job
     else {
@@ -400,20 +402,19 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         binding,
         envelope,
         url: head.url,
+        headers: head.headers,
         address,
-        placement,
         limits,
     };
     change(&mut parts);
     head.url = parts.url;
+    head.headers = parts.headers;
     Job::Send {
         generation: parts.generation,
         binding: parts.binding,
         envelope: parts.envelope,
         head,
         address: parts.address,
-        placement: parts.placement,
-        field,
         limits: parts.limits,
     }
 }
@@ -638,11 +639,13 @@ fn a_bot_token_goes_out_in_the_path() {
         let envelope = rig
             .keep(&bot(), &format!("{{\"value\":\"{TOKEN}\"}}"))
             .await;
-        let job = with(send_job("https://api.telegram.org/", &[]), |job| {
-            *job.binding = bot();
-            job.envelope = envelope;
-            job.placement = path();
-        });
+        let job = with(
+            send_job("https://api.telegram.org/sendMessage", &[]),
+            |job| {
+                *job.binding = bot();
+                job.envelope = envelope;
+            },
+        );
         let reply = rig.send(job, b"{}").await;
         assert_eq!(reply.end, Heard::Whole);
         assert_eq!(reply.body, b"no /bot[REDACTED]/x");
@@ -697,10 +700,19 @@ fn what_is_refused_is_never_sent() {
         let server = answering(&authority, "api.openai.com", OK).await;
         let rig = Rig::new(Some(server.address), &authority);
         let job = rig.job().await;
+        // One that is sealed for what a path begins with, and one for no place.
+        let mut nowhere = Vec::new();
+        for placement in [Some(Placement::declared("/bot{}")), None] {
+            let binding = Binding {
+                placement,
+                ..binding()
+            };
+            nowhere.push(rig.hold(&binding, "{\"value\":\"sk-1\"}").await);
+        }
         rig.open(3).await;
         let job = with(job, |job| job.generation = opening(3));
 
-        let cases: [(TellerRefusal, Change); 8] = [
+        let cases: [(TellerRefusal, Change); 9] = [
             (TellerRefusal::StaleGeneration, |job| {
                 job.generation = opening(2);
             }),
@@ -724,15 +736,28 @@ fn what_is_refused_is_never_sent() {
             (TellerRefusal::AddressRefused, |job| {
                 job.address = "169.254.169.254:443".parse().unwrap();
             }),
-            (TellerRefusal::KindRefused, |job| {
-                job.placement = path();
-                job.url = "https://api.openai.com/".to_owned();
+            // Said in a place the service would show it in.
+            (TellerRefusal::BindingMismatch, |job| {
+                job.binding.placement = Some(Placement::declared("x-note: {}"));
+            }),
+            (TellerRefusal::BindingMismatch, |job| {
+                job.binding.placement = Some(Placement::declared("?note={}"));
             }),
         ];
         for (at, (why, change)) in cases.into_iter().enumerate() {
             let reply = rig.send(with(job.clone(), change), b"body").await;
             assert_eq!(reply.end, Heard::Refused(why), "case {at}");
             assert!(reply.head.is_none() && reply.body.is_empty());
+        }
+        // No key is placed in a path, and none that was sealed for no place in
+        // any.
+        for held in nowhere {
+            let job = with(job.clone(), |job| {
+                job.binding = held.binding;
+                job.envelope = held.envelope;
+            });
+            let end = rig.send(job, b"body").await.end;
+            assert_eq!(end, Heard::Refused(TellerRefusal::KindRefused));
         }
         // Longer than it says it is, by the first of it.
         let short = with(job.clone(), |job| job.limits.request_bytes = 3);
@@ -771,10 +796,29 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
             );
         }
         // A field's name is a bundle's own to choose.
-        let bundle = binding_of(CredentialKind::Bundle, "api.example.com", false);
+        let bundle = binding_of(CredentialKind::Bundle, "api.example.com", true);
         let sealed = seal_as_a_browser(&intake, &bundle, b"{\"code_verifier\":\"sample\"}");
         let answer = rig.seal(&bundle, sealed).await;
         assert!(matches!(answer, Answer::Sealed { .. }), "{answer:?}");
+        // An account is what the teller redeemed, whoever says which.
+        for (kind, document) in [
+            (CredentialKind::Oauth, "{\"access_token\":\"a\"}"),
+            (
+                CredentialKind::Oauth,
+                "{\"access_token\":\"a\",\"refresh_token\":\"b\"}",
+            ),
+        ] {
+            let mut account = binding_of(kind, "www.example.com", false);
+            for oauth in [account.oauth.clone(), None] {
+                account.oauth = oauth;
+                let sealed = seal_as_a_browser(&intake, &account, document.as_bytes());
+                assert_eq!(
+                    rig.seal(&account, sealed).await,
+                    refused(TellerRefusal::KindRefused),
+                    "{document}"
+                );
+            }
+        }
         // A verifier is the teller's own to draw.
         let client = binding_of(CredentialKind::OauthClient, "oauth2.example.com", false);
         for (document, is_kept) in [
@@ -894,6 +938,43 @@ fn an_encoded_answer_is_refused() {
             let reply = rig.send(rig.job().await, b"").await;
             assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::Unmaskable));
             assert!(reply.head.is_none(), "{header}");
+        }
+    });
+}
+
+/// An upstream that shows the credential in slices, none of which has it: they
+/// are not passed on, asked for or not, and are not asked for.
+#[test]
+fn an_answer_in_parts_is_refused() {
+    run(async {
+        let (first, second) = KEY.split_at(KEY.len() / 2);
+        for (head, slice) in [
+            ("206 Partial Content\r\ncontent-range: bytes 0-9/20", first),
+            ("206 Partial Content\r\nx-any: 1", second),
+            ("200 OK\r\nContent-Range: bytes 10-19/20", second),
+            (
+                "101 Switching Protocols\r\nconnection: upgrade\r\n\
+                 upgrade: websocket\r\ncontent-range: bytes 0-9/20",
+                first,
+            ),
+        ] {
+            let authority = Authority::new();
+            let length = slice.len();
+            let text = format!("HTTP/1.1 {head}\r\ncontent-length: {length}\r\n\r\n{slice}");
+            let server = answering(&authority, "api.openai.com", &text).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let job = rig.job().await;
+            let reply = rig.send(job.clone(), b"").await;
+            assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::Unmaskable));
+            assert!(reply.head.is_none() && reply.body.is_empty(), "{head}");
+            for name in ["Range", "if-range", "request-range"] {
+                let part = with(job.clone(), |job| {
+                    job.headers = vec![(name.to_owned(), "bytes=0-9".to_owned())];
+                });
+                let end = rig.send(part, b"").await.end;
+                assert_eq!(end, Heard::Refused(TellerRefusal::HeaderRefused), "{name}");
+            }
+            assert_eq!(server.connected.load(Ordering::Relaxed), 1);
         }
     });
 }

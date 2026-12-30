@@ -265,7 +265,8 @@ async fn every_operation(
         SystemSettle: json!({ "card": card, "revision": 0, "verdict": "deny" }),
         VaultAuthorize: json!({
             "entry": entry, "revision": 1, "name": "a", "provider": "a",
-            "destination": destination, "returns": "browser",
+            "destination": destination, "placement": "authorization: Bearer {}",
+            "returns": "browser",
         }),
         VaultIntake: json!({}),
         VaultList: json!({}),

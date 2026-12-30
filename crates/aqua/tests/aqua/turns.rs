@@ -78,6 +78,7 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
     pub(crate) idem: Option<String>,
+    pub(crate) first_at: Option<arca::WallTime>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -93,6 +94,7 @@ impl Handlers for Owners {
                 name: call.name.to_string(),
                 args: serde_json::from_str(call.raw.args.get()).unwrap(),
                 idem: call.raw.idem.clone(),
+                first_at: call.raw.first_at,
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
@@ -104,6 +106,16 @@ impl Handlers for Owners {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move {
                     let outcome = writes(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
+            if call.name.as_str() == "file.offer" {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = offers(sanctum, call).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -179,6 +191,22 @@ async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
     let gate = sanctum.gate();
     let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
     listed.await
+}
+
+/// A file a turn offers to somebody, whom the Gate lets it reach or not.
+async fn offers(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::{FileOffer, FileOfferAnswer};
+    let offers = |_| -> BoxFuture<'static, _> {
+        Box::pin(async {
+            Ok(FileOfferAnswer::Offered {
+                offer: prima::OfferId::mint(1, [9; 10]),
+                expires_at: 1_000,
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let offered = gate.answer::<FileOffer>(&call.caller, call.raw, offers, sanctum::unrepeatable);
+    offered.await
 }
 
 /// The picture a turn looks at, as whoever keeps its person's files answers.
@@ -1168,6 +1196,68 @@ async fn what_is_said_while_a_turn_goes_on_is_answered_after_it() {
     let told = json::write(told);
     let order = ["First", "One.", "Second"].map(|said| told.find(said).unwrap());
     assert!(order.is_sorted(), "{told}");
+}
+
+#[tokio::test]
+async fn pending_messages_over_the_model_limit_are_answered_in_order() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    let thread = home.say("first", "Begin.").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    for n in 1..=9 {
+        let body = format!("Pending {n}: {}", "a".repeat(29_980));
+        assert_eq!(home.say(&format!("pending-{n}"), &body).await, thread);
+    }
+    home.answers(0, &says("Begun.")).await;
+    assert_eq!(carried.await, Exit::Done);
+    home.carry().await;
+
+    let started = home.runs.started();
+    assert_eq!(started.len(), 3);
+    let first = json::write(&started[1].input);
+    let rest = json::write(&started[2].input);
+    let order = (1..=8).map(|n| first.find(&format!("Pending {n}:")).unwrap());
+    assert!(order.is_sorted());
+    assert!(!first.contains("Pending 9:"));
+    assert!(rest.contains("Pending 9:"));
+}
+
+#[tokio::test]
+async fn a_turn_says_once_when_older_person_messages_are_left_out() {
+    let mut script = Scripted::default();
+    for _ in 0..8 {
+        script = script.then(ended(&says("Noted.")));
+    }
+    let script = script
+        .then(ended(&reads_a_page()))
+        .then(ended(&json!({ "ok": "A page" })))
+        .then(ended(&says("Checked.")));
+    let home = home(script);
+    let notice = "aqua: I left out some of your earlier messages to fit this request.";
+    let mut thread = home.say("history-0", &"a".repeat(30_000)).await;
+    home.carry().await;
+    for n in 1..8 {
+        thread = home.say(&format!("history-{n}"), &"a".repeat(30_000)).await;
+        home.carry().await;
+    }
+    assert!(
+        !home
+            .read(me(), thread)
+            .await
+            .iter()
+            .any(|(_, body)| body == notice)
+    );
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    home.carry().await;
+
+    let read = home.read(me(), thread).await;
+    assert_eq!(read.iter().filter(|(_, body)| body == notice).count(), 1);
+    assert_eq!(read.last().unwrap().1, "Answered");
+    assert_eq!(home.runs.started().len(), 11);
 }
 
 #[tokio::test]

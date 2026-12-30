@@ -16,6 +16,7 @@ use arca::Delivery;
 use arca::testkit::{Point, read_by_hand};
 use prima::RunId;
 use prima::dest::Destination;
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::testing::{store, work_ended};
@@ -50,6 +51,7 @@ async fn made(folder: &Path) {
             methods: vec![Method::Get, Method::Post],
             paths: Vec::new(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: 1,

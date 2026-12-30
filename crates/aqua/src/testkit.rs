@@ -200,12 +200,13 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 5] = [
+const ADDED_SINCE: [&str; 6] = [
     "stopped_at",
     "waits",
     "record",
     "brain_program",
     "brain_began",
+    "handed_out",
 ];
 
 /// Whether `statement` is of the tables as those migrations leave them.

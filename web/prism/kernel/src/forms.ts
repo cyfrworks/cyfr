@@ -11,6 +11,7 @@ import type { Guard } from "./cards.ts";
 import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads } from "../../shared/src/names.ts";
@@ -122,6 +123,8 @@ export class Forms {
     const hosts = line({ required: "", placeholder: "api.openai.com" });
     const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
     const methods = line({ required: "" });
+    const placement = line({ required: "", autocapitalize: "none", spellcheck: "false" });
+    const place = el("p", { role: "status" });
     const provider = line({ maxlength: "80", placeholder: "openai.com" });
     const seen = el("input", { type: "checkbox" });
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
@@ -129,7 +132,7 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths, one on each line", paths), field("Methods", methods)];
+    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths, one on each line", paths), field("Methods", methods), field("Sent as, with {} for the secret", placement), place];
     const whose = () => field("Provider (optional)", provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -150,11 +153,21 @@ export class Forms {
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
+    /** Why what is typed is no place for it in a request, or nothing. */
+    const noPlace = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
+    /** The place that fits what is typed so far, until its person says one: then why that is none, as they type it. */
+    let isTheirs = false;
+    const offer = () => {
+      if (isTheirs) return void (place.textContent = noPlace() ?? "");
+      const fits = placeAt(chosen(), destinationOf(hosts.value, "", "").hosts);
+      [placement.value, place.textContent] = [fits.placement, fits.says];
+    };
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
       for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
-      [bundled, seen.checked, methods.value] = [[], false, KINDS[of][1] ?? ""];
+      [bundled, seen.checked, methods.value, isTheirs] = [[], false, KINDS[of][1] ?? "", false];
+      offer();
       provider.required = of === "oauth_client";
       this.status.textContent = "";
       says();
@@ -173,22 +186,30 @@ export class Forms {
     };
     const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods)]);
     /** Has the form say what is so of a credential that is there: all of it but what it holds. */
-    const opens = ({ destination, client, ...its }: Held) => {
+    const opens = ({ destination, placement: there, client, ...its }: Held) => {
       [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
       if (destination) shows(destination);
       [id.value, page.value, exchange.value] = [client?.id ?? "", client?.sign_in_url ?? "", client?.exchange_url ?? ""];
       scopes.value = bySpaces.shown(its.scopes ?? []);
       at.replaceChildren(el("option", { value: provider.value }, provider.value));
+      if (there) [placement.value, isTheirs] = [there, true];
+      offer();
       says();
     };
     seen.addEventListener("change", says);
     kind.addEventListener("change", asks);
-    /** The destination as it is bound: the form says it so, and what is sealed or signed is what is shown. */
+    hosts.addEventListener("input", offer);
+    placement.addEventListener("input", () => {
+      isTheirs = true;
+      offer();
+    });
+    /** Where it goes, and where in a request, as it is bound: the form says it so, and what is sealed or signed is what is shown. */
     const said = () => {
       const { scheme, port } = held?.destination ?? { scheme: "https", port: 443 };
       const destination = { ...destinationOf(hosts.value, paths.value, methods.value, held?.destination), scheme, port };
       shows(destination);
-      return destination;
+      placement.value = placementOf(placement.value);
+      return { destination, placement: placement.value };
     };
     /** What is in `control`, and exactly what `was` there where its person left that alone. */
     const kept = (control: HTMLInputElement, was = "") => (control.value === was ? was : control.value.trim());
@@ -202,21 +223,24 @@ export class Forms {
       async (live) => {
         const of = chosen();
         const named = kept(name, held?.name);
+        // Said before anything is sealed or signed. What is read here is what is sent: the form stands still until it is answered.
+        const wrong = noPlace();
+        if (wrong) return { refusal: refused("invalid_argument", "placement_unread", wrong) };
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = bySpaces.read(scopes.value, held?.scopes);
-          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, destination: said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
-        const destination = client ? trades : KINDS[of][1] ? said() : undefined;
-        if (client && !destination) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
+        if (client && !trades) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
         const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
         const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
+        const to = trades ? { destination: trades } : KINDS[of][1] ? said() : {};
         const why = unfit(of, document);
         if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
-        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...(destination ? { destination } : {}), ...(client ? { client } : {}) };
+        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);

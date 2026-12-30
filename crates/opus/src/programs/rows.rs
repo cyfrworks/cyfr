@@ -143,6 +143,7 @@ impl Program {
         let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
             entry: key.entry,
             url: key.url.clone(),
+            placement: key.provider.placed(),
         });
         let keys: Vec<_> = keys.collect();
         if environment.is_empty() && keys.is_empty() {
