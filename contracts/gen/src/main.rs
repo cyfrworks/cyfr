@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use contracts_gen::tree::{self, Fragments};
-use contracts_gen::{diff, digest, emit, load};
+use contracts_gen::{built, diff, digest, emit, load};
 
 const USAGE: &str = "\
 usage: contracts-gen <command>
@@ -48,6 +48,7 @@ fn main() -> ExitCode {
 /// All that is generated: each family's fragments, and of them all the digest
 /// and the native host's table.
 fn fragments(root: &Path) -> Result<Fragments, String> {
+    built::is_of(root)?;
     let families = load::catalog(root)?;
     let digest = load::digest(root)?;
     let mut fragments = emit::all(&families)?;
