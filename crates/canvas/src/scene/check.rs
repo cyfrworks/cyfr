@@ -133,6 +133,9 @@ fn one<'a>(op: &'a Op, added: &mut BTreeSet<&'a str>) -> Result<(), Refusal> {
             if !set.without.iter().flatten().all(may_be) {
                 return Err(no::WITHOUT);
             }
+            if !set.without.iter().flatten().all(|it| kinds::is_spelled(it)) {
+                return Err(no::PART);
+            }
             let without = set.without.iter().flatten();
             let distinct: BTreeSet<_> = without.clone().collect();
             if distinct.len() != without.count() {
@@ -292,6 +295,10 @@ mod tests {
             (
                 json!([{ "set": { "node": "a", "without": ["text", "text"] } }]),
                 "key_given_twice",
+            ),
+            (
+                json!([{ "set": { "node": "a", "without": ["parts.03"] } }]),
+                "part_unreadable",
             ),
             (
                 json!([{ "set": { "node": "a", "to": { "model": {

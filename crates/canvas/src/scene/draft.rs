@@ -347,6 +347,7 @@ impl Draft {
             at: self.revision,
             by: self.by,
             made: since.unwrap_or(self.revision),
+            shaped: None,
         }
     }
 
@@ -387,8 +388,23 @@ impl Draft {
         mark: Mark,
         place: Option<usize>,
     ) {
+        let mark = Mark {
+            shaped: self.shaped(id, what, value.as_ref()),
+            ..mark
+        };
         self.doc.writes(id, what, value, mark, place);
         self.signs(id);
+    }
+
+    /// Who made the parameter `what` of `id` what it is, where `value` leaves it
+    /// that and only stands elsewhere: whoever moves it has not drawn it.
+    fn shaped(&self, id: &NodeId, what: &str, value: Option<&Json>) -> Option<(u64, By)> {
+        if kinds::list_of(what) != "params" {
+            return None;
+        }
+        let node = self.doc.get(id)?;
+        let is_same = kinds::shown_of(node.value(what)?) == kinds::shown_of(value?);
+        node.mark(what).filter(|_| is_same).map(Mark::shaped)
     }
 
     /// The node `id` was written by this batch.
@@ -649,6 +665,7 @@ impl Draft {
             at: self.revision,
             by: self.by,
             made: self.revision,
+            shaped: None,
         };
         let marks = kinds::each(&props).map(|(what, _)| (what, mark));
         let marks = marks.chain([("place".to_owned(), mark)]).collect();
@@ -748,6 +765,7 @@ impl Draft {
             at: self.revision,
             by: self.by,
             made: node.made,
+            shaped: None,
         };
         self.doc.moves(id, inside, order);
         self.doc.change(id, |node| node.placed_at(mark));

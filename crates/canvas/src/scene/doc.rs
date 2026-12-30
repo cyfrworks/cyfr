@@ -67,23 +67,54 @@ pub(crate) struct Mark {
     /// Since when it has been there. An entry of a keyed list that was taken
     /// out and added again is another.
     pub(crate) made: u64,
+    /// Of a parameter whose value alone was written since: when anything else
+    /// of it was written last, and by whom.
+    pub(crate) shaped: Option<(u64, By)>,
+}
+
+impl Mark {
+    /// When whatever a person is shown of it but its value was written last,
+    /// and by whom.
+    pub(crate) fn shaped(&self) -> (u64, By) {
+        self.shaped.unwrap_or((self.at, self.by))
+    }
 }
 
 /// `[57, "hand", "usr_…", 12]`: when, through what, by whom, and since when it
-/// has been there.
+/// has been there. With `[12, "aqua", "usr_…"]` after that where its value
+/// alone was written since.
 #[derive(Serialize, Deserialize)]
-struct MarkRow(u64, ByThrough, PersonId, u64);
+struct MarkRow(
+    u64,
+    ByThrough,
+    PersonId,
+    u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] Option<(u64, ByThrough, PersonId)>,
+);
 
 impl From<MarkRow> for Mark {
-    fn from(MarkRow(at, through, person, made): MarkRow) -> Self {
+    fn from(MarkRow(at, through, person, made, shaped): MarkRow) -> Self {
         let by = By { person, through };
-        Self { at, by, made }
+        let shaped = shaped.map(|(at, through, person)| (at, By { person, through }));
+        Self {
+            at,
+            by,
+            made,
+            shaped,
+        }
     }
 }
 
 impl From<Mark> for MarkRow {
-    fn from(Mark { at, by, made }: Mark) -> Self {
-        Self(at, by.through, by.person, made)
+    fn from(mark: Mark) -> Self {
+        let Mark {
+            at,
+            by,
+            made,
+            shaped,
+        } = mark;
+        let shaped = shaped.map(|(at, by)| (at, by.through, by.person));
+        Self(at, by.through, by.person, made, shaped)
     }
 }
 
