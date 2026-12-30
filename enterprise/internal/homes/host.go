@@ -376,13 +376,22 @@ func OnDisk(root string, kept func(id string) (string, error)) (parts []Part, er
 			continue
 		}
 		row := store.Home{ID: one.Name(), Folder: filepath.Join(root, "homes", one.Name())}
-		part := Part{ID: row.ID, Host: "-", Home: place(row.Folder).home(), Teller: place(row.Folder).teller()}
+		part := Part{ID: row.ID, Host: "-"}
+		for path, is := range map[string]*string{place(row.Folder).home(): &part.Home, place(row.Folder).teller(): &part.Teller} {
+			if _, err := os.Lstat(path); err == nil {
+				*is = path
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
 		if !(*Host)(nil).Lacks(row) {
 			if part.Kept, err = kept(row.ID); err != nil {
 				return nil, err
 			}
 		}
-		parts = append(parts, part)
+		if part.Home != "" || part.Teller != "" || part.Kept != "" {
+			parts = append(parts, part)
+		}
 	}
 	return parts, err
 }
