@@ -20,7 +20,7 @@ use crate::ops::source::Content;
 use crate::ops::{SourceWrite, SourceWriteArgs};
 use crate::rows::{CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
 use crate::tables::{
-    ADD_SOURCE, DROP_SOURCE, FIRST_REVISION, LAST_REVISION, REVISED, SET_SOURCE, SOURCE,
+    ADD_REVISION, ADD_SOURCE, DROP_REVISIONS, DROP_SOURCE, LAST_REVISION, SET_SOURCE, SOURCE,
 };
 use crate::{Core, Put};
 
@@ -111,13 +111,10 @@ fn holder(entry: &EntryRef, revision: Revision) -> HolderId {
 /// made again since.
 fn revised(rows: &impl ScopedTx) -> Result<Revision, Refusal> {
     let last: Option<Count> = rows.one(LAST_REVISION, ())?;
-    let next = last.as_ref().map_or(1, |last| last.0 + 1);
-    let statement = if last.is_some() {
-        REVISED
-    } else {
-        FIRST_REVISION
-    };
-    rows.run(statement, [("revision", Value::Integer(number(next)?))])?;
+    let next = last.map_or(1, |last| last.0 + 1);
+    let revision = [("revision", Value::Integer(number(next)?))];
+    rows.run(ADD_REVISION, revision)?;
+    rows.run(DROP_REVISIONS, revision)?;
     Ok(Revision(next))
 }
 

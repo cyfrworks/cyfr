@@ -516,7 +516,7 @@ func (q *question) fits(values map[string]json.RawMessage) bool {
 	return true
 }
 
-// reply answers a question with the person's reply, by the answer its
+// reply answers a question with the holder's reply, by the answer its
 // option, its form or its decline writes: once, then the question is no
 // longer the driver's. The form's values go to Codex and nowhere else.
 func (d *driver) reply(r brainwire.Reply) error {

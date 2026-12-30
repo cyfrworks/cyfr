@@ -832,11 +832,10 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "routes", "served_by", "decided_by", "origin", "ingress"],
+            "required": ["name", "routes", "decided_by", "origin", "ingress"],
             "properties": {
               "name": { "type": "string", "pattern": "^[A-Z][A-Za-z]*$" },
               "routes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Route" } },
-              "served_by": { "enum": ["emissary", "opus"] },
               "decided_by": { "type": "string", "minLength": 1 },
               "origin": { "enum": ["browser", "machine", null] },
               "ingress": {
@@ -846,7 +845,7 @@
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
-                    "items": { "enum": ["loopback", "proxy", "tunnel", "home_socket", "island"] }
+                    "items": { "enum": ["loopback", "proxy", "tunnel", "home_socket"] }
                   }
                 ]
               }

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/new#name=&request=: an account made in this browser (plan §7).
+// /account/new#name=&request=: an account made in this browser, by a
+// person who came by themselves or, with `request=`, from a CYFR's sign-in
+// the sign page sent along. The CYFR waits a few minutes for its answer, and
+// saving a recovery code may take longer, so the request's time stops nothing
+// here: once the name is the account's, the page answers a request that still
+// lasts, with the passkey just made and no other, and leads back from a late
+// one to the CYFR, which asks anew. Either way it names the CYFR first: the
+// link here may be anybody's.
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
@@ -30,12 +37,13 @@ import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
-import {compose, isHandle, signWith as signRequest} from "../registry.js"
-import {here} from "./common.js"
-import {goBack, readSigned, sign} from "./sign.js"
+import {compose, signWith as signRequest} from "../registry.js"
+import {here, readName} from "./common.js"
+import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readTerms} from "../network.js"
-import {$, attempt, copyCode, drawCode, only, say, tell, words} from "../view.js"
+import {parseFragment, readRequest} from "../sign_in.js"
+import {$, attempt, copyCode, drawCode, focusOn, only, say, showWayBack, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -83,12 +91,13 @@ export class Creation {
     this.attempt = null
   }
 
-  /** Whether `name` can be claimed: resolves, or throws `name_invalid` or `name_taken`. */
-  async check(name) {
-    if (!isHandle(name)) refuse("name_invalid")
+  /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
+  async check(typed) {
+    const name = readName(typed)
     const found = await this.registry.handle(name)
     if (found.answer) refuse("name_taken")
     if (found.error !== "handle_not_found") refuse(found.error)
+    return name
   }
 
   /**
@@ -141,13 +150,18 @@ export class Creation {
 
   /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
   rename(name) {
-    if (!isHandle(name)) refuse("name_invalid")
     this.keep({name, claim: null})
   }
 
   /** The person accepted the policy this page's configuration names now, the registry having asked for it. */
   acceptPolicy() {
     this.keep({accepted: this.config.policy.version, accept: null})
+  }
+
+  /** The account made and its passkey, as `sign` takes them: no other the browser holds may answer for it. */
+  made() {
+    const {identifier, add_key: {key}} = this.attempt
+    return {identifier, key}
   }
 
   keep(fields) {
@@ -226,7 +240,7 @@ export async function run(doc, env) {
   let request = null
   let creation
   try {
-    if (params.get("request")) request = readSigned(params.get("request"), env.now())
+    if (params.get("request")) request = readRequest(parseFragment(params.get("request")))
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)
   } catch (error) {
@@ -247,7 +261,16 @@ export async function run(doc, env) {
   accept.addEventListener("change", ready)
   ready()
 
-  const finish = () => only(doc, request ? "done-return" : "done")
+  if (request) showAsked(doc, "return-what", request)
+  // The name is the account's: the page's address is from here on the one its
+  // new passkey is used at, so that loaded again it makes no second account.
+  const finish = () => {
+    env.readdress(request ? `sign#${params.get("request")}` : "devices")
+    if (!request) return only(doc, "done")
+    if (!isLate(request, env.now())) return only(doc, "done-return")
+    showWayBack(doc, request)
+    only(doc, "done-late")
+  }
 
   const proceed = async () => {
     only(doc, "working")
@@ -270,6 +293,7 @@ export async function run(doc, env) {
       }
       say(doc, "working-error", words(error))
       $(doc, "retry").hidden = false
+      focusOn($(doc, "working-error"))
     }
   }
 
@@ -293,8 +317,7 @@ export async function run(doc, env) {
 
   create.addEventListener("click", () =>
     attempt(doc, create, "choose-error", async () => {
-      const name = nameInput.value.trim().toLowerCase()
-      await creation.check(name)
+      const name = await creation.check(nameInput.value)
       const code = await creation.begin(name)
       drawCode(doc, $(doc, "code"), code)
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
@@ -315,9 +338,7 @@ export async function run(doc, env) {
   const rename = $(doc, "rename-submit")
   rename.addEventListener("click", () =>
     attempt(doc, rename, "rename-error", async () => {
-      const name = $(doc, "rename-name").value.trim().toLowerCase()
-      await creation.check(name)
-      creation.rename(name)
+      creation.rename(await creation.check($(doc, "rename-name").value))
       await proceed()
     })
   )
@@ -335,5 +356,5 @@ export async function run(doc, env) {
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env))))
+  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env, creation.made()))))
 }

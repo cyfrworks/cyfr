@@ -283,7 +283,7 @@ Terminal `Ended(_)` states are absorbing and accept no further transitions. An u
 
 - `AwaitBrain + Stop -> Ended(stopped)`: any subsequent late `BrainDone` or `BrainToolCall` is an idempotent no-op with zero stray reply or unexpected log.
 - `AwaitBrain + BrainDone -> Ended(answered)`: any subsequent late `Stop` is an idempotent no-op preserving the committed reply with zero unexpected log.
-- In `crates/aqua`'s engine runner, if a `Stop` signal is already pending before a racing brain result commits its step transaction, the runner feeds `Stop` first (`Ended(stopped)` and settles the run cleanly); once `BrainDone` has committed, a late `Stop` observes `Ended(answered)` quietly.
+- In `crates/aqua`'s engine runner, if a `Stop` signal is already pending before a racing brain result commits its step transaction, the runner feeds `Stop` first (`Ended(stopped)` and settles the run cleanly); once `BrainDone` has committed, a late `Stop` observes `Ended(answered)` quietly. The runner stops waiting on a program exchange as soon as the turn's fence closes, including while the program acknowledges a post or reply.
 
 ### 4.5 Crash recovery
 

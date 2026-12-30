@@ -106,7 +106,7 @@ export interface Program {
   program: Name;
   revision: Revision;
   sessions: Array<Session>;
-  way: Way;
+  way?: Way;
 }
 
 export type Provider = "anthropic" | "openai" | "xai";
@@ -139,7 +139,7 @@ export interface Variable {
   name: string;
 }
 
-export type Way = "terminal" | "mcp" | "brain" | "browser";
+export type Way = "terminal" | "mcp" | "brain";
 
 export interface Write {
   base64: string;

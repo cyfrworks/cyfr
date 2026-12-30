@@ -27,11 +27,11 @@ func TestWordsVectors(t *testing.T) {
 
 // A refusal's sentence carries its payload's values and no unfilled part.
 func TestSentenceFillsEveryPart(t *testing.T) {
-	for _, v := range readVectors(t).Boot {
+	for _, v := range readVectors(t).Heads {
 		if v.Refusal == nil {
 			continue
 		}
-		s := (&Refusal{Code: v.Refusal.Code, Payload: v.Refusal.Payload}).Sentence()
+		s := (&Refusal{Code: v.Refusal.Code, Payload: v.Refusal.Payload}).Message()
 		if s == v.Refusal.Code || strings.Contains(s, "``") || strings.Contains(s, "map[") {
 			t.Errorf("%s: %q", v.Name, s)
 		}
