@@ -431,16 +431,23 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
   assert.equal(sent, 0);
   keys.release(what, "Enter");
   assert.equal(sent, 1);
+  // Enter that takes a word of a way of writing is that way's own: the form is not sent as it goes down, nor as it comes up once the word is taken.
+  const composing = page.dispatch("keydown", { target: what, key: "Enter", code: "Enter", isComposing: true, keyCode: 229 });
+  keys.release(what, "Enter");
+  assert.deepEqual([composing.defaultPrevented, sent], [false, 1]);
+  keys.enter(what, false, send);
+  keys.release(what, "Enter");
+  assert.equal(sent, 2);
   // Held until it repeats, it sends nothing more.
   keys.space(what);
   keys.enter(what, false, send);
   keys.enter(what, true, send);
   keys.release(what, "Enter");
   keys.release(what, " ");
-  assert.equal(sent, 1);
+  assert.equal(sent, 2);
   keys.down(send);
   keys.up(send);
-  assert.equal(sent, 2);
+  assert.equal(sent, 3);
   // Cancel needs a press whole, and waits for nothing.
   forms.guard.arm();
   keys.down(button("Cancel"));
