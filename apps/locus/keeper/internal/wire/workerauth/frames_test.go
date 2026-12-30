@@ -56,7 +56,7 @@ func TestEveryFrameStreamSplitsAndCountsAsPrimaDoes(t *testing.T) {
 			wiretest.Decode(t, raw, &c, []string{"why", "stream_hex", "frames_hex", "rest_hex"})
 		}
 		stream, _ := hex.DecodeString(c.Stream)
-		frames, rest, err := SplitFrames(stream)
+		frames, rest, err := split(stream)
 		if c.Error != nil {
 			if c.Frames != nil || c.Rest != nil || err == nil || err.Error() != *c.Error {
 				t.Errorf("%s: %v, want %s", c.Why, err, *c.Error)
@@ -89,4 +89,21 @@ func TestEveryFrameStreamSplitsAndCountsAsPrimaDoes(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.Why, got, c.Bytes)
 		}
 	}
+}
+
+// split is the complete frames at the head of stream, each as long as its head says
+// (FrameBytes), and what is left after them.
+func split(stream []byte) (frames [][]byte, rest []byte, err error) {
+	for len(stream) >= FrameHeadBytes {
+		n, err := FrameBytes([FrameHeadBytes]byte(stream))
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(stream)-FrameHeadBytes < n {
+			break
+		}
+		frames = append(frames, stream[FrameHeadBytes:FrameHeadBytes+n])
+		stream = stream[FrameHeadBytes+n:]
+	}
+	return frames, stream, nil
 }

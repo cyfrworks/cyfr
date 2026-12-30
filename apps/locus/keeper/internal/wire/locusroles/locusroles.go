@@ -103,7 +103,7 @@ var Runtime = Role{
 	Memory: Memory{
 		Answering:           33554432,
 		AnsweringShare:      figure(16777216),
-		FetchReadBytes:      figure(65536),
+		FetchReadBytes:      figure(16384),
 		FetchReadAheadBytes: figure(262144),
 		FetchHeadBytes:      figure(262144),
 	},

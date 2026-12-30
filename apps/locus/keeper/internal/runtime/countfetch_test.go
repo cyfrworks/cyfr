@@ -113,7 +113,7 @@ func TestFetchesHeldOpenLeaveTheLargestHostCallAnswerItsRoom(t *testing.T) {
 }
 
 // A pinned fetch's piece is read ahead for seven fetches at once, and the
-// eighth reads 64 KiB at a time: read-ahead leaves a larger read's piece
+// eighth fetch_read_bytes at a time: read-ahead leaves a larger read's piece
 // room beside the answers', so seven hold it, not the eight the answers'
 // room alone would leave.
 func TestAPinnedFetchReadsAheadForSevenFetchesAtOnce(t *testing.T) {
@@ -137,7 +137,7 @@ func TestAPinnedFetchReadsAheadForSevenFetchesAtOnce(t *testing.T) {
 
 // A pinned fetch reads ahead with room for its read and the queue behind
 // it, and beside them the answers' room and its next piece's, asked without
-// waiting and given back at its end; and 64 KiB at a time without that
+// waiting and given back at its end; and fetch_read_bytes at a time without that
 // room.
 func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
 	ahead := int(*locusroles.Runtime.Memory.FetchReadAheadBytes)
@@ -423,6 +423,63 @@ func TestRunsThatStopReadingKeepNobodyWaiting(t *testing.T) {
 		if status := toolCall(r); status != 200 {
 			t.Fatalf("the largest answer of %s was answered %d", name, status)
 		}
+	}
+}
+
+// Two homes that stand still, each with the largest answer begun and no more of it
+// to come, keep a third one's from it for no longer than anybody may be: what they
+// were given room for ends, and its room goes to whoever waits.
+func TestHomesThatStandStillKeepAThirdOnesAnswerWaitingForABoundedTime(t *testing.T) {
+	const most = 15 * time.Second
+	largest := []byte(`{"v":5,"ok":"` + largestAnswer() + `"}`)
+	for _, c := range []struct {
+		name, op string
+		begins   func(r *relayRig) uint64
+		over     func(r *relayRig, seq uint64)
+	}{
+		{"an attached fetch's refusal", "attached_fetch", func(r *relayRig) uint64 {
+			return r.attached("call_paused", "GET", "https://api.test/x", nil, nil)
+		}, func(r *relayRig, seq uint64) {
+			if got := r.read(seq, true); got.end != "http_error" || got.refusal != nil {
+				t.Errorf("a refusal that never came whole ended its fetch %q", got.end)
+			}
+		}},
+		{"a host call's answer", "tool_call", func(r *relayRig) uint64 {
+			seq, _ := r.sendCall(call{op: "tool_call", args: map[string]any{"name": "t", "action": "read", "args": map[string]any{}}})
+			return seq
+		}, func(r *relayRig, seq uint64) {
+			if f := r.until("the call's answer", answerTo(seq)); f.Status != 0 {
+				t.Errorf("an answer that never came whole was answered %d", f.Status)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			count := answeringCount()
+			never := make(chan struct{})
+			t.Cleanup(func() { close(never) })
+			paused := map[*relayRig]uint64{}
+			for range 2 {
+				host := runtimetest.Start(t)
+				host.Answer(c.op, runtimetest.Midway(never, runtimetest.Sealed(largest)))
+				r := fetchRigOn(t, host, count, func(o *runtimetest.AttemptOptions) { o.Timeout = 10 * time.Minute })
+				paused[r] = c.begins(r)
+			}
+			waitFor(t, func() bool { return count.Held() > 2*(int64(runnerwire.AnswerRoom)-64<<10) })
+			third := runtimetest.Start(t)
+			third.Answer("tool_call", runtimetest.Ok(largestAnswer()))
+			r := fetchRigOn(t, third, count)
+			began := time.Now()
+			if status := toolCall(r); status != 200 {
+				t.Fatalf("the third home's answer was answered %d after %v", status, time.Since(began))
+			}
+			if took := time.Since(began); took > most {
+				t.Fatalf("the third home's answer waited %v", took)
+			}
+			for r, seq := range paused {
+				c.over(r, seq)
+			}
+			waitFor(t, func() bool { return count.Held() == 0 })
+		})
 	}
 }
 

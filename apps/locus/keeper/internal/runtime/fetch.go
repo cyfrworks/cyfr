@@ -604,7 +604,11 @@ func names(pin pinned.Pin, uri network.URI) bool {
 	return network.Downcase(unbracket(pin.Host)) == network.Downcase(unbracket(*uri.Host))
 }
 
-// fetchReadBytes and fetchReadAhead are a pinned fetch's reads: 64 KiB at a
+// headReadBytes is what a pinned fetch's connection reads and writes at a time
+// of its heads.
+const headReadBytes = 4 << 10
+
+// fetchReadBytes and fetchReadAhead are a pinned fetch's reads: 16 KiB at a
 // time, or its read-ahead where its count's room allows
 // (Prima.LocusRoles' runtime fetch_read_bytes, fetch_read_ahead_bytes).
 var (
@@ -613,7 +617,7 @@ var (
 	fetchHeadBytes = int64(*locusroles.Runtime.Memory.FetchHeadBytes)
 )
 
-// readAhead is a fetch's read: past one 64 KiB read only on its count's
+// readAhead is a fetch's read: past one of fetchReadBytes only on its count's
 // room for the larger read and the receive queue behind it, which it is spared
 // until the fetch's end, however long its upstream takes, and which leaves
 // free, of its home's share and of the count, the answers' room and the

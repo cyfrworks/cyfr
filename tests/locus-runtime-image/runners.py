@@ -133,15 +133,20 @@ scrubbed, the runtime's CPU flat).
   never granted is refused by the service's end of the relay; no process
   but the runner's own holds a runner's relay, so no reagent can
   send one, and the Go runtime's `TestAPinServesOneFetch` covers it.
-- What the runtime service holds of its runners' answers and fetches is held
-  within its count (`service_bound`): six children of a run of the probe, in
-  its runner, ask for their artifacts, which the plane holds until all six
-  have asked, then answers at once with a refusal of some 4.9 MB each, while a
-  sibling runner reads a page past one credit window: together several times
-  the count. The service's memory group, read from inside the container as
-  fast as a shell reads a file, holds at most `service_allowance()` more after
-  the release than at its most before it, computed from the role table as
-  stack.py reads it and printed beside what it held whether it holds or not;
+- What the runtime service holds of its homes' answers and fetches is held
+  within its count (`service_bound`), with two homes at work: each has four
+  runs at the four fetches a run may have in flight, open and waiting for the
+  rest of their answers; and six children of a run of the probe, in its runner, that
+  ask for their artifacts, which its plane holds until all twelve have asked,
+  then answers at once with a refusal of some 4.9 MB each, while another runner
+  reads a page past one credit window: together several times the count, and
+  more than either home's share. The service's memory group, read from inside
+  the container as fast as a shell reads a file, holds at most
+  `service_allowance()` more than before any of it, computed from the role table
+  as stack.py reads it and printed beside what it held whether it holds or not;
+  and what the role may hold with every runner there can be at every fetch it
+  may have open fits the memory the container leaves it beside the other roles
+  (`services_leave`), of which all the services' groups together stay within;
   no out-of-memory event is counted in the group or the container, and the
   runtime role and container are untouched; each refusal reaches its runner,
   which asks once more and is answered; every child, their parent and the
@@ -169,9 +174,10 @@ import memory  # noqa: E402
 import worker_auth as auth  # noqa: E402
 from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw, secret_answer  # noqa: E402
 from stack import (  # noqa: E402
-    KEEPER_CAPS, POOL_FIRST, POOL_LAST, PORT, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack,
+    KEEPER_CAPS, POOL_FIRST, POOL_LAST, PORT, RELEASE, ROLE, ROLES, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack,
     StatusSampler, expect, run, wait_until,
 )
+import imagesuite  # noqa: E402
 from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name, self_role  # noqa: E402
 
 FIXTURES = {
@@ -236,7 +242,12 @@ EGRESS_AUTHORITY = {
 with open(os.path.join(ROOT, "contracts", "vectors", "runner_relay.json")) as _relay:
     # One credit window of the runner's relay: the service sends no more of a
     # fetch's answer than the runner granted.
-    WINDOW_BYTES = json.load(_relay)["initial_credit"]
+    _bounds = json.load(_relay)
+    WINDOW_BYTES = _bounds["initial_credit"]
+    # The fetches a runner may have open at once, of all its runs.
+    MAX_FETCHES = _bounds["max_fetches"]
+# The fetches one run may have in flight (apps/locus/runner/src/budget.rs, FETCHES).
+RUN_FETCHES = 4
 # The window case's page: past one window, its one link at its very end,
 # within the http reagent's own cap on a body it keeps (5 MiB).
 WINDOW_PAGE_BYTES = WINDOW_BYTES + 1_500_000
@@ -255,6 +266,16 @@ WINDOW_AUTHORITY = {
     "chain": [WINDOW_NODE],
     "policy": {"canonical": "jcs-1", "nodes": {WINDOW_NODE: {"edges": {}, "limits": {
         **ZERO_LIMITS, "max_memory_bytes": 134_217_728, "max_response_size": 3 * WINDOW_BYTES}}}},
+}
+# The authority of the runs whose fetches wait open: the egress edge above,
+# bound at the probe.
+OPEN_NODE = REFS["probe"].rsplit(":", 1)[0]
+OPEN_AUTHORITY = {
+    **EGRESS_AUTHORITY,
+    "cursor": {"bound": OPEN_NODE},
+    "chain": [OPEN_NODE],
+    "policy": {"canonical": "jcs-1", "nodes": {OPEN_NODE: {"edges": {}, "limits": {
+        **ZERO_LIMITS, "timeout": "5m", "max_memory_bytes": 67_108_864, "max_response_size": WINDOW_BYTES}}}},
 }
 # The attached case: the connection `api_key`, which the plane attaches as
 # a bearer token to requests for the egress case's fetch host, and the
@@ -309,24 +330,22 @@ STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
 # The runtime role's own memory, by the role table, as the Go service reads
-# it: one home's share, which is all this suite's home may have, of the count
-# of what it holds of its runners' answers, and its fetch's reads.
+# it: the count of what it holds of its homes' answers, and its fetch's
+# reads.
 MEMORY = ROLE["memory"]
-SERVICE_BOUND = MEMORY["answering_share"]
+SERVICE_BOUND = MEMORY["answering"]
 # The Go service sets no GOGC and no memory limit, so its heap may grow to
 # twice what is live before a collection (Go's default, GOGC=100).
 GO_HEAP_GROWTH = 2
-# The service-bound case's measured slack, 15 MiB, from GitHub's runners
-# (amd64, the step's only machine). With the count working, its growth read
-# 25.5 to 57.4 MB in 323 runs of the step (the Test runs of 2026-12-01 to
-# 12-04; median 32.8, p99 50.6, the highest on main's push run 46806452970;
-# a rerun's listing carries a finished job forward, counted once here). With
-# the count admitting everything, it read 76.0 to 88.8 MB in 7 runs of the
-# step (run 47449593932, 2026-12-05). The line, 66.7 MB, stands 9.3 MB above
-# the first's highest and 9.2 MB below the second's lowest. The readings are
-# kept in /var/tmp/cyfr/flake-d1/rt/sb and /var/tmp/cyfr/flake-d1/sbred.
+# The service-bound case's measured slack, 15 MiB.
 SERVICE_SLACK = 15 * 1024 * 1024
-# The service-bound case's burst: the children of one run, in its
+# What a fetch that waits for its upstream holds of the service beside the
+# count: its read, what its connection reads and writes of its heads, and its
+# goroutines, its connection and its request.
+FETCH_BYTES = MEMORY["fetch_read_bytes"] + 48 * 1024
+# The runners of each home whose fetches wait open.
+WAITING_RUNS = 4
+# The service-bound case's burst: the children of one run of each home, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
 # of the largest a host call's answer may be (host_api.json's max_answer_bytes).
 BURST_CHILDREN = 6
@@ -341,23 +360,31 @@ AT_ONCE = 9
 WASM = {}
 
 
-def service_allowance():
-    """What the service-bound case may raise the service's group by, over its most before the release.
+def service_allowance(fetches):
+    """What the service's group may hold over its idle use with `fetches` fetches open and the count full.
 
-    What a working count lets the service hold for one home at once is a home's share, which the children's answers and the page's
-    read ahead are each asked of, and beside it the page's one fetch read and its head. Its heap may grow to
-    GO_HEAP_GROWTH times that before a collection, and once the answers are given back a share's worth of freed heap
-    stays resident until Go's scavenger returns it; SERVICE_SLACK, measured, stands above that. The runners' own
-    frames, their calls and credit, and their relays' queues are small beside it, and the same at any number of runners.
+    What a working count lets the service hold at once is its bound, which the homes' answers and each page's
+    read ahead are asked of, and beside it what each open fetch holds, FETCH_BYTES, and one fetch's head. Its heap may
+    grow to GO_HEAP_GROWTH times that before a collection, and once the answers are given back a count's worth of
+    freed heap stays resident until Go's scavenger returns it; SERVICE_SLACK stands above that. The runners' own
+    frames, their calls and credit, and their relays' queues are small beside it.
 
-    The red side rests on Go's default collector: with the count admitting everything about 36 MB is live, below the
-    line, and the case fails because the heap may double it, so a memory limit or a lower GOGC set in the service
-    needs this case measured again. Both sides are measured on GitHub's runners, where the working count reaches
-    higher peaks than on a developer's host (27 to 37 MB in 41 rounds on one), so a reading taken locally does not
-    place the line.
+    It rests on Go's default collector: a memory limit or a lower GOGC set in the service needs this case measured
+    again.
     """
-    held = SERVICE_BOUND + MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"]
+    held = SERVICE_BOUND + fetches * FETCH_BYTES + MEMORY["fetch_head_bytes"]
     return GO_HEAP_GROWTH * held + SERVICE_BOUND + SERVICE_SLACK
+
+
+def services_leave():
+    """What docker-compose.yml keeps for Locus's own services (LOCUS_SERVICE_BYTES), and what of it is the runtime
+    role's: all that the other roles' counts, full at once, do not take, their heaps grown as this one's."""
+    with open(imagesuite.COMPOSE_FILE, encoding="utf-8") as compose:
+        found = re.findall(r"LOCUS_SERVICE_BYTES=\$\{LOCUS_SERVICE_BYTES:-([0-9]+)\}", compose.read())
+    expect(len(found) == 1, f"{imagesuite.COMPOSE_FILE} gives the services' memory one default", found)
+    others = [role["memory"] for role in ROLES if role["name"] != ROLE["name"]]
+    counted = sum(m[of] or 0 for m in others for of in ("unread", "answering", "bodies"))
+    return int(found[0]), int(found[0]) - GO_HEAP_GROWTH * counted
 
 
 def prerequisites(image):
@@ -506,7 +533,17 @@ class Origin:
                 with origin.lock:
                     origin.requests.append({"path": self.path, "host": self.headers.get("host"),
                                             "authorization": self.headers.get("authorization")})
-                origin.hold.wait(60)
+                if self.path == "/open":
+                    # An answer begun, whose rest waits.
+                    self.send_response(200)
+                    self.send_header("content-length", "8")
+                    self.end_headers()
+                    self.wfile.write(b"open")
+                    self.wfile.flush()
+                    origin.hold.wait(120)
+                    self.wfile.write(b"ends")
+                    return
+                origin.hold.wait(120)
                 # A page past one relay window, its one link at its very end.
                 body = (b"<html><body>" + b"x" * WINDOW_PAGE_BYTES + b'<a href="/end">end</a></body></html>'
                         if self.path == "/window" else b"pinned")
@@ -1043,55 +1080,104 @@ def test_relay_window(stack, plane):
         origin.stop()
 
 
-def test_service_bound(stack, plane):
-    """Runners' host-call answers and a fetch asking at once for several times what the runtime service's count
-    holds for one home (the role table's runtime answering_share) are each held within it: the service's group stays
-    within its idle use and the share's worth, nothing is killed, every answer reaches its runner and the fetch completes."""
-    gateway = stack.host_gateway()
-    origin = Origin(plane.host)
-    origin.hold.clear()
-    plane.egress(EGRESS_HOSTS["fetch"], gateway)
-    release = threading.Event()
-    lock = threading.Lock()
-    children, held = [], []
-    # Athanors of their own, so each run's subtree runs in a fresh runner,
-    # which fetches every artifact it runs.
-    athanor = f"ath_service_bound_{secrets.token_hex(4)}"
+class Busy:
+    """One home of the service-bound case, on its `plane`: its runs, begun a step at a time."""
+
+    def __init__(self, stack, plane, origin, release):
+        self.stack, self.plane, self.origin, self.release = stack, plane, origin, release
+        self.lock = threading.Lock()
+        self.children, self.asked, self.waiting = [], [], []
+        # Athanors of their own, so each run's subtree runs in a fresh runner,
+        # which fetches every artifact it runs.
+        self.athanor = f"ath_service_bound_{secrets.token_hex(4)}"
+        plane.egress(EGRESS_HOSTS["fetch"], stack.host_gateway())
+
+    def starts(self, attempt, what):
+        started = self.plane.start(attempt)
+        expect(started[1] == {"v": 5, "ok": True}, f"{what} starts", started)
+        return attempt
+
+    def waits(self):
+        """Its runs whose every fetch is open and waits for the rest of its answer."""
+        op = fetch_op(f"http://{EGRESS_HOSTS['fetch']}:{self.origin.port}/open")
+        for n in range(WAITING_RUNS):
+            self.waiting.append(self.starts(self.plane.mint(
+                self.stack.boot, REFS["probe"], WASM["probe"], together([op] * RUN_FETCHES), f"{self.athanor}_open_{n}",
+                240_000, authority=OPEN_AUTHORITY), f"a run of {RUN_FETCHES} fetches at once"))
 
     # Each child's first ask for its artifact is held until every child has
     # asked, then answered with a refusal of REFUSAL_BYTES, plain, as fast
     # as the plane writes it (a sealed answer that size takes this plane's
     # own cipher longer than the call's timeout): an answer the runner's
     # client reads as lost, and asks again for, and is answered.
-    def artifact(args, caller, entry):
-        with lock:
-            first = entry["execution_id"] not in held
-            held.append(entry["execution_id"])
+    def artifact(self, args, caller, entry):
+        with self.lock:
+            first = entry["execution_id"] not in self.asked
+            self.asked.append(entry["execution_id"])
         if not first:
-            return plane.default("fetch_artifact", args, caller)
-        release.wait(60)
+            return self.plane.default("fetch_artifact", args, caller)
+        self.release.wait(60)
         return Raw(503, os.urandom(REFUSAL_BYTES))
-
-    # The probe's children, together: each echo's `compute` of its own text.
-    ops = [child_op(REFS["echo"], memory.echo(f"child {n}")) for n in range(1, BURST_CHILDREN + 1)]
-    parent = plane.mint(stack.boot, REFS["probe"], WASM["probe"], together(ops), athanor, 120_000,
-                        authority=memory.bound_authority(REFS["probe"], BURST_CHILDREN))
 
     # Each child of a digest of its own, the variant of its admission's
     # number, run for the call document its admission names.
-    def admit(args, caller, entry):
-        with lock:
-            child = plane.mint(stack.boot, REFS["echo"], variant(WASM["echo"], len(children) + 1),
-                               {"function": args.get("function"), "args": args.get("args")}, parent["athanor_id"], 120_000,
-                               parent=parent)
-            children.append(child)
-        plane.script("fetch_artifact", artifact, child["execution_id"])
-        return plane.child_answer(child)(args, caller, entry)
+    def admit(self, args, caller, entry):
+        with self.lock:
+            child = self.plane.mint(self.stack.boot, REFS["echo"], variant(WASM["echo"], len(self.children) + 1),
+                                    {"function": args.get("function"), "args": args.get("args")},
+                                    self.parent["athanor_id"], 120_000, parent=self.parent)
+            self.children.append(child)
+        self.plane.script("fetch_artifact", self.artifact, child["execution_id"])
+        return self.plane.child_answer(child)(args, caller, entry)
 
-    plane.script("admit_child", admit, parent["execution_id"])
-    url = f"http://{EGRESS_HOSTS['fetch']}:{origin.port}/window"
-    reader = plane.mint(stack.boot, REFS["web"], WASM["web"], web("links", url), f"{athanor}_web", 60_000,
-                        authority=WINDOW_AUTHORITY)
+    def bursts(self):
+        """Its run whose children, together, each ask for an artifact, and its reader of the page."""
+        # The probe's children, together: each echo's `compute` of its own text.
+        ops = [child_op(REFS["echo"], memory.echo(f"child {n}")) for n in range(1, BURST_CHILDREN + 1)]
+        self.parent = self.plane.mint(self.stack.boot, REFS["probe"], WASM["probe"], together(ops), self.athanor, 120_000,
+                                      authority=memory.bound_authority(REFS["probe"], BURST_CHILDREN))
+        self.plane.script("admit_child", self.admit, self.parent["execution_id"])
+        self.url = f"http://{EGRESS_HOSTS['fetch']}:{self.origin.port}/window"
+        self.starts(self.parent, f"a run spawning {BURST_CHILDREN} children in its runner")
+        self.reader = self.starts(self.plane.mint(
+            self.stack.boot, REFS["web"], WASM["web"], web("links", self.url), f"{self.athanor}_web", 60_000,
+            authority=WINDOW_AUTHORITY), f"a reagent reading the links of {self.url}")
+
+    def closed(self):
+        """Every run of its closed as it should."""
+        runs = [self.parent, self.reader] + self.children + self.waiting
+        closes = {c["execution_id"]: memory.terminal(self.plane, c["execution_id"], BOOT_S) for c in runs}
+        expect(all(close["op"] == "complete" for close in closes.values()),
+               "every child, the parent awaiting them all, the page's reader and every run whose fetches waited completed",
+               {k: [v["op"], str((v["args"].get("outcome") or {}).get("error"))[:300],
+                    len(self.plane.seen("fetch_artifact", k))] for k, v in closes.items()})
+        asks = {c["execution_id"]: [r.get("answered") for r in self.plane.seen("fetch_artifact", c["execution_id"])]
+                for c in self.children}
+        expect(all(answers == ["raw 503", "ok"] for answers in asks.values()),
+               "each child's refusal reached its runner, which asked once more, as the call's class says, and was "
+               "answered: no answer was lost waiting for the service's room", asks)
+        output = closes[self.reader["execution_id"]]["args"]["outcome"]["output"]
+        expect(output == window_links(self.url), "the page's reader read it whole, to the link at its very end", output)
+        for run_ in self.waiting:
+            results = closes[run_["execution_id"]]["args"]["outcome"]["output"]["results"]
+            expect(len(results) == RUN_FETCHES and all("ok" in result for result in results),
+                   "every fetch that waited had the rest of its answer", results[:3])
+
+
+def test_service_bound(stack, plane):
+    """Two homes' host-call answers and fetches, asking at once for several times what the runtime service's count
+    holds (the role table's runtime answering), are held within it, beside the fetches that wait open: the service's
+    group stays within `service_allowance()`, nothing is killed, every answer reaches its runner and every fetch
+    completes; and the most the role may hold is within what the services' memory leaves it."""
+    origin = Origin(plane.host)
+    origin.hold.clear()
+    release = threading.Event()
+    beside = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
+    stack.folder.knows(beside.home, beside.root.hex())
+    beside.join(*plane.locus)
+    wait_until(lambda: beside.up is not None, BOOT_S, "the second home's stream", interval=0.1)
+    homes = [Busy(stack, at, origin, release) for at in (plane, beside)]
+    fetches = len(homes) * WAITING_RUNS * RUN_FETCHES
     settled = {}
     wait_until(lambda: memory.fresh_runners_booted(stack, settled), BOOT_S, "the pool to settle", interval=0.25)
     sampler = memory.GroupSampler(stack.container, memory.KEEPER_GROUP)
@@ -1100,56 +1186,67 @@ def test_service_bound(stack, plane):
         role_before = memory.role_identity(stack)
         restarts_before = stack.container_state()["restarts"]
         sampler.start()
-        expect(stack.start(parent)[1] == {"v": 5, "ok": True},
-               f"a run spawning {BURST_CHILDREN} children in its runner starts")
-        started = stack.start(reader)
-        expect(started[1] == {"v": 5, "ok": True}, f"a reagent reading the links of {url} starts in another runner", started)
-        wait_until(lambda: len(held) == BURST_CHILDREN and origin.seen()[1], BOOT_S,
-                   f"the {BURST_CHILDREN} children's artifacts and the page to be asked for and held", interval=0.1)
+        time.sleep(1.0)
+        began = time.time()
+        for home in homes:
+            home.waits()
+        wait_until(lambda: sum(r["path"] == "/open" for r in origin.seen()[1]) == fetches, BOOT_S,
+                   f"{fetches} fetches to be open", interval=0.1)
+        time.sleep(1.0)
+        opened = time.time()
+        for home in homes:
+            home.bursts()
+        wait_until(lambda: all(len(home.asked) == BURST_CHILDREN for home in homes)
+                   and sum(r["path"] == "/window" for r in origin.seen()[1]) == len(homes), BOOT_S,
+                   "every child's artifact and each home's page to be asked for and held", interval=0.1)
         time.sleep(1.0)
         released = time.time()
-        print(f"service bound: {BURST_CHILDREN} answers of {REFUSAL_BYTES} bytes and a page of {WINDOW_PAGE_BYTES} "
-              f"bytes released at once, at {plane.elapsed():.3f} s, against a home's share of {SERVICE_BOUND} bytes", flush=True)
+        print(f"service bound: {len(homes)} homes' {BURST_CHILDREN} answers each of {REFUSAL_BYTES} bytes and a page of "
+              f"{WINDOW_PAGE_BYTES} bytes released at once, at {plane.elapsed():.3f} s, beside {fetches} fetches that "
+              f"wait, against a count of {SERVICE_BOUND} bytes", flush=True)
         release.set()
+        time.sleep(3.0)  # the fetches wait while the answers come: they are all open as the count is full
         origin.hold.set()
-
-        closes = {c["execution_id"]: memory.terminal(plane, c["execution_id"], BOOT_S) for c in [parent, reader] + children}
+        for home in homes:
+            home.closed()
         time.sleep(0.5)
+        services = int(imagesuite.read_output(stack.exec(f"cat {imagesuite.CGROUP}/service/memory.peak"),
+                                              "the services' most").strip())
     finally:
         release.set()
         origin.hold.set()
         sampler.stop()
         origin.stop()
+        beside.stop()
+        stack.folder.forgets(beside.home)
 
     # The service's group stands throughout, so every sample of it read: an unread one could hide its peak.
     unread = [s for s in sampler.samples if s["current"] is None]
     expect(not unread, f"every sample of the service's group read ({len(unread)} of {len(sampler.samples)} did not)",
            unread[:5])
-    before = [s["current"] for s in sampler.samples if s["t"] < released]
-    after = [s["current"] for s in sampler.samples if s["t"] >= released]
-    expect(before and after, f"the service's group was read before the release ({len(before)} samples) and after it "
-           f"({len(after)})")
-    idle, peak = max(before), max(after)
-    allowed = service_allowance()
-    print(f"service bound: the service's group held {memory.mib(idle)} ({idle} bytes) at its most before the release and "
-          f"{memory.mib(peak)} ({peak} bytes) at its most after it: {peak - idle} bytes more, of the {allowed} allowed "
-          f"({GO_HEAP_GROWTH} x the share's {SERVICE_BOUND}, the page's read and head, a share's worth freed and "
-          f"{SERVICE_SLACK} of measured slack)",
-          flush=True)
-    expect(all(closes[c["execution_id"]]["op"] == "complete" for c in [parent, reader] + children),
-           "every child, the parent awaiting them all and the page's reader completed",
-           {k: [v["op"], str((v["args"].get("outcome") or {}).get("error"))[:300],
-                len(plane.seen("fetch_artifact", k))] for k, v in closes.items()})
-    asks = {c["execution_id"]: [r.get("answered") for r in plane.seen("fetch_artifact", c["execution_id"])] for c in children}
-    expect(all(answers == ["raw 503", "ok"] for answers in asks.values()),
-           "each child's refusal reached its runner, which asked once more, as the call's class says, and was answered: "
-           "no answer was lost waiting for the service's room", asks)
-    output = closes[reader["execution_id"]]["args"]["outcome"]["output"]
-    expect(output == window_links(url), "the page's reader read it whole, to the link at its very end", output)
+    most = {}
+    for name, (since, until) in {"idle": (0, began), "waiting": (opened - 1, opened), "full": (began, float("inf"))}.items():
+        uses = [s["current"] for s in sampler.samples if since <= s["t"] < until]
+        expect(uses, f"the service's group was read while {name}")
+        most[name] = max(uses)
+    idle, peak = most["idle"], most["full"]
+    allowed = service_allowance(fetches)
+    print(f"service bound: the service's group held {memory.mib(idle)} ({idle} bytes) at its most before any run, "
+          f"{most['waiting'] - idle} bytes more with {fetches} fetches open ({(most['waiting'] - idle) // fetches} each) and "
+          f"{peak - idle} bytes more at its most, of the {allowed} allowed ({GO_HEAP_GROWTH} x the count's "
+          f"{SERVICE_BOUND}, {FETCH_BYTES} for each fetch and one's head, a count's worth freed and {SERVICE_SLACK} of "
+          f"slack); all the services held {services} at their most", flush=True)
     expect(peak - idle <= allowed,
            f"the service's group stayed within its idle use and its allowance ({peak - idle} bytes more at its most, "
            f"of the {allowed} allowed)",
            {"idle": idle, "peak": peak, "allowance": allowed})
+    # What this case cannot open, it adds up: every runner there can be, each at every fetch it may have.
+    room, left = services_leave()
+    whole = idle + service_allowance(RUNNERS * MAX_FETCHES)
+    print(f"service bound: with {RUNNERS} runners at {MAX_FETCHES} fetches each the role may hold {whole} bytes, of the "
+          f"{left} that the other roles leave it of the services' {room}", flush=True)
+    expect(whole <= left, "the most the role may hold fits what the services' memory leaves it", {"most": whole, "left": left})
+    expect(services <= room, "all the services together stayed within the memory kept for them", {"most": services, "room": room})
     container_after = memory.container_memory(stack)
     # Every sample's counters read, as every sample's use must: an unread one could hide the kill.
     events = [s["events"] for s in sampler.samples]

@@ -4,7 +4,6 @@
 package runtime
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -27,7 +26,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/stream"
-	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -117,7 +115,9 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		DisableCompression:     true,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxResponseHeaderBytes: fetchHeadBytes,
-		ReadBufferSize:         readBytes,
+		// The head's own: a body's reads are longer, and pass it by.
+		ReadBufferSize:  headReadBytes,
+		WriteBufferSize: headReadBytes,
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport,
@@ -224,9 +224,10 @@ var targetByte = func() (set [256]bool) {
 // answered hands the relay an answer's head with its first piece, or at the
 // answer's end where it has no body, and then its body a read at a time,
 // each piece within the attempt's max_response_size: an answer that fails
-// before its first body byte hands on no head. A read goes on in pieces no
-// longer than the runner's credit, each waited for before its room is asked:
-// a guest that reads nothing has its fetch hold no room beside its read-ahead.
+// before its first body byte hands on no head. Each read is made once the
+// runner's credit covers it, and no longer than that: so a guest that reads
+// nothing leaves what is not sent with its upstream, and its fetch holds no room
+// beside its read-ahead, and no buffer.
 // What the count gave for the head or a piece is held until the relay has
 // written it, and given back on every path, the worker's failure among them.
 func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, readBytes int) string {
@@ -250,10 +251,14 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 		headed = told
 		return told
 	}
-	buf := make([]byte, readBytes)
 	var total uint64
 	for {
-		n, err := resp.Body.Read(buf)
+		credit, ok := s.credited(dctx, re, 1)
+		if !ok {
+			return "timeout"
+		}
+		piece := make([]byte, min(credit, uint64(readBytes)))
+		n, err := resp.Body.Read(piece)
 		if n > 0 {
 			if !head() {
 				return "timeout"
@@ -262,23 +267,15 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 			if total > b.limits.MaxResponseSize {
 				return "response_too_large"
 			}
-			for rest := buf[:n]; len(rest) > 0; {
-				credit, ok := s.credited(dctx, re, 1)
-				if !ok {
-					return "timeout"
-				}
-				piece := rest[:min(credit, uint64(len(rest)))]
-				g, ok := s.room(dctx, b, int64(runnerwire.PieceHeld(len(piece))))
-				if !ok {
-					return "timeout"
-				}
-				held = g
-				told := s.tell(ctx, &fetchWord{re: re, piece: append([]byte(nil), piece...)})
-				held.Return()
-				if !told {
-					return "timeout"
-				}
-				rest = rest[len(piece):]
+			g, ok := s.room(dctx, b, int64(runnerwire.PieceHeld(n)))
+			if !ok {
+				return "timeout"
+			}
+			held = g
+			told := s.tell(ctx, &fetchWord{re: re, piece: piece[:n]})
+			held.Return()
+			if !told {
+				return "timeout"
 			}
 		}
 		switch {
@@ -411,8 +408,7 @@ func controls(v string) bool {
 // nothing here holds, and takes the rate itself. Its answer is relayed
 // unopened: CYFR's refusal before admission as one attached_refusal, or an
 // admitted request's frames one at a time, each asked for under the count
-// once the runner's credit covers it and held until the relay has written it
-// whole. A call never sent ends uncertain, as one whose answer never came
+// once it came and held until the relay has written it whole. A call never sent ends uncertain, as one whose answer never came
 // does: no code tells a runner it was not sent.
 func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req network.AttachedRequest) string {
 	plain, err := wirejson.Write(workerwire.RequestBody("attached_fetch", req.Args()))
@@ -430,7 +426,9 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 	}
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
-	reply, err := b.opening.Open(dctx, "attached_fetch", header, []byte(sealed))
+	rctx, stop := context.WithCancel(dctx)
+	defer stop()
+	reply, err := b.opening.Open(rctx, "attached_fetch", header, []byte(sealed))
 	if err != nil {
 		// No status reached the service: what CYFR did is unknown.
 		return "uncertain"
@@ -444,92 +442,87 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 	if reply.Bytes == nil {
 		return s.attachedFrames(ctx, dctx, re, b, reply)
 	}
-	return s.attachedRefused(ctx, dctx, re, b, reply, header)
+	return s.attachedRefused(ctx, dctx, stop, re, b, reply, header)
 }
 
 // attachedFrames hands the relay an admitted answer's frames, each whole,
-// their bodies within the attempt's max_response_size. A frame waits for the
-// runner's credit to cover it before its room is asked, and what the count
-// gave it is held until the relay has written it, and given back on every
-// path, the worker's failure among them.
+// their bodies within the attempt's max_response_size. A frame is read once the
+// runner's credit covers it, so a guest that reads nothing leaves it with its
+// home, and has its room once it came. What the count gave it is held until the
+// relay has written it, and given back on every path, the worker's failure among
+// them.
 func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bound, reply *stream.Reply) string {
 	var held *count.Grant
 	defer func() { held.Return() }()
-	buf := make([]byte, fetchReadBytes)
-	var pending []byte
-	var total uint64
-	for {
-		n, err := reply.Body.Read(buf)
-		if n > 0 {
-			if dctx.Err() != nil {
-				return "timeout"
-			}
-			frames, rest, split := workerauth.SplitFrames(append(pending, buf[:n]...))
-			if split != nil {
-				return "bad_frame"
-			}
-			pending = append([]byte(nil), rest...)
-			for _, frame := range frames {
-				total += uint64(workerauth.FrameBodyBytes(frame))
-				if total > b.limits.MaxResponseSize {
-					return "response_too_large"
-				}
-				if _, ok := s.credited(dctx, re, uint64(len(frame))); !ok {
-					return "timeout"
-				}
-				g, ok := s.room(dctx, b, int64(runnerwire.Held(len(frame), 1)))
-				if !ok {
-					return "timeout"
-				}
-				held = g
-				told := s.tell(ctx, &fetchWord{re: re, frame: append([]byte(nil), frame...)})
-				held.Return()
-				if !told {
-					return "timeout"
-				}
-			}
-		}
+	failed := func(err error) string {
 		switch {
-		case errors.Is(err, io.EOF):
-			if len(pending) > 0 {
-				return "bad_frame"
-			}
-			return ""
 		case dctx.Err() != nil:
 			return "timeout"
-		case err != nil:
-			return "http_error"
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return "bad_frame"
+		}
+		return "http_error"
+	}
+	var total uint64
+	for {
+		var head [workerauth.FrameHeadBytes]byte
+		if _, err := io.ReadFull(reply.Body, head[:]); errors.Is(err, io.EOF) {
+			return ""
+		} else if err != nil {
+			return failed(err)
+		}
+		n, err := workerauth.FrameBytes(head)
+		if err != nil {
+			return "bad_frame"
+		}
+		if _, ok := s.credited(dctx, re, uint64(n)); !ok {
+			return "timeout"
+		}
+		frame := make([]byte, n)
+		if _, err := io.ReadFull(reply.Body, frame); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return failed(err)
+		}
+		total += uint64(workerauth.FrameBodyBytes(frame))
+		if total > b.limits.MaxResponseSize {
+			return "response_too_large"
+		}
+		g, ok := s.room(dctx, b, int64(runnerwire.Held(n, 1)))
+		if !ok {
+			return "timeout"
+		}
+		held = g
+		told := s.tell(ctx, &fetchWord{re: re, frame: frame})
+		held.Return()
+		if !told {
+			return "timeout"
 		}
 	}
 }
 
-// attachedRefused hands the relay CYFR's refusal of an attached request,
-// read whole within the answer bound; its room is asked once, with its
-// first piece in hand, for the whole of it, and no room by the deadline
-// ends the fetch timeout.
-func (s *relayState) attachedRefused(ctx, dctx context.Context, re uint64, b *bound, reply *stream.Reply, header string) string {
-	r := bufio.NewReader(io.LimitReader(reply.Body, hostapi.MaxAnswerBytes+1))
+// attachedRefused hands the relay CYFR's refusal of an attached request, read
+// whole within the answer bound (readAnswer): its room is asked once, with its
+// first piece in hand, for the whole of it, within a host call's own window. stop
+// ends the reply's reading.
+func (s *relayState) attachedRefused(ctx, dctx context.Context, stop context.CancelFunc, re uint64, b *bound, reply *stream.Reply, header string) string {
 	var g *count.Grant
-	if _, err := r.Peek(1); err == nil {
-		var ok bool
-		if g, ok = s.room(dctx, b, int64(runnerwire.RefusalHeld(int(declared(reply))))); !ok {
-			return "timeout"
-		}
-	} else if !errors.Is(err, io.EOF) {
-		if dctx.Err() != nil {
-			return "timeout"
-		}
-		return "http_error"
-	}
-	defer g.Return()
-	body, err := io.ReadAll(r)
+	defer func() { g.Return() }()
+	asked := true
+	body, reading := readAnswer(reply, stop, func(bytes int64) bool {
+		wait, cancel := context.WithTimeout(dctx, callWindow)
+		defer cancel()
+		g, asked = s.room(wait, b, int64(runnerwire.RefusalHeld(int(bytes))))
+		return asked
+	})
 	switch {
-	case len(body) > hostapi.MaxAnswerBytes:
-		return "uncertain"
-	case err != nil && dctx.Err() != nil:
+	case !asked, reading == answerFailed && dctx.Err() != nil:
 		return "timeout"
-	case err != nil:
+	case reading == answerFailed:
 		return "http_error"
+	case reading == answerUnkept:
+		return "uncertain"
 	}
 	if !s.tell(ctx, &fetchWord{re: re, refusal: &attachedRefusal{header: header, body: body}}) {
 		return "timeout"

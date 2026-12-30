@@ -165,6 +165,42 @@ func TestAWritePastItsBoundIsTheClientsCut(t *testing.T) {
 	}
 }
 
+// A relay that takes a frame slowly, and longer than WriteBound for all of it, but
+// goes on taking it, is written to until it has it whole: only one that takes
+// nothing for so long is cut.
+func TestAFrameTakenSlowlyIsWrittenWhole(t *testing.T) {
+	t.Parallel()
+	c, p, _ := newPeer(t)
+	sp, relay := attachedProgram(t, c, p)
+	sp.mu.Lock()
+	conn := sp.conn.(*net.UnixConn)
+	sp.mu.Unlock()
+	if err := conn.SetWriteBuffer(8 << 10); err != nil { // so that the socket itself holds next to none of it
+		t.Fatal(err)
+	}
+	sent := bytes.Repeat([]byte("s"), frame.MaxPayload)
+	began, wrote := time.Now(), make(chan error, 1)
+	go func() { wrote <- sp.Write(context.Background(), frame.StreamStdin, sent) }()
+	want, got := frame.HeaderSize+len(sent), 0
+	for piece := make([]byte, 1<<10); got < want; {
+		n, err := relay.Read(piece)
+		if err != nil {
+			t.Fatalf("after %d of %d bytes and %v: %v", got, want, time.Since(began), err)
+		}
+		got += n
+		time.Sleep((WriteBound + 3*time.Second) / 64) // sleep-ok: the relay's own pace, a frame in longer than WriteBound
+	}
+	if err := <-wrote; err != nil {
+		t.Fatalf("the write failed %v", err)
+	}
+	if took := time.Since(began); took < WriteBound {
+		t.Fatalf("the frame was taken in %v, which shows nothing", took)
+	}
+	if sp.Cut() {
+		t.Fatal("a relay that went on reading was cut")
+	}
+}
+
 // After a write that failed short of its bound on a relay that stays open
 // and silent, its reading side shut: the writer writes nothing more, each
 // later write answered at once with the same cause; the connection is

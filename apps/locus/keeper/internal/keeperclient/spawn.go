@@ -682,11 +682,24 @@ func (s *Spawn) attached(conn net.Conn) bool {
 	return true
 }
 
+// WriteTaken writes b to conn for as long as its other end takes some of it at
+// least every WriteBound, and fails with os.ErrDeadlineExceeded once it does not.
+func WriteTaken(conn net.Conn, b []byte) error {
+	for {
+		_ = conn.SetWriteDeadline(time.Now().Add(WriteBound))
+		n, err := conn.Write(b)
+		if n == 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			return err
+		}
+		b = b[n:]
+	}
+}
+
 // writeLoop writes the connection's writes one at a time in the order they
-// came, a frame at a time under WriteBound, until stop closes, when it
+// came, a frame at a time, until stop closes, when it
 // refuses what is left. A write whose caller stopped waiting before it
-// begins is not written. A frame not taken within WriteBound is the
-// client's own cut, which closes the connection under its reader; any other
+// begins is not written. A frame of which nothing is taken within WriteBound
+// (WriteTaken) is the client's own cut, which closes the connection under its reader; any other
 // failure is the connection's end, which its reader reads. After a failed
 // write nothing more is written on the connection: each later write is
 // answered at once with that failure.
@@ -716,8 +729,7 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 				err = errNotWritten
 			default:
 				for _, f := range w.frames {
-					_ = conn.SetWriteDeadline(time.Now().Add(WriteBound))
-					if _, err = conn.Write(f); err != nil {
+					if err = WriteTaken(conn, f); err != nil {
 						break
 					}
 				}

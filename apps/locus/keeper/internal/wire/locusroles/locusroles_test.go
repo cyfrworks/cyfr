@@ -58,6 +58,10 @@ func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 	}
 	for _, role := range []Role{Runtime, Builds, Backends} {
 		m := role.Memory
+		if (m.BodiesShare == nil) != (m.Bodies == nil) {
+			t.Errorf("%s bounds what its homes ask and no home's part of it, or the other way about: %+v", role.Name, m)
+			continue
+		}
 		if m.BodiesShare != nil && 2**m.BodiesShare > *m.Bodies || m.AnsweringShare != nil && 2**m.AnsweringShare > m.Answering {
 			t.Errorf("one home may hold more than half of what %s has for every home: %+v", role.Name, m)
 		}

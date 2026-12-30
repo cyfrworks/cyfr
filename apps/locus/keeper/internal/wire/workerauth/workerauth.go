@@ -25,6 +25,7 @@
 package workerauth
 
 import (
+	"encoding/binary"
 	"errors"
 	"strings"
 
@@ -253,25 +254,20 @@ const (
 // soon as its length is in.
 var ErrFrameTooLarge = errors.New("frame_too_large")
 
-// SplitFrames is the complete frames at the head of buffer, each its kind
-// byte and sealed value, and the bytes after them, which wait for more; or
-// ErrFrameTooLarge for a length past MaxFrameBytes, and ErrMalformed for
-// one below two bytes. Nothing is opened (Prima.WorkerAuth.split_frames/1).
-func SplitFrames(buffer []byte) (frames [][]byte, rest []byte, err error) {
-	for len(buffer) >= 4 {
-		n := uint64(buffer[0])<<24 | uint64(buffer[1])<<16 | uint64(buffer[2])<<8 | uint64(buffer[3])
-		switch {
-		case n > MaxFrameBytes:
-			return nil, nil, ErrFrameTooLarge
-		case n < 2:
-			return nil, nil, ErrMalformed
-		case uint64(len(buffer)-4) < n:
-			return frames, buffer, nil
-		}
-		frames = append(frames, buffer[4:4+n])
-		buffer = buffer[4+n:]
+// FrameHeadBytes are the bytes of a frame's length, which begin it.
+const FrameHeadBytes = 4
+
+// FrameBytes is how long the frame that head begins is after it, or
+// ErrFrameTooLarge or ErrMalformed for one there is not.
+func FrameBytes(head [FrameHeadBytes]byte) (int, error) {
+	switch n := binary.BigEndian.Uint32(head[:]); {
+	case n > MaxFrameBytes:
+		return 0, ErrFrameTooLarge
+	case n < 2:
+		return 0, ErrMalformed
+	default:
+		return int(n), nil
 	}
-	return frames, buffer, nil
 }
 
 // FrameBodyBytes is the body bytes a frame, its kind byte and sealed

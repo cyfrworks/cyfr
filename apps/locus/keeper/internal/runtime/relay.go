@@ -25,11 +25,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// relayWriteBound is the longest a runner takes to read one frame. What the
-// count gave the frame is held as long, so a runner that reads slower ends
-// with its relay.
-const relayWriteBound = 15 * time.Second
-
 // RelayOptions are what a runner's relay asks with: the runtime's count.
 type RelayOptions struct {
 	Count *count.Count
@@ -616,20 +611,14 @@ func (s *relayState) send(f runnerwire.Frame) (error, bool) {
 	return s.write(data)
 }
 
-// write writes one encoded frame to the runner, within relayWriteBound: a
-// write that fails ends the relay.
+// write writes one encoded frame to the runner, for as long as the runner goes on
+// taking it (keeperclient.WriteTaken): a write that fails ends the relay.
 func (s *relayState) write(data []byte) (error, bool) {
-	if err := s.put(data); err != nil {
+	if err := s.p.Spawn.Write(context.Background(), frame.StreamRelay, data); err != nil {
 		s.p.Log.Warn("runner %s's relay failed: a write failed", s.p.Runner)
 		return errors.New("closed: write_failed"), true
 	}
 	return nil, false
-}
-
-func (s *relayState) put(data []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), relayWriteBound)
-	defer cancel()
-	return s.p.Spawn.Write(ctx, frame.StreamRelay, data)
 }
 
 // close closes the channel: the runner hears why, the stream ends, and the
@@ -638,7 +627,7 @@ func (s *relayState) close(code string) (error, bool) {
 	s.p.Log.Warn("runner %s's relay closed: %s", s.p.Runner, code)
 	if s.root != "" {
 		if data, err := s.channel.Encode(runnerwire.Frame{Kind: runnerwire.KindClose, Attempt: s.root, Reason: code}); err == nil {
-			_ = s.put(data)
+			_ = s.p.Spawn.Write(context.Background(), frame.StreamRelay, data)
 		}
 	}
 	s.p.Spawn.CloseRelay()

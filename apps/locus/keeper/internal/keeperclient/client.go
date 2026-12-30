@@ -150,8 +150,9 @@ const (
 	ChannelFD = 3
 	// AttachSocket is the attach socket's name in the attach directory.
 	AttachSocket = "attach.sock"
-	// WriteBound bounds one frame's write to a relay's connection: a relay
-	// that does not take it within the bound has its connection closed.
+	// WriteBound is how long a relay may take nothing of what is written to its
+	// connection before that is closed. One that goes on taking it, however
+	// slowly, is written to (WriteTaken).
 	WriteBound = 5 * time.Second
 	// DrainBound is how long an owner that owes its word may take nothing
 	// once its spawn's end began before its connection is closed, how long

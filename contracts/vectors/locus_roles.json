@@ -60,7 +60,7 @@
         "answering_share": 16777216,
         "bodies": null,
         "bodies_share": null,
-        "fetch_read_bytes": 65536,
+        "fetch_read_bytes": 16384,
         "fetch_read_ahead_bytes": 262144,
         "fetch_head_bytes": 262144
       }

@@ -64,10 +64,7 @@ func (e *relayEnd) Next(context.Context) (keeperclient.Event, error) {
 }
 func (e *relayEnd) Taken()        {}
 func (e *relayEnd) Release(int64) {}
-func (e *relayEnd) Write(ctx context.Context, stream byte, data []byte) error {
-	if by, ends := ctx.Deadline(); !ends || time.Until(by) > relayWriteBound {
-		e.t.Errorf("a runner has longer than %v to take a frame", relayWriteBound)
-	}
+func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
 	if stream != frame.StreamRelay {
 		e.t.Errorf("the relay wrote on stream %d", stream)
 	}
