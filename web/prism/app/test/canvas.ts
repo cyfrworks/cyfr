@@ -117,7 +117,7 @@ export class GlbFile {
   bytes(data: Uint8Array): number {
     while (this.#bin.length % 4 !== 0) this.#bin.push(0);
     this.json.bufferViews.push({ buffer: 0, byteOffset: this.#bin.length, byteLength: data.length });
-    this.#bin.push(...data);
+    for (const byte of data) this.#bin.push(byte);
     return this.json.bufferViews.length - 1;
   }
 
