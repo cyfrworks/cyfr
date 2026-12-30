@@ -49,10 +49,17 @@ const UNSHOWN = "This page cannot show the whole change it is asked to sign, so 
 export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
+  if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return `Too many tries. Try again in ${span(error.detail.wait)}.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
   return "Something went wrong. Try again."
+}
+
+/** `seconds` as a person is told them, never less: "12 seconds", "2 minutes", "3 hours". */
+function span(seconds) {
+  const [count, unit] = seconds <= 90 ? [seconds, "second"] : seconds <= 90 * 60 ? [Math.ceil(seconds / 60), "minute"] : [Math.ceil(seconds / 3600), "hour"]
+  return `${count} ${unit}${count === 1 ? "" : "s"}`
 }
 
 export const $ = (doc, id) => doc.getElementById(id)
@@ -98,28 +105,51 @@ export function showWayBack(doc, request) {
  */
 const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
+/** Whether `button` does nothing when it is pressed: its action runs, or the server it asks said to wait. */
+export const isHeld = (button) => button.getAttribute("aria-disabled") === "true"
+
+/**
+ * Hold `button` for as long as the server that refused with `error`, said in
+ * the element `errorId`, said to wait, and then say there that the time is
+ * over. Answers whether there is a wait.
+ */
+export function holdFor(doc, button, errorId, error) {
+  const wait = error.detail?.wait
+  if (!wait) return false
+  const said = words(error)
+  button.setAttribute("aria-disabled", "true")
+  setTimeout(() => {
+    button.removeAttribute("aria-disabled")
+    if ($(doc, errorId).textContent === said) say(doc, errorId, "You can try again now.")
+  }, wait * 1000)
+  return true
+}
+
 /**
  * Run the `action` of `button`, showing what went wrong in the element
  * `errorId`. One runs at a time: until it is over the page's other buttons
  * are disabled, and `button` does nothing more. It says so and is not
  * disabled, which would take the keyboard's focus from it. A request past
  * its time takes no answer, so its button goes; where the button is not on
- * screen any more, the focus goes to what is said.
+ * screen any more, the focus goes to what is said. One whose server said to
+ * wait does nothing until then (`holdFor`).
  */
 export async function attempt(doc, button, errorId, action) {
-  if (button.getAttribute("aria-disabled") === "true") return
+  if (isHeld(button)) return
   const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled)
   for (const other of others) other.disabled = true
   button.setAttribute("aria-disabled", "true")
   say(doc, errorId, "")
+  let waits = false
   try {
     await action()
   } catch (error) {
     tell(doc, errorId, error)
     button.hidden = Boolean(error.detail?.request)
     if (button.offsetParent === null) focusOn($(doc, errorId))
+    waits = holdFor(doc, button, errorId, error)
   } finally {
-    button.removeAttribute("aria-disabled")
+    if (!waits) button.removeAttribute("aria-disabled")
     for (const other of others) other.disabled = false
   }
 }

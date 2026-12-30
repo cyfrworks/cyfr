@@ -43,7 +43,7 @@ import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, copyCode, drawCode, focusOn, only, say, showWayBack, tell, words} from "../view.js"
+import {$, attempt, copyCode, drawCode, focusOn, holdFor, isHeld, only, say, showWayBack, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -297,10 +297,11 @@ export async function run(doc, env) {
   acceptAgain.addEventListener("change", readyAgain)
   askAgain()
 
+  const retry = $(doc, "retry")
   const proceed = async () => {
     only(doc, "working")
     say(doc, "working-error", "")
-    $(doc, "retry").hidden = true
+    retry.hidden = true
     try {
       await creation.submit()
       finish()
@@ -317,7 +318,8 @@ export async function run(doc, env) {
         return
       }
       say(doc, "working-error", words(error))
-      $(doc, "retry").hidden = false
+      retry.hidden = false
+      holdFor(doc, retry, "working-error", error)
       focusOn($(doc, "working-error"))
     }
   }
@@ -358,7 +360,7 @@ export async function run(doc, env) {
       await proceed()
     })
   )
-  $(doc, "retry").addEventListener("click", proceed)
+  retry.addEventListener("click", () => (isHeld(retry) ? undefined : proceed()))
 
   const rename = $(doc, "rename-submit")
   rename.addEventListener("click", () =>

@@ -10,14 +10,15 @@
 // `account`), signs in; signs in the same tab for a change they ask for, and has
 // it done once; asks for one whose passkey is refused, and nothing is done;
 // is not let in while the account service answers nobody, and is after; and is
-// let in no more once their account is closed for good.
+// let in no more once their account is closed for good. Somebody else, who has
+// no account, makes one, and is told to wait on the way.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { Home } from "../lib/home.mjs";
-import { closeAccount, confirmHere, passkeys, readLog, refusedPasskey, sessionCookie, signIn, whileUnreachable } from "./account.mjs";
-import { ask as asks, homeOf, launchBrowser, readHomes, redact, routedNamed, startProxy } from "./lib.mjs";
+import { beginAccount, closeAccount, confirmHere, finishAccount, passkeys, readLog, refusedPasskey, sessionCookie, signIn, whileUnreachable } from "./account.mjs";
+import { ask as asks, askHome, homeOf, launchBrowser, readHomes, redact, routedNamed, startProxy } from "./lib.mjs";
 
 const [host, file, outDir] = process.argv.slice(2);
 const { credential } = JSON.parse(readFileSync(file, "utf8"));
@@ -71,6 +72,35 @@ try {
   assert.equal(down.landed, false);
   assert.equal((await fresh()).landed, true);
   step("nobody signs in while the account service answers nobody, and they do once it does");
+
+  const newcomer = await browser.newContext();
+  const [desk, theirs] = [await newcomer.newPage(), passkeys()];
+  // The stand-in limits nobody, so one acceptance of the terms is refused here
+  // as cyfr.run refuses one too many: in the registry's envelope, with the wait.
+  const accepts = [];
+  await desk.route("**/v1/legal/accept", (route) => {
+    accepts.push(Date.now());
+    if (accepts.length > 1) return route.continue();
+    const body = JSON.stringify({ errors: [{ code: "RATE_LIMITED", message: "rate limit exceeded" }] });
+    return route.fulfill({ status: 429, contentType: "application/json", headers: { "Retry-After": "4" }, body });
+  });
+  // The service's own name for itself has the port the homes read it at.
+  const { directory: serves } = JSON.parse((await askHome(directory, "/account/config.json")).body);
+  const begun = await beginAccount(desk, theirs, { directory: { origin: serves }, name: "newcomer", secrets });
+  assert.equal(begun.section, "show-code", begun.error);
+  const told = await finishAccount(desk, theirs, begun);
+  assert.deepEqual([told.section, told.error], ["working", "Too many tries. Try again in 4 seconds."]);
+  const again = desk.locator("#retry");
+  assert.equal(await again.getAttribute("aria-disabled"), "true");
+  await again.click({ force: true });
+  assert.equal(accepts.length, 1, "a press before the time is over asks nothing");
+  await desk.locator("#working-error", { hasText: "You can try again now." }).waitFor({ timeout: 15_000 });
+  await again.click();
+  await desk.locator("#done:not([hidden])").waitFor({ timeout: 15_000 });
+  assert.equal(accepts.length, 2);
+  assert.ok(accepts[1] - accepts[0] >= 4_000, `asked again after ${accepts[1] - accepts[0]} ms`);
+  await newcomer.close();
+  step("somebody told to wait at a sign-up reads for how long, and goes on once it is over");
 
   await closeAccount(ask, identifier);
   assert.equal((await readLog(directory, identifier)).status, 410);

@@ -764,7 +764,8 @@
     } catch (_error) {
       json = null;
     }
-    return { status: response.status, text: text2, json };
+    const wait = response.headers.get("retry-after") ?? "";
+    return { status: response.status, text: text2, json, wait: /^[1-9][0-9]{0,5}$/.test(wait) ? Number(wait) : void 0 };
   }
   async function readConfig(origin, fetchFn) {
     const { status, json } = await call(fetchFn, `${origin}/account/config.json`);
@@ -784,11 +785,11 @@
   function directory(url, fetchFn) {
     const base = `${url}/directory/v1`;
     async function write2(path, entry) {
-      const { status, json } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) });
+      const { status, json, wait } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) });
       if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
       if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
       const { error, ...detail } = json;
-      return refuse(error, detail);
+      return refuse(error, { ...detail, wait });
     }
     return {
       url,
@@ -827,23 +828,22 @@
   }
   function registry(origin, fetchFn) {
     const host = new URL(origin).hostname;
+    const asked = async (path, read2) => {
+      const { text: text2, wait } = await call(fetchFn, `${origin}${path}`);
+      const found = read2(text2);
+      return found.error === "rate_limited" ? refuse(found.error, { wait }) : found;
+    };
     return {
       host,
       /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
-      async handle(name) {
-        const { text: text2 } = await call(fetchFn, `${origin}/v1/handles/${encodeURIComponent(name)}`);
-        return handleAnswer(text2, name, host);
-      },
+      handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text2) => handleAnswer(text2, name, host)),
       /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
-      async nameOf(identifier2) {
-        const { text: text2 } = await call(fetchFn, `${origin}/v1/identities/${identifier2}/handle`);
-        return nameAnswer(text2, identifier2, host);
-      },
+      nameOf: (identifier2) => asked(`/v1/identities/${identifier2}/handle`, (text2) => nameAnswer(text2, identifier2, host)),
       /** Send a signed operation's bytes: resolves to the registry's answer, or throws its refusal. */
       async send(operation, bytes2) {
-        const { status, text: text2, json } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
+        const { status, text: text2, json, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
         if (status >= 200 && status < 300) return json;
-        throw new Refusal(refusal(text2));
+        throw new Refusal(refusal(text2), { wait });
       }
     };
   }
@@ -1006,10 +1006,15 @@
   function words(error) {
     if (error instanceof Unreachable) return WORDS.unreachable;
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
+    if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return `Too many tries. Try again in ${span(error.detail.wait)}.`;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
     return "Something went wrong. Try again.";
+  }
+  function span(seconds) {
+    const [count, unit] = seconds <= 90 ? [seconds, "second"] : seconds <= 90 * 60 ? [Math.ceil(seconds / 60), "minute"] : [Math.ceil(seconds / 3600), "hour"];
+    return `${count} ${unit}${count === 1 ? "" : "s"}`;
   }
   var $ = (doc, id) => doc.getElementById(id);
   function only(doc, id) {
@@ -1033,20 +1038,34 @@
     again.hidden = false;
   }
   var refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError";
+  var isHeld = (button) => button.getAttribute("aria-disabled") === "true";
+  function holdFor(doc, button, errorId, error) {
+    const wait = error.detail?.wait;
+    if (!wait) return false;
+    const said = words(error);
+    button.setAttribute("aria-disabled", "true");
+    setTimeout(() => {
+      button.removeAttribute("aria-disabled");
+      if ($(doc, errorId).textContent === said) say(doc, errorId, "You can try again now.");
+    }, wait * 1e3);
+    return true;
+  }
   async function attempt(doc, button, errorId, action) {
-    if (button.getAttribute("aria-disabled") === "true") return;
+    if (isHeld(button)) return;
     const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled);
     for (const other of others) other.disabled = true;
     button.setAttribute("aria-disabled", "true");
     say(doc, errorId, "");
+    let waits = false;
     try {
       await action();
     } catch (error) {
       tell(doc, errorId, error);
       button.hidden = Boolean(error.detail?.request);
       if (button.offsetParent === null) focusOn($(doc, errorId));
+      waits = holdFor(doc, button, errorId, error);
     } finally {
-      button.removeAttribute("aria-disabled");
+      if (!waits) button.removeAttribute("aria-disabled");
       for (const other of others) other.disabled = false;
     }
   }
@@ -1873,10 +1892,11 @@
     };
     acceptAgain.addEventListener("change", readyAgain);
     askAgain();
+    const retry = $(doc, "retry");
     const proceed = async () => {
       only(doc, "working");
       say(doc, "working-error", "");
-      $(doc, "retry").hidden = true;
+      retry.hidden = true;
       try {
         await creation.submit();
         finish();
@@ -1893,7 +1913,8 @@
           return;
         }
         say(doc, "working-error", words(error));
-        $(doc, "retry").hidden = false;
+        retry.hidden = false;
+        holdFor(doc, retry, "working-error", error);
         focusOn($(doc, "working-error"));
       }
     };
@@ -1934,7 +1955,7 @@
         await proceed();
       })
     );
-    $(doc, "retry").addEventListener("click", proceed);
+    retry.addEventListener("click", () => isHeld(retry) ? void 0 : proceed());
     const rename = $(doc, "rename-submit");
     rename.addEventListener(
       "click",

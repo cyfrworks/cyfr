@@ -13,6 +13,11 @@
 // a page a proxy drew). The page that sent a write then sends the same
 // bytes again, and the directory's `exists` is success; a registry claim
 // is reconciled by reading its handle.
+//
+// A server that has been asked too often says for how long to stop
+// (`Retry-After`), and its refusal `rate_limited` carries that as `wait`, in
+// seconds: undefined where the server does not say, or the browser withholds
+// it, as from another origin.
 
 import {Refusal, isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
 import {walk} from "./identity.js"
@@ -65,7 +70,8 @@ async function call(fetchFn, url, {method = "GET", body} = {}) {
   } catch (_error) {
     json = null
   }
-  return {status: response.status, text, json}
+  const wait = response.headers.get("retry-after") ?? ""
+  return {status: response.status, text, json, wait: /^[1-9][0-9]{0,5}$/.test(wait) ? Number(wait) : undefined}
 }
 
 /**
@@ -111,14 +117,14 @@ export function directory(url, fetchFn) {
   const base = `${url}/directory/v1`
 
   async function write(path, entry) {
-    const {status, json} = await call(fetchFn, `${base}${path}`, {method: "POST", body: jcs(entry)})
+    const {status, json, wait} = await call(fetchFn, `${base}${path}`, {method: "POST", body: jcs(entry)})
     if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json
     // The directory refuses with a 4xx whose body names the refusal
     // (directory_wire.json); any other answer says nothing of whether the
     // write landed.
     if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable()
     const {error, ...detail} = json
-    return refuse(error, detail)
+    return refuse(error, {...detail, wait})
   }
 
   return {
@@ -163,27 +169,27 @@ export function directory(url, fetchFn) {
 /** The registry at `origin` (whose host is `host`), over `fetchFn`. */
 export function registry(origin, fetchFn) {
   const host = new URL(origin).hostname
+  // What `read` finds in the answer to a read at `path`; one asked too often throws.
+  const asked = async (path, read) => {
+    const {text, wait} = await call(fetchFn, `${origin}${path}`)
+    const found = read(text)
+    return found.error === "rate_limited" ? refuse(found.error, {wait}) : found
+  }
 
   return {
     host,
 
     /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
-    async handle(name) {
-      const {text} = await call(fetchFn, `${origin}/v1/handles/${encodeURIComponent(name)}`)
-      return handleAnswer(text, name, host)
-    },
+    handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),
 
     /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
-    async nameOf(identifier) {
-      const {text} = await call(fetchFn, `${origin}/v1/identities/${identifier}/handle`)
-      return nameAnswer(text, identifier, host)
-    },
+    nameOf: (identifier) => asked(`/v1/identities/${identifier}/handle`, (text) => nameAnswer(text, identifier, host)),
 
     /** Send a signed operation's bytes: resolves to the registry's answer, or throws its refusal. */
     async send(operation, bytes) {
-      const {status, text, json} = await call(fetchFn, `${origin}${ROUTES[operation]}`, {method: "POST", body: bytes})
+      const {status, text, json, wait} = await call(fetchFn, `${origin}${ROUTES[operation]}`, {method: "POST", body: bytes})
       if (status >= 200 && status < 300) return json
-      throw new Refusal(refusal(text))
+      throw new Refusal(refusal(text), {wait})
     }
   }
 }

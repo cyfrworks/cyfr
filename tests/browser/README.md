@@ -193,7 +193,8 @@ was put in, and `https://other.test`, which `cyfr-fixture` wrote.
 - `account-facts.mjs`, in Chromium: a change is signed for in the tab that asked
   and is made once; a browser with no passkey of the account's signs for nothing;
   nobody signs in while the account service answers nobody, and they do once it
-  does; and nobody signs in by an account that was closed.
+  does; somebody told to wait at a sign-up reads for how long, and goes on after;
+  and nobody signs in by an account that was closed.
 - Both homes end with 0, and no log has a session's cookie.
 
 It needs what [a consent proof](../identity-proof/README.md#running-one) needs,

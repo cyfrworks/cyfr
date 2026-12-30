@@ -16,7 +16,8 @@ import {Creation, run as createdRun} from "../src/pages/new.js"
 import {Recovery, run as recoveryRun} from "../src/pages/recover.js"
 import {describe as describeRequest, readSigned, run as run_sign, sign} from "../src/pages/sign.js"
 import {digest, fragment, named, parseFragment} from "../src/sign_in.js"
-import {words} from "../src/view.js"
+import {ROUTES} from "../src/registry.js"
+import {attempt, words} from "../src/view.js"
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"))
 const signIn = read("sign_in.json")
@@ -103,6 +104,7 @@ function der(raw) {
 // as cyfr.run checks it (a genesis walked, an entry extended onto the
 // head), and `lose(path)` drops the answer to the next write on a path
 // after applying it, as a network that fails on the way back does. The
+// `refuseOnce(path, wait)` refuses the next request whose path begins so, as asked too often. The
 // current terms are `policy`'s, which a test changes as an operator does: an
 // acceptance of another version is refused, and one that was taken stands.
 function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
@@ -111,7 +113,8 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
   const handles = new Map()
   const sent = []
   const losing = new Set()
-  const json = (status, body) => ({status, text: async () => (typeof body === "string" ? body : JSON.stringify(body))})
+  const busy = new Map()
+  const json = (status, body, headers = {}) => ({status, headers: new Headers(headers), text: async () => (typeof body === "string" ? body : JSON.stringify(body))})
   const envelope = (status, code) => json(status, {errors: [{code, message: code}]})
 
   async function directoryWrite(path, body) {
@@ -157,8 +160,21 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     return json(200, {handle: request.body.handle})
   }
 
+  // The refusal of a server asked too often, as the directory words it and as
+  // the registry does, each naming the wait in `Retry-After`.
+  const tooOften = (pathname, wait) => {
+    const headers = wait === null ? {} : {"Retry-After": String(wait)}
+    if (pathname.startsWith("/directory/")) return json(429, {error: "rate_limited", retry_after: wait}, headers)
+    return json(429, {errors: [{code: "RATE_LIMITED", message: "rate limit exceeded"}]}, headers)
+  }
+
   async function fetch(url, init = {}) {
     const {pathname, search} = new URL(url)
+    for (const [path, wait] of busy) {
+      if (!pathname.startsWith(path)) continue
+      busy.delete(path)
+      return tooOften(pathname, wait)
+    }
     if (pathname === "/account/config.json") return json(200, {directory: ORIGIN, registry: ORIGIN, policy})
     if (pathname.startsWith("/v1/handles/")) {
       const name = decodeURIComponent(pathname.slice("/v1/handles/".length))
@@ -185,7 +201,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     return json(200, {identifier, from: after + 1, next: null, head: state.head, length: entries.length, entries: entries.slice(after + 1)})
   }
 
-  return {fetch, logs, handles, sent, lose: (path) => losing.add(path)}
+  return {fetch, logs, handles, sent, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait)}
 }
 
 function memoryStorage() {
@@ -723,7 +739,7 @@ function recordingPosts(env) {
       if (wire.garbling) {
         wire.garbling = false
         await original(url, init)
-        return {status: 200, text: async () => ""}
+        return {status: 200, headers: new Headers(), text: async () => ""}
       }
     }
     return original(url, init)
@@ -1479,6 +1495,99 @@ describe("one press at a time", () => {
   })
 })
 
+describe("a server asked too often", () => {
+  // The new page with a name typed, in a browser whose passkey works.
+  async function naming(net) {
+    const doc = documentFor("new")
+    const at = (id) => doc.getElementById(id)
+    await createdRun(doc, {...environment(await authenticator(identity.keys.passkey_1, null), net), location: {hash: ""}})
+    at("name").value = "alice"
+    at("accept").checked = true
+    at("name").handlers.input()
+    return {doc, at}
+  }
+  const waiting = async (t, does) => {
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    try {
+      await does((seconds) => t.mock.timers.tick(seconds * 1000))
+    } finally {
+      t.mock.timers.reset()
+    }
+  }
+
+  test("each step of a sign-up it refuses says how long it said to wait, and holds its button as long", async (t) => {
+    const steps = [["/directory/v1/register", 60], ["/directory/v1/per_", 7], ["/v1/handles/", 1], ["/v1/legal/accept", 12], [ROUTES["handle.claim"], 12]]
+    for (const [path, wait] of steps) {
+      await waiting(t, async (pass) => {
+        const net = world()
+        const {doc, at} = await naming(net)
+        await at("create").click()
+        net.refuseOnce(path, wait)
+        await at("saved").click()
+        const said = `Too many tries. Try again in ${wait} second${wait === 1 ? "" : "s"}.`
+        assert.deepEqual([at("working").hidden, at("working-error").textContent, at("retry").hidden, at("retry")["aria-disabled"]], [false, said, false, "true"], path)
+        assert.equal(doc.activeElement, at("working-error"), path)
+        const before = net.sent.length
+        pass(wait - 0.001)
+        await at("retry").click()
+        assert.deepEqual([net.sent.length, at("working-error").textContent, at("retry").hidden], [before, said, false], `${path}: a press before then asks nothing`)
+        pass(0.001)
+        assert.deepEqual([at("retry")["aria-disabled"], at("working-error").textContent], [undefined, "You can try again now."], path)
+        await at("retry").click()
+        assert.deepEqual([at("done").hidden, net.handles.size], [false, 1], `${path}: goes on once it is over`)
+      })
+    }
+  })
+
+  test("a name it does not look up yet holds That's me, and nothing else of the page", async (t) => {
+    await waiting(t, async (pass) => {
+      const net = world()
+      const {at} = await naming(net)
+      net.refuseOnce("/v1/handles/", 5)
+      await at("create").click()
+      assert.deepEqual([at("choose-error").textContent, at("create")["aria-disabled"], at("resume-new").disabled], ["Too many tries. Try again in 5 seconds.", "true", false])
+      await at("create").click()
+      assert.equal(at("choose").hidden, false)
+      pass(5)
+      await at("create").click()
+      assert.deepEqual([at("show-code").hidden, at("choose-error").hidden], [false, true])
+    })
+  })
+
+  test("one that does not say how long is asked again after a minute or so, whenever the person will", async (t) => {
+    for (const wait of [null, 0, -5, "soon", "Wed, 21 Oct 2026 07:28:00 GMT", "1e3", 10_000_000]) {
+      await waiting(t, async () => {
+        const net = world()
+        const {at} = await naming(net)
+        await at("create").click()
+        net.refuseOnce("/v1/legal/accept", wait)
+        await at("saved").click()
+        assert.deepEqual([at("working-error").textContent, at("retry")["aria-disabled"]], ["Too many tries. Wait a minute and try again.", undefined], String(wait))
+        await at("retry").click()
+        assert.equal(at("done").hidden, false, String(wait))
+      })
+    }
+  })
+
+  test("a wait is told in the unit a person reads it in, and never as less than it is", () => {
+    const told = (wait) => words(new Refusal("rate_limited", {wait})).match(/again in (.*)\.$/)[1]
+    assert.deepEqual([1, 90, 91, 3600, 5400, 5401, 86_400].map(told), ["1 second", "90 seconds", "2 minutes", "60 minutes", "90 minutes", "2 hours", "24 hours"])
+  })
+
+  test("the end of a wait takes nothing away that the page said since", async (t) => {
+    await waiting(t, async (pass) => {
+      const doc = documentFor("recover")
+      const at = (id) => doc.getElementById(id)
+      const refuses = (id, reason, detail) => attempt(doc, at(id), "account-error", () => Promise.reject(new Refusal(reason, detail)))
+      await refuses("add-code", "rate_limited", {wait: 5})
+      await refuses("add-passkey", "gone")
+      assert.equal(at("add-code")["aria-disabled"], "true", "another button's work leaves it held")
+      pass(5)
+      assert.deepEqual([at("add-code")["aria-disabled"], at("account-error").textContent], [undefined, "This account no longer exists."])
+    })
+  })
+})
+
 test("a field left empty is asked for, and not told that it is wrong", async () => {
   const env = environment(null, world())
   const recover = documentFor("recover")
@@ -1512,7 +1621,7 @@ function servingTerms(env, answer) {
 }
 
 const TERMS = {name: "terms", title: "Terms of Service", content_markdown: "# Terms\n\n<script>alert(1)</script> [x](javascript:alert)"}
-const termsAnswer = () => ({status: 200, text: async () => JSON.stringify(TERMS)})
+const termsAnswer = () => ({status: 200, headers: new Headers(), text: async () => JSON.stringify(TERMS)})
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 /** Waits, a few seconds at most, for `check` to hold. */
 async function until(check) {
@@ -1536,7 +1645,7 @@ describe("/account/new terms", () => {
   })
 
   test("keeps the link to policy.url when the terms cannot be read", async () => {
-    for (const answer of [() => ({status: 404, text: async () => "{}"}), () => ({status: 200, text: async () => "<html>"}), () => Promise.reject(new TypeError("network"))]) {
+    for (const answer of [() => ({status: 404, headers: new Headers(), text: async () => "{}"}), () => ({status: 200, headers: new Headers(), text: async () => "<html>"}), () => Promise.reject(new TypeError("network"))]) {
       const doc = documentFor("new")
       await createdRun(doc, servingTerms({...environment(null, world()), location: {hash: ""}}, answer))
       await settled()
@@ -2320,7 +2429,7 @@ describe("ways on", () => {
   test("the sign page asks whoever is new to CYFR to get an @name, under its passkey and before what needs one", () => {
     const sign = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8")
     const [way] = sign.match(/<div id="new-way" hidden>[\s\S]*?<\/div>\n<\/div>/)
-    assert.match(way, /<p>New to CYFR\?<\/p>[\s\S]*<a class="button" id="new-link" href="new" data-in-place>Get your @name<\/a>/)
+    assert.match(way, /<p>New to CYFR\? You get your @name here, and the administrators of the CYFR you came from decide who comes in\.<\/p>[\s\S]*<a class="button" id="new-link" href="new" data-in-place>Get your @name<\/a>/)
     assert.ok(sign.indexOf('id="use-passkey"') < sign.indexOf(way) && sign.indexOf(way) < sign.indexOf("<p>No passkey on this device?"))
   })
 
