@@ -397,6 +397,28 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
     renewed.await;
 }
 
+/// Has an account be renewed as one that may do `scopes`.
+pub async fn may_do(sanctum: &Sanctum, entry: EntryId, scopes: &[&str]) {
+    renews(sanctum, entry).await;
+    let scopes = scopes.iter().map(ToString::to_string).collect();
+    let made = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.scopes = scopes;
+        rows.set_entry(&row)
+    });
+    made.await;
+}
+
+/// Has a restore of the home hold a stored credential back.
+pub async fn holds_back(sanctum: &Sanctum, entry: EntryId) {
+    let held = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.state = crate::rows::EntryState::Suspended;
+        rows.set_entry(&row)
+    });
+    held.await;
+}
+
 /// Ends a stored credential.
 pub async fn revokes(sanctum: &Sanctum, entry: EntryId) {
     let revoked = kept(sanctum, move |rows, _| {

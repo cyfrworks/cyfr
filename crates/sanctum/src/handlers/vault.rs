@@ -16,10 +16,10 @@ use serde::de::DeserializeOwned;
 
 use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
-use crate::deck::{inert, is_read, is_sent};
+use crate::deck::{gives_instead, inert, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
-use crate::instead::{GONE, instead};
+use crate::instead::{GONE, instead, is_as_signed};
 use crate::ops::vault::{Client, Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
@@ -56,11 +56,6 @@ const AN_ACCOUNT: Refusal = Refusal::new(
     Reason::new("account_connected"),
     "This is an account at a provider. Connect it again instead.",
 );
-
-/// The most scopes an account is asked for with, and the most characters of
-/// one, as `vault.authorize` takes them.
-const MAX_SCOPES: usize = 64;
-const MAX_SCOPE_CHARS: usize = 255;
 
 const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
     match kind {
@@ -151,9 +146,8 @@ fn whole(row: EntryRow) -> Option<Entry> {
             sign_in_url,
             exchange_url: oauth.token_endpoint,
         });
-    let is_asked = |scope: &String| (1..=MAX_SCOPE_CHARS).contains(&scope.chars().count());
-    let again = row.scopes.len() <= MAX_SCOPES && row.scopes.iter().all(is_asked);
-    let scopes = (row.kind == CredentialKind::Oauth && again).then_some(row.scopes);
+    let is_asked = row.kind == CredentialKind::Oauth && grants::are_scopes(&row.scopes);
+    let scopes = is_asked.then_some(row.scopes);
     Some(Entry {
         entry: row.id,
         revision: row.revision,
@@ -170,19 +164,27 @@ fn whole(row: EntryRow) -> Option<Entry> {
     })
 }
 
+/// Fails where code may see what it never sees of a credential of `kind`, or
+/// may not see what is for nothing else.
+fn is_seen_as_its_kind(kind: CredentialKind, disclosable: bool) -> Result<(), Refusal> {
+    let is_fit = match kind {
+        CredentialKind::ApiKey => true,
+        CredentialKind::Bundle => disclosable,
+        CredentialKind::Oauth
+        | CredentialKind::OauthClient
+        | CredentialKind::Registry
+        | CredentialKind::Chat
+        | CredentialKind::Signing => !disclosable,
+    };
+    is_fit.then_some(()).ok_or(SHOWN_OR_NOT)
+}
+
 /// What a secret of these arguments is bound to. The binding is what the
 /// call itself says: the teller opens the secret only if it was sealed for
 /// exactly that, and its person signs for its digest.
 fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Binding, Refusal> {
     let kind = kind_of(args.kind);
-    let is_fit = match kind {
-        CredentialKind::ApiKey => true,
-        CredentialKind::Bundle => args.disclosable,
-        _ => !args.disclosable,
-    };
-    if !is_fit {
-        return Err(SHOWN_OR_NOT);
-    }
+    is_seen_as_its_kind(kind, args.disclosable)?;
     let is_kept = matches!(kind, CredentialKind::Bundle | CredentialKind::Signing);
     let destination = match &args.destination {
         None if is_kept => Destination::nowhere(),
@@ -260,6 +262,9 @@ fn narrower(
     let is_less = destination.is_none_or(|to| to.is_within(&row.destination));
     if !is_less || disclosable && !row.disclosable {
         return Err(refusal(TellerRefusal::BindingWidened, false));
+    }
+    if disclosable != row.disclosable {
+        is_seen_as_its_kind(row.kind, disclosable)?;
     }
     let destination = destination.filter(|to| !row.destination.is_within(to));
     let changes = destination.is_some() || disclosable != row.disclosable;
@@ -451,7 +456,7 @@ pub(crate) fn replacing(
     let bound = binding(core.store.home(), found.athanor, &args);
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let (held, now) = stored(rows, &args, &bound)?;
-    instead(rows, held.as_ref(), &now, GONE)
+    instead(rows, held.as_ref(), &now, GONE).map_err(|why| why.at(Stage::Fresh))
 }
 
 /// What stands under the entry of `args` now, if anything does, and what will
@@ -616,6 +621,12 @@ impl VaultHandlers for Sanctum {
                         // Whoever is at its provider's page asked for what it
                         // was bound to before.
                         row.grant = None;
+                    } else {
+                        // It was that already, and has to be so still.
+                        let less = narrower(&was, args.destination.as_ref(), args.disclosable);
+                        if !matches!(less, Ok(None)) {
+                            return Err(NOT_NEXT);
+                        }
                     }
                     // Beside where it goes from here on, and nowhere it went.
                     if row.preferred && !was.preferred {
@@ -695,7 +706,7 @@ impl VaultHandlers for Sanctum {
                 let signed = call.consume_confirmation(tx)?;
                 let (held, row) = stored(&rows, args, &binding)?;
                 // It takes the place of what its person was shown it does.
-                if !signed.shows(&instead(&rows, held.as_ref(), &row, GONE)?) {
+                if !is_as_signed(&signed, &instead(&rows, held.as_ref(), &row, GONE)?) {
                     return Err(NOT_NEXT);
                 }
                 let now = tx.now().0;
@@ -703,6 +714,7 @@ impl VaultHandlers for Sanctum {
                 if let Some(held) = &held {
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
+                    gives_instead(&rows, held, &row)?;
                 } else {
                     rows.add_entry(&row)?;
                 }

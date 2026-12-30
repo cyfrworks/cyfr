@@ -138,11 +138,11 @@ export class Forms {
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
     /** Why what is typed is no place for it in a request, or nothing. */
-    const wrong = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
+    const noPlace = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
     /** The place that fits what is typed so far, until its person says one: then why that is none, as they type it. */
     let isTheirs = false;
     const offer = () => {
-      if (isTheirs) return void (place.textContent = wrong() ?? "");
+      if (isTheirs) return void (place.textContent = noPlace() ?? "");
       const fits = placeAt(chosen(), destinationOf(hosts.value, "", "").hosts);
       [placement.value, place.textContent] = [fits.placement, fits.says];
     };
@@ -189,41 +189,43 @@ export class Forms {
     /** Where it goes, and where in a request, as it is bound: the form says it so, and what is sealed or signed is what is shown. */
     const said = () => {
       const { scheme, port } = held?.destination ?? { scheme: "https", port: 443 };
-      const destination = { ...destinationOf(hosts.value, paths.value, methods.value), scheme, port };
+      const destination = { ...destinationOf(hosts.value, paths.value, methods.value, held?.destination), scheme, port };
       hosts.value = destination.hosts.join(", ");
       paths.value = destination.paths.join(", ");
       methods.value = destination.methods.join(", ");
       placement.value = placementOf(placement.value);
       return { destination, placement: placement.value };
     };
+    /** What is in `control`, and exactly what `was` there where its person left that alone. */
+    const kept = (control: HTMLInputElement, was = "") => (control.value === was ? was : control.value.trim());
     const as = held ? { entry: held.entry, revision: held.revision + 1 } : { entry: newEntry(), revision: 1 };
     const filled = this.ask(
       !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${held.name} again` : `Replace ${held.name}`,
       held
-        ? "What it holds now is gone once this is done. What uses it goes on with the new one, and whatever you allowed the old one asks you again."
+        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : "What it holds now is gone once this is done."} Tool servers and programs that have it go on with the new one where it may be used as they use it. The card names each. What you allowed on a card asks you again.`
         : "It is sealed here, before it leaves this page.",
       [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
         const of = chosen();
-        const named = name.value.trim();
+        const named = kept(name, held?.name);
         // Said before anything is sealed or signed. What is read here is what is sent: the form stands still until it is answered.
-        const why = wrong();
-        if (why) return { refusal: refused("invalid_argument", "placement_unread", why) };
+        const wrong = noPlace();
+        if (wrong) return { refusal: refused("invalid_argument", "placement_unread", wrong) };
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
-          const asked = list(scopes.value);
+          const asked = list(scopes.value, held?.scopes);
           return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
-        const client = of === "oauth_client" ? { id: id.value.trim(), sign_in_url: page.value.trim(), exchange_url: exchange.value.trim() } : undefined;
-        const traded = client && tradedAt(client.exchange_url);
-        if (client && !traded) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
+        const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
+        const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
+        if (client && !trades) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
         const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
         const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
-        const to = traded ? { destination: traded } : KINDS[of][1] ? said() : {};
-        const flaw = unfit(of, document);
-        if (flaw) return { refusal: refused("invalid_argument", "secret_unfit", flaw) };
-        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: provider.value.trim(), ...to, ...(client ? { client } : {}) };
+        const to = trades ? { destination: trades } : KINDS[of][1] ? said() : {};
+        const why = unfit(of, document);
+        if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
+        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);

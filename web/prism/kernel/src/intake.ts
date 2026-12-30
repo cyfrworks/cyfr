@@ -43,8 +43,8 @@ export type Credential = {
   client?: Client;
 };
 
-/** The words of a list as it was typed, between spaces or commas. */
-export const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
+/** The words of a list as it was typed, between spaces or commas. One that was in it before (`held`) is one still, though it has a comma in it. */
+export const list = (typed: string, held: readonly string[] = []): string[] => typed.split(/\s+/).flatMap((part) => [part, part.replace(/,$/, "")].find((whole) => held.includes(whole)) ?? part.split(",")).filter(Boolean);
 
 const bare = (path: string) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
 
@@ -52,15 +52,16 @@ const bare = (path: string) => (path.length > 1 && path.endsWith("/") ? path.sli
  * Where a secret may be sent, from what was typed, in the one form the home
  * holds a destination in (`prima::dest`): hosts in lower case, methods in
  * upper case, and a path without the slash it ends in, unless it is `/`.
- * The form shows this, the seal is bound to it, and the call carries it.
+ * The form shows this, the seal is bound to it, and the call carries it. What
+ * is left of the one before (`held`) is as it was.
  */
-export function destinationOf(hosts: string, paths: string, methods: string) {
+export function destinationOf(hosts: string, paths: string, methods: string, held?: { paths: string[] }) {
   return {
     hosts: list(hosts.toLowerCase()),
     scheme: "https",
     port: 443,
     methods: list(methods.toUpperCase()),
-    paths: list(paths).map(bare),
+    paths: list(paths, held?.paths).map(bare),
   };
 }
 

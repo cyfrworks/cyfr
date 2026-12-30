@@ -249,7 +249,7 @@ fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow
         manifest: None,
         line: None,
         entry: None,
-        entry_revision: None,
+        entry_bound: None,
         shown,
         thread: None,
         audience_rev: None,

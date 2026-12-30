@@ -5,7 +5,7 @@
 
 use prima::teller::{CredentialKind, TellerRefusal};
 use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate, system};
-use sanctum::testing::{sealed, shown_to};
+use sanctum::testing::{holds_back, sealed, shown_to};
 use sanctum::{MacScheme, PresentedMac, Raw, Reader, VaultEntry};
 
 use super::shares::lendable;
@@ -436,6 +436,11 @@ async fn a_credential_is_renamed_and_made_the_default_of_its_provider() {
     let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
     let two = home.update(&me, json!({ "entry": KEY, "name": "Two" }));
     assert_eq!(why(two.await), taken);
+    let two = home.update(&me, json!({ "entry": KEY, "name": "tWO" }));
+    assert_eq!(why(two.await), taken);
+    // It may be spelled another way itself.
+    let own = home.update(&me, json!({ "entry": KEY, "name": "WORK" }));
+    assert_eq!(answer(own.await), updated(KEY));
     let own = home.update(&me, json!({ "entry": KEY, "name": "Work" }));
     assert_eq!(answer(own.await), updated(KEY));
 
@@ -679,6 +684,93 @@ async fn a_replacement_shows_what_stands_there_now() {
     assert_eq!(says_of_before(&home, &me, signs).await, another);
 }
 
+/// A credential that a restore holds back is put in use by a replacement, and
+/// its card says so. The commit is held to that: one that was held back since,
+/// or was given back since, is looked at again.
+#[tokio::test]
+async fn a_replacement_says_that_it_puts_what_is_held_back_in_use() {
+    let held_back = (
+        "Until now: in use".to_owned(),
+        "Held back since the restore. This puts it in use.".to_owned(),
+    );
+    for is_held_back in [true, false] {
+        let home = home();
+        let me = home.alice().await;
+        let entry = EntryId::parse(KEY).unwrap();
+        home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+        let put = |revision: u64| a_key("OpenAI", "api_key", KEY, revision);
+        if is_held_back {
+            holds_back(&home.sanctum, entry).await;
+        }
+        let said = says_of_before(&home, &me, put(2)).await;
+        assert_eq!(said.contains(&held_back), is_held_back);
+        let card = asked(home.put(&me, raw(put(2))).await);
+        answer(home.signs(&me, &alice(), card).await);
+        if is_held_back {
+            // It is what was signed for, and in use from here on.
+            home.seals();
+            answer(home.put(&me, with(card, put(2))).await);
+            assert_eq!(home.whole(&me, KEY).await["state"], "live");
+        } else {
+            holds_back(&home.sanctum, entry).await;
+            home.seals();
+            let stale = at(Class::Stale, "revision_not_next", Stage::Handler);
+            assert_eq!(why(home.put(&me, with(card, put(2))).await), stale);
+            assert_eq!(home.whole(&me, KEY).await["state"], "suspended");
+        }
+    }
+    // Given back while its card said that it was held back.
+    let home = home();
+    let me = home.alice().await;
+    let entry = EntryId::parse(KEY).unwrap();
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    holds_back(&home.sanctum, entry).await;
+    let put = a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(home.put(&me, raw(put.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    answer(door::gives_back(&home, &me, &alice(), KEY.to_owned()).await);
+    home.seals();
+    let stale = at(Class::Stale, "revision_not_next", Stage::Handler);
+    assert_eq!(why(home.put(&me, with(card, put)).await), stale);
+}
+
+/// What there was is told from what there was not by itself, and not by how a
+/// card writes it: a provider may be called what is said where there is none.
+#[tokio::test]
+async fn a_replacement_tells_a_name_from_none() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["provider"] = json!("There was none");
+    home.stores(&me, key).await;
+    let said = says_of_before(&home, &me, a_key("OpenAI", "api_key", KEY, 2)).await;
+    let provider = said
+        .iter()
+        .find(|(label, _)| label == "Until now: provider");
+    assert_eq!(provider.unwrap().1, "There was none");
+}
+
+/// A bundle is for code to see. Kept from code it would be of use to nothing,
+/// so that is refused, as it is where one is entered, and the teller is asked
+/// nothing.
+#[tokio::test]
+async fn a_bundle_is_not_kept_from_code() {
+    let home = home();
+    let me = home.alice().await;
+    let mut bundle = a_key("Pair", "bundle", KEY, 1);
+    bundle.as_object_mut().unwrap().remove("destination");
+    let unfit = at(Class::InvalidArgument, "disclosure_unfit", Stage::Fresh);
+    assert_eq!(why(home.put(&me, raw(bundle.clone())).await), unfit);
+    bundle["disclosable"] = json!(true);
+    home.stores(&me, bundle).await;
+    let (before, sealed) = (home.whole(&me, KEY).await, home.teller.asked().len());
+    let change = json!({ "entry": KEY, "disclosable": false });
+    let unfit = at(Class::InvalidArgument, "disclosure_unfit", Stage::Handler);
+    assert_eq!(why(home.update(&me, change).await), unfit);
+    assert_eq!(home.whole(&me, KEY).await, before);
+    assert_eq!(home.teller.asked().len(), sealed);
+}
+
 /// What is stored takes the place of what its person was shown it does. One
 /// that is called otherwise since, or that is used first since, is looked at
 /// again, and stands as it was.
@@ -761,8 +853,11 @@ async fn nobody_signs_for_what_the_vault_refuses_as_it_stands() {
     let me = home.alice().await;
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
     let taken = at(Class::Conflict, "entry_taken", Stage::Fresh);
-    let again = home.put(&me, raw(a_key("OpenAI", "api_key", BOT, 1)));
-    assert_eq!(why(again.await), taken);
+    // A manifest that names a credential means either of these.
+    for name in ["OpenAI", "openai"] {
+        let again = home.put(&me, raw(a_key(name, "api_key", BOT, 1)));
+        assert_eq!(why(again.await), taken, "{name}");
+    }
     let stale = at(Class::Stale, "revision_not_next", Stage::Fresh);
     let old = home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
     assert_eq!(why(old.await), stale);
