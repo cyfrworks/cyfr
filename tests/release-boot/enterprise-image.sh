@@ -59,6 +59,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+step "the hosting stack requires the release's Locus image"
+bash tests/release-boot/enterprise-compose.sh
+
 # is_as IMAGE FORMAT WANTED: fails unless what the image says of itself is that.
 is_as() {
   local said

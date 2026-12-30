@@ -40,24 +40,24 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
-/** How long a second press is waited for. */
-const SURE_MS = 4000;
-/** A button for what cannot be taken back: it asks once more in its own place. A sandboxed page has no dialog to ask in. */
+/** A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. */
 export function sure(label: string, run: () => unknown): HTMLButtonElement {
-  let waits: ReturnType<typeof setTimeout> | undefined;
+  let asks = false;
   const settle = () => {
-    clearTimeout(waits);
-    waits = undefined;
+    asks = false;
     made.textContent = label;
     made.classList.remove("sure");
   };
   const made = button(label, () => {
-    if (waits !== undefined) return settle(), run();
+    if (asks) return settle(), run();
+    asks = true;
     made.textContent = `${label}: press again`;
     made.classList.add("sure");
-    waits = setTimeout(settle, SURE_MS);
+    // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
+    made.focus();
     return undefined;
   });
+  made.addEventListener("blur", settle);
   return made;
 }
 

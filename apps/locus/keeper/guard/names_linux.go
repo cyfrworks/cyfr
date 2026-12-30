@@ -6,7 +6,10 @@
 package guard
 
 import (
+	"encoding/binary"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"sync"
@@ -16,9 +19,11 @@ import (
 
 // A routed space's names. Its two sockets are bound at 127.0.0.11:53 in
 // its own namespace, where its resolver configuration points, so its
-// queries never leave it: the guard reads them there and asks the island's
-// resolver, Docker's, in the guard's own namespace, and writes each answer
-// back. A space that has no such sockets, a runner, has no resolver at all.
+// queries never leave it: the guard reads them there and writes each answer
+// back. The names of a route held to its hosts it answers itself (known.go);
+// those of any other it asks the island's resolver, Docker's, in the guard's
+// own namespace. A space that has no such sockets, a runner, has no resolver
+// at all.
 
 const (
 	// islandResolver is Docker's resolver in the guard's namespace.
@@ -26,31 +31,30 @@ const (
 	// maxQueries bounds the UDP queries of one route being answered at
 	// once; a query past it is dropped, as a busy resolver's would be.
 	maxQueries = 32
-	// maxStreams bounds one route's TCP queries at once.
+	// maxStreams bounds one route's TCP connections at once.
 	maxStreams = 4
-	// queryTimeout bounds one UDP query's answer from the island's
-	// resolver, and streamTimeout one TCP query's whole exchange.
+	// queryTimeout bounds the island's resolver's answer to one query, and
+	// streamTimeout one TCP connection's whole exchange.
 	queryTimeout  = 5 * time.Second
 	streamTimeout = 15 * time.Second
-	// maxQueryBytes is the largest DNS message over UDP either way, as
-	// EDNS answers are sized; a larger answer comes truncated, and the
-	// space asks again over TCP.
-	maxQueryBytes = 4096
 )
 
 // names answers one route's queries until stopped.
 type names struct {
-	udp  net.PacketConn
-	tcp  net.Listener
-	wg   sync.WaitGroup
-	once sync.Once
+	udp      net.PacketConn
+	tcp      net.Listener
+	upstream string
+	known    atomic.Pointer[known]
+	wg       sync.WaitGroup
+	once     sync.Once
 	// open holds every connection being answered, which stop closes.
 	mu     sync.Mutex
 	open   map[io.Closer]bool
 	closed bool
-	// answered counts the queries answered, which the route's withdrawal
-	// logs: how many, never which.
-	answered atomic.Uint64
+	// answered counts the queries answered, and refused those of them for a
+	// name the route does not hold, which the route's withdrawal logs: how
+	// many, never which.
+	answered, refused atomic.Uint64
 }
 
 // hold records c as being answered, or closes it where stop came first.
@@ -72,9 +76,10 @@ func (n *names) release(c io.Closer) {
 	_ = c.Close()
 }
 
-// serveNames starts answering the queries a space sends to its sockets,
-// asking upstream. Each socket is the guard's to close.
-func serveNames(udp, tcp *os.File, upstream string) (*names, error) {
+// serveNames starts answering the queries a space sends to its sockets from
+// what its route knows, asking upstream where that is every name. Each socket
+// is the guard's to close.
+func serveNames(udp, tcp *os.File, knows known, upstream string) (*names, error) {
 	pc, err := net.FilePacketConn(udp)
 	if err != nil {
 		return nil, err
@@ -84,12 +89,16 @@ func serveNames(udp, tcp *os.File, upstream string) (*names, error) {
 		pc.Close()
 		return nil, err
 	}
-	n := &names{udp: pc, tcp: ln, open: map[io.Closer]bool{}}
+	n := &names{udp: pc, tcp: ln, upstream: upstream, open: map[io.Closer]bool{}}
+	n.know(knows)
 	n.wg.Add(2)
-	go n.datagrams(upstream)
-	go n.streams(upstream)
+	go n.datagrams()
+	go n.streams()
 	return n, nil
 }
+
+// know makes knows what every query from here on is answered from.
+func (n *names) know(knows known) { n.known.Store(&knows) }
 
 // stop closes the route's sockets and waits for every query being answered.
 func (n *names) stop() {
@@ -106,7 +115,7 @@ func (n *names) stop() {
 	n.wg.Wait()
 }
 
-func (n *names) datagrams(upstream string) {
+func (n *names) datagrams() {
 	defer n.wg.Done()
 	busy := make(chan struct{}, maxQueries)
 	for {
@@ -115,37 +124,25 @@ func (n *names) datagrams(upstream string) {
 		if err != nil {
 			return
 		}
-		select {
-		case busy <- struct{}{}:
-		default:
+		if !placed(busy) {
 			continue
 		}
 		n.wg.Add(1)
 		go func(query []byte) {
 			defer n.wg.Done()
 			defer func() { <-busy }()
-			up, err := net.DialTimeout("udp", upstream, queryTimeout)
-			if err != nil || !n.hold(up) {
+			answer, refused := n.answer("udp", query, time.Now().Add(queryTimeout))
+			if answer == nil {
 				return
 			}
-			defer n.release(up)
-			_ = up.SetDeadline(time.Now().Add(queryTimeout))
-			if _, err := up.Write(query); err != nil {
-				return
-			}
-			answer := make([]byte, maxQueryBytes)
-			size, err := up.Read(answer)
-			if err != nil {
-				return
-			}
-			if _, err := n.udp.WriteTo(answer[:size], from); err == nil {
-				n.answered.Add(1)
+			if _, err := n.udp.WriteTo(answer, from); err == nil {
+				n.count(refused)
 			}
 		}(buf[:size])
 	}
 }
 
-func (n *names) streams(upstream string) {
+func (n *names) streams() {
 	defer n.wg.Done()
 	busy := make(chan struct{}, maxStreams)
 	for {
@@ -153,9 +150,7 @@ func (n *names) streams(upstream string) {
 		if err != nil {
 			return
 		}
-		select {
-		case busy <- struct{}{}:
-		default:
+		if !placed(busy) {
 			c.Close()
 			continue
 		}
@@ -167,27 +162,87 @@ func (n *names) streams(upstream string) {
 				return
 			}
 			defer n.release(c)
-			deadline := time.Now().Add(streamTimeout)
-			_ = c.SetDeadline(deadline)
-			up, err := net.DialTimeout("tcp", upstream, queryTimeout)
-			if err != nil || !n.hold(up) {
-				return
-			}
-			defer n.release(up)
-			_ = up.SetDeadline(deadline)
-			done := make(chan struct{})
-			go func() {
-				_, _ = io.Copy(up, c)
-				if tc, ok := up.(*net.TCPConn); ok {
-					_ = tc.CloseWrite()
-				}
-				close(done)
-			}()
-			if copied, _ := io.Copy(c, up); copied > 0 {
-				n.answered.Add(1)
-			}
-			_ = c.Close()
-			<-done
+			n.stream(c, time.Now().Add(streamTimeout))
 		}()
 	}
+}
+
+// stream answers the queries c sends, one after another, until it ends, one
+// has no answer or by has passed.
+func (n *names) stream(c net.Conn, by time.Time) {
+	_ = c.SetDeadline(by)
+	for {
+		query, err := readMessage(c, maxQueryBytes)
+		if err != nil {
+			return
+		}
+		answer, refused := n.answer("tcp", query, by)
+		if answer == nil || writeMessage(c, answer) != nil {
+			return
+		}
+		n.count(refused)
+	}
+}
+
+// answer is the answer to query, which came over network, and whether it
+// refuses a name the route does not hold; nil where there is none by by.
+func (n *names) answer(network string, query []byte, by time.Time) ([]byte, bool) {
+	knows := n.known.Load()
+	if !knows.every {
+		answer, held := knows.answer(query, network == "tcp")
+		return answer, !held
+	}
+	up, err := net.DialTimeout(network, n.upstream, queryTimeout)
+	if err != nil || !n.hold(up) {
+		return nil, false
+	}
+	defer n.release(up)
+	_ = up.SetDeadline(by)
+	if network == "tcp" {
+		if writeMessage(up, query) != nil {
+			return nil, false
+		}
+		answer, err := readMessage(up, math.MaxUint16)
+		if err != nil {
+			return nil, false
+		}
+		return answer, false
+	}
+	if _, err := up.Write(query); err != nil {
+		return nil, false
+	}
+	answer := make([]byte, maxQueryBytes)
+	size, err := up.Read(answer)
+	if err != nil {
+		return nil, false
+	}
+	return answer[:size], false
+}
+
+func (n *names) count(refused bool) {
+	n.answered.Add(1)
+	if refused {
+		n.refused.Add(1)
+	}
+}
+
+// readMessage reads one DNS message of a stream, its length before it
+// (RFC 1035 §4.2.2), refusing one longer than most.
+func readMessage(r io.Reader, most int) ([]byte, error) {
+	var length [2]byte
+	if _, err := io.ReadFull(r, length[:]); err != nil {
+		return nil, err
+	}
+	size := int(binary.BigEndian.Uint16(length[:]))
+	if size > most {
+		return nil, fmt.Errorf("a message of %d bytes, more than %d", size, most)
+	}
+	message := make([]byte, size)
+	_, err := io.ReadFull(r, message)
+	return message, err
+}
+
+func writeMessage(w io.Writer, message []byte) error {
+	_, err := w.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(message))), message...))
+	return err
 }

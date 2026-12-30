@@ -47,6 +47,7 @@ usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus IMAGE" >&2; exit 64; }
 kind=$1
 image=$2
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+python3 -I "$root/tests/release-boot/test_seams.py" --image-programs "$kind" "$image"
 name="${PROOF_RUN_PREFIX:-}image-boots-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 # Every container and volume a kind may make.
 containers=("$name" "$name-guard" "$name-teller" "$name-stop")

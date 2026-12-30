@@ -232,6 +232,7 @@ cyfr_cli() {
     exec env -i CYFR_FOLDER="$WORK" HOME="$WORK/home" PATH="$PATH" LANG=C.UTF-8 TERM=dumb \
       PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
+      ${OVER_SSH:+SSH_CONNECTION="$OVER_SSH"} \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       "$CYFR" "$@"
   )
@@ -372,6 +373,7 @@ cp "$ROOT/.env.example" "$WORK/.env.example"
 # The first run before the compose file is there writes .env with fresh keys.
 cyfr_cli up --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail "cyfr up's first run failed: $(tail -n 30 "$WORK/init.log")"
 [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+[ -z "$(env_value CYFR_LINK)" ] || fail "cyfr up's first run turned the link on: CYFR_LINK=$(env_value CYFR_LINK)"
 # docker-compose.yml as scripts/release/scaffold.sh lays it down: the seccomp
 # profiles beside it, no project name of a checkout's, Locus in no profile.
 python3 -I - "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml" "$PROOF_NET" <<'PY'
@@ -407,17 +409,20 @@ compose up -d standin >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: 
 logged() { local logs; logs="$("$@" 2>/dev/null)" && grep -q "$LOGGED" <<<"$logs"; }
 standin_serves() { LOGGED='^serving$' logged compose logs --no-log-prefix standin && [ -s "$WORK/relay/ca.pem" ]; }
 await "the stand-in to serve" 60 standin_serves
-# cyfr up prints the setup link, the link and its QR code, which carry the
+# cyfr up prints the setup link and the link, which carry the
 # setup token and the pre-shared key: a failure prints none of them.
-cyfr_cli up --no-pull </dev/null >"$WORK/up.log" 2>&1 ||
+# It runs as over SSH, so the setup link has to come with what brings this
+# machine's address to the person's own computer.
+OVER_SSH="198.51.100.4 50000 203.0.113.7 22" cyfr_cli up --no-pull </dev/null >"$WORK/up.log" 2>&1 ||
   fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' -e '/setup#' "$WORK/up.log" | tail -n 30)"
 setup_line="$(grep -m1 -oE "http://localhost:${PORT}/setup#[0-9a-f]{64}" "$WORK/up.log" || true)"
 [ -n "$setup_line" ] || fail "cyfr up printed no setup link for http://localhost:${PORT}/setup#<64-hex>: $(grep -v -e 'cyfr://' -e '[█▀▄]' -e '/setup#' "$WORK/up.log" | tail -n 20)"
+grep -qF "  ssh -L $PORT:127.0.0.1:$PORT " "$WORK/up.log" || fail "cyfr up over SSH printed no ssh -L $PORT:127.0.0.1:$PORT line"
 SETUP_TOKEN="${setup_line##*/setup#}"
 [[ "$SETUP_TOKEN" =~ ^[0-9a-f]{64}$ ]] || fail "the setup link carried no 64-hex token"
 link_held() { [ -n "$(held_link)" ]; }
 await "cyfrd to hold the link the link service sent" 90 link_held
-ok "cyfr up started the project and printed the setup link, the link serves, and its control channel is open"
+ok "cyfr up started the project and printed the setup link with its ssh -L line, the link serves, and its control channel is open"
 
 step "region: the relay region the link chose is kept in the link service's own volume"
 # The link service's starts, by the line each logs once it serves, and the

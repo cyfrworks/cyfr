@@ -176,7 +176,8 @@ $defs:
   # reagent by its reference.
   Subject: { type: string, minLength: 5, maxLength: 200 }
   # One person, those seated in one shared thread as they are at each use, or
-  # everyone this CYFR lets in.
+  # everyone this CYFR lets in. A share with a thread ends as its owner's seat
+  # there does.
   Audience:
     oneOf:
       - type: object

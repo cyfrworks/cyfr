@@ -275,15 +275,11 @@ jobs:
           SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
         run: scripts/ci/image-boots.sh "$IMAGE" "$SET_OUT"
 
-      # Aqua's browser on arm64: the image's Chromium is built for arm64 and
-      # starts with no public host, a person's tools never run in CYFR's
-      # place, and at the browser's first start its page shows on a person's
-      # screen and a public page loads. The suites prove the rest on amd64.
-      - name: Aqua's browser is in the image and loads a page
-        if: matrix.image == 'cyfr-locus' && matrix.arch == 'arm64'
+      - name: A person's own node runs in Locus, and never a cyfr-stub of theirs
+        if: matrix.image == 'cyfr-locus'
         env:
           SET_OUT: cyfr-pushed/${{ matrix.image }}:${{ matrix.arch }}
-        run: python3 tests/locus-backends-image/browser.py --first-start "$SET_OUT"
+        run: python3 tests/locus-backends-image/kept_home.py --namesakes "$SET_OUT"
 
       - &image-proved
         name: Record the digest
@@ -561,6 +557,9 @@ jobs:
       # a list of commits: GoReleaser's changelog step reads --release-notes.
       - name: Write the release note
         run: scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"
+
+      - name: Set out the browser kernel from the release image
+        run: python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" "$RUNNER_TEMP/release/prism-kernel.js"
 
       - name: Run GoReleaser
         id: goreleaser
