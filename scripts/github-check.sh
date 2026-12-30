@@ -25,10 +25,11 @@
 # It takes no place in this machine's queue (scripts/heavy-check.sh). GitHub's
 # machines are few beside what is asked of them, and the pull requests' own
 # checks wait for the same ones, so these keep an order of their own: 24 of
-# them run at once from this machine, and 3 from one worktree, and as many more
-# with -a. The rest wait
-# here, first come, first served, but one whose worktree has its 3 holds back
-# none of another. Put what belongs together into one command: it waits once.
+# them run at once from this machine, and 40 with -a, and of each kind 3 from
+# one worktree. The rest wait here, first come, first served, but one whose
+# worktree has its 3 holds back none of another, and the head of a branch
+# ga/train-* goes before the others. Put what belongs together into one command:
+# it waits once.
 #
 # Each pushes a commit of its own to a branch of its own, try/<name>, and the
 # branch is taken away when the run ends. That commit has REF's files and
@@ -52,12 +53,15 @@
 # What is kept of a run lies where TMPDIR says, or in /var/tmp: it is found
 # again, and stopped, from the same TMPDIR alone.
 #
+# GitHub takes 5,000 calls an hour from an account and then none until the hour
+# is over. A run then goes on, and is read when GitHub answers again.
+#
 # --stop stops the runs of this worktree: of the command, if one is given, on
 # REF, and else all of them. Whoever waits for one gets 125. Nothing else stops
 # a run that GitHub has; and a pattern for pkill(1) finds everybody's checks on
 # this machine, not one's own.
 #
-# It needs Bash 4.1, flock(1) and setsid(1) (util-linux) or perl; on macOS:
+# It needs Bash 4.1, python3, flock(1) and setsid(1) (util-linux) or perl; on macOS:
 # brew install bash flock. Exit statuses:
 #   the command's own   once it ended
 #   125                 it did not run, or did not end: the run could not be
@@ -104,6 +108,7 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" = 4 ] && [ "${BA
   echo "github-check needs Bash 4.1 or later, this is $BASH_VERSION (on macOS: brew install bash)" >&2
   exit 69
 fi
+command -v python3 >/dev/null 2>&1 || { echo 'python3 is required' >&2; exit 69; }
 command -v flock >/dev/null 2>&1 || { echo 'flock is required (util-linux; on macOS: brew install flock)' >&2; exit 69; }
 apart=(setsid --fork)
 command -v setsid >/dev/null 2>&1 || apart=(perl -MPOSIX -e 'fork and exit; POSIX::setsid(); exec @ARGV')

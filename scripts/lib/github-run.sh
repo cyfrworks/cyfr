@@ -21,17 +21,28 @@ at=$1
 # ran as few as 80 with over 500 waiting: this is under a third of those, so
 # that the pull requests keep more than half on a worse day too.
 MACHINE_RUNS=24
+# And with -a. Of that kind GitHub ran 88 at once with others waiting
+# (2026-12-30), and the pull requests' lanes and verdicts need them: this is
+# under half. What bounds it besides is GitHub's API, which takes 5,000 calls an
+# hour of the account. A run costs two of them, its start and its log, and holds
+# its place for about 150 seconds: forty places that are never empty take 1,920,
+# and with the look and the other machines' runs that is under half of what
+# everybody shares.
+ARM_RUNS=40
 # And from one worktree: a mend, the same without it, and one thing more. With
 # all it may have, a worktree leaves room for seven others.
 WORKTREE_RUNS=3
-# Where the places are kept.
+# Where the places are kept, and what the last look at GitHub's runs saw.
 LOCK=${GITHUB_CHECK_LOCK:-/tmp/cyfr-github-check.lock}
+# How many seconds one look serves.
+LOOK=${GITHUB_CHECK_LOOK_SECONDS:-15}
 
 exec {held}<>"$at/follower" && flock -n -x "$held" && [ ! -e "$at/status" ] || exit 0
 workflow=one-check.yml
 actions='repos/{owner}/{repo}/actions'
 export GIT_TERMINAL_PROMPT=0
 command=$(cat "$at/command") commit=$(cat "$at/commit") tree=$(cat "$at/tree") ref=$(cat "$at/ref") arch=$(cat "$at/arch")
+[ "$arch" = x64 ] || MACHINE_RUNS=$ARM_RUNS
 ticket='' run=$(cat "$at/run" 2>/dev/null) branch=$(cat "$at/branch" 2>/dev/null)
 
 # Without the locks, which it would hold for as long as it outlives this.
@@ -50,24 +61,60 @@ end() { # STATUS [WHY]
   echo "$1" >"$at/status.new" && mv "$at/status.new" "$at/status"
   exit 0
 }
+# GitHub takes no more calls of an account that has used up its hour's, and says
+# until when. Every run of this machine then waits for that, $LOCK.closed, and
+# asks nothing before.
+#
+# Whether the answer in $at/answer is such a refusal, which it notes.
+refused() {
+  local until
+  until=$(head -n 60 "$at/answer" | tr -d '\r' | LC_ALL=C awk -v now="${EPOCHSECONDS:-$(date +%s)}" '
+    NR == 1 && $2 != 403 && $2 != 429 { exit }
+    NF == 0 { exit }
+    { name = tolower($1) }
+    name == "retry-after:" { after = now + $2 }
+    name == "x-ratelimit-remaining:" { used_up = $2 == 0 }
+    name == "x-ratelimit-reset:" { reset = $2 }
+    END {
+      until = after ? after : used_up ? reset : 0
+      # Never at once, whatever the two clocks say.
+      if (until) print until < now + 10 ? now + 10 : until
+    }')
+  [ -n "$until" ] && echo "$until" >"$LOCK.closed.$$" && mv -f "$LOCK.closed.$$" "$LOCK.closed"
+}
+opened() {
+  local until said=false
+  while read -r until 2>/dev/null <"$LOCK.closed" && [ "${EPOCHSECONDS:-$(date +%s)}" -lt "$until" ]; do
+    $said || tell "GitHub takes no more calls of this account until $(date -d "@$until" +%H:%M:%S 2>/dev/null || date -r "$until" +%H:%M:%S)"
+    said=true
+    pause 10
+  done
+  ! $said || waited=true
+}
+waited=false
 stopped() {
   [ -e "$at/stop" ] || return 0
+  opened
   [ -z "$run" ] || gh api --silent -X POST "$actions/runs/$run/cancel" 2>/dev/null
   end 125 'the run is stopped'
 }
 
 # The order, one for each kind of machine. What follows a check publishes a
-# ticket, $LOCK.<arch>.<time>.<pid>.<tree>, and holds its lock until the run
-# ends. The turn is read from the tickets'
-# names alone: in the order they came, each has a place while there is one for
-# this machine and one for its worktree. One that ends makes room for one more,
-# and takes nobody's place away. Two that come in the same instant may each
-# miss the other, and one more than there are places runs for as long as they
-# do.
+# ticket, $LOCK.line.<arch>.<rank>.<time>.<pid>.<tree>, and holds its lock until
+# the run ends. The rank is 0 for one that has its place, 1 for the head of a
+# branch ga/train-*, since everybody waits for that one, and 2 for any other.
+# The turn is read from the tickets' names alone: by rank, and in the order
+# they came, each has a place while there is one for this kind of machine and
+# one for its worktree. One that ends makes room for one more, and nobody who
+# has a place loses it. Two that look in the same instant may each miss the
+# other, and one more than there are places runs for as long as they do.
 exec {held_ticket}>"$LOCK.ticket.$$" && flock -n -x "$held_ticket" && echo "$commit" >&"$held_ticket" ||
   end 125 "no ticket could be written beside $LOCK"
 now=${EPOCHREALTIME:-$(date +%s).000000}
-ticket=$LOCK.$arch.${now/[.,]/}.$$.$tree
+came=${now/[.,]/}.$$.$tree rank=2
+[ -z "$(git for-each-ref --points-at "$commit" 'refs/heads/ga/train-*' 'refs/remotes/*/ga/train-*')" ] || rank=1
+[ -z "$branch" ] || rank=0
+ticket=$LOCK.line.$arch.$rank.$came
 mv -f "$LOCK.ticket.$$" "$ticket" || end 125 "no ticket could be written beside $LOCK"
 
 # Whether it is this check's turn; and how many run ($running, and $ours of
@@ -76,11 +123,11 @@ mv -f "$LOCK.ticket.$$" "$ticket" || end 125 "no ticket could be written beside 
 # is by now another process's is asked of the ticket's lock, once in every
 # minute's `closely`: it takes a process for each.
 turn() {
-  local file key pid of closely=$1
+  local file pid of closely=$1
   local -A has=()
   running=0 waiting=0 place=0
-  for file in "$LOCK.$arch".*; do
-    key=${file#"$LOCK.$arch".} pid=${key#*.} of=${key##*.} pid=${pid%.*}
+  for file in "$LOCK.line.$arch".*; do
+    of=${file##*.} pid=${file%.*} pid=${pid##*.}
     if [ "$file" != "$ticket" ]; then
       if ! kill -0 "$pid" 2>/dev/null || { $closely && flock -n -s "$file" true 2>/dev/null; }; then
         rm -f "$file"
@@ -99,7 +146,7 @@ turn() {
   return 1
 }
 
-said_at=''
+said_at='' branch_was=$branch
 while [ -z "$branch" ]; do
   stopped
   closely=false
@@ -113,7 +160,10 @@ while [ -z "$branch" ]; do
     exit 0
   fi
   exec {asker}>&-
-  ! $mine || break
+  if $mine; then
+    mv -f "$ticket" "$LOCK.line.$arch.0.$came" && ticket=$LOCK.line.$arch.0.$came
+    break
+  fi
   if $closely; then
     said_at=$SECONDS
     tell "queued here, $place of $waiting waiting: $running of $MACHINE_RUNS run, $ours of $WORKTREE_RUNS from this worktree"
@@ -136,60 +186,128 @@ fi
 # this or to what followed the run before it, is found among this workflow's
 # by the branch, which no other of them is of.
 own=$(cat "$at/own")
+lost=$branch_was
 # A workflow from before there was a choice takes no word of it.
 machine=()
 [ "$arch" = x64 ] || machine=(-F "inputs[arm64]=true")
-for wait in 0 2 5 10; do
-  [ -z "$run" ] || break
-  pause "$wait"
+tries=0
+while [ -z "$run" ] && [ "$tries" -lt 4 ]; do
+  pause $((tries * 4))
+  tries=$((tries + 1))
   stopped
-  run=$(gh api "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
-    -q '.workflow_runs[0]|select(.)|"\(.id) \(.html_url)"' 2>"$at/heard") || run=''
-  [ -n "$run" ] || run=$({ git push --quiet origin "$own:refs/heads/$branch" &&
-    gh api -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" ${machine[@]+"${machine[@]}"} \
-      -F return_run_details=true -q '"\(.workflow_run_id) \(.html_url)"'; } 2>"$at/heard") || run=''
-  [[ $run =~ ^[0-9]+\ http ]] || { run=''; continue; }
-  tell "$ref ($commit) runs at ${run#* }"
-  run=${run%% *}
-  echo "$run" >"$at/run.new" && mv "$at/run.new" "$at/run"
+  opened
+  [ -z "$lost" ] || gh api -i "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
+    -q '.workflow_runs[0]|select(.)|"run \(.id) \(.html_url)"' >"$at/answer" 2>"$at/heard"
+  if [ -z "$lost" ] || ! grep -q '^run ' "$at/answer"; then
+    git push --quiet origin "$own:refs/heads/$branch" 2>"$at/heard" || continue
+    gh api -i -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" ${machine[@]+"${machine[@]}"} \
+      -F return_run_details=true -q '"run \(.workflow_run_id) \(.html_url)"' >"$at/answer" 2>"$at/heard"
+  fi
+  if read -r _ run url < <(grep '^run [0-9]* http' "$at/answer"); then
+    tell "$ref ($commit) runs at $url"
+    echo "$run" >"$at/run.new" && mv "$at/run.new" "$at/run"
+  elif refused; then
+    tries=0
+  else
+    lost=true
+  fi
 done
 [ -n "$run" ] || end 125 "the run could not be started: $(cat "$at/heard")"
 
-# An answer that has not changed since the last one is a 304, which GitHub
-# does not count against the hourly limit all the callers of one account share.
-etag='' last='' unread=0
+# Asks GitHub, with what it answered last ($etag) so that an answer that has not
+# changed is a 304, which it does not count against the hourly limit all the
+# callers of one account share. What it answers is in $at/answer.
+ask() { # PATH FIELDS
+  gh api -i ${etag:+-H "If-None-Match: $etag"} "$actions/$1" -q "$2" >"$at/answer" 2>"$at/heard"
+  case $(head -n 1 "$at/answer") in
+    *' 304 '*) return 1 ;;
+    *' 200 '*) etag=$(sed -n 's/^[Ee][Tt]ag: //p' "$at/answer" | tr -d '\r') ;;
+    *) refused; return 2 ;;
+  esac
+}
+# One look serves every run of this machine: $LOCK.look has the hundred newest,
+# `<run> <status> <conclusion>` each, below a line of when it was asked for,
+# when GitHub last answered, and with what etag. Whoever finds it old looks
+# again, one at a time.
+look() {
+  local asked=0 heard=0 etag='' new=$LOCK.look.$$
+  read -r asked heard etag 2>/dev/null <"$LOCK.look"
+  [ $((clock - ${asked:-0})) -ge "$LOOK" ] || return 0
+  exec {looking}>"$LOCK.looking"
+  if flock -n -x "$looking"; then
+    read -r asked heard etag 2>/dev/null <"$LOCK.look"
+    if [ $((clock - ${asked:-0})) -ge "$LOOK" ]; then
+      ask "workflows/$workflow/runs?event=workflow_dispatch&per_page=100" \
+        '.workflow_runs[]|"run \(.id) \(.status) \(.conclusion)"'
+      case $? in
+        0) { echo "$clock $clock $etag"; sed -n 's/^run //p' "$at/answer"; } >"$new" ;;
+        1) { echo "$clock $clock $etag"; tail -n +2 "$LOCK.look"; } >"$new" ;;
+        *) { echo "$clock ${heard:-0} $etag"; tail -n +2 "$LOCK.look" 2>/dev/null; } >"$new" ;;
+      esac
+      mv -f "$new" "$LOCK.look"
+    fi
+  fi
+  exec {looking}>&-
+}
+
+# A run that a hundred newer ones have pushed out of the look is asked for by
+# itself, each time four looks have passed.
+etag='' last='' clock=${EPOCHSECONDS:-$(date +%s)}
+seen=$clock heard=$clock
+waited=false
 while :; do
   stopped
-  gh api -i ${etag:+-H "If-None-Match: $etag"} "$actions/runs/$run" -q '"run \(.status) \(.conclusion)"' \
-    >"$at/answer" 2>"$at/heard"
-  case $(head -n 1 "$at/answer") in
-    *' 304 '*) unread=0 ;;
-    *' 200 '*)
-      unread=0
-      etag=$(sed -n 's/^[Ee][Tt]ag: //p' "$at/answer" | tr -d '\r')
-      read -r _ now conclusion < <(grep '^run ' "$at/answer")
-      [ "$now" = "$last" ] || case $now in
-        in_progress) tell running ;;
-        completed) ;;
-        *) tell 'queued at GitHub' ;;
-      esac
-      last=$now
-      [ "$now" != completed ] || break
-      ;;
-    *)
-      unread=$((unread + 1))
-      [ "$unread" -lt 60 ] || end 125 "the run could not be read: $(cat "$at/heard")"
-      ;;
+  opened
+  clock=${EPOCHSECONDS:-$(date +%s)}
+  look
+  {
+    read -r _ answered _
+    while read -r of now conclusion && [ "$of" != "$run" ]; do :; done
+  } 2>/dev/null <"$LOCK.look"
+  if [ -n "${now:-}" ]; then
+    seen=$clock heard=$answered
+  elif [ $((clock - seen)) -ge $((LOOK * 4)) ]; then
+    seen=$clock now=$last
+    ask "runs/$run" '"run \(.status) \(.conclusion)"'
+    case $? in
+      0) heard=$clock; read -r _ now conclusion < <(grep '^run ' "$at/answer") ;;
+      1) heard=$clock ;;
+    esac
+  fi
+  [ -z "${now:-}" ] || [ "$now" = "$last" ] || case $now in
+    in_progress) tell running ;;
+    completed) ;;
+    *) tell 'queued at GitHub' ;;
   esac
-  pause 10
+  last=${now:-$last}
+  [ "$last" != completed ] || break
+  # A refusal is no silence.
+  ! $waited || heard=$clock
+  waited=false
+  [ $((clock - heard)) -lt 3600 ] || end 125 "GitHub said nothing of the run for an hour: $(cat "$at/heard")"
+  pause 5
 done
 
-# A log is there a moment after its job has ended.
-for wait in 2 5 10 20 0; do
-  job=$(gh api "$actions/runs/$run/jobs" -q '.jobs[0].id // empty' 2>"$at/heard") && [ -n "$job" ] &&
-    gh api --allow-escape-sequences "$actions/jobs/$job/logs" >"$at/log" 2>"$at/heard" && [ -s "$at/log" ] && break
-  : >"$at/log"
-  pause "$wait"
+# The whole log in one call, a moment after the run has ended: an archive that
+# holds each job's as a file at its root, and each step's below.
+: >"$at/log"
+tries=0
+while [ ! -s "$at/log" ] && [ "$tries" -lt 5 ]; do
+  tries=$((tries + 1))
+  pause $((tries * tries * 3))
+  opened
+  # The headers before it are no part of the archive, and its reader knows.
+  if ! gh api -i "$actions/runs/$run/logs" >"$at/answer" 2>"$at/heard"; then
+    ! refused || tries=0
+    continue
+  fi
+  python3 -I - "$at/answer" >"$at/log" 2>>"$at/heard" <<'PY' || : >"$at/log"
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    for name in archive.namelist():
+        if "/" not in name:
+            sys.stdout.buffer.write(archive.read(name))
+PY
 done
 [ -s "$at/log" ] || end 125 "the run ended as $conclusion, and its log could not be read: $(cat "$at/heard")"
 
