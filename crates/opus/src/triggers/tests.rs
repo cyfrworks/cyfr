@@ -1568,7 +1568,7 @@ async fn a_schedule_a_webhook_and_a_feed_say_what_they_are_called() {
     let kinds = [
         (StandingKind::Schedule, fetching(), Some("Fetch")),
         (StandingKind::Webhook, fetching(), Some("Pushes")),
-        (StandingKind::Feed, json!(null), Some("many")),
+        (StandingKind::Feed, json!(null), Some("How many")),
         (StandingKind::Channel, json!(null), None),
     ];
     for (kind, starts, expected) in kinds {

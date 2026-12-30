@@ -270,6 +270,7 @@ Standing approval rules:
 - Removing an entry atomically invalidates every matching standing answer and every unspent `allow_once` approval, regardless of clock/deadline.
 - What a tool of an outside server is called with is shown whole, or its person is not asked and it is not called ([sanctum.md](modules/sanctum.md) §4.10). A standing *allow always* lets a call on that is longer than any card, with no card: it was given for the tool, whatever that is called with.
 - A chat allows once only what one message of its platform shows whole. A longer card says there what is asked, with *deny* and the way to CYFR, and an *allow once* from that chat is refused as it is settled.
+- *Allow once* is for whoever asked. A run that nobody watches ends as it leaves its card, so that card takes no *allow once* from anywhere; a turn that waits goes on by the answer, and its card takes it.
 - Standing denials reject matching calls silently without re-prompting. Dismissing a card leaves it undecided.
 
 ### 6.2 Fresh confirmation
