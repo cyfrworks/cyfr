@@ -240,12 +240,18 @@ pub(crate) enum DeviceState {
 pub(crate) struct DeviceRow {
     pub(crate) kid: Digest,
     pub(crate) person: PersonId,
+    /// What its person knows it by: what it called itself as they let it in.
     pub(crate) name: String,
+    /// What it calls itself since, where that is another name.
+    pub(crate) calls_itself: Option<String>,
     /// The certificate the home issued it. None until it is let in.
     pub(crate) certificate: Option<String>,
-    /// The account key that let it in.
+    /// The account key that let it in, or had until a restore put it out.
     pub(crate) signer: Option<Digest>,
     pub(crate) state: DeviceState,
+    /// Whether a declared restore put it out, and its person has not let it
+    /// back in since: they do that with their passkey alone.
+    pub(crate) put_out: bool,
     pub(crate) at: u64,
 }
 
@@ -278,6 +284,9 @@ pub(crate) struct LinkPeerRow {
     pub(crate) device: Option<Digest>,
     /// Whether a declared restore suspended it.
     pub(crate) suspended: bool,
+    /// Whether its person's account was not read since: what the snapshot
+    /// knew of it lets nobody back in.
+    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 

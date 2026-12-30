@@ -161,6 +161,11 @@ const REFUSED: Refusal = Refusal::new(
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
 );
+const PASSKEY_ALONE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("passkey_needed"),
+    "This is confirmed with your passkey alone. A device's key does not do.",
+);
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_admitted"),
@@ -555,6 +560,7 @@ pub(crate) async fn arrives(
         state,
         taken: taken(&entries)?,
         at: at.0,
+        answered: true,
         more: true,
     };
     Ok(kept(core, person, reading).await?.state.seq)
@@ -590,6 +596,8 @@ pub(crate) struct Reading {
     taken: Vec<(u64, Taken)>,
     /// When its directory last answered.
     at: u64,
+    /// Whether that was for this reading.
+    answered: bool,
     /// Whether its log says more than the home had of it.
     more: bool,
     /// What tells whether the account was closed since it began.
@@ -606,6 +614,7 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
         state,
         taken,
         at,
+        answered: true,
         more,
         began: began.clone(),
     })
@@ -635,6 +644,7 @@ async fn read_again(
                 state: held_of(person)?,
                 taken: Vec::new(),
                 at: person.read_at,
+                answered: false,
                 more: false,
                 began: began.clone(),
             })
@@ -681,6 +691,7 @@ pub(crate) async fn reading(
                 state,
                 taken,
                 at: core.store.now().0,
+                answered: true,
                 more: false,
                 began,
             }),
@@ -735,6 +746,9 @@ pub(crate) fn keep(
         rows.set_person(&row)?;
     } else {
         resume(&rows, row)?;
+    }
+    if reading.answered {
+        rows.read_since(person)?;
     }
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
@@ -1018,17 +1032,30 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     }
 }
 
+/// Which of their account's keys a person may sign for something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignedWith {
+    AnyKey,
+    /// No device's key does.
+    Passkey,
+}
+
 /// The key of `person`'s account that signed `request` at `home`: a
-/// passkey's answer from the account's pages, or a device's own. A device
-/// that waits here, or that its person removed, signs nothing.
+/// passkey's answer from the account's pages, or a device's own where `by`
+/// lets one. A device that waits here, or that its person removed, signs
+/// nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
     request: &Request,
-    signed: &str,
+    (signed, by): (&str, SignedWith),
 ) -> Result<Digest, Refusal> {
     let answer = parse_fragment(signed).map_err(|_| REFUSED)?;
+    let is_devices = answer.get("kid").is_some();
+    if is_devices && by == SignedWith::Passkey {
+        return Err(PASSKEY_ALONE);
+    }
     let held = core.clone();
     let row = core
         .store
@@ -1037,7 +1064,7 @@ pub(crate) async fn signed_by(
     let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
-    let key = if answer.get("kid").is_some() {
+    let key = if is_devices {
         let answer = DeviceAnswer::read(&answer).map_err(|_| REFUSED)?;
         answer.verify(request, state, home, now, &Curves)
     } else {

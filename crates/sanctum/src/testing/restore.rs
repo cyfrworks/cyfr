@@ -446,15 +446,18 @@ fn things(
         (1, DeviceState::Waiting),
         (2, DeviceState::Admitted),
         (3, DeviceState::Removed),
+        (4, DeviceState::Removed),
     ] {
         let admitted = state == DeviceState::Admitted;
         rows.add_device(&DeviceRow {
             kid: digest(&format!("device {at}")),
             person: me,
             name: format!("Phone {at}"),
+            calls_itself: None,
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
             state,
+            put_out: at == 4,
             at: 2,
         })?;
     }
@@ -470,7 +473,7 @@ fn things(
     let peers = [
         (1, Some(2), false),
         (2, None, false),
-        (3, None, true),
+        (3, Some(4), true),
         (4, Some(3), false),
     ];
     for (at, device, suspended) in peers {
@@ -479,6 +482,7 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
+            unread: suspended,
             at: 2,
         })?;
     }

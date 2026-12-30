@@ -734,6 +734,16 @@ impl Home {
         self.settle(caller, raw(args)).await
     }
 
+    /// The same by the key of `account`'s device.
+    async fn signs_by_device(&self, caller: &Caller, account: &Account, card: CardId) -> Outcome {
+        let shown = self.card(caller, card).await;
+        let signed = account.device_signs(shown.signing.as_deref().unwrap());
+        let args = json!({
+            "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+        });
+        self.settle(caller, raw(args)).await
+    }
+
     /// The teller seals the next secret it is handed.
     fn seals(&self) {
         let sealed = Answer::Sealed {
