@@ -238,20 +238,27 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /**
    * What is typed while a card or a form of the kernel's is open is typed
    * to the kernel alone. No browser keeps a frame that its person has
-   * pressed in from taking the focus by a script, drawn or not. So an
-   * application that has the focus then is taken down at once, and so is
-   * one that had it: the page `lost` the focus while its window kept it,
-   * which only the application can have done, whoever has the focus by
-   * now. The focus goes back to where it was, the dialog says what
+   * pressed in from taking the focus by a script, drawn or not. So the
+   * application is taken down the moment it takes the focus under a dialog:
+   * the page losing the focus while its window keeps it is that moment,
+   * since nothing else in the page can take it from a modal dialog, and it
+   * is so whoever has the focus a moment later. The dialog says what
    * happened, and the application is loaded anew once its person is done.
+   * Answers whether it was taken down.
    */
-  function keys(lost = false): void {
-    const asked = layer.dialog.open ? layer.dialog : forms.dialog.open ? forms.dialog : undefined;
-    if (!asked || taken || !shown || !(shown.focused() || (lost && document.hasFocus()))) return;
+  function taking(lost: boolean): boolean {
+    if (!asked() || taken || !shown || !(lost ? document.hasFocus() : shown.focused())) return false;
     alone();
     for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
-    const was = held.get(asked) as (HTMLElement & { disabled?: boolean }) | null | undefined;
-    (was && asked.contains(was) && !was.disabled ? was : asked).focus();
+    return true;
+  }
+  /** The dialog of the kernel's that is open and on top. */
+  const asked = () => (layer.dialog.open ? layer.dialog : forms.dialog.open ? forms.dialog : undefined);
+  /** Gives the focus back to where it was in the dialog that is open, or to the dialog where that takes none any more. */
+  function back(): void {
+    const dialog = asked();
+    const was = dialog && (held.get(dialog) as (HTMLElement & { disabled?: boolean }) | null | undefined);
+    (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
   }
 
   /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
@@ -318,10 +325,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
     dialog.addEventListener("close", () => void (dialog.open || held.delete(dialog)));
   }
-  // The page is told when it loses the focus, and the focus is given back a moment later, when every browser takes it. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
-  globalThis.addEventListener?.("blur", (event) => void (event.target === globalThis && browser.clock.after(0, () => keys(true))));
+  // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
+  globalThis.addEventListener?.("blur", (event) => void (event.target === globalThis && taking(true) && browser.clock.after(0, back)));
   const looks = () => {
-    keys();
+    if (taking(false)) back();
     browser.clock.after(KEYS_MS, looks);
   };
   looks();

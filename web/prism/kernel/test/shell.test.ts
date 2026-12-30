@@ -543,9 +543,10 @@ test("what is typed while the kernel asks is typed to the kernel: an application
   assert.equal(kernel.frames().length, 1);
   page.activeElement = frame();
   kernel.clock.advance(50);
+  const said = () => kernel.system.all.find((made) => made.getAttribute("class") === "notice") as FakeElement;
   assert.deepEqual(
-    [kernel.frames(), kernel.status.textContent, page.activeElement === deny, kernel.system.open],
-    [[], "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.", true, true],
+    [kernel.frames(), said().textContent, said().hidden, page.activeElement === deny, kernel.system.open],
+    [[], "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.", false, true, true],
   );
 
   // The card is answered as ever, and the application is loaded anew.
@@ -557,6 +558,38 @@ test("what is typed while the kernel asks is typed to the kernel: an application
   kernel.home.say({ t: "ret", id: settled.id, ok: {} });
   await settle();
   assert.deepEqual([kernel.frames().length, kernel.status.textContent, kernel.system.open], [1, "", false]);
+  kernel.end();
+});
+
+test("an application that takes the focus under a card and gives it back at once is taken down as it takes it, and another window taking the focus takes nothing down", async () => {
+  const kernel = await document_();
+  kernel.home.greet("app1");
+  application(kernel);
+  const page = globalThis.document as unknown as FakeDocument;
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  const deny = kernel.system.querySelectorAll("button")[0] as FakeElement;
+  kernel.system.dispatch("focusin", { target: deny });
+  // Another window has the focus: the page lost it, and so did its window.
+  page.focused = false;
+  page.tell("blur");
+  kernel.clock.advance(0);
+  page.focused = true;
+  assert.equal(kernel.frames().length, 1);
+  // A script of the application takes the focus and hands it to the page's body before anything could look.
+  page.activeElement = page.body;
+  page.tell("blur");
+  assert.deepEqual(kernel.frames(), [], "it is down as the page hears of it");
+  kernel.clock.advance(0);
+  assert.equal(page.activeElement, deny);
+  // With nothing asked, the application takes the focus as it likes.
+  kernel.clock.advance(GUARD_MS);
+  deny.click();
+  await settle();
+  kernel.home.say({ t: "ret", id: kernel.home.sent.at(-1)?.id, ok: {} });
+  await until(() => kernel.frames().length === 1);
+  page.tell("blur");
+  kernel.clock.advance(50);
+  assert.equal(kernel.frames().length, 1);
   kernel.end();
 });
 
@@ -602,16 +635,18 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
 });
 
-test("the application may open the credential form and learns only how it ends", async () => {
+test("the application is taken down before the form for a secret is drawn, and is loaded anew afterwards on the page its person was on", async () => {
   for (const state of ["done", "closed", "signing"]) {
     const kernel = await document_();
     kernel.home.greet();
     const app = application(kernel);
+    app.send({ t: "page", page: "settings" });
     app.send({ t: "host", id: 1, act: "secret_form" });
     await until(() => kernel.form.open);
     assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, "Add a credential");
+    // With no page of the application's there is nobody to listen, however busy the kernel is.
+    assert.deepEqual([kernel.frames(), kernel.fetched().length], [[], 1]);
     const [name, secret, hosts] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
-    assert.deepEqual([name.value, secret.value, app.replies()], ["", "", []]);
     [name.value, secret.value, hosts.value] = ["weather-api", "not-a-real-key", "wttr.in"];
     if (state === "closed") kernel.form.querySelectorAll("button")[0]?.click();
     else {
@@ -623,10 +658,12 @@ test("the application may open the credential form and learns only how it ends",
       const put = await called(kernel, "vault.put");
       kernel.home.say({ t: "ret", id: put.id, ...(state === "done" ? { ok: { stored: { entry: "e", revision: 1 } } } : { refusal: signs }) });
     }
-    await until(() => app.replies().length === 1);
-    assert.deepEqual(app.replies(), [{ t: "ret", id: 1, ok: { state } }]);
-    assert.equal(kernel.form.open, false);
-    assert.equal(secret.value, "");
+    // The form is over: the application is loaded anew, and told the page its person was on in its first word alone.
+    await until(() => !kernel.form.open && kernel.frames().length === 1);
+    assert.deepEqual([kernel.fetched().length, secret.value, kernel.store.getItem("cyfr.page")], [2, "", "settings"]);
+    const anew = application(kernel);
+    await until(() => anew.messages.length >= 2);
+    assert.deepEqual(anew.messages.map(({ t, page }) => [t, page]), [["home", "settings"], ["sys_state", undefined]]);
     kernel.end();
   }
 });

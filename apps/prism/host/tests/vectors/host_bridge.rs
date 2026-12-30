@@ -137,6 +137,7 @@ fn msg_of(said: &FromApp) -> Json {
         }
         FromApp::Cancel { id } => json!({"t": "cancel", "id": id}),
         FromApp::Draft(draft) => json!({"t": "draft", "draft": draft.0}),
+        FromApp::Page(page) => json!({"t": "page", "page": page.name()}),
         FromApp::Host { id, act } => {
             let (act, arg) = act_json(act);
             let mut msg = json!({"t": "host", "id": id, "act": act});
@@ -504,7 +505,7 @@ fn a_home_is_told_by_its_state() {
         told["epoch"] = 1.into();
         told["state"] = state.name().into();
         assert_eq!(
-            heard(&agreed().home(&says, None)),
+            heard(&agreed().home(&says, None, None)),
             json!({"t": "home", "home": told})
         );
     }

@@ -64,6 +64,8 @@ export function bridged({ agreed = true } = {}) {
       if ("epoch" in message) told.push(message.msg);
     },
     draft: (draft) => void drafts.push(draft),
+    page() {},
+    alone() {},
   });
   if (agreed) {
     bridge.raise(1);

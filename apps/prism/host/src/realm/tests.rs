@@ -491,12 +491,17 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
     let mut app = App::live();
     let old = app.homes.generation;
     app.app(&json!({"t": "draft", "draft": "half a"}));
+    app.app(&json!({"t": "page", "page": "settings"}));
     let now = app.now();
     let acts = app.homes.main_gone(old, now);
     app.done(acts);
     assert_eq!(app.did(), [format!("create {} alice.example", old + 1)]);
     app.listens();
-    assert_eq!(app.told()[0]["draft"], "half a");
+    let told = app.told();
+    assert_eq!(told[0]["draft"], "half a");
+    // And they are on the page they were on, which the first message alone says.
+    assert_eq!(told[0]["page"], "settings");
+    assert!(told[1..].iter().all(|it| it.get("page").is_none()));
 }
 
 #[test]
