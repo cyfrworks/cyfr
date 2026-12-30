@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CallArgumentsError } from "./call-arguments.ts";
 
 const CHROME = process.env.CHROME ?? "google-chrome";
 const WAIT_MS = 15_000;
@@ -51,7 +52,14 @@ export async function proof(run, deadline = 180_000) {
   let ending;
   const end = (status) =>
     (ending ??= (async () => {
-      for (const held of kept.reverse()) await within(held.close(), "its end", 10_000).catch(() => {});
+      for (const held of kept.reverse()) {
+        await within(held.close(), "its end", 10_000).catch((why) => {
+          if (why instanceof CallArgumentsError) {
+            console.error(why);
+            status ||= 1;
+          }
+        });
+      }
       await Promise.all([...open].map((ends) => ends().catch(() => {})));
       process.exit(status);
     })());

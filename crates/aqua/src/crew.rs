@@ -246,16 +246,15 @@ fn said_tools(row: &CrewRow) -> Result<Option<Vec<String>>, Refusal> {
     tools.transpose().map_err(|_| UNREADABLE)
 }
 
-fn brain_of(row: &CrewRow) -> Result<Brain, Refusal> {
-    let Some(brain) = &row.brain else {
-        return Ok(default_brain());
-    };
-    serde_json::from_str(brain).map_err(|_| UNREADABLE)
+/// What the person said the member thinks with, if they chose a brain.
+fn said_brain(row: &CrewRow) -> Result<Option<Brain>, Refusal> {
+    let brain = row.brain.as_deref().map(serde_json::from_str);
+    brain.transpose().map_err(|_| UNREADABLE)
 }
 
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
     Ok(Member {
-        brain: brain_of(row)?,
+        brain: said_brain(row)?.unwrap_or_else(default_brain),
         name: row.name.clone(),
         retired: row.retired,
         revision: row.revision,
@@ -433,23 +432,20 @@ impl Crew {
     }
 
     /// Adds one to the crew, or changes one: each change is a revision of
-    /// its own. What `args` leaves out stays as it is.
+    /// its own. What `args` leaves out stays as it is, and what nobody chose
+    /// stays unchosen.
     pub fn set(rows: &AthanorTx<'_, '_>, args: &CrewSetArgs) -> Result<CrewSetAnswer, Refusal> {
         let name = args.name.as_str();
         if !is_name(name) || name == RULES {
             return Err(BAD_NAME);
         }
         let stands = one(rows, name)?;
-        let before = match (&stands, name) {
-            (Some(row), _) => Some(member(row)?),
-            (None, SOUL) => Some(unwritten()),
-            (None, _) => None,
-        };
         let at = stands.as_ref().map_or(0, |row| row.revision);
         if args.seen.is_some_and(|seen| seen != at) {
             return Ok(CrewSetAnswer::Changed { revision: at });
         }
-        if before.is_none() && after(rows, "member", "", MOST)?.len() as u64 >= MOST {
+        if stands.is_none() && name != SOUL && after(rows, "member", "", MOST)?.len() as u64 >= MOST
+        {
             return Err(TOO_MANY);
         }
         let retired = args
@@ -458,25 +454,37 @@ impl Crew {
         if name == SOUL && retired {
             return Err(NOT_RETIRED);
         }
-        let text = match (&args.text, &before) {
-            (Some(text), _) => text.clone(),
-            (None, Some(before)) => before.text.clone(),
-            (None, None) => return Err(NEEDS_TEXT),
-        };
-        // What nobody said of its tools stays unsaid, whatever else changes.
-        let said = stands.as_ref().map(said_tools).transpose()?.flatten();
-        let tools = args.tools.clone().or(said);
-        let brain = args.brain.clone().or(before.map(|it| it.brain));
-        if let Some(Brain::Model(model)) = &brain
+        let text = args
+            .text
+            .as_deref()
+            .or_else(|| stands.as_ref().map(|row| row.text.as_str()))
+            .or((name == SOUL).then_some(AS_SHIPPED))
+            .ok_or(NEEDS_TEXT)?;
+        // What nobody said of its tools or brain stays with the release.
+        let tools = stands.as_ref().map(said_tools).transpose()?.flatten();
+        let tools = args.tools.as_deref().or(tools.as_deref());
+        let brain = stands.as_ref().map(said_brain).transpose()?.flatten();
+        let brain = args.brain.as_ref().or(brain.as_ref());
+        if let Some(Brain::Model(model)) = brain
             && EntryRef::parse(&model.reagent).is_err()
         {
             return Err(BAD_BRAIN);
         }
-        let content = Content {
-            text: &text,
-            tools: tools.as_deref(),
-            brain: brain.as_ref(),
+        let content = Content { text, tools, brain };
+        // To say what is so already makes no revision of it.
+        let digest = content.digest()?;
+        let as_it_is = match &stands {
+            Some(row) if row.retired == retired && row.content == digest.to_string() => {
+                Some(member(row)?)
+            }
+            None if name == SOUL && digest == Content::told(AS_SHIPPED).digest()? => {
+                Some(unwritten())
+            }
+            _ => None,
         };
+        if let Some(member) = as_it_is {
+            return Ok(CrewSetAnswer::Set { member });
+        }
         let kind = if name == SOUL { "soul" } else { "member" };
         let set = Set {
             retired,

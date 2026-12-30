@@ -208,7 +208,7 @@ pub mod thread {
             door: ::prima::op::Door::Sync,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
-            reduces_authority: ::prima::op::Reduces::No,
+            reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",

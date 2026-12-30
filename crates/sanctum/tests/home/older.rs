@@ -152,3 +152,23 @@ async fn a_home_whose_owners_left_their_threads_ends_what_they_shared_there() {
     let answers = named(&folder, "answer_id", "sanctum_answers");
     assert_eq!(answers, ["none", "with-all", "with-one", "with-sits"]);
 }
+
+/// Of whose account was closed before that was written down, nobody can say
+/// when. All they had asked for by the time this home opens was before it; of
+/// whoever is only waited for, and of whoever is read, nothing is over.
+#[tokio::test]
+async fn a_home_with_a_closed_account_knows_that_all_there_was_came_before() {
+    let (folder, clock) = (Folder::new(), clock());
+    let says = |it: &arca::Migration| it.sql.contains("ADD COLUMN closed_after");
+    let had = sanctum::DOMAIN.migrations.iter().position(says).unwrap();
+    opens(&folder, &clock, before(had, &[])).await;
+    let people = "INSERT INTO sanctum_people VALUES
+        ('gone', 'hers', 0, 'admitted', 1, '', 0, 2),
+        ('late', 'his', 0, 'admitted', 1, '', 5, 2),
+        ('read', 'theirs', 0, 'admitted', 1, '', 5, 0);";
+    by_hand(&folder.0, people);
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let closed = "person_id || ' ' || coalesce(closed_after, 'never')";
+    let closed = named(&folder, closed, "sanctum_people");
+    assert_eq!(closed, ["gone 0", "late never", "read never"]);
+}
