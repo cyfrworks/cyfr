@@ -508,7 +508,12 @@ func TestNobodyButTheHomesUserIsAnswered(t *testing.T) {
 func TestWhatIsNotOnTheDiskIsNotSaidToBe(t *testing.T) {
 	t.Parallel()
 	b := begins(t)
-	b.rows.holds = make(chan struct{})
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	b.rows.mu.Lock()
+	b.rows.holds = hold
+	b.rows.mu.Unlock()
 	told := store.Mark{Generation: 2, AuthorityRev: 1}
 	began := time.Now()
 	if said := b.says(home, reports(home, told)); !bytes.Equal(said, answered(unknown, store.Mark{})) {
@@ -517,10 +522,16 @@ func TestWhatIsNotOnTheDiskIsNotSaidToBe(t *testing.T) {
 	if took := time.Since(began); took < answersWithin || took > answersWithin+writesWithin {
 		t.Errorf("it is answered after %s", took)
 	}
-	close(b.rows.holds)
+	release()
 	if said := b.says(home, reports(home, told)); !bytes.Equal(said, answered(kept, told)) {
 		t.Errorf("once it is, it says %q", said)
 	}
+	// A timed-out report can still finish after a retry succeeds. Drain it before
+	// simulating a disk outage so only failed requests reach the new socket.
+	if err := b.ends[home].Close(); err != nil {
+		t.Fatal(err)
+	}
+	b.answers(home)
 	b.rows.mu.Lock()
 	b.rows.fails = errors.New("the disk is gone")
 	b.rows.mu.Unlock()
