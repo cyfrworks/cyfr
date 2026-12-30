@@ -107,9 +107,10 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
     let wrote = home.does(&turn, "file.write", one.clone()).await.unwrap();
     assert_eq!(wrote, json!({ "written": { "revision": 1, "size": 3 } }));
     // The same again finds its bytes there.
+    let had = json!({ "written": { "revision": 1, "size": 3, "already": true } });
     assert_eq!(
         home.does(&turn, "file.write", one.clone()).await.unwrap(),
-        wrote
+        had
     );
     assert_eq!(home.cards().await.len(), 2);
 
@@ -157,7 +158,11 @@ async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
     assert_eq!(wrote["written"]["size"], 4);
     assert_eq!(home.text(at).await.as_deref(), Some("one2"));
     // It is there already, and nobody is asked.
-    assert_eq!(home.does(&turn, "file.write", more).await.unwrap(), wrote);
+    let had = home.does(&turn, "file.write", more).await.unwrap();
+    assert_eq!(
+        had["written"],
+        json!({ "revision": 2, "size": 4, "already": true })
+    );
     assert_eq!(home.cards().await.len(), 2);
 }
 

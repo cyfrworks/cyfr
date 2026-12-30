@@ -80,7 +80,7 @@ pub(crate) struct Schedule {
     pub(crate) starts: Starts,
     /// When it is next due. None for one that is paused or over.
     pub(crate) next: Option<u64>,
-    last: Option<Last>,
+    pub(crate) last: Option<Last>,
     /// What it was written from: every scope that a turn which set it had
     /// read, for as long as anything of that stands.
     pub(crate) drew_on: ScopeSet,

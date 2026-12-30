@@ -145,7 +145,7 @@ They are committed. Never edit one by hand: `check` fails on it. [`architecture/
 
 ## What ships as seed
 
-`seed/entries/` holds the reagents and the scroll every athanor begins with, and tinctures. `seed/aqua/` holds what Aqua is told.
+`seed/entries/` holds the reagents and the scroll every athanor begins with. Its tinctures are for tests and for proving the builder: no image carries them. `seed/aqua/` holds what Aqua is told.
 
 **A version that shipped never changes.** An athanor holds its bytes, and other people's approvals are for exactly those. To change a reagent or the scroll, the reagent guide in it included, add a new version folder. `scripts/ci/seed-guard.sh` refuses a change inside a shipped one, and a release is held to every release before it: a version that was taken out comes back as it was, or not at all.
 
@@ -219,7 +219,7 @@ scripts/release.sh <version> --notes <file> --push
 
 - It checks and tags, and changes nothing else. The commit has to be on `main` and declare that version, and everything GitHub ran for it has to be green, `full.yml` first of all. `main` may have moved on since.
 - The note says what the release changes for a CYFR that runs, and what a person does before they update. It goes into the tag's message and is published as the release's notes. It may have 64 KiB.
-- `--push` pushes the tag, which only an administrator of the repository may. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red. The images' tags come last, once `release.json` is signed and published. A job of it that failed can be run again for 30 days.
+- `--push` pushes the tag, which only an administrator of the repository may. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red. The images' tags come last, once `release.json` is signed and published. A job of it that failed can be run again for 30 days, with `gh run rerun --failed`; what is left to do once the release is published is in jobs of its own, so nothing is published twice.
 - `gh workflow run release.yml` makes a candidate of `main`: the same images and the same checks, and nothing of what publishes. Its summary names each image by its digest.
 - The workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
 - A pre-release leaves the images' `:latest` tag where it was, and no release moves it back from a later one.

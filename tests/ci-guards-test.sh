@@ -1917,14 +1917,23 @@ commit_repo
 may_release HEAD '7 completed success push main'
 if [ "$code" -eq 0 ] && grep -qF 'is on main, and proved by https://example.invalid/7; published releases its seed is held to: 1' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-label="release-commit: main may have moved on since, and the release itself be published"
+label="release-commit: main may have moved on since"
 git tag 0.1.1
-published 0.1.0 0.1.1
 git commit -q --allow-empty -m later
 git push -q origin main
 git checkout -q 0.1.1
 may_release 0.1.1 '7 completed success push main'
-if [ "$code" -eq 0 ] && grep -qF 'held to: 2' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && grep -qF 'held to: 1' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a commit whose release is published is not released again, nor once another came after it"
+published 0.1.0 0.1.1
+may_release 0.1.1 '7 completed success push main'
+unproved "release 0.1.1 is of this commit and is published"
+first=$?
+git tag 0.1.2 main
+published 0.1.0 0.1.1 0.1.2
+may_release 0.1.1 '7 completed success push main'
+if [ "$first" -eq 0 ] && unproved "run the failed jobs of its run alone (gh run rerun --failed)"; then pass "$label"; else fail "$label"; fi
 
 label="release-commit: a commit that is not checked out is refused, for its seed is not what is compared"
 git checkout -q main

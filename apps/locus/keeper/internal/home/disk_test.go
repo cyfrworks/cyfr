@@ -340,3 +340,24 @@ func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
 		}
 	}
 }
+
+// What is set apart in a kept root is its records', its packs' and each
+// person's disk, in the root and in each home's folder there, and nothing of
+// that name elsewhere.
+func TestWhatIsSetApartInAKeptRoot(t *testing.T) {
+	const theirs = "abcdefghijklmnop"
+	k := Kept{Root: "/kept", First: 1, Last: 2}
+	of := k.Of(theirs)
+	if !k.Holds(of.Root) {
+		t.Fatalf("%s is no home's folder", of.Root)
+	}
+	for path, want := range map[string]bool{
+		k.Root + "/.packs": true, k.Root + "/.disks": true, of.Root + "/.packs": true, of.Root + "/.disks": true,
+		k.DiskPath("ath_a"): true, of.DiskPath("ath_a"): true,
+		of.Root: false, k.DiskPath("ath_a") + "/.packs": false, "/other/" + Person("ath_a"): false, of.Root + "/.packs/.packs": false, "/other/.packs": false,
+	} {
+		if k.Apart(path) != want {
+			t.Errorf("%s is set apart: %v, want %v", path, !want, want)
+		}
+	}
+}

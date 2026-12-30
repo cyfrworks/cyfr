@@ -147,6 +147,10 @@ type Conn struct {
 	stands      string
 	refusal     *checked
 	aside       *aside
+	closeOnce   sync.Once
+	closing     chan struct{}
+	closeDue    chan struct{}
+	closeBy     time.Time
 
 	// The message whose text streams (Stream), as its event without the
 	// text; when its last line was written; its text that waits, and when
@@ -161,11 +165,40 @@ type Conn struct {
 
 // NewConn writes the wire's events to out, for the driver `name`.
 func NewConn(name string, out, errOut io.Writer) *Conn {
-	return &Conn{name: name, out: out, ErrOut: errOut, Boot: RandomHex(16), rest: rest{asked: map[string]bool{}}}
+	return &Conn{name: name, out: out, ErrOut: errOut, Boot: RandomHex(16), rest: rest{asked: map[string]bool{}},
+		closing: make(chan struct{}), closeDue: make(chan struct{})}
 }
 
+// BeginClose starts the driver's one shutdown budget. A signal or EOF can
+// start it while the driver is still waiting for a harness to stop.
+func (c *Conn) BeginClose() time.Time {
+	c.closeOnce.Do(func() {
+		c.closeBy = time.Now().Add(closeBudget)
+		time.AfterFunc(time.Until(c.closeBy), func() { close(c.closeDue) })
+		if out, ok := c.out.(interface{ SetWriteDeadline(time.Time) error }); ok {
+			_ = out.SetWriteDeadline(c.closeBy)
+		}
+		close(c.closing)
+	})
+	return c.closeBy
+}
+
+// CloseDeadline is zero until shutdown begins.
+func (c *Conn) CloseDeadline() time.Time {
+	select {
+	case <-c.closing:
+		return c.closeBy
+	default:
+		return time.Time{}
+	}
+}
+
+// CloseDue closes when the driver's common shutdown budget expires.
+func (c *Conn) CloseDue() <-chan struct{} { return c.closeDue }
+
 // Emit writes one event, once it reads as the wire's, after the streamed
-// text that waits: a native one as of the work the program has (rest.go).
+// text that waits: a native one as of the work the program has (rest.go). Why
+// something was not done or failed is held to its bound here, whoever says it.
 func (c *Conn) Emit(e *Event) error {
 	if written, err := c.of(e); err != nil || !written {
 		return err
@@ -173,6 +206,7 @@ func (c *Conn) Emit(e *Event) error {
 	if err := c.flush(); err != nil {
 		return err
 	}
+	e.hold()
 	line, err := EncodeEvent(e)
 	if err != nil {
 		return Fail(1, WhyBroken, err.Error())
@@ -347,7 +381,22 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 	}
 	defer c.closeKeys()
 	commands := make(chan []byte)
+	finished := make(chan struct{})
+	defer close(finished)
 	go c.commands(in, commands)
+	go func() {
+		select {
+		case <-stop:
+			c.BeginClose()
+		case <-finished:
+		}
+	}()
+	closeDriver := func() {
+		c.BeginClose()
+		wait := c.stopAside()
+		d.Close()
+		wait()
+	}
 	for {
 		var lines chan []byte
 		var exited chan struct{}
@@ -368,8 +417,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		case line, ok := <-commands:
 			if !ok {
 				_ = c.flush()
-				c.stopAside()
-				d.Close()
+				closeDriver()
 				return 0
 			}
 			c.rest.heard = time.Now()
@@ -396,10 +444,9 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		case handed := <-d.Inbox():
 			c.rest.heard = time.Now()
 			err = handed()
-		case <-stop:
+		case <-c.closing:
 			_ = c.flush()
-			c.stopAside()
-			d.Close()
+			closeDriver()
 			return 0
 		}
 		if err == nil {
@@ -412,9 +459,10 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 				fmt.Fprintf(c.ErrOut, "%s: %s\n", c.name, end.reason)
 			}
 			// The holder reads the end's Why before the process ends, and
-			// before its harness is closed, however long that takes; an
-			// output that no longer takes it ends the driver the same.
-			c.stopAside()
+			// before its harness is closed.
+			c.BeginClose()
+			wait := c.stopAside()
+			wait()
 			c.closeKeys()
 			_ = c.Emit(NewEvent("ending").Set("why", end.why.code))
 			d.Close()

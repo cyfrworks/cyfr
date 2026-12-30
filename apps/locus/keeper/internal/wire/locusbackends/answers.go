@@ -411,9 +411,12 @@ type PacksAnswer struct {
 	Digest string `json:"digest"`
 }
 
+// EndStdinTimeout is the terminal reason when the relay stopped taking input.
+const EndStdinTimeout = "stdin_timeout"
+
 var (
 	sessionStatuses = []string{"running", "ended"}
-	endCauses       = []string{"cap", "machine", "either"}
+	endCauses       = []string{"cap", "machine", "either", EndStdinTimeout}
 	holdStates      = []string{"held", "missing"}
 	putStates       = []string{"taken", "held"}
 )
