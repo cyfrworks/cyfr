@@ -540,7 +540,7 @@ func status(is Status, asJSON bool) Answer {
 	}
 	if is.Held != (store.Found{}) {
 		whole.Held = &held{is.Held.Homes, is.Held.Nodes}
-		cells = append(cells, []string{"HELD FOR A RESTORE", fmt.Sprintf("%d homes, and the trust in %d other nodes: `cyfr-hostd node unbar` ends that", is.Held.Homes, is.Held.Nodes)})
+		cells = append(cells, []string{"HELD FOR A RESTORE", is.Held.What() + ": `cyfr-hostd node unbar` ends that"})
 	}
 	switch {
 	case is.Unmeasured != nil:
