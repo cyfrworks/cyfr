@@ -351,6 +351,37 @@ test("a control whose last act is not read yet, or cannot be, says how many used
   assert.equal(home.asked("canvas.read").filter(({ of }) => of?.acts).length, 2);
 });
 
+test("who used a control last, and a model's parts, say so when they could not be read, and are read again when asked", async () => {
+  const pressed: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { switched: true } };
+  const light = view("light", { toggle: { label: "Lights" } }, { ...at(40, 40, 240, 40), face: "face-1", acted: { people: 1, last: 3 } });
+  const nodes = [light, view("yard", { scene: {} }, at(40, 200, 640, 400)), view("bracket", { model: { asset: "bracket_r4" } }, { inside: "yard", name: "Bracket" })];
+  const down = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
+  let reads: unknown = down;
+  const { home, node, root } = await canvas(nodes, { assets: [model()], answers: { "canvas.read": ({ of }: { of?: { acts?: string; parts?: string } }) => (of?.acts || of?.parts ? reads : paged(4, nodes, { assets: [model()] })) } });
+  await settle();
+  assert.deepEqual([words(node("light"), "cv-acted"), words(node("light"), "cv-unread")], [["Used by 1 person"], ["Who used it last could not be read."]]);
+  reads = { acts: { revision: 4, acts: [pressed] } };
+  node("light").button("Read again who last used Lights").click();
+  await settle();
+  assert.match(words(node("light"), "cv-acted")[0] ?? "", /^Ben switched this on · .+ · used by 1 person$/);
+  assert.deepEqual([words(node("light"), "cv-unread"), home.asked("canvas.read").filter(({ of }) => of?.acts).length], [[], 2]);
+
+  const list = root.tagged("ul").find((made) => made.getAttribute("role") === "listbox") as Page;
+  const rows = () => list.tagged("li").map((row) => row.textContent).slice(2);
+  reads = down;
+  for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"]) list.dispatch("keydown", { key });
+  assert.deepEqual(rows(), ["Bracket, Model", "Reading its parts…"]);
+  await settle();
+  assert.deepEqual(rows(), ["Bracket, Model", "Its parts could not be read. Choose this to try again."]);
+  // A model whose file has no parts says that, which is another thing than one that was not read.
+  reads = { parts: { blob: BLOB, parts: [], plays: [] } };
+  list.dispatch("keydown", { key: "ArrowDown" });
+  list.dispatch("keydown", { key: "Enter" });
+  assert.deepEqual(rows(), ["Bracket, Model", "Reading its parts…"]);
+  await settle();
+  assert.deepEqual([rows(), home.asked("canvas.read").filter(({ of }) => of?.parts).length], [["Bracket, Model", "It has no parts."], 2]);
+});
+
 test("a choice someone sent is named only while the form is as it was sent: once it changed, the place they picked is said and no choice standing there by then", async () => {
   // Ben picked the second of Monday and Tuesday at revision 3. At revision 5 the days stand the other way round.
   const sent: Acted = { person: "per_ben", revision: 3, at: 1_800_000_000_000, did: { sent: [{ key: "dish", value: { words: "Soup" } }, { key: "day", value: { picked: [1] } }] } };

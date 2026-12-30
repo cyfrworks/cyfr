@@ -42,6 +42,8 @@ interface Line {
   pick?: Pick;
   /** A part or a face of its node, not the node itself. */
   within?: true;
+  /** The file whose parts could not be read: choosing the line reads them again. */
+  again?: Blob;
 }
 
 export class Outline {
@@ -51,8 +53,8 @@ export class Outline {
   readonly #to: Outlining;
   #lines: Line[] = [];
   #active = 0;
-  /** The models whose parts are listed: which node and file each list is of, and its parts once they are read. */
-  readonly #open = new Map<NodeId, { of: string; parts?: Part[] }>();
+  /** The models whose parts are listed: which node and file each list is of, and its parts once they are read, or that they could not be. */
+  readonly #open = new Map<NodeId, { of: string; parts?: Part[]; failed?: true }>();
 
   constructor(to: Outlining) {
     this.#to = to;
@@ -86,8 +88,12 @@ export class Outline {
   #parts(view: NodeView, depth: number, blob: Blob): Line[] {
     const open = this.#open.get(view.node);
     const line = { node: view.node, made: view.made, within: true as const };
-    if (!open?.parts || open.of !== listOf(view, blob)) return [{ ...line, key: `${view.node}/…`, depth, says: "Reading its parts…" }];
-    return open.parts.flatMap(({ node_index, part_name }) => [
+    const read = open?.of === listOf(view, blob) ? open : undefined;
+    // Being read, not read and read as none are three things, and each is said.
+    if (read?.failed) return [{ ...line, key: `${view.node}/!`, depth, says: "Its parts could not be read. Choose this to try again.", again: blob }];
+    if (!read?.parts) return [{ ...line, key: `${view.node}/…`, depth, says: "Reading its parts…" }];
+    if (read.parts.length === 0) return [{ ...line, key: `${view.node}/0`, depth, says: "It has no parts." }];
+    return read.parts.flatMap(({ node_index, part_name }) => [
       { ...line, key: `${view.node}/${node_index}`, depth, says: `${part_name ?? `Part ${node_index}`}, part`, pick: chosen({ asset: blob }, node_index, part_name) },
       ...this.#to.faces(blob, node_index).map((surface) => ({ ...line, key: `${view.node}/${node_index}/${surface.index}`, depth: depth + 1, says: `Face ${surface.index}, ${surface.form}`, pick: chosen({ asset: blob }, node_index, part_name, surface) })),
     ]);
@@ -152,6 +158,11 @@ export class Outline {
   #choose(): void {
     const line = this.#lines[this.#active];
     if (!line) return;
+    if (line.again !== undefined) {
+      const view = this.#to.store.view(line.node);
+      if (view?.made === line.made) void this.#listParts(view, line.again);
+      return this.draw();
+    }
     this.#to.choose(line.node, line.pick);
     this.#draw();
   }
@@ -160,9 +171,9 @@ export class Outline {
   async #listParts(view: NodeView, blob: Blob): Promise<void> {
     const open = { of: listOf(view, blob) };
     this.#open.set(view.node, open);
-    const parts = await this.#to.parts(blob).catch(() => []);
+    const parts = await this.#to.parts(blob).catch(() => undefined);
     if (this.#open.get(view.node) !== open) return;
-    this.#open.set(view.node, { ...open, parts });
+    this.#open.set(view.node, parts ? { ...open, parts } : { ...open, failed: true });
     this.draw();
   }
 }

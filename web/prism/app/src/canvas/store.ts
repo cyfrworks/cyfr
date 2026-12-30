@@ -8,7 +8,7 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
-import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
+import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Material, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
 
@@ -113,6 +113,13 @@ function carried(picked: readonly number[], from: readonly string[], to: readonl
   }
   return { still, lost };
 }
+/** The files a node names, as its home counts them: its own, and the picture of each material it has. */
+function named(view: NodeView): AssetId[] {
+  const [props] = Object.values(view.is) as { asset?: AssetId; material?: Material; blocks?: { material?: Material }[]; parts?: { material?: Material }[] }[];
+  const materials = [props?.material, ...(props?.blocks ?? []).map(({ material }) => material), ...(props?.parts ?? []).map(({ material }) => material)];
+  return [props?.asset, ...materials.map((material) => material?.texture)].filter((asset) => asset !== undefined);
+}
+
 const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: {}, labels: {}, choices: {}, earlier: false, unsent: [], sending: false, edits: 0 });
 const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
@@ -153,6 +160,8 @@ export class CanvasStore {
   readonly #noticed: (notice: Notice) => void;
   readonly #nodes = new Map<NodeId, NodeView>();
   readonly #assets = new Map<AssetId, Asset>();
+  /** The assets the nodes name, worked out once for each change. */
+  #named: Set<AssetId> | undefined;
   /** The highest revision each ID was told anything at, a removal's included. */
   readonly #told = new Map<NodeId, Revision>();
   readonly #drafts = new Map<NodeId, Draft>();
@@ -196,6 +205,7 @@ export class CanvasStore {
     const reading = this.#halt();
     this.#nodes.clear();
     this.#assets.clear();
+    this.#named = undefined;
     this.#told.clear();
     this.#drafts.clear();
     this.#inside = undefined;
@@ -288,9 +298,10 @@ export class CanvasStore {
     return asset === undefined ? undefined : this.#assets.get(asset);
   }
 
-  /** Every asset of the canvas, in the order of their names. */
+  /** Every asset the canvas names now, in the order of their names: what its home counts, and no file that a node named once. */
   assets(): Asset[] {
-    return [...this.#assets.values()].sort((one, other) => (one.asset < other.asset ? -1 : 1));
+    this.#named ??= new Set([...this.#nodes.values()].flatMap(named));
+    return [...this.#assets.values()].filter(({ asset }) => this.#named?.has(asset)).sort((one, other) => (one.asset < other.asset ? -1 : 1));
   }
 
   // ── reading and following ────────────────────────────────────
@@ -371,6 +382,7 @@ export class CanvasStore {
   #merge(revision: Revision, nodes: readonly NodeView[], gone: Batch["gone"], assets: readonly Asset[]): void {
     const changed = new Set<NodeId>();
     const remade = new Set<NodeId>();
+    this.#named = undefined;
     for (const asset of assets) this.#assets.set(asset.asset, asset);
     for (const view of nodes) {
       if (view.changed <= (this.#told.get(view.node) ?? -1)) continue;

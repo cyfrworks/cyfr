@@ -8,8 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DESK, preflightCanvas } from "../src/canvas/preflight.ts";
 import { CanvasStore, type Notice, type Told, whyNot } from "../src/canvas/store.ts";
-import type { FormField, NodeView } from "../src/canvas/types.ts";
+import type { Asset, FormField, NodeView } from "../src/canvas/types.ts";
 import { FakeHome, THREAD, batch, later, page, settle, view } from "./canvas.ts";
 
 const note = (node: string, text: string, changed = 1, more: Partial<NodeView> = {}) => view(node, { note: { text } }, { changed, rect: { x: 0, y: 0, w: 200, h: 200 }, ...more });
@@ -535,4 +536,22 @@ test("a change is taken only with assets that are assets: one that is empty, or 
     const taken = !wrong.includes(asset);
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
+});
+
+test("a canvas at its most files that names another in place of one counts what it names now, as a fresh reading does", async () => {
+  const file = (nth: number): Asset => ({ asset: `pic_${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}`, media: "png", size: 33, texture_bytes: 64, width: 4, height: 4 });
+  const shows = (nth: number, asset: string, more: Partial<NodeView> = {}) => view(`n${nth}`, nth === 0 ? { solid: { form: "cuboid", material: { texture: asset } } } : { image: { asset } }, more);
+  const first = Array.from({ length: DESK.assets }, (_, nth) => shows(nth, file(nth).asset));
+  const { home, store } = opened({ "canvas.read": page(4, first, { assets: first.map((_, nth) => file(nth)) }) });
+  await settle();
+  // A material's picture is a file of the canvas as an image is.
+  assert.deepEqual([store.assets().length, store.assets()[0]?.asset, preflightCanvas(store.assets(), [], DESK).assets.size], [64, "pic_00", 0]);
+  // Two nodes come to name files the canvas did not have, in place of two it had.
+  home.says("canvas.changes", batch(5, [shows(0, "pic_64", { changed: 5 }), shows(63, "pic_65", { changed: 5 })], [], [file(64), file(65)]));
+  const after = store.assets().map(({ asset }) => asset);
+  assert.deepEqual([after.length, after.includes("pic_00"), after.includes("pic_63"), after.slice(-2), preflightCanvas(store.assets(), [], DESK).assets.size], [64, false, false, ["pic_64", "pic_65"], 0]);
+  // A reading begun anew holds the same.
+  const fresh = opened({ "canvas.read": page(5, [shows(0, "pic_64"), ...first.slice(1, 63), shows(63, "pic_65")], { assets: [...first.slice(1, 63).map((_, nth) => file(nth + 1)), file(64), file(65)] }) });
+  await settle();
+  assert.deepEqual(fresh.store.assets(), store.assets());
 });

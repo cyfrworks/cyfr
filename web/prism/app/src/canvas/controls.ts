@@ -31,8 +31,10 @@ export interface Drawing {
   askAqua(pointing: Pointing): void;
   /** Shows everyone who used a control. */
   showActs(node: NodeId): void;
-  /** What was last done with a control, once it was read of the home: a node says only how many used it, and at which revision last. */
-  lastAct(view: NodeView): Acted | undefined;
+  /** What was last done with a control, once it was read of the home, or that it could not be read: a node says only how many used it, and at which revision last. */
+  lastAct(view: NodeView): Acted | "unread" | undefined;
+  /** Reads anew what was last done with a control. */
+  readLastAct(node: NodeId): void;
   /** Picks a node out, and a row of it. */
   select(node: NodeId, row?: string): void;
   /** A slider is held at `value`, or let go. */
@@ -121,7 +123,8 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
     // Who used it last, what they did and when, and how many did: everyone of them is one press away.
     const last = acted && drawing.lastAct(view);
     const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
-    if (acted) parts.push(el("span", { class: "cv-acted" }, last ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
+    const unread = last === "unread";
+    if (acted) parts.push(el("span", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("span", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));

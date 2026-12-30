@@ -221,7 +221,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
   const decoding = (blob: string) => `${blob}@${options.posture()}`;
   /** What was last done with each control, as its home told it: for which node of the name and which revision, and the act once it is read. */
-  const lastActs = new Map<NodeId, { of: string; act?: Acted }>();
+  const lastActs = new Map<NodeId, { of: string; act?: Acted; unread?: true }>();
   /** What became of the last use of each control: which node of its name it was, and what is said of it. */
   const statuses = new Map<NodeId, { made: number; says: string }>();
   /** What the canvas as a whole holds past what one may: worked out once for each change. */
@@ -256,6 +256,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     showActs,
     lastAct,
+    readLastAct: (node) => {
+      lastActs.delete(node);
+      mounted.get(node)?.made.attributed();
+    },
     select: (node, row) => choose(node, undefined, row),
     moving: (node, value) => {
       moving = value === undefined ? undefined : { node, value };
@@ -428,12 +432,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * itself is not drawn anew, so what its person types into it is not
    * disturbed.
    */
-  function lastAct(of: NodeView): Acted | undefined {
+  function lastAct(of: NodeView): Acted | "unread" | undefined {
     if (!of.acted) return undefined;
     const key = `${of.made}:${of.acted.last}`;
     const held = lastActs.get(of.node);
-    if (held?.of === key) return held.act;
-    const mine: { of: string; act?: Acted } = { of: key };
+    if (held?.of === key) return held.unread ? "unread" : held.act;
+    const mine: { of: string; act?: Acted; unread?: true } = { of: key };
     lastActs.set(of.node, mine);
     const { last } = of.acted;
     const finds = (page: readonly Acted[]): boolean => {
@@ -442,12 +446,19 @@ export function canvasView(options: CanvasOptions): CanvasView {
       return act !== undefined;
     };
     const wanted = () => lastActs.get(of.node) === mine;
+    const drawn = () => {
+      const made = mounted.get(of.node);
+      return wanted() && made?.view.made === of.made && made.view.acted?.last === last ? made.made : undefined;
+    };
     void readActs(of, finds, wanted).then(
       (read) => {
-        const drawn = mounted.get(of.node);
-        if (read && mine.act && wanted() && drawn?.view.made === of.made && drawn.view.acted?.last === last) drawn.made.attributed();
+        if (read && mine.act) drawn()?.attributed();
       },
-      () => {},
+      () => {
+        // What could not be read is said to be unread, with the way to read it again, and is not taken for an act nobody did.
+        mine.unread = true;
+        drawn()?.attributed();
+      },
     );
     return undefined;
   }
