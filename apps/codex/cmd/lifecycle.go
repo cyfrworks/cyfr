@@ -417,10 +417,10 @@ type initOptions struct {
 // the run continued in a process of its own. The requirements come before
 // anything is written, so a run declined, refused or interrupted there
 // leaves the folder as it was, and makes none where there was none. Then
-// the start (runUp), reached from this computer with the link on, which ends
-// on the person's next step. An interrupt after the first write ends the
-// run there (firstRunInterrupted). A folder with no compose file, which
-// a development build downloads none of, is set up and not started.
+// the start (runUp), reached from this computer alone, which ends on the
+// setup link. An interrupt after the first write ends the run there
+// (firstRunInterrupted). A folder with no compose file, which a development
+// build downloads none of, is set up and not started.
 func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Writer) error {
 	if err := refuseOwnFolder(dir); err != nil {
 		return err
@@ -691,7 +691,7 @@ func envRefused(path string) error {
 }
 
 // localHead is the head a new server's .env starts from, with no browser
-// address and the link on, its port the one values hold.
+// address and the link off, its port the one values hold.
 func localHead(values map[string]string) (access.Derivation, error) {
 	cur := access.Current{Port: 4000}
 	if text := values["CYFR_PORT"]; text != "" {
@@ -701,7 +701,7 @@ func localHead(values map[string]string) (access.Derivation, error) {
 		}
 		cur.Port = port
 	}
-	d, err := access.Derive(access.Target{Browser: access.BrowserNone, Link: access.LinkOn}, cur, nil)
+	d, err := access.Derive(access.Target{Browser: access.BrowserNone, Link: access.LinkOff}, cur, nil)
 	return d, engineFailure(err)
 }
 
@@ -1071,17 +1071,15 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	return runUp(ctx, out, !o.noPull)
 }
 
-// runUp is cyfr up's start of the CYFR in the working directory. A start
-// with the link on then prints the link: a first start waits for it, and any
-// later one looks for it a few seconds, since it connects by itself. A first
-// start that printed the setup link neither through the link nor at a
-// browser address prints it as it opens on this computer (setupHere). With
-// pull, under the lock and before anything starts, it pulls the images
-// the head starts and this machine lacks (warmPull), each said, which the
-// start would otherwise pull inside compose without a word; with every one
-// there it reaches no network, and a pull that fails, of an image no
-// service builds, ends it before the start. At a terminal a first start, no
-// one set up yet, with no browser address, last asks whether the person
+// runUp is cyfr up's start of the CYFR in the working directory. A first
+// start, no one set up yet, says the setup link in a browser (setupNext),
+// after CYFR's addresses. A start with the link on looks for that link a few
+// seconds and prints it before them. With pull, under the lock and before
+// anything starts, it pulls the images the head starts and this machine lacks
+// (warmPull), each said, which the start would otherwise pull inside compose
+// without a word; with every one there it reaches no network, and a pull that
+// fails, of an image no service builds, ends it before the start. At a
+// terminal a first start with no browser address last asks whether the person
 // wants another way in (askWayIn).
 func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	opened, err := openEngine(".")
@@ -1174,90 +1172,44 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		return startErr
 	}
 	fmt.Fprintln(out, "CYFR is running.")
-	// The link, read under the lock from the stack this started: a link
-	// that does not get ready in its time is said, never a failed start,
-	// and an interrupt ends the wait at once, the stack left as started. On
-	// a first start it is the next step.
-	given := false
+	// The link, where it is on, read under the lock from the stack this
+	// started: one that is not ready in its time is said, never a failed
+	// start, and an interrupt ends the wait at once, the stack left as started.
 	if head.Link() {
-		token, wait, waits := "", linkGrace, io.Discard
-		if firstStart {
-			token, wait, waits = setupMinted, linkWait, out
-		}
-		l, err := readyLink(ctx, e, head, wait, waits)
-		given = err == nil && token != ""
-		release()
+		l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
 		fmt.Fprintln(out)
-		if token != "" {
-			// The link's own sentence is the second step, a link not ready
-			// yet included: the person gets the app meanwhile.
-			fmt.Fprintln(out, "Next: make yourself its first person")
-			fmt.Fprintln(out, "  1. On your own computer, get the CYFR app from "+releasesPage)
-			fmt.Fprint(out, "  2. ")
-		}
-		sayLink(out, l, err, token)
+		sayLink(out, l, err)
 	}
+	release()
 	// Then CYFR's addresses, the private one only on this machine's own
 	// terminal, since over SSH it opens nothing where the person sits.
-	local := !machine.remote()
 	var where []string
-	if local {
+	if !machine.remote() {
 		where = append(where, "  Prism on this computer: "+hyperlink(out, words.Private+"/"))
 	}
 	if words.Browser != "" {
 		where = append(where, "  Prism in a browser:     "+hyperlink(out, words.Browser+"/"))
 	}
-	opens := ""
-	if firstStart {
-		next := setupNext(out, head, words, local && given)
-		if next != "" {
-			where = append(where, next)
-		}
-		switch {
-		case given:
-		case strings.Contains(next, "/setup#"):
-			where = append(where, setupLost)
-		default:
-			opens = setupHere(out, words)
-		}
-	}
 	if len(where) > 0 {
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, strings.Join(where, "\n"))
 	}
-	if opens != "" {
-		fmt.Fprintln(out, "\n"+opens)
-	}
-	// Last, on a first start that has no other way in yet, the question of
-	// one, whose command takes the lock itself.
-	if !firstStart || words.Browser != "" || !askTerminal() {
+	if !firstStart {
 		return nil
 	}
-	release()
+	fmt.Fprintln(out, "\n"+setupNext(out, head, words))
+	// Last, where there is no other way in yet, the question of one, whose
+	// command takes the lock itself.
+	if words.Browser != "" || !askTerminal() {
+		return nil
+	}
 	fmt.Fprintln(out)
 	// The start is done, so its exit status is cyfr up's, whatever comes of
 	// the answer: a way that was not added is said, and no failure.
-	if err := askWayIn(ctx, out, "No, the app is enough (`cyfr access` asks again, any time)", "\nYour journey awaits in the CYFR app.", pull); err != nil {
+	if err := askWayIn(ctx, out, pull); err != nil {
 		sayWayNotAdded(context.WithoutCancel(ctx), e, head, err, out)
 	}
 	return nil
-}
-
-// setupNext is the line that says how the first person of the CYFR at
-// head, whose words are words, which no one is set up on yet, is set up in a
-// browser: through the setup link at the address it gives out, at its private
-// address only with private, since that opens on this machine alone. It is ""
-// with nothing to say.
-func setupNext(out io.Writer, head access.Head, words access.Words, private bool) string {
-	setup, ok := setupLink(words.Shared())
-	opens := hyperlink(out, setup)
-	switch {
-	case !ok || words.Browser == "" && !private:
-		return ""
-	case head.Browser == access.BrowserTailnet:
-		return "Open " + opens + " on your phone or laptop, with Tailscale on, to set up its first person."
-	}
-	return "Open " + opens + " to set up its first person."
 }
 
 // withBootFatal is a failed start with the refusal a boot of the stack

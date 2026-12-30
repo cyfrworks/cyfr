@@ -65,7 +65,7 @@ Each open home runs as an isolated `cyfrd` + `cyfr-teller` pair under dedicated 
 | `cyfr-hostd` | Go, Fair Source | Trusted infrastructure | Hostname routing and home lifecycle; the operator's key to the group's object storage, which it relays to each home without reading what passes. Never a home's keys, vault secrets, or sessions |
 | `cyfr-locus`, `locus-guard` | Go | Contains untrusted code | Kept program folders only; no other user data |
 | `cyfr-runner` | Rust | Untrusted once a guest loads | A single reagent run |
-| `cyfr-link` | Go | Network carrier | Tunnel key only |
+| `cyfr-link` | Go | Network carrier; off until the operator turns it on | Tunnel key only |
 | `cyfr` CLI (`apps/codex/`) | Go | Operator's headless tool | Host access |
 | Prism native host (`prism`, `apps/prism/`) *(no release ships it; platform code, embedded documents, and live key-store/transport wiring: Not built yet)* | Rust *(thin Swift and Kotlin: Not built yet)* | Trusted client host | `prism-host` implements state machines for each enrolled home's session, `/sync`, `system.cards`, secret sealing, and the system surface; `apps/prism/shell` currently starts with refusing stubs. Hardware-sealed device keys, lock watch, and user presence (§9) are *(Not built yet)* |
 | Prism browser host (the kernel document, `web/prism/kernel/`) | TypeScript, no runtime dependency | Trusted client host | Its home's session cookie origin, `/sync`, secret sealing, the system surface |

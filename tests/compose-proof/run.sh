@@ -1078,7 +1078,6 @@ project_new() {
 
   env_set CYFR_PORT "$FREE_PORT"
   env_set CYFR_DIRECTORY_URL "http://dir.test:$DIR_PORT"
-  env_set CYFR_LINK
   if [ "$CASE" = shutdown ]; then
     env_set CYFR_PRIVATE_EGRESS_TARGETS "locus,shutdown-upstream"
   fi
