@@ -239,6 +239,73 @@ pub mod vault {
             None
         }
     }
+    /// The providers you can connect an account at.
+    pub struct VaultProviders;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct VaultProvidersArgs {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub after: Option<String>,
+    }
+    ::prima::object_only!(VaultProvidersArgs);
+    impl ::std::fmt::Debug for VaultProvidersArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("VaultProvidersArgs")
+        }
+    }
+    impl ::prima::op::Bounded for VaultProvidersArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.after {
+                ::prima::op::check_text("after", value, 1, 80)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum VaultProvidersAnswer {
+        #[serde(rename = "providers")]
+        Providers { more: bool, providers: Vec<ProviderHere> },
+    }
+    ::prima::object_only!(VaultProvidersAnswer);
+    impl ::std::fmt::Debug for VaultProvidersAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("VaultProvidersAnswer")
+        }
+    }
+    impl ::prima::Operation for VaultProviders {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("vault.providers");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[],
+            summary: "The providers you can connect an account at.",
+            args_schema: None,
+            title: "Providers",
+            sentence: None,
+        };
+        type Args = VaultProvidersArgs;
+        type Answer = VaultProvidersAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Store a credential, or replace what one holds.
     pub struct VaultPut;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -679,6 +746,23 @@ pub mod vault {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProviderHere {
+        pub provider: String,
+    }
+    ::prima::object_only!(ProviderHere);
+    impl ::std::fmt::Debug for ProviderHere {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProviderHere")
+        }
+    }
+    impl ::prima::op::Bounded for ProviderHere {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("provider", &self.provider, 1, 80)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Sealed {
         pub ciphertext: String,
         pub enc: String,
@@ -718,6 +802,14 @@ pub mod vault {
             &self,
             call: ::sanctum::Admitted<VaultList>,
         ) -> ::prima::task::BoxFuture<'_, Result<VaultListAnswer, ::prima::Refusal>>;
+        /// The providers you can connect an account at.
+        fn providers(
+            &self,
+            call: ::sanctum::Admitted<VaultProviders>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<VaultProvidersAnswer, ::prima::Refusal>,
+        >;
         /// Store a credential, or replace what one holds.
         fn put(
             &self,
@@ -745,6 +837,7 @@ pub mod vault {
             .with::<VaultAuthorize>()
             .with::<VaultIntake>()
             .with::<VaultList>()
+            .with::<VaultProviders>()
             .with::<VaultPut>()
             .with::<VaultRevoke>()
             .with::<VaultUpdate>()
@@ -753,6 +846,7 @@ pub mod vault {
 pub use vault::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs, VaultHandlers, VaultIntake,
     VaultIntakeAnswer, VaultIntakeArgs, VaultList, VaultListAnswer, VaultListArgs,
-    VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
-    VaultRevokeArgs, VaultUpdate, VaultUpdateAnswer, VaultUpdateArgs,
+    VaultProviders, VaultProvidersAnswer, VaultProvidersArgs, VaultPut, VaultPutAnswer,
+    VaultPutArgs, VaultRevoke, VaultRevokeAnswer, VaultRevokeArgs, VaultUpdate,
+    VaultUpdateAnswer, VaultUpdateArgs,
 };

@@ -894,6 +894,7 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ),
         ("vault.intake", "person athanor read external kernel"),
         ("vault.list", "person athanor read external"),
+        ("vault.providers", "person athanor read external"),
         ("vault.put", "person athanor write external kernel fresh"),
         (
             "vault.revoke",

@@ -134,6 +134,11 @@ export class Confirmations {
     this.#leave(`${this.#pages}/account/sign#${signing}`);
   }
 
+  /** Leaves for `url`, another service's page that its person signs in at. */
+  visit(url: string): void {
+    this.#leave(url);
+  }
+
   /** Why the page was left, once. */
   returned(): Handoff | undefined {
     const handoff = held<Handoff>(this.#store, HANDOFF);

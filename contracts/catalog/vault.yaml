@@ -56,13 +56,14 @@ operations:
         revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
         name: { type: string, minLength: 1, maxLength: 80 }
         kind: { $ref: "#/$defs/CredentialKind" }
-        # Who it is a key or a client at.
+        # Who it is a key or a client at, as whatever asks for one names it.
         provider: { $ref: "#/$defs/Provider" }
         # What a client at a provider is beside its secret, and nothing else
         # has. An administrator alone stores one: everyone's accounts at that
         # provider are authorized with it.
         client: { $ref: "#/$defs/Client" }
         destination: { $ref: "#/$defs/Destination" }
+        # Of a key or a bundle alone: nothing else is ever shown to code.
         disclosable: { type: boolean }
         sealed: { $ref: "#/$defs/Sealed" }
     answers:
@@ -83,6 +84,38 @@ operations:
         client: Client
         destination: Where it may be sent
         disclosable: Whether code may see it
+
+  # Where an account can be connected: the providers this home has a client
+  # at. Whose clients they are, and what they are, is not said.
+  vault.providers:
+    summary: The providers you can connect an account at.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last provider of the page before.
+        after: { $ref: "#/$defs/Provider" }
+    answers:
+      providers:
+        type: object
+        additionalProperties: false
+        required: [providers, more]
+        properties:
+          providers:
+            type: array
+            maxItems: 32
+            items: { $ref: "#/$defs/ProviderHere" }
+          more: { type: boolean }
+    words:
+      title: Providers
 
   # An account at a provider that signs its person in itself. The answer is
   # the provider's page, and the entry is made when its person comes back
@@ -156,7 +189,8 @@ operations:
       properties:
         entry: { $ref: "#/$defs/EntryId" }
         name: { type: string, minLength: 1, maxLength: 80 }
-        # Whether it is offered first where several fit.
+        # Whether it is offered first where several fit: of one provider's, or,
+        # where none is named, of those for one host, one is at most.
         default: { type: boolean }
         destination: { $ref: "#/$defs/Destination" }
     answers:
@@ -268,6 +302,13 @@ $defs:
   CredentialKind:
     { type: string, enum: [api_key, bundle, oauth_client, registry, chat, signing] }
   Provider: { type: string, minLength: 1, maxLength: 80 }
+  # A provider the home has a client at.
+  ProviderHere:
+    type: object
+    additionalProperties: false
+    required: [provider]
+    properties:
+      provider: { $ref: "#/$defs/Provider" }
   # The name the provider knows this CYFR by, the page there that asks a
   # person's leave, and the address that hands over what they allowed, which
   # the client's destination covers.

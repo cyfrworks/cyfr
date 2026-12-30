@@ -2059,6 +2059,101 @@
         }
       ]
     },
+    "vault.providers": {
+      "answers": {
+        "providers": {
+          "least": {
+            "providers": {
+              "more": false,
+              "providers": []
+            }
+          },
+          "most": {
+            "providers": {
+              "more": true,
+              "providers": {
+                "$repeat": [
+                  [
+                    {
+                      "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  32
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "after at its most"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
+        }
+      ]
+    },
     "vault.put": {
       "answers": {
         "stored": {

@@ -755,25 +755,13 @@ fn a_credential_is_sealed_stored_and_signed_for() {
 }
 
 #[test]
-fn a_credential_sealed_to_an_old_key_is_sealed_again_once() {
+fn a_refused_credential_is_said_so_and_what_was_typed_is_gone() {
     let mut app = App::live();
     enters(&mut app);
     app.answers("alice", "vault.intake", &intake("one"));
-    let first = app.answers("alice", "vault.put", &refuses("binding_mismatch"));
-    app.answers("alice", "vault.intake", &intake("two"));
-    let second = app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
-    assert_eq!(second["args"]["sealed"]["kid"], "two");
-    assert_ne!(second["idem"], first["idem"]);
-    assert_eq!(form_state(&mut app), Some("done".into()));
-
-    // The same key: it was refused for something else, and says so.
-    let mut app = App::live();
-    enters(&mut app);
-    app.answers("alice", "vault.intake", &intake("one"));
-    app.answers("alice", "vault.put", &refuses("binding_mismatch"));
-    app.answers("alice", "vault.intake", &intake("one"));
-    assert_eq!(app.did(), ["say \"binding_mismatch\""]);
     assert!(app.homes.entering.is_empty());
+    app.answers("alice", "vault.put", &refuses("entry_taken"));
+    assert_eq!(app.did(), ["say \"entry_taken\""]);
     // The page is there to be filled in again.
     assert_eq!(
         (form_state(&mut app), &app.shown["page"]["page"]),

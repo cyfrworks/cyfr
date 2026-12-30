@@ -20,7 +20,7 @@ use sanctum::ops::{
     ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadList,
     SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
     SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultIntake,
-    VaultList, VaultRevoke, VaultUpdate,
+    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -290,6 +290,7 @@ async fn every_operation(
         }),
         VaultIntake: json!({}),
         VaultList: json!({}),
+        VaultProviders: json!({}),
         VaultPut: a_key("a", "api_key", KEY, 1),
         VaultRevoke: json!({ "entry": entry }),
         VaultUpdate: json!({ "entry": entry, "destination": narrower }),

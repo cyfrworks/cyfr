@@ -21,7 +21,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, name, kind, hosts, state, default: first, disclosable, provider }, again) =>
       row(
         name,
-        [kind.replace("_", " "), provider, state !== "live" && state, `sent to ${hosts.join(", ") || "nowhere"}`, first && "used first", disclosable && "code may see it"].filter(Boolean).join(" · "),
+        [kind.replace("_", " "), provider, state !== "live" && state, `sent to ${hosts.join(", ") || "nowhere"}`, first && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "code may see it"].filter(Boolean).join(" · "),
         button("Change", () => change(entry, again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
       ),

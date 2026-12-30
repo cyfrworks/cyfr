@@ -22,10 +22,25 @@ export interface Intake {
 
 export type Destination = ReturnType<typeof destinationOf>;
 
-/** What the person typed beside the secret. */
-export type Credential = { name: string; kind: "api_key" | "chat" | "signing"; destination: Destination };
+/** What this CYFR is at a provider, beside the client's secret. */
+export type Client = { id: string; sign_in_url: string; exchange_url: string };
 
-const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
+/** What the person typed beside the secret. */
+export type Credential = {
+  name: string;
+  kind: "api_key" | "bundle" | "chat" | "signing" | "registry" | "oauth_client";
+  destination: Destination;
+  /** Whether code may be shown it, once its person says so on a card. */
+  disclosable: boolean;
+  provider?: string;
+  /** Of an `oauth_client` alone. */
+  client?: Client;
+};
+
+/** The words of a list as it was typed, between spaces or commas. */
+export const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
+
+const bare = (path: string) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
 
 /**
  * Where a secret may be sent, from what was typed, in the one form the home
@@ -39,8 +54,15 @@ export function destinationOf(hosts: string, paths: string, methods: string) {
     scheme: "https",
     port: 443,
     methods: list(methods.toUpperCase()),
-    paths: list(paths).map((path) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path)),
+    paths: list(paths).map(bare),
   };
+}
+
+/** Where a client's secret is sent and nowhere else: the address its provider trades it at. Nothing where `address` is none over HTTPS. */
+export function tradedAt(address: string): Destination | undefined {
+  const url = URL.canParse(address) ? new URL(address) : undefined;
+  if (url?.protocol !== "https:") return undefined;
+  return { hosts: [url.hostname], scheme: "https", port: Number(url.port) || 443, methods: ["POST"], paths: [bare(url.pathname)] };
 }
 
 /** `answer` as the intake it names, or nothing. */
@@ -59,20 +81,25 @@ export function newEntry(now: number = Date.now()): string {
   return `ent_${at.slice(0, 8)}-${at.slice(8)}-7${crypto.randomUUID().slice(15)}`;
 }
 
+/** What a secret of `kind` is sealed as: its teller reads the kind's own members and no other. A bundle's are its person's. */
+export const documentOf = (kind: Exclude<Credential["kind"], "bundle">, secret: string) => (kind === "oauth_client" ? { client_secret: secret } : { value: secret });
+
 /**
- * The arguments of `vault.put` for `secret`: sealed to the intake key under
+ * The arguments of `vault.put` for `document`: sealed to the intake key under
  * `cyfr-teller/v1/intake` and the key's id, with the canonical form of the
  * binding these very arguments spell as its associated data.
  */
-export async function sealedPut(intake: Intake, typed: Credential, secret: string, entry: string = newEntry()) {
-  const fixed = { entry, revision: 1, kind: typed.kind, destination: typed.destination, disclosable: false };
-  const binding = { home: intake.home, athanor: intake.athanor, ...fixed };
+export async function sealedPut(intake: Intake, typed: Credential, document: Record<string, string>, entry: string = newEntry()) {
+  const { name, provider, client, kind, destination, disclosable } = typed;
+  const fixed = { entry, revision: 1, kind, destination, disclosable };
+  const oauth = client && { client_id: client.id, token_endpoint: client.exchange_url };
+  const binding = { home: intake.home, athanor: intake.athanor, ...fixed, ...(oauth ? { oauth } : {}) };
   const { enc, ciphertext } = await seal(
     fromBase64Url(intake.public_key) as Uint8Array<ArrayBuffer>,
     utf8(`cyfr-teller/v1/intake${intake.kid}`),
     utf8(canonical(binding)),
-    utf8(canonical({ value: secret })),
+    utf8(canonical(document)),
   );
   const sealed = { kid: intake.kid, enc: toBase64Url(enc), ciphertext: toBase64Url(ciphertext) };
-  return { ...fixed, name: typed.name, sealed };
+  return { ...fixed, name, ...(provider ? { provider } : {}), ...(client ? { client } : {}), sealed };
 }

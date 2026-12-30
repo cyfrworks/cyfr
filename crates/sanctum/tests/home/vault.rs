@@ -310,6 +310,98 @@ async fn a_credential_is_renamed_and_made_the_default_of_its_provider() {
     assert_eq!(home.teller.asked().len(), 3);
 }
 
+/// Credentials that name no provider are beside those for the same host and the
+/// same use alone: making one the default takes it from nothing else.
+#[tokio::test]
+async fn a_default_is_taken_from_no_other_services_credential() {
+    let home = home();
+    let me = home.alice().await;
+    let entries = [1, 2, 3, 4, 5].map(|n| format!("ent_01a09fee-045b-770b-b745-a62792bb880{n}"));
+    let [one, two, other, bot, named] = &entries;
+    let to = |name: &str, kind: &str, entry: &str, revision: u64, host: &str| {
+        let mut args = a_key(name, kind, entry, revision);
+        args["destination"]["hosts"] = json!([host]);
+        args
+    };
+    home.stores(&me, to("One", "api_key", one, 1, "api.one.example"))
+        .await;
+    home.stores(&me, to("Two", "api_key", two, 1, "*.one.example"))
+        .await;
+    home.stores(&me, to("Other", "api_key", other, 1, "api.other.example"))
+        .await;
+    home.stores(&me, to("Bot", "chat", bot, 1, "api.one.example"))
+        .await;
+    let mut its = to("Named", "api_key", named, 1, "api.one.example");
+    its["provider"] = json!("one.example");
+    home.stores(&me, its).await;
+
+    let defaults = async || {
+        let mut first = Vec::new();
+        for entry in &entries {
+            if home.whole(&me, entry).await["default"] == true {
+                first.push(entry.as_str());
+            }
+        }
+        first
+    };
+    for entry in [other, bot, named, one] {
+        answer(
+            home.update(&me, json!({ "entry": entry, "default": true }))
+                .await,
+        );
+    }
+    assert_eq!(
+        defaults().await,
+        [one.as_str(), other.as_str(), bot.as_str(), named.as_str()]
+    );
+    answer(
+        home.update(&me, json!({ "entry": two, "default": true }))
+            .await,
+    );
+    assert_eq!(
+        defaults().await,
+        [two.as_str(), other.as_str(), bot.as_str(), named.as_str()]
+    );
+    // One that is replaced to go elsewhere too is first where it was, unless
+    // another is first there.
+    home.stores(&me, to("Two", "api_key", two, 2, "*.one.example"))
+        .await;
+    assert!(defaults().await.contains(&two.as_str()));
+    let mut both = to("Two", "api_key", two, 3, "*.one.example");
+    both["destination"]["hosts"] = json!(["*.one.example", "api.other.example"]);
+    home.stores(&me, both).await;
+    assert_eq!(
+        defaults().await,
+        [other.as_str(), bot.as_str(), named.as_str()]
+    );
+}
+
+/// What is never shown to code is not stored as if it could be, and nobody is
+/// asked to sign for it.
+#[tokio::test]
+async fn only_a_key_or_a_bundle_is_stored_as_one_code_may_see() {
+    let home = home();
+    let me = home.alice().await;
+    for (kind, may) in [
+        ("api_key", true),
+        ("bundle", true),
+        ("registry", false),
+        ("chat", false),
+        ("signing", false),
+        ("oauth_client", false),
+    ] {
+        let mut args = a_key("It", kind, KEY, 1);
+        args["disclosable"] = json!(true);
+        let came = home.put(&me, raw(args)).await;
+        if may {
+            asked(came);
+        } else {
+            let never = at(Class::InvalidArgument, "never_disclosed", Stage::Fresh);
+            assert_eq!(why(came), never, "{kind}");
+        }
+    }
+}
+
 /// Narrowing has the teller seal the same secret for less, as the next
 /// revision. Anywhere else than it may be sent now is refused before the
 /// teller is asked, and leaves it as it was.

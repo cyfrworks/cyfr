@@ -7,7 +7,7 @@
 use std::net::SocketAddr;
 
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
-use sanctum::ops::VaultAuthorize;
+use sanctum::ops::{VaultAuthorize, VaultProviders};
 use sanctum::testing::answers_kept;
 use sanctum::{Addresses, CameBack};
 
@@ -118,6 +118,18 @@ impl Home {
             sanctum::unrepeatable,
         )
         .await
+    }
+
+    async fn providers(&self, caller: &Caller, args: Value) -> Value {
+        let first = self.sanctum.clone();
+        let gate = self.sanctum.gate();
+        let came = gate.answer::<VaultProviders>(
+            caller,
+            raw(args),
+            move |call| Box::pin(async move { VaultHandlers::providers(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        answer(came.await)["providers"].take()
     }
 
     /// Asks for an account and signs for it. The answer is as it came.
@@ -579,12 +591,61 @@ async fn only_an_account_of_the_same_provider_is_authorized_again() {
     let not_next = at(Class::Stale, "revision_not_next", Stage::Handler);
     assert_eq!(asks(ACCOUNT, 1, "Example").await, not_next);
     assert_eq!(asks(SECOND, 2, "Example").await, not_next);
-    let nowhere = at(
-        Class::SetupRequired,
-        "oauth_client_required",
+    // Nobody is asked to sign for one at a provider there is no client at.
+    let mut nobodys = an_account(SECOND, 1);
+    nobodys["provider"] = json!("Nobody");
+    let nowhere = at(Class::SetupRequired, "oauth_client_required", Stage::Fresh);
+    assert_eq!(why(home.authorize(&me, raw(nobodys)).await), nowhere);
+}
+
+/// Everyone here is told where an account can be connected: each provider that
+/// an administrator's client is at, once, and nothing of the client. What one
+/// who administers the home no more keeps is told to nobody.
+#[tokio::test]
+async fn everyone_is_told_the_providers_there_is_a_client_at() {
+    let home = home();
+    let me = home.alice().await;
+    let other = door::bob_administers(&home, &me).await;
+    let told = async |caller: &Caller, args: Value| home.providers(caller, args).await;
+    let of = |providers: &[&str]| {
+        let each = providers.iter().map(|it| json!({ "provider": it }));
+        json!({ "providers": each.collect::<Vec<_>>(), "more": false })
+    };
+    assert_eq!(told(&me, json!({})).await, of(&[]));
+
+    let at_ = |entry: &str, provider: &str| {
+        let mut args = a_client(1);
+        args["entry"] = json!(entry);
+        args["name"] = json!(provider);
+        args["provider"] = json!(provider);
+        args
+    };
+    home.stores(&me, a_client(1)).await;
+    home.stores(&me, at_(BOT, "EXAMPLE")).await;
+    home.stores(&me, at_(KEY, "Another")).await;
+    let theirs = at_(SECOND, "Theirs");
+    let card = asked(home.put(&other, raw(theirs.clone())).await);
+    answer(home.signs(&other, &bob(), card).await);
+    home.seals();
+    answer(home.put(&other, with(card, theirs)).await);
+    let all = of(&["Another", "Example", "Theirs"]);
+    assert_eq!(told(&me, json!({})).await, all);
+    let after = told(&me, json!({ "after": "EXAMPLE" })).await;
+    assert_eq!(after, of(&["Theirs"]));
+
+    let late = at_(ACCOUNT, "Late");
+    let card = asked(home.put(&other, raw(late.clone())).await);
+    answer(home.signs(&other, &bob(), card).await);
+    door::demotes(&home, &me, &bob()).await;
+    // What was signed for before is stored no more.
+    let refused = at(
+        Class::Forbidden,
+        "client_needs_administrator",
         Stage::Handler,
     );
-    assert_eq!(asks(SECOND, 1, "Nobody").await, nowhere);
+    assert_eq!(why(home.put(&other, with(card, late)).await), refused);
+    answer(home.revoke(&me, KEY).await);
+    assert_eq!(told(&other, json!({})).await, of(&["Example"]));
 }
 
 /// The client is the home's: an administrator stores it, everyone's accounts
@@ -595,14 +656,9 @@ async fn an_administrators_client_serves_everyone_and_a_members_is_not_stored() 
     let me = home.alice().await;
     testing::let_in(&home.sanctum, &bob()).await;
     let other = home.signs_in(&bob()).await.unwrap().0;
-    let card = asked(home.put(&other, raw(a_client(1))).await);
-    answer(home.signs(&other, &bob(), card).await);
-    let stored = home.put(&other, with(card, a_client(1))).await;
-    let refused = at(
-        Class::Forbidden,
-        "client_needs_administrator",
-        Stage::Handler,
-    );
+    // Refused before they are asked to sign for it.
+    let stored = home.put(&other, raw(a_client(1))).await;
+    let refused = at(Class::Forbidden, "client_needs_administrator", Stage::Fresh);
     assert_eq!(why(stored), refused);
     assert!(home.teller.asked().is_empty());
 

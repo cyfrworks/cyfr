@@ -33,7 +33,8 @@ use sanctum::ops::{
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
     SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultRevoke, VaultUpdate,
+    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
+    VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -372,6 +373,7 @@ fn answered() -> Vec<Bound> {
         VaultAuthorize: VaultHandlers::authorize;
         VaultIntake: VaultHandlers::intake;
         VaultList: VaultHandlers::list;
+        VaultProviders: VaultHandlers::providers;
         VaultPut: VaultHandlers::put / put_repeat;
         VaultRevoke: VaultHandlers::revoke;
         VaultUpdate: VaultHandlers::update;
@@ -433,7 +435,7 @@ fn args(name: &str, of: &Things) -> Value {
         "athanor.erase" => json!({ "account": of.gone }),
         "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
         | "session.unlock" | "settings.get" | "share.list" | "shared_thread.list"
-        | "system.answers" | "vault.intake" | "vault.list" => json!({}),
+        | "system.answers" | "vault.intake" | "vault.list" | "vault.providers" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),

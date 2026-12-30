@@ -330,8 +330,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination, disclosable, sealed } = args;
-        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable };
+        const { entry, revision, kind, destination, disclosable, client, sealed } = args;
+        const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable, ...oauth };
         try {
           const plain = await open(
             teller,
@@ -347,6 +348,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
         return { ok: { stored: { entry, revision } } };
       }
+      case "vault.providers":
+        return { ok: { providers: { providers: [], more: false } } };
       case "vault.list":
         return { ok: { entries: { entries: [...entries.values()], more: false } } };
       case "channel.pair": {

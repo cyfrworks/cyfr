@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::confirm::Unconfirmable;
-use prima::dest::Destination;
+use prima::dest::{Destination, HostPattern};
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
@@ -18,11 +18,11 @@ use crate::custody::refusal;
 use crate::deck::inert;
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
-use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed};
+use crate::ops::vault::{Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
-    VaultListAnswer, VaultPut, VaultPutAnswer, VaultPutArgs, VaultRevoke, VaultRevokeAnswer,
-    VaultUpdate, VaultUpdateAnswer,
+    VaultListAnswer, VaultProviders, VaultProvidersAnswer, VaultPut, VaultPutAnswer, VaultPutArgs,
+    VaultRevoke, VaultRevokeAnswer, VaultUpdate, VaultUpdateAnswer,
 };
 use crate::rows::{EntryRow, EntryState, Kept};
 use crate::tables::{Rows, RowsMut};
@@ -36,6 +36,12 @@ const NOT_AN_ADMINISTRATORS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("client_needs_administrator"),
     "A client serves everyone here. Only an administrator adds one.",
+);
+
+const NEVER_SHOWN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("never_disclosed"),
+    "Only an API key or a bundle can be shown to code.",
 );
 
 const fn kind_of(kind: ops::vault::CredentialKind) -> CredentialKind {
@@ -122,6 +128,10 @@ fn whole(row: EntryRow) -> Option<Entry> {
 /// exactly that, and its person signs for its digest.
 fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Binding, Refusal> {
     let kind = kind_of(args.kind);
+    let is_shown = matches!(kind, CredentialKind::ApiKey | CredentialKind::Bundle);
+    if args.disclosable && !is_shown {
+        return Err(NEVER_SHOWN);
+    }
     let is_client = kind == CredentialKind::OauthClient;
     let oauth = match &args.client {
         Some(client) if is_client && args.provider.is_some() => {
@@ -147,10 +157,23 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
     })
 }
 
-/// Whether both are of one provider, or neither says whose it is.
+/// Whether one of the two is offered first in the other's place: both are used
+/// for the same, at one provider, or, where neither says whose it is, at a
+/// host both may be sent to.
 fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
-    let provider = |row: &EntryRow| row.provider.as_ref().map(|it| it.to_ascii_lowercase());
-    provider(one) == provider(other)
+    use CredentialKind::{ApiKey, Bundle, Oauth};
+    let is_for_code = |row: &EntryRow| matches!(row.kind, ApiKey | Bundle | Oauth);
+    let is_alike = one.kind == other.kind || is_for_code(one) && is_for_code(other);
+    let meets = |host: &HostPattern| {
+        let mut others = other.destination.hosts.iter();
+        others.any(|it| it.is_within(host) || host.is_within(it))
+    };
+    is_alike
+        && match (&one.provider, &other.provider) {
+            (Some(one), Some(other)) => one.eq_ignore_ascii_case(other),
+            (None, None) => one.destination.hosts.iter().any(meets),
+            (Some(_), None) | (None, Some(_)) => false,
+        }
 }
 
 /// The credential `entry`, if it is one of `athanor`'s that it has.
@@ -290,6 +313,32 @@ pub(crate) fn shown_too(
     }])
 }
 
+/// Fails for a call of `decl` that names what this home lets nobody sign for:
+/// a client that no administrator stores, or an account where there is no
+/// client. Any other operation is none of this.
+pub(crate) fn may_be_entered(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<(), Refusal> {
+    let text = |arg: &str| asked.get(arg).and_then(json::Value::as_text);
+    let may = if decl.name == VaultPut::NAME && text("kind") == Some("oauth_client") {
+        administered(rows, athanor)
+    } else if decl.name == VaultAuthorize::NAME {
+        grants::client_at(rows, text("provider").unwrap_or_default()).map(drop)
+    } else {
+        Ok(())
+    };
+    may.map_err(|why| why.at(Stage::Fresh))
+}
+
+/// Fails unless `athanor` is an administrator's: a client serves everyone.
+fn administered(rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
+    let is_theirs = grants::administers(rows, athanor)?;
+    is_theirs.then_some(()).ok_or(NOT_AN_ADMINISTRATORS)
+}
+
 impl VaultHandlers for Sanctum {
     fn authorize(
         &self,
@@ -309,6 +358,28 @@ impl VaultHandlers for Sanctum {
                 return Ok(VaultListAnswer::Entry { entry });
             }
             Ok(page(rows.entries(athanor)?, args.after))
+        }))
+    }
+
+    fn providers(
+        &self,
+        call: Admitted<VaultProviders>,
+    ) -> BoxFuture<'_, Result<VaultProvidersAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            drop(call.enter(tx)?);
+            let after = call.args().after.as_ref();
+            let after = after.map(|it| it.to_ascii_lowercase());
+            let mut held = grants::providers(&core.rows(tx))?;
+            held.retain(|name, _| Some(name) > after.as_ref());
+            let more = held.len() > PAGE;
+            let providers = held.into_values().take(PAGE);
+            Ok(VaultProvidersAnswer::Providers {
+                providers: providers
+                    .map(|provider| ProviderHere { provider })
+                    .collect(),
+                more,
+            })
         }))
     }
 
@@ -419,9 +490,8 @@ impl VaultHandlers for Sanctum {
                     let athanor = call.enter(tx)?.athanor();
                     let (rows, args) = (core.rows(tx), call.args());
                     vault::next(rows.entry(args.entry)?.as_ref(), athanor, args.revision)?;
-                    let is_client = kind_of(args.kind) == CredentialKind::OauthClient;
-                    if is_client && !grants::administers(&rows, athanor)? {
-                        return Err(NOT_AN_ADMINISTRATORS);
+                    if kind_of(args.kind) == CredentialKind::OauthClient {
+                        administered(&rows, athanor)?;
                     }
                     Ok::<_, Refusal>(athanor)
                 }
@@ -445,9 +515,8 @@ impl VaultHandlers for Sanctum {
                 let held = rows.entry(args.entry)?;
                 vault::next(held.as_ref(), grant.athanor(), args.revision)?;
                 vault::free(&rows, grant.athanor(), args.entry, &args.name)?;
-                let is_client = binding.kind == CredentialKind::OauthClient;
-                if is_client && !grants::administers(&rows, grant.athanor())? {
-                    return Err(NOT_AN_ADMINISTRATORS);
+                if binding.kind == CredentialKind::OauthClient {
+                    administered(&rows, grant.athanor())?;
                 }
                 // Everything that could refuse the change has. The signature
                 // is used up in the commit that makes it.
@@ -473,8 +542,11 @@ impl VaultHandlers for Sanctum {
                     grant: None,
                 };
                 if let Some(held) = &held {
-                    // The default of one provider is not another's.
-                    row.preferred = held.preferred && is_beside(held, &row);
+                    // One used first is so still where it takes no other's
+                    // place.
+                    row.preferred = held.preferred
+                        && is_beside(held, &row)
+                        && preferred_beside(&rows, &row)?.is_empty();
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
                 } else {
@@ -512,11 +584,16 @@ impl VaultHandlers for Sanctum {
     }
 }
 
-/// Has `row` be the one credential of its provider that is offered first.
-fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
+/// The other credentials beside `row` that are offered first.
+fn preferred_beside(rows: &Rows<'_, '_>, row: &EntryRow) -> Result<Vec<EntryRow>, Refusal> {
     let mut others = rows.entries(row.athanor)?;
     others.retain(|it| it.id != row.id && it.preferred && is_beside(it, row));
-    for mut other in others {
+    Ok(others)
+}
+
+/// Has `row` be the one credential offered first of those beside it.
+fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
+    for mut other in preferred_beside(rows, row)? {
         other.preferred = false;
         rows.set_entry(&other)?;
     }
@@ -527,7 +604,7 @@ fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use prima::dest::{HostPattern, Method, Scheme};
+    use prima::dest::{Method, Scheme};
 
     use super::*;
 

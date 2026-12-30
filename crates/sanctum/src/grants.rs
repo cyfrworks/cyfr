@@ -295,6 +295,27 @@ fn client(rows: &Rows<'_, '_>, fits: impl Fn(&EntryRow) -> bool) -> Result<Entry
     Err(NO_CLIENT)
 }
 
+/// The client an account at `provider` is authorized with.
+pub(crate) fn client_at(rows: &Rows<'_, '_>, provider: &str) -> Result<EntryRow, Refusal> {
+    let is_at = |its: &String| its.eq_ignore_ascii_case(provider);
+    client(rows, |row| row.provider.as_ref().is_some_and(is_at))
+}
+
+/// Every provider the home has a client at, once each by its name in lower
+/// case, as whichever client serves it spells it.
+pub(crate) fn providers(rows: &Rows<'_, '_>) -> Result<BTreeMap<String, String>, Refusal> {
+    let mut providers = BTreeMap::new();
+    for row in rows.clients()? {
+        if administers(rows, row.athanor)?
+            && let Some(provider) = row.provider
+        {
+            let name = provider.to_ascii_lowercase();
+            providers.entry(name).or_insert(provider);
+        }
+    }
+    Ok(providers)
+}
+
 /// A credential as it is handed to the teller by this opening of the home.
 fn attachable(core: &Core, held: Held) -> Attachable {
     Attachable {
@@ -478,7 +499,7 @@ fn asked<'x>(
     if !scopes.iter().all(|scope| scope.bytes().all(is_word)) {
         return Err(SCOPE_UNREAD);
     }
-    let client = client(&rows, |row| at(row.provider.as_ref()))?;
+    let client = client_at(&rows, &args.provider)?;
     let (Some(oauth), Some(sign_in_url), Some(provider)) =
         (client.oauth, client.sign_in_url, client.provider)
     else {
