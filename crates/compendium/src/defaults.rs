@@ -18,9 +18,10 @@ use prima::locus::authority::Egress;
 use prima::net::domain_allowed;
 use prima::{Class, Reason, Refusal, jcs};
 use sanctum::cards::Fact;
+use serde::Serialize;
 
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, NO_DEFAULT, Need, TOO_LARGE};
-use crate::rows::CORRUPT;
+use crate::rows::{CORRUPT, Changes};
 
 const NOT_AN_ADDRESS: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -28,6 +29,8 @@ const NOT_AN_ADDRESS: Refusal = Refusal::new(
     "This default is an address: https:// and the name of a host, and a path if it needs one. It \
      has no port, no question mark and no / at its end.",
 );
+
+const DO_NOT_FIT: Reason = Reason::new("changes_do_not_fit");
 
 /// The most names a refusal says, and the most characters of each.
 const MAX_NAMED: usize = 4;
@@ -123,11 +126,13 @@ impl Sends {
             keys,
             left: before.requests.beyond(&self.requests),
             reads: self.reads,
+            others: Others::default(),
         }
     }
 }
 
 /// Where an entry would send that it does not send now.
+#[derive(Default)]
 pub(crate) struct Elsewhere {
     requests: BTreeSet<String>,
     keys: BTreeSet<String>,
@@ -135,20 +140,72 @@ pub(crate) struct Elsewhere {
     left: BTreeSet<String>,
     /// Whether its code is shown a secret.
     reads: bool,
+    /// Where another of its versions would, which runs where it is named.
+    others: Others,
+}
+
+/// Where the versions of an entry that are not the chosen one would send that
+/// they do not send now.
+#[derive(Default, Serialize)]
+pub(crate) struct Others {
+    requests: BTreeSet<String>,
+    keys: BTreeSet<String>,
+    /// Whether the code of one that does is shown a secret.
+    reads: bool,
+}
+
+impl Others {
+    /// Of `versions` but the `chosen` one, which run with `was` of the
+    /// defaults changed now, and would with `next`.
+    pub(crate) fn of(
+        chosen: &Manifest,
+        versions: &[Manifest],
+        was: Option<&Changes>,
+        next: Option<&Changes>,
+    ) -> Result<Self, Refusal> {
+        let mut others = Self::default();
+        if was == next {
+            return Ok(others);
+        }
+        for version in versions.iter().filter(|it| it.entry != chosen.entry) {
+            let Some(would) = version.reaches(next)? else {
+                continue;
+            };
+            // One that is not run now sends nowhere.
+            let does = version.reaches(was)?.unwrap_or_default();
+            let Elsewhere {
+                requests,
+                keys,
+                reads,
+                ..
+            } = would.beyond(&does);
+            others.reads |= reads && !requests.is_empty();
+            others.requests.extend(requests);
+            others.keys.extend(keys);
+        }
+        Ok(others)
+    }
 }
 
 impl Elsewhere {
-    /// What its person is told of it.
+    /// The same, with where the others would send.
+    pub(crate) fn beside(self, others: Others) -> Self {
+        Self { others, ..self }
+    }
+
+    pub(crate) fn others(&self) -> &Others {
+        &self.others
+    }
+
+    /// What its person is told of it: every place, and each of them whole.
     pub(crate) fn facts(&self) -> Vec<Fact> {
         let said = |label: &str, places: &BTreeSet<String>| {
-            let mut places: Vec<_> = places.iter().cloned().collect();
-            match &mut places[..] {
-                [] => Vec::new(),
-                [one] if one == "*" => vec![Fact::said(label, "Any public host")],
-                [one] => vec![Fact::written(label, one)],
-                all => Fact::names(label, all),
+            if places.iter().eq(["*"]) {
+                return vec![Fact::said(label, "Any public host")];
             }
+            Fact::whole(label, places)
         };
+        let others = &self.others;
         let left = if self.requests.is_empty() {
             "No longer sends to"
         } else {
@@ -156,15 +213,19 @@ impl Elsewhere {
         };
         let mut facts = said("Sends requests to", &self.requests);
         facts.extend(said(left, &self.left));
-        if self.reads && !self.requests.is_empty() {
+        facts.extend(said("Another version sends to", &others.requests));
+        if self.reads && !self.requests.is_empty() || others.reads {
             let secret = "May be sent there too: nothing holds it to a host";
             facts.push(Fact::said("A secret it reads", secret));
         }
-        if self.keys.is_empty() {
-            return facts;
-        }
         if self.keys != self.requests {
             facts.extend(said("Takes your key to", &self.keys));
+        }
+        if others.keys != others.requests {
+            facts.extend(said("Another version takes your key to", &others.keys));
+        }
+        if self.keys.is_empty() && others.keys.is_empty() {
+            return facts;
         }
         let key = "Goes there only if you allowed it for that host";
         facts.push(Fact::said("Your key", key));
@@ -173,7 +234,14 @@ impl Elsewhere {
 
     /// Whether there is any place among them.
     pub(crate) fn is_any(&self) -> bool {
-        !self.requests.is_empty() || !self.keys.is_empty()
+        let mut places = [
+            &self.requests,
+            &self.keys,
+            &self.others.requests,
+            &self.others.keys,
+        ]
+        .into_iter();
+        places.any(|places| !places.is_empty())
     }
 }
 
@@ -285,20 +353,38 @@ impl Manifest {
             .ok_or(TOO_LARGE)
     }
 
-    /// Refuses to run this version where `active`, which its person has run,
-    /// sends to an address they gave it and this one knows of no such: it
-    /// would go on sending where they moved it from.
-    pub(crate) fn follows(&self, active: &Self, changes: &str) -> Result<(), Refusal> {
+    /// The names of what `changes` has that are addresses of this version.
+    pub(crate) fn addressed(&self, changes: &str) -> Result<BTreeSet<String>, Refusal> {
         let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
-        let own = self.addresses();
-        let moved = active.addresses().into_iter();
-        let lost: Vec<_> = moved
-            .filter(|name| changes.get(name).is_some() && !own.contains(name))
-            .collect();
-        if lost.is_empty() {
+        let changed = |name: &&str| changes.get(name).is_some();
+        let own = self.addresses().into_iter().filter(changed);
+        Ok(own.map(str::to_owned).collect())
+    }
+
+    /// Refuses to run this version where the one its person uses, or used
+    /// last, sends to an address they gave it and this one knows of no such: it
+    /// would go on sending where they moved it from. So it does where this one
+    /// alone takes for an address what they were not told is one.
+    pub(crate) fn follows(&self, changes: &Changes) -> Result<(), Refusal> {
+        let own = self.addressed(&changes.text)?;
+        let lost = changes.used.difference(&own);
+        let untold = own.difference(&changes.told);
+        let names: Vec<_> = lost.chain(untold).map(String::as_str).collect();
+        if names.is_empty() {
             return Ok(());
         }
-        Err(self.cannot_be(&lost))
+        Err(self.cannot_be(&names))
+    }
+
+    /// Where a run of it that names it sends, with `changes` made of the
+    /// defaults, or `None` where it is not run so.
+    pub(crate) fn reaches(&self, changes: Option<&Changes>) -> Result<Option<Sends>, Refusal> {
+        let follows = changes.map_or(Ok(()), |changes| self.follows(changes));
+        match follows.and_then(|()| self.sends(changes.map(|it| &*it.text))) {
+            Ok(sends) => Ok(Some(sends)),
+            Err(why) if why.reason == DO_NOT_FIT => Ok(None),
+            Err(why) => Err(why),
+        }
     }
 
     /// What it is run with where its person changed `changes`, of this
@@ -428,14 +514,14 @@ impl Manifest {
         );
         Refusal {
             message: message.into(),
-            ..Refusal::new(Class::Conflict, Reason::new("changes_do_not_fit"), "")
+            ..Refusal::new(Class::Conflict, DO_NOT_FIT, "")
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use prima::EntryRef;
+    use prima::{EntryRef, ScopeSet};
 
     use super::*;
 
@@ -598,8 +684,19 @@ mod tests {
         let at = r#"{"at":"https://a.example","days":3}"#;
         let own = KEY.replace("{at}", "a.example");
         let named = read(r#"["a.example"]"#, &own, at).unwrap();
-        assert!(named.follows(&addressed, moved).is_err());
-        assert_eq!(named.follows(&addressed, days), Ok(()));
-        assert_eq!(addressed.follows(&named, moved), Ok(()));
+        let changes = |text: &str, used: &Manifest, there: &[&Manifest]| {
+            let there: Vec<_> = there.iter().map(|it| (*it).clone()).collect();
+            Changes::of(text.to_owned(), ScopeSet::default(), used, &there).unwrap()
+        };
+        let both = [&addressed, &named];
+        assert!(named.follows(&changes(moved, &addressed, &both)).is_err());
+        assert_eq!(named.follows(&changes(days, &addressed, &both)), Ok(()));
+        for it in both {
+            assert_eq!(it.follows(&changes(moved, &named, &both)), Ok(()));
+        }
+        // What only a version takes for an address that was not there yet.
+        let before = changes(moved, &named, &[&named]);
+        assert!(addressed.follows(&before).is_err());
+        assert_eq!(named.follows(&before), Ok(()));
     }
 }

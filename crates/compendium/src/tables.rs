@@ -47,6 +47,8 @@ arca::statements! { CompendiumTables;
         FROM own_compendium_activations a JOIN own_compendium_versions v
             ON v.entry = a.entry AND v.version = a.version
         WHERE a.entry = :entry";
+    MANIFESTS = query "SELECT v.entry, v.version, v.manifest
+        FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
     // Of the scrolls alone, whose references all begin so.
     ACTIVE_SCROLLS = query "SELECT v.entry, v.version, v.artifact_digest, v.artifact_bytes, v.scroll_files,
             v.source_scopes
@@ -75,7 +77,7 @@ arca::statements! { CompendiumTables;
         provenance, source_scopes, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
-    ACTIVATION = query "SELECT a.version, a.follows, c.changes, c.source_scopes, a.revision
+    ACTIVATION = query "SELECT a.version, a.follows, c.changes, c.source_scopes, c.used_addresses, c.told_addresses, a.revision
         FROM own_compendium_activations a LEFT JOIN own_compendium_changes c ON c.entry = a.entry
         WHERE a.entry = :entry";
     ADD_ACTIVATION = insert compendium_activations (entry, version, follows, revision);
@@ -83,16 +85,16 @@ arca::statements! { CompendiumTables;
         set "version = :version, follows = :follows, revision = :revision"
         where "entry = :entry";
     // What the last activation of an entry left, of one that runs no version.
-    SET_ASIDE = query "SELECT c.changes, c.source_scopes, coalesce(e.activation_revision, 0) AS activation_revision
+    SET_ASIDE = query "SELECT c.changes, c.source_scopes, c.used_addresses, c.told_addresses, coalesce(e.activation_revision, 0) AS activation_revision
         FROM own_compendium_entries e LEFT JOIN own_compendium_changes c ON c.entry = e.entry
         WHERE e.entry = :entry";
     SETS_ASIDE = update compendium_entries
         set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
-    ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, stored_bytes);
+    ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, used_addresses, told_addresses, stored_bytes);
     SET_CHANGES = update compendium_changes
-        set "changes = :changes, source_scopes = :source_scopes, stored_bytes = :stored_bytes"
+        set "changes = :changes, source_scopes = :source_scopes, used_addresses = :used_addresses, told_addresses = :told_addresses, stored_bytes = :stored_bytes"
         where "entry = :entry";
     DROP_CHANGES = delete compendium_changes where "entry = :entry";
 

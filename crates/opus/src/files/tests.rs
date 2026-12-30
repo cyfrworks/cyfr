@@ -281,6 +281,7 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
         let args = FileListArgs {
             folder: path(folder),
             after: after.map(str::to_owned),
+            whole: None,
         };
         let has = home.has_read::<FileList>(&turn, &args, handler!(list));
         assert_eq!(has.await, all(read), "{folder} after {after:?}");
@@ -304,6 +305,7 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
         let args = FileDeleteArgs {
             path: path(named),
             seen: None,
+            whole: None,
         };
         home.has_read::<FileDelete>(&turn, &args, handler!(delete))
             .await
@@ -432,6 +434,7 @@ async fn whoever_has_their_person_asked_of_a_file_has_read_that_it_is_there() {
         let args = FileDeleteArgs {
             path: path(named),
             seen: None,
+            whole: None,
         };
         let deleted = home
             .answers::<FileDelete>(&turn, &args, handler!(delete))

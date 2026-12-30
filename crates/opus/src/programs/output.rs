@@ -177,7 +177,10 @@ impl Pulls {
         Ok(())
     }
 
-    fn comes<T>(&self, after: u64, reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+    fn comes<T>(&self, after: u64, mut reading: Reading<T>, bytes: impl Fn(T) -> Vec<u8>) {
+        let now = self.opus.sanctum.store().now().0;
+        let refused = std::mem::take(&mut reading.refused_hosts);
+        self.opus.held.refuses(&self.live, refused, now);
         let mut came = lock(&self.came);
         came.after = reading.past(after);
         if reading.dropped > 0 {
@@ -494,6 +497,7 @@ pub(super) mod tests {
                 .into_iter()
                 .collect(),
             dropped: 0,
+            refused_hosts: Vec::new(),
             ended: has_ended.then_some(Ended {
                 exit_code: Some(0),
                 ended_by: None,

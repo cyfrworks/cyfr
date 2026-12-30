@@ -249,7 +249,7 @@ impl Opus {
             for event in said {
                 rows::tell(&live.rows, of.run, &rows::Told::Said(event))?;
             }
-            let most = live.runnable(&of)?.limits.max_response_size;
+            let most = live.run.most_output.ok_or(rows::CORRUPT)?;
             let (ended, answer) = match &end {
                 End::Completed { .. } if unmasked => {
                     (RunEnd::Failed(UNMASKED), CloseAnswer::Unmasked)
@@ -281,12 +281,17 @@ impl Opus {
                 rows::posted(&live.rows, of.run, &post, Known::Unknown)?;
             }
             passes_on(&live)?;
+            let answered = match &ended {
+                RunEnd::Completed(returned) => live.case_of(&of, returned)?,
+                _ => None,
+            };
             let how = Ending {
                 closed: match &end {
                     End::Completed { .. } => Closed::Complete,
                     End::Failed { .. } | End::Refused { .. } => Closed::Fail,
                 },
                 kill: false,
+                answered,
             };
             settle(&live.rows, of.run, &ended, how)?;
             rows::close(&live.home, of.run, posted, answer)?;

@@ -19,7 +19,7 @@ use prima::locus::worker::{
 };
 use prima::{
     CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
-    ScopeSet, Seq, StandingId,
+    ScopeSet, Seq, StandingId, ThreadId,
 };
 use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Execution, Repeat, Sanctum};
 use serde::{Deserialize, Serialize};
@@ -214,6 +214,42 @@ impl RunEnd {
     }
 }
 
+/// Which case a function that returns a `result` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    Ok,
+    /// Its own word that it did not do what it was asked.
+    Err,
+}
+
+impl Answered {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Err => "err",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        [Self::Ok, Self::Err]
+            .into_iter()
+            .find(|it| it.name() == name)
+    }
+
+    /// The case `returned` is, of a function whose functions document says it
+    /// `returns` this type. A `result` crosses as its case alone, or as an
+    /// object of what the case holds under its name. What any other type
+    /// returns is no case, though it reads the same.
+    pub(crate) fn of(returned: &Value, returns: &Value) -> Option<Self> {
+        returns.get("result")?;
+        if let Value::Text(case) = returned {
+            return Self::from_name(case);
+        }
+        let (case, _) = returned.as_object()?.iter().next()?;
+        Self::from_name(case)
+    }
+}
+
 /// A run as its person sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunView {
@@ -225,9 +261,14 @@ pub struct RunView {
     /// JSON.
     pub changes: Option<String>,
     pub state: RunState,
+    /// Which case it returned, of one that completed and returns a `result`.
+    pub answered: Option<Answered>,
     pub origin: Origin,
     /// What of its person's started it while they were away.
     pub standing: Option<StandingId>,
+    /// The thread of the turn it was started in, or the run that asked for it
+    /// was.
+    pub thread: Option<ThreadId>,
     /// The run that asked for it.
     pub parent: Option<RunId>,
     /// Everything it drew on.
@@ -345,8 +386,12 @@ impl Runs<'_> {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let runs = opus.runs();
                 let before = runs.get(&rows, id)?.ok_or(NOT_FOUND)?;
+                // Whether it had ended, and how, is read of it either way.
+                for scope in before.read_scopes.iter() {
+                    op.drew_on(*scope);
+                }
                 if let RunState::Ended(_) = before.state {
-                    return Ok(Stopped::Ended(before.state));
+                    return Ok(Stopped::Ended(before.state, before.answered));
                 }
                 runs.end(&rows, id)?;
                 Ok(Stopped::Stopped)
@@ -401,8 +446,8 @@ impl Runs<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stopped {
     Stopped,
-    /// It had ended by itself, so.
-    Ended(RunState),
+    /// It had ended by itself, so, and had returned this case.
+    Ended(RunState, Option<Answered>),
 }
 
 /// Tells the runs that wait at a card what its person answered. What they
@@ -455,6 +500,8 @@ pub(crate) struct NewRun<'a> {
     /// What started it, and answers for it beside its person for as long as
     /// it runs.
     pub(crate) standing: Option<StandingId>,
+    /// The thread of the turn it is started in.
+    pub(crate) thread: Option<ThreadId>,
     pub(crate) origin: Origin,
     pub(crate) entry: &'a EntryRef,
     pub(crate) function: &'a str,
@@ -518,6 +565,8 @@ pub(crate) struct Ending {
     pub(crate) closed: Closed,
     /// Whether its worker service is still to be told.
     pub(crate) kill: bool,
+    /// Which case it returned, of one that did.
+    pub(crate) answered: Option<Answered>,
 }
 
 impl Ending {
@@ -525,11 +574,13 @@ impl Ending {
     pub(crate) const HERE: Self = Self {
         closed: Closed::Lost,
         kill: true,
+        answered: None,
     };
     /// It was never given out, or whatever ran it is gone.
     pub(crate) const GONE: Self = Self {
         closed: Closed::Exited,
         kill: false,
+        answered: None,
     };
 }
 
@@ -550,16 +601,20 @@ pub(crate) fn settle(
     for id in core::run::close(&rows::tree(rows, of.root)?, run) {
         let is_it = id == run;
         // What it asked for runs where it does, and ends there with it.
-        let (end, closed) = if is_it {
-            (end, how.closed)
+        let (end, how) = if is_it {
+            (end, how)
         } else {
-            (&RunEnd::Stopped, Closed::Lost)
+            let how = Ending {
+                kill: false,
+                ..Ending::HERE
+            };
+            (&RunEnd::Stopped, how)
         };
         let first = rows::first_end(rows, id)?;
-        writes(rows, id, first.as_ref().unwrap_or(end), closed)?;
+        writes(rows, id, first.as_ref().unwrap_or(end), how)?;
         let leaves = rows::Leaves {
             written: true,
-            kill: how.kill && is_it,
+            kill: how.kill,
             kept_until,
         };
         if first.is_some() {
@@ -576,14 +631,14 @@ pub(crate) fn settle(
 /// Writes down in its athanor how `run` ended and its attempt closed. The end
 /// is owed to whoever waits for it by the one write that has the run's row
 /// say so, and by nothing else: it is owed once, whoever comes to it.
-fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Closed) -> Result<(), Refusal> {
-    if rows::end(rows, run, end)? {
+fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Ending) -> Result<(), Refusal> {
+    if rows::end(rows, run, end, how.answered)? {
         let (state, _) = rows::spelled(end)?;
         rows::tell(rows, run, &rows::Told::State(state, None))?;
         schedules::ended(rows, run, end)?;
         let attempt = rows::attempt(rows, run, Generation::FIRST)?;
         // One that closed stays as it did.
-        if let Some(closed) = attempt.state.step(Event::Close(how)) {
+        if let Some(closed) = attempt.state.step(Event::Close(how.closed)) {
             rows::set_attempt(rows, run, Generation::FIRST, closed)?;
         }
         rows.emit(OutboxRecord {
@@ -670,6 +725,7 @@ impl Opus {
                 NewRun {
                     person: op.person(),
                     standing: op.standing(),
+                    thread: op.place(tx)?.map(|place| place.thread()),
                     origin: match op.standing() {
                         Some(_) => Origin::Programmatic,
                         None => Origin::Interactive,
@@ -726,11 +782,14 @@ impl Opus {
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
                 artifact: runnable.artifact.digest,
+                most_output: runnable.limits.max_response_size,
                 changes: runnable.changes.as_deref(),
                 function: new.function,
+                input: new.input,
                 origin: new.origin,
                 person: new.person,
                 standing: new.standing,
+                thread: new.thread,
                 under: None,
                 key: new.key,
                 called: None,
@@ -1035,23 +1094,41 @@ mod tests {
     use compendium::{Compendium, Shipped};
     use prima::{Catalog, StandingId, TurnId};
     use sanctum::testing::{
-        AllowGate, Fences, NoQuota, Parts, athanor_of, channel, people, person,
+        AllowGate, Fences, NoQuota, Parts, Rights, athanor_of, channel, people, person,
     };
-    use sanctum::{Caller, Execution, RawCall, TurnClaim};
+    use sanctum::{Caller, Execution, Place, RawCall, TurnClaim};
 
     use super::*;
     use crate::LocusEndpoint;
-    use crate::ops::RunStartArgs;
+    use crate::ops::{
+        RunGet, RunGetAnswer, RunGetArgs, RunHandlers, RunList, RunListAnswer, RunListArgs,
+        RunStartArgs,
+    };
     use crate::testkit::Hosts;
     use crate::testkit::locus::runtime::Runtime;
     use crate::testkit::locus::worker::{SERVICE, root};
 
-    #[tokio::test]
-    async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
+    /// The thread of the turn.
+    fn thread() -> ThreadId {
+        ThreadId::mint(1, [1; 10])
+    }
+
+    struct Turned<S> {
+        opus: Opus,
+        sanctum: Arc<Sanctum>,
+        rights: Rights,
+        /// A step of the turn, by the standing it goes on.
+        step: S,
+    }
+
+    /// A home whose first person holds the shipped entries, and has a turn
+    /// under way that was asked beside a shared thread.
+    async fn with_a_turn() -> Turned<impl Fn(Option<StandingId>) -> Caller> {
         let (me, fences) = (people().seated[0], Fences::default());
-        let (chat, turn) = (StandingId::mint(1, [1; 10]), TurnId::mint(1, [1; 10]));
-        let fence = Generation::FIRST;
-        fences.open(me, Execution::Turn { turn, fence });
+        let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+        let going = Execution::Turn { turn, fence };
+        fences.open(me, going);
+        fences.acts_at(me, going, Place::new(thread(), Some(people().thread)));
         let parts = Parts {
             catalog: crate::ops::declare(Catalog::default()),
             entries: Arc::new(compendium::ports::Facts),
@@ -1059,10 +1136,12 @@ mod tests {
             ..Parts::default()
         };
         let parts = parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]);
-        let sanctum = Arc::new(AllowGate::default().sanctum(parts));
+        let gate = AllowGate::default();
+        let rights = gate.rights.clone();
+        let sanctum = Arc::new(gate.sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
         let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
-        let (compendium, store) = (Arc::new(compendium), sanctum.store().clone());
+        let compendium = Arc::new(compendium);
         let shipped = Shipped::all(&compendium::testkit::seed_folder()).unwrap();
         let filled = compendium::testkit::fill(&compendium, athanor_of(me), &shipped);
         filled.await.unwrap();
@@ -1076,28 +1155,133 @@ mod tests {
             backends: None,
         };
         let opus = Hosts::default().opus(sanctum.clone(), compendium, endpoint);
+        let step = move |standing| Caller::Turn(TurnClaim::new(turn, fence, me, standing));
+        Turned {
+            opus,
+            sanctum,
+            rights,
+            step,
+        }
+    }
 
-        let step = |standing| Caller::Turn(TurnClaim::new(turn, fence, me, standing));
+    #[tokio::test]
+    async fn a_run_is_answered_for_by_the_standing_that_began_whatever_asked_for_it() {
+        let Turned {
+            opus,
+            sanctum,
+            step,
+            ..
+        } = with_a_turn().await;
+        let (me, store) = (people().seated[0], sanctum.store().clone());
+        let chat = StandingId::mint(1, [1; 10]);
         for (caller, began) in [
             (person(me), None),
             (channel(chat, me), Some(chat)),
             (step(None), None),
             (step(Some(chat)), Some(chat)),
         ] {
-            let args = RunStartArgs {
-                entry: EntryRef::parse("r:local.http").unwrap(),
-                function: "api#fetch".to_owned(),
-                input: json::Document::parse("{}").unwrap(),
-            };
-            let call = RawCall::of(&args).unwrap();
-            let call = sanctum.gate().admit::<RunStart>(&caller, call).await;
-            let run = opus.runs().start(call.unwrap()).await.unwrap();
+            let run = starts(&opus, &sanctum, &caller, "{}").await;
             let kept = store.write(Lane::Normal, move |tx| {
                 rows::live(&tx.home::<OpusTables>(), run)
             });
             let kept = kept.await.unwrap().unwrap();
             assert_eq!((kept.person, kept.standing), (me, began));
         }
+    }
+
+    /// A run of `caller`'s that is called with `input`.
+    async fn starts(opus: &Opus, sanctum: &Sanctum, caller: &Caller, input: &str) -> RunId {
+        let args = RunStartArgs {
+            entry: EntryRef::parse("r:local.http").unwrap(),
+            function: "api#fetch".to_owned(),
+            input: json::Document::parse(input).unwrap(),
+        };
+        let call = RawCall::of(&args).unwrap();
+        let call = sanctum.gate().admit::<RunStart>(caller, call).await;
+        opus.runs().start(call.unwrap()).await.unwrap()
+    }
+
+    /// What `caller` is told `run` was called with, among the others and by
+    /// its id, and the thread it came of.
+    async fn told(
+        opus: &Opus,
+        sanctum: &Sanctum,
+        caller: &Caller,
+        run: RunId,
+    ) -> (Option<String>, Option<String>, Option<ThreadId>) {
+        let all = RunListArgs {
+            before: None,
+            named: None,
+            open: None,
+        };
+        let list = RawCall::of(&all).unwrap();
+        let list = sanctum.gate().admit::<RunList>(caller, list).await;
+        let RunListAnswer::Runs { runs, .. } =
+            RunHandlers::list(opus, list.unwrap()).await.unwrap();
+        let get = RawCall::of(&RunGetArgs { run, from: None }).unwrap();
+        let get = sanctum.gate().admit::<RunGet>(caller, get).await;
+        let RunGetAnswer::Run {
+            run: got, input, ..
+        } = RunHandlers::get(opus, get.unwrap()).await.unwrap();
+        let listed = runs.into_iter().find(|it| it.run == run).unwrap();
+        assert_eq!((&listed.input, listed.thread), (&got.input, got.thread));
+        (listed.input, input, got.thread)
+    }
+
+    #[tokio::test]
+    async fn what_a_run_was_called_with_is_told_to_its_person_and_to_no_turn() {
+        let Turned {
+            opus,
+            sanctum,
+            step,
+            ..
+        } = with_a_turn().await;
+        let me = person(people().seated[0]);
+        let short = r#"{"url":"https://a.example/"}"#.to_owned();
+        let long = json!({ "text": "é".repeat(5_000) }).to_string();
+        for given in [&short, &long] {
+            let run = starts(&opus, &sanctum, &me, given).await;
+            let (listed, whole, thread) = told(&opus, &sanctum, &me, run).await;
+            let (listed, whole) = (listed.unwrap(), whole.unwrap());
+            assert_eq!(thread, None);
+            if given == &short {
+                assert_eq!((&listed, &whole), (given, given));
+            } else {
+                // What goes on says so, and none is cut within a character.
+                assert_eq!(listed.chars().count(), 200);
+                assert!((4_090..=4_096).contains(&whole.len()), "{}", whole.len());
+                for cut in [listed, whole] {
+                    assert!(given.starts_with(cut.strip_suffix('…').unwrap()), "{cut}");
+                }
+            }
+            let turn = told(&opus, &sanctum, &step(None), run).await;
+            assert_eq!(turn, (None, None, None));
+        }
+    }
+
+    /// A turn that was asked beside a shared thread calls a run with what
+    /// others said there. When its person's seat is gone, the run says which
+    /// thread of theirs it came of, and nothing of what was said.
+    #[tokio::test]
+    async fn a_run_of_a_turn_keeps_nothing_of_what_it_was_called_with() {
+        let Turned {
+            opus,
+            sanctum,
+            rights,
+            step,
+        } = with_a_turn().await;
+        let me = people().seated[0];
+        let said = r#"{"messages":["they said it among themselves"]}"#;
+        let run = starts(&opus, &sanctum, &step(None), said).await;
+        let its = (None, None, Some(thread()));
+        assert_eq!(told(&opus, &sanctum, &person(me), run).await, its);
+        rights.unseat(me, people().thread);
+        assert_eq!(told(&opus, &sanctum, &person(me), run).await, its);
+        let kept = sanctum.store().write(Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me));
+            Ok::<_, Refusal>(rows::input(&tx.athanor(&grant), run)?)
+        });
+        assert_eq!(kept.await.unwrap(), None);
     }
 
     /// What a test's worker service answers a kill.
@@ -1228,11 +1412,14 @@ mod tests {
                 entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
                 manifest: Digest::of(b"its manifest"),
                 artifact: Digest::of(b"its bytes"),
+                most_output: 1,
                 changes: None,
                 function: "api#fetch",
+                input: &json::read(b"{}").unwrap(),
                 origin: Origin::Interactive,
                 person: me,
                 standing: None,
+                thread: None,
                 under: None,
                 key: None,
                 called: None,
@@ -1471,6 +1658,7 @@ mod tests {
                 let new = || NewRun {
                     person: people().seated[0],
                     standing: None,
+                    thread: None,
                     origin: Origin::Interactive,
                     entry: &entry,
                     function: "api#fetch",
