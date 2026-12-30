@@ -332,6 +332,23 @@ async fn a_turn_asked_by_a_chat_is_none_of_the_browsers() {
 }
 
 #[tokio::test]
+async fn an_empty_chat_message_is_asked_for_in_words() {
+    let (home, teller) = live(Scripted::default());
+    let (me, _) = signs_in(&home, &alice()).await;
+    let (_, chat) = chat(&home, &teller, &me).await;
+    let why = home
+        .send(&chat, "empty", json!({ "body": "" }))
+        .await
+        .unwrap_err();
+    assert_eq!(why.refusal().reason.as_str(), "message_empty");
+    assert_eq!(
+        why.refusal().message,
+        "Write something to send in this chat."
+    );
+    assert!(home.begun().is_none());
+}
+
+#[tokio::test]
 async fn the_next_turn_goes_by_whoever_asked_what_it_answers() {
     let script = Scripted::default()
         .then(Ok(RunState::Running))

@@ -751,6 +751,7 @@ test("what is attached is read here, no more and no larger than a message carrie
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
   const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  assert.equal(made.button("Send").disabled, true);
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   const pick = async (...files: File[]) => {
     kernel.picked = await Promise.all(files.map(async (file) => ({ name: file.name, media: file.type, size: file.size, bytes: await file.arrayBuffer() })));
@@ -764,12 +765,15 @@ test("what is attached is read here, no more and no larger than a message carrie
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
   assert.deepEqual(kernel.picks, Array.from({ length: 3 }, () => ({ accept: [], many: true })));
   made.button("Take x.svg off").click();
-  (made.tagged("textarea")[0] as Page).value = "See attached.";
+  assert.equal(made.button("Send").disabled, false);
   made.button("Send").click();
   await settle();
-  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "See attached.", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
+  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "", attachments: [{ name: "cat.png", media_type: "image/png", base64: "aGk=" }] }]);
+  assert.equal(made.button("Send").disabled, true);
   kernel.says(THREAD, { message: { id: "m1", body: "", at: 1, author: { person: ME }, attachments: [{ name: "cat.png", media_type: "image/png", size: 2 }] } }, 1);
   assert.deepEqual(made.tagged("img").map(({ src }) => src), ["blob:null/1"]);
+  assert.ok(made.tagged("figure")[0]?.textContent.includes("cat.png"));
+  assert.ok(made.tagged("button").every(({ textContent }) => textContent !== "Copy"));
   // One that somebody else sent is named, and its bytes are read once they are asked for.
   kernel.says(THREAD, { message: { id: "m2", body: "", at: 1, author: { aqua: ME }, attachments: [{ name: "dog.png", media_type: "image/png", size: 2000 }] } }, 2);
   assert.ok((made.classed("said")[0] as Page).textContent.includes("dog.png, 2.0 kB"));

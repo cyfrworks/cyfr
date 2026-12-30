@@ -383,6 +383,46 @@ async fn what_is_attached_is_kept_with_its_message_and_told_of() {
     assert_eq!(refused.class(), Class::InvalidArgument);
 }
 
+#[tokio::test]
+async fn a_message_needs_words_or_an_attachment() {
+    let home = home(Scripted::default().then(ended(&says("I got it."))));
+    let caller = person(me());
+    for (key, args) in [
+        ("empty", json!({ "body": "" })),
+        ("blank", json!({ "body": " \n\t", "attachments": [] })),
+    ] {
+        let why = home.send(&caller, key, args).await.unwrap_err();
+        assert_eq!(why.refusal().reason.as_str(), "message_empty");
+    }
+    assert!(home.begun().is_none());
+
+    let png = include_bytes!("../../../../tests/fixtures/canvas_assets/orange.png");
+    let attachment = json!({ "name": "orange.png", "media_type": "image/png", "base64": prima::b64::encode(png) });
+    let args = json!({ "body": "", "attachments": [attachment] });
+    let MessageSendAnswer::Sent {
+        thread, message, ..
+    } = home.send(&caller, "picture", args).await.unwrap();
+    let mut events = home.events(&caller, thread, None).await.unwrap();
+    let aqua::ops::thread::ThreadEvent::Message(posted) = events.next().await.unwrap().data else {
+        panic!("a message")
+    };
+    assert!(posted.body.is_empty());
+    assert_eq!(posted.attachments.unwrap()[0].name, "orange.png");
+    assert_eq!(
+        pieces(&home, &caller, (thread, message, 0)).await[0]
+            .0
+            .as_slice(),
+        png.as_slice()
+    );
+
+    home.carry().await;
+    let asked = home.asked_for(prima::model::CHAT);
+    assert_eq!(
+        asked[0]["request"]["messages"][0]["content"][0]["text"],
+        "Attached file: \"orange.png\"."
+    );
+}
+
 /// As many bytes as one attached file has at most.
 const LARGEST: usize = 458_752 / 4 * 3;
 /// The most of them one answer has.
