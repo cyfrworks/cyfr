@@ -524,18 +524,18 @@ func TestTheUnreadBoundDropsTheKeptStderrWholeNeverItsEnd(t *testing.T) {
 // names a body chose among them, and never a member's value.
 func TestAnErrorNamesAMemberAndNeverAValue(t *testing.T) {
 	for body, named := range map[string]string{
-		`{"version":12,"type":"homes","whatever-the-sender-wrote":1}`: "whatever-the-sender-wrote",
-		`{"version":12,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"c","env_names":["LOCUS_WHATEVER"],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "LOCUS_WHATEVER",
+		`{"version":13,"type":"homes","whatever-the-sender-wrote":1}`: "whatever-the-sender-wrote",
+		`{"version":13,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"c","env_names":["LOCUS_WHATEVER"],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "LOCUS_WHATEVER",
 	} {
 		if _, err := ReadControl([]byte(body)); err == nil || !strings.Contains(err.Error(), named) {
 			t.Errorf("the error of a body naming %s is %v", named, err)
 		}
 	}
 	for body, value := range map[string]string{
-		`{"version":12,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"run vault:secret-value-xyz","env_names":[],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "secret-value-xyz",
-		`{"version":12,"type":"remove_disk","athanor":"ath with VALUEXYZ"}`:                   "VALUEXYZ",
-		`{"version":12,"type":"home","op":"reset","athanor":"a","home_id":"bad id VALUEXYZ"}`: "VALUEXYZ",
-		`{"version":12,"type":"renew","lease_ms":"VALUEXYZ","owners":[]}`:                     "VALUEXYZ",
+		`{"version":13,"type":"sync","owner":{"athanor":"a","server":"s"},"e":1,"lease_ms":1,"idle_ms":1,"programs":[{"name":"p","command":"run vault:secret-value-xyz","env_names":[],"home":"scratch"}],"sealed":{"enc":"AA","ciphertext":"AA"}}`: "secret-value-xyz",
+		`{"version":13,"type":"remove_disk","athanor":"ath with VALUEXYZ"}`:                   "VALUEXYZ",
+		`{"version":13,"type":"home","op":"reset","athanor":"a","home_id":"bad id VALUEXYZ"}`: "VALUEXYZ",
+		`{"version":13,"type":"renew","lease_ms":"VALUEXYZ","owners":[]}`:                     "VALUEXYZ",
 	} {
 		if _, err := ReadControl([]byte(body)); err == nil || strings.Contains(err.Error(), value) {
 			t.Errorf("the error of a body holding %s is %v", value, err)

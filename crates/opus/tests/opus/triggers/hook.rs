@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A reagent that takes a webhook's delivery, `r:local.hook:1.0.0`: a
-//! component that exports what its WIT says, and does nothing.
+//! A reagent that takes a webhook's delivery, `r:local.hook:1.0.0`.
 
-use std::path::Path;
-
-use compendium::Shipped;
-use prima::EntryRef;
-use wit_component::{
-    ComponentEncoder, IndexType, StringEncoding, dummy_module, embed_component_metadata,
-};
-use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
-
-use super::super::support::{Folder, Home};
+use super::super::support::Home;
 
 const WIT: &str = "package local:hook;
 
@@ -53,27 +43,5 @@ pub fn most() -> String {
 
 /// Stores it in the athanor of the home's first person, with `manifest`.
 pub async fn held(home: &Home, manifest: &str) {
-    let root = Folder::new();
-    let version = root.join("entries/local/r/hook/1.0.0");
-    let host = version.join("wit/deps/cyfr-host");
-    std::fs::create_dir_all(&host).unwrap();
-    std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
-    std::fs::write(version.join("wit/world.wit"), WIT).unwrap();
-    let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wit/host.wit");
-    std::fs::copy(ours, host.join("host.wit")).unwrap();
-
-    let mut resolve = Resolve::default();
-    let (package, _) = resolve.push_dir(version.join("wit")).unwrap();
-    let world = resolve.select_world(&[package], Some("hook")).unwrap();
-    let mangling = ManglingAndAbi::Legacy(LiftLowerAbi::Sync);
-    let mut module = dummy_module(&resolve, world, mangling, IndexType::I32);
-    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false).unwrap();
-    let mut encoder = ComponentEncoder::default();
-    encoder.module(&module).unwrap().validate(true);
-    std::fs::write(version.join("reagent.wasm"), encoder.encode().unwrap()).unwrap();
-
-    let entry = EntryRef::parse("r:local.hook:1.0.0").unwrap();
-    let shipped = [Shipped::read(&root, &entry).unwrap()];
-    let filled = compendium::testkit::fill(&home.compendium, home.athanor, &shipped);
-    filled.await.unwrap();
+    home.holds_component("hook", manifest, WIT).await;
 }

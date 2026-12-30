@@ -411,6 +411,8 @@ pub mod door {
         Archived,
         #[serde(rename = "purging")]
         Purging,
+        #[serde(rename = "erased")]
+        Erased,
     }
     ::prima::name_only!(MemberState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -418,6 +420,7 @@ pub mod door {
     pub struct Member {
         pub account: String,
         pub administrator: bool,
+        pub admitted: bool,
         pub bytes: u64,
         pub person: ::prima::PersonId,
         pub state: MemberState,

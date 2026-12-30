@@ -697,6 +697,7 @@ fn ready(db: &Db, terms: &Terms<'_>, claim: Claim) -> Result<Plans, Fault> {
         Ok(holding::keep(db, terms.marks).map_err(stopped("storage_reserve"))?)
     })?;
     schema::views(db, terms.domains).map_err(stopped("views"))?;
+    crate::storage::track(db, db.names.row_bytes()).map_err(stopped("stored_bytes"))?;
     let plans = Plans::compile(db, terms.domains)?;
     match schema::whole(db).map_err(stopped("quick_check"))? {
         Ok(()) => Ok(plans),

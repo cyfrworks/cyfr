@@ -201,13 +201,18 @@ $defs:
   Member:
     type: object
     additionalProperties: false
-    required: [person, account, administrator, state, bytes]
+    required: [person, account, admitted, administrator, state, bytes]
     properties:
       person: { $ref: "#/$defs/PersonId" }
       account: { $ref: "#/$defs/Account" }
+      # Whether this CYFR lets them in, whatever became of what they kept: who
+      # is let in again has nothing here until they sign in.
+      admitted: { type: boolean }
       administrator: { type: boolean }
-      # Of their athanor.
-      state: { type: string, enum: [live, archived, purging] }
+      # Of their athanor. Erased says that it is gone, and that this CYFR has
+      # nothing of what they kept. The disk of their programs goes as soon as
+      # Locus answers, which may be later.
+      state: { type: string, enum: [live, archived, purging, erased] }
       bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Rule:
     type: object
