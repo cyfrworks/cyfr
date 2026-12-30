@@ -174,7 +174,7 @@ impl Home {
     }
 
     /// The call of `O` its person makes, let through.
-    async fn admits<O: Operation>(&self, args: serde_json::Value) -> Admitted<O> {
+    pub(crate) async fn admits<O: Operation>(&self, args: serde_json::Value) -> Admitted<O> {
         let (me, args) = (person(self.me), to_raw_value(&args).unwrap());
         let gate = self.sanctum.gate();
         gate.admit(&me, RawCall::new(args.into())).await.unwrap()

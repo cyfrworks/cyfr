@@ -240,7 +240,11 @@ async fn row_bytes_that_give_way_leave_their_room_to_what_comes() {
     // What is charged for and not stored puts nobody past it.
     let charge = limited.charge(payer, 7).await.unwrap();
     assert_eq!((stored(&store, &cap, payer).await, past().await), (9, 0));
-    drop(charge);
+    // Nor what is staged, though it counts until it is let go of.
+    let staged = limited.stage(athanor_scope(), &charge, b"a video".to_vec());
+    let staged = staged.await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (16, 0));
+    drop((staged, charge));
     let within = allowance.clone();
     let adds = |bytes| {
         let within = within.clone();
