@@ -4,8 +4,10 @@
 // The reagents, tinctures and scrolls a person has: finding one, its versions,
 // what it is built from, and making one.
 
-import type { EntryInspectAnswer } from "./gen/entry.ts";
+import { Pictures, fromBase64, joined, textOf } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
+import { preview } from "./files.ts";
+import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
@@ -96,6 +98,7 @@ export function entry(ground: Ground, named: string): View {
         el("span", { class: "numeric" }, when(stored_at)),
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
+      isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
       page.act("entry.publish", { entry: at(entry, version) }, () => page.feedback("Published.")),
     ));
@@ -107,6 +110,10 @@ export function entry(ground: Ground, named: string): View {
       ),
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),
     ];
+    if (isScroll(entry)) {
+      reader.replaceChildren(...(described ? [held(at(entry, described.version))] : []));
+      parts.push(reader);
+    }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
     // A scroll has no defaults, and nothing runs one.
@@ -126,6 +133,54 @@ export function entry(ground: Ground, named: string): View {
     if (source) parts.push(sources(entry, source));
     parts.push(part("Remove entry", el("p", { class: "quiet" }, "Removes every stored version of this entry."), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
+  }
+
+  const pictures = new Pictures();
+  /** The files of one version of a scroll. */
+  const reader = el("div", {});
+  let over = false;
+  let reading = 0;
+  function held(version: string): HTMLElement {
+    const shown = el("div", { class: "file file-preview", hidden: "" });
+    const show = async (path: string) => {
+      const mine = ++reading;
+      const file = await whole(version, path);
+      if (!file || over || mine !== reading) return;
+      shown.replaceChildren(el("h3", {}, path), el("div", {}, ...preview(file.bytes, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", () => void (shown.hidden = true))));
+      shown.hidden = false;
+      shown.scrollIntoView({ block: "nearest" });
+    };
+    const list = page.list(
+      async (after) => {
+        const answer = await kernel.call("entry.inspect", { entry: version, ...(after ? { after } : {}) });
+        const files = "entry" in answer ? answer.entry.described?.files : undefined;
+        return { items: files?.files ?? [], next: files?.more ? files.files.at(-1)?.path : undefined };
+      },
+      (file) => row(file.path, bytes(file.bytes), button("Read", () => show(file.path))),
+      "This version holds no files.",
+    );
+    return part(`Files of ${version.slice(version.lastIndexOf(":") + 1)}`, list.element, shown);
+  }
+
+  /** A file of the source of `entry`, or of its version where that is named, whole and as it was at one revision. */
+  async function whole(entry: string, path: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; revision: number } | undefined> {
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let first: number | undefined;
+    for (let from: number | undefined = 0; from !== undefined; ) {
+      const start: number = from;
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry, file: path, ...(start > 0 ? { from: start } : {}) }), "That file could not be read.");
+      // A version's file never changes, and has no revision.
+      const piece = answer && ("file" in answer ? answer.file : "held" in answer ? { revision: 0, ...answer.held } : undefined);
+      if (!piece) return undefined;
+      const { content, next, revision } = piece;
+      if (revision !== (first ??= revision)) {
+        page.say("It changed while it was read. Open it again.");
+        return undefined;
+      }
+      parts.push("text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64));
+      from = next;
+    }
+    return { bytes: joined(parts), revision: first ?? 0 };
   }
 
   const logged = el("pre", { class: "log", hidden: "" });
@@ -151,21 +206,14 @@ export function entry(ground: Ground, named: string): View {
     });
     next.hidden = !more;
     async function edit(path: string): Promise<void> {
-      let text = "";
-      let seen = revision;
-      for (let from: number | undefined = 0; from !== undefined; ) {
-        const start: number = from;
-        const answer = await page.does(() => kernel.call("entry.inspect", { entry, file: path, ...(start > 0 ? { from: start } : {}) }));
-        if (!answer || !("file" in answer)) return;
-        if (!("text" in answer.file.content)) return page.say("That file is not text.");
-        text += answer.file.content.text;
-        seen = answer.file.revision;
-        from = answer.file.next;
-      }
+      const file = await whole(entry, path);
+      if (!file) return;
+      const text = textOf(file.bytes);
+      if (text === undefined) return page.say("That file is not text.");
       const area = el("textarea", { rows: "16", class: "source", "aria-label": path, spellcheck: "false" });
       area.value = text;
       const save = button("Save", async () => {
-        const answer = await page.does(() => kernel.call("source.write", { entry, path, at: seen, content: { text: area.value } }));
+        const answer = await page.does(() => kernel.call("source.write", { entry, path, at: file.revision, content: { text: area.value } }));
         if (answer && "changed" in answer) return page.say("It was changed elsewhere since you opened it. Open it again: what you wrote is still here to copy.");
         if (answer) await read();
         return undefined;
@@ -184,5 +232,11 @@ export function entry(ground: Ground, named: string): View {
   }
 
   void read();
-  return { element: page.element };
+  return {
+    element: page.element,
+    end() {
+      over = true;
+      pictures.end();
+    },
+  };
 }

@@ -5,10 +5,11 @@
 //! change it and switch it off, and whoever hands their scrolls to a program
 //! is told which they are.
 
+use compendium::ops::entry::{Content, Files};
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildValidate,
     BuildValidateAnswer, BuildValidateArgs, EntryFork, EntryForkAnswer, EntryForkArgs,
-    EntryHandlers,
+    EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs,
 };
 use compendium::{ActiveScroll, Shipped};
 use prima::Refusal;
@@ -213,6 +214,106 @@ async fn a_scroll_of_ones_own_is_made_from_its_source() {
         (digest(0), digest(1)),
         (Digest::of(b"one"), Digest::of(b"two"))
     );
+}
+
+/// Whoever holds a scroll reads every file of each version of it, whether it is
+/// used or not, and a source of the same name is another thing.
+#[tokio::test]
+async fn the_files_of_each_version_of_a_scroll_are_read() {
+    let home = Home::new();
+    let long = "\u{e9}".repeat(20_000);
+    let of_one: [(&str, &[u8]); 3] = [
+        ("SKILL.md", long.as_bytes()),
+        ("art.bin", b"\xff\0"),
+        ("bin/go", b"#!/bin/sh\n"),
+    ];
+    holds(&home, "s:local.one:1.0.0", &of_one).await;
+    let paths: Vec<_> = (0..70).map(|at| format!("a/{at:02}")).collect();
+    let many = paths.iter().map(|path| (path.as_str(), &b"two"[..]));
+    let many: Vec<_> = many.chain([("SKILL.md", &b"two"[..])]).collect();
+    holds(&home, "s:local.one:1.1.0", &many).await;
+    home.write("s:local.one", 0, &[("SKILL.md", "source")])
+        .await
+        .unwrap();
+
+    let asks = |named: &str, file: Option<&str>, from, after: Option<&str>| {
+        let args = EntryInspectArgs {
+            entry: entry(named),
+            after: after.map(str::to_owned),
+            file: file.map(str::to_owned),
+            from,
+            functions: None,
+            log: None,
+        };
+        let home = &home;
+        async move {
+            let call = home.admit::<EntryInspect>(args).await;
+            EntryHandlers::inspect(&*home.compendium, call).await
+        }
+    };
+    let listed = async |named: &str, after: Option<&str>| {
+        let answer = asks(named, None, None, after).await.unwrap();
+        let EntryInspectAnswer::Entry { described, .. } = answer else {
+            panic!("an entry")
+        };
+        let Files { files, more } = described.unwrap().files.unwrap();
+        let files = files.into_iter().map(|it| (it.path, it.bytes));
+        (files.collect::<Vec<_>>(), more)
+    };
+    let sizes = of_one.map(|(path, bytes)| (path.to_owned(), bytes.len() as u64));
+    // Without a version, the one that is used is described.
+    for named in ["s:local.one", "s:local.one:1.0.0"] {
+        assert_eq!(listed(named, None).await, (sizes.to_vec(), false));
+    }
+    let (first, more) = listed("s:local.one:1.1.0", None).await;
+    assert_eq!((first.len(), more), (64, true));
+    let last = first.last().unwrap().0.clone();
+    let (rest, more) = listed("s:local.one:1.1.0", Some(&last)).await;
+    assert_eq!((rest.len(), more), (7, false));
+
+    let mut read = String::new();
+    let mut from = None;
+    loop {
+        let piece = asks("s:local.one:1.0.0", Some("SKILL.md"), from, None).await;
+        let EntryInspectAnswer::Held {
+            version,
+            content: Content::Text(text),
+            next,
+            ..
+        } = piece.unwrap()
+        else {
+            panic!("a piece of its text")
+        };
+        assert_eq!(version, "1.0.0");
+        read.push_str(&text);
+        from = next;
+        if from.is_none() {
+            break;
+        }
+    }
+    assert!(read == long);
+    let bytes = asks("s:local.one:1.0.0", Some("art.bin"), None, None).await;
+    assert!(matches!(
+        bytes,
+        Ok(EntryInspectAnswer::Held { content: Content::Base64(bytes), .. }) if bytes == "/wA="
+    ));
+    let source = asks("s:local.one", Some("SKILL.md"), None, None).await;
+    assert!(matches!(
+        source,
+        Ok(EntryInspectAnswer::File { content: Content::Text(text), revision: 1, .. }) if text == "source"
+    ));
+
+    let root = crate::seed::release("scrolls", "one", "1.0.0", "");
+    let reagent = Shipped::read(&root, &entry("r:local.one:1.0.0")).unwrap();
+    assert_eq!(home.fill(athanor_of(me()), &[reagent]).await, Ok(1));
+    for (named, why) in [
+        ("s:local.one:1.1.0", "file_not_found"),
+        ("s:local.one:1.2.0", "entry_not_found"),
+        ("r:local.one:1.0.0", "no_files"),
+    ] {
+        let refused = asks(named, Some("art.bin"), None, None).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), why, "{named}");
+    }
 }
 
 /// A scroll with more in it than a source may have is used, and is not made

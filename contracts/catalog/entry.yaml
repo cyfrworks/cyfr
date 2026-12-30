@@ -42,10 +42,11 @@ operations:
     words:
       title: Entries
 
-  # Without a version, the active one is described. With `file`, one file of
-  # the source its person writes; with `log`, what a build said; and with
-  # `functions`, what a reagent does. An answer is within one frame of the
-  # kernel's socket, so what may be longer comes in pieces.
+  # Without a version, the active one is described. With `file`, one file: of
+  # the source its person writes, or, of a scroll at its version, one that
+  # version holds. With `log`, what a build said; and with `functions`, what a
+  # reagent does. An answer is within one frame of the kernel's socket, so what
+  # may be longer comes in pieces.
   entry.inspect:
     summary: One reagent, tincture or scroll, its versions, its source and its last build.
     effect: read
@@ -69,7 +70,8 @@ operations:
         # Where a piece of the file or the log begins: the `next` of the one
         # before.
         from: { type: integer, minimum: 0, maximum: 1048576 }
-        # The last file of the source's page before.
+        # The last file of the page before, of the source and of what is
+        # described.
         after: { $ref: "#/$defs/Path" }
         functions: { type: boolean }
     answers:
@@ -101,6 +103,16 @@ operations:
         properties:
           path: { $ref: "#/$defs/Path" }
           revision: { $ref: "#/$defs/Revision" }
+          content: { $ref: "#/$defs/Content" }
+          next: { $ref: "#/$defs/Next" }
+      # A file of a scroll's version, which never changes.
+      held:
+        type: object
+        additionalProperties: false
+        required: [version, path, content]
+        properties:
+          version: { $ref: "#/$defs/Version" }
+          path: { $ref: "#/$defs/Path" }
           content: { $ref: "#/$defs/Content" }
           next: { $ref: "#/$defs/Next" }
       functions:
@@ -458,6 +470,18 @@ $defs:
       manifest: { x-document: { maxBytes: 65536 } }
       # Of the manifest: what a consent is given to.
       digest: { $ref: "#/$defs/Digest" }
+      # A scroll's, which a program reads.
+      files: { $ref: "#/$defs/Files" }
+  Files:
+    type: object
+    additionalProperties: false
+    required: [files, more]
+    properties:
+      files:
+        type: array
+        maxItems: 64
+        items: { $ref: "#/$defs/File" }
+      more: { type: boolean }
   Stored:
     type: object
     additionalProperties: false

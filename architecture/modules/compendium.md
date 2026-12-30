@@ -181,6 +181,8 @@ Every incoming reagent passes through a strict validation pipeline before storag
 - it has no `.cyfr-pack.json` at its top, a name the keeper keeps;
 - it is a pack: a `SKILL.md`, a `skills/<scroll>/SKILL.md`, or a plugin manifest (`.claude-plugin/`, `.codex-plugin/`, or `.cursor-plugin/plugin.json`).
 
+Every file of a stored scroll version can be read before the version is used: `entry.inspect` at a version lists that version's files, and with `file` answers one of them. Without a version, `file` reads the entry's source.
+
 A scroll mounts at `<name>` in the `local` namespace and at `<namespace>.<name>` in any other. A name holds no `.`, so no two scrolls share a folder, and nothing in a pack chooses one.
 
 ### 4.5 Activation

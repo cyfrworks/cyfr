@@ -486,10 +486,85 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     await settle();
     assert.deepEqual(kernel.asked("entry.deactivate"), [{ entry: named }]);
     // It is read again, and what is off is switched off no more.
-    assert.equal(kernel.asked("entry.inspect").length, 2);
+    assert.equal(kernel.asked("entry.inspect").filter(({ entry }) => entry === named).length, 2);
     assert.equal(form(made, "Switch this off"), undefined);
     assert.equal(form(made, defaults), undefined);
   }
+});
+
+test("each version of a scroll has its files read, whole and as they are, and none is changed there", async () => {
+  const paths = ["skills/a/SKILL.md", "skills/a/art.bin", "skills/a/notes.txt"];
+  const texts: Record<string, string[]> = { "skills/a/SKILL.md": ["---\nname: a\nhooks: {}\n---\n# How to", " begin\n\nRead **this**."], "skills/a/notes.txt": ["---\nname: plain"] };
+  const versions = ["1.0.0", "1.1.0"].map((version) => ({ version, digest: `sha256:${"a".repeat(64)}`, origin: "seed", stored_at: 1 }));
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry, file, from, after }: Json) => {
+      const version = entry.split(":")[2] ?? "1.0.0";
+      if (file?.endsWith(".bin")) return { held: { version, path: file, content: { base64: "/wA=" } } };
+      if (file) return { held: { version, path: file, content: { text: texts[file]?.[from ? 1 : 0] }, ...(!from && texts[file]?.[1] ? { next: 9 } : {}) } };
+      const files = (after ? paths.slice(1) : paths.slice(0, 1)).map((path) => ({ path, bytes: 10 }));
+      return { entry: { entry: "s:local.cyfr", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { files, more: !after } } } };
+    },
+  });
+  const view = entry(on, "s:local.cyfr");
+  const made = await shown(view);
+  const titles = () => made.tagged("h2").map(({ textContent }) => textContent);
+  assert.ok(titles().includes("Files of 1.0.0") && !titles().includes("Source"));
+  made.button("More").click();
+  await settle();
+  const listed = () => made.classed("what").map((row) => row.tagged("strong")[0]?.textContent ?? "").filter((name) => name.startsWith("skills/"));
+  assert.deepEqual(listed(), paths);
+
+  const open = async (path: string) => {
+    const row = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path) as Page;
+    row.button("Read").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return made.classed("file-preview")[0] as Page;
+  };
+  const read = await open("skills/a/SKILL.md");
+  // What it says of itself stands before the text, as it is written.
+  assert.equal(read.tagged("pre")[0]?.textContent, "name: a\nhooks: {}");
+  assert.equal(read.tagged("h1", "h2", "h3", "h4", "h5").at(-1)?.textContent, "How to begin");
+  assert.equal(read.tagged("strong")[0]?.textContent, "this");
+  assert.deepEqual(read.tagged("textarea"), []);
+  assert.equal((await open("skills/a/notes.txt")).tagged("pre")[0]?.textContent, "---\nname: plain");
+  assert.match((await open("skills/a/art.bin")).textContent, /no text and no picture/);
+
+  // One that is not used is read before it is chosen.
+  const stored = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === "1.1.0") as Page;
+  stored.button("Its files").click();
+  await settle();
+  assert.ok(titles().includes("Files of 1.1.0") && !titles().includes("Files of 1.0.0"));
+  await open("skills/a/SKILL.md");
+  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.1.0", file: "skills/a/SKILL.md", from: 9 });
+  assert.deepEqual(kernel.asked("entry.activate"), []);
+  view.end?.();
+});
+
+test("a source file that changes while it is read is not opened to be edited", async () => {
+  let revision = 3;
+  let moves = true;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry, file, from }: Json) => {
+      if (file) return { file: { path: file, revision: from && moves ? ++revision : revision, content: { text: from ? "end" : "begin " }, ...(from ? {} : { next: 6 }) } };
+      return { entry: { entry, versions: [], source: { revision, files: [{ path: "a.md", bytes: 9 }], more: false } } };
+    },
+    "source.write": () => ({ written: { revision: revision + 1 } }),
+  });
+  const made = await shown(entry(on, "s:local.mine"));
+  const edit = async () => {
+    made.button("Edit").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const area = () => made.classed("source")[0] as Page | undefined;
+  await edit();
+  assert.equal(area(), undefined);
+  assert.match(made.textContent, /changed while it was read/);
+  moves = false;
+  await edit();
+  assert.equal(area()?.value, "begin end");
+  made.button("Save").click();
+  await settle();
+  assert.deepEqual(kernel.asked("source.write"), [{ entry: "s:local.mine", path: "a.md", at: 4, content: { text: "begin end" } }]);
 });
 
 test("a form announces its own error and Cancel or Escape returns focus to its summary", async () => {

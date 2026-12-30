@@ -15,6 +15,7 @@ use sanctum::{Admitted, Repeat};
 use crate::activation::Follows;
 use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
+use crate::bundle;
 use crate::entries;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
@@ -27,6 +28,7 @@ use crate::ops::{
 };
 use crate::registry::Published;
 use crate::rows::{self, CORRUPT, NOT_FOUND};
+use crate::scroll::SCROLL_BOUNDS;
 use crate::sources::{self, SourceWritten, Sources};
 use crate::version::Origin;
 use crate::{Compendium, Core};
@@ -35,6 +37,11 @@ const NO_FUNCTIONS: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_functions"),
     "Only a reagent has functions.",
+);
+const NO_FILES: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("no_files"),
+    "Only a scroll's version has files to read. Name the entry without a version for its source.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -53,7 +60,7 @@ const PUBLIC: &str = "Anyone can get this from the registry once it is published
 /// The most bytes of a file or a log one answer has: written as JSON, no
 /// text of so many is longer than a frame of the kernel's socket.
 const PIECE_BYTES: usize = 32 * 1024;
-/// The most files of a source and versions of an entry one answer lists.
+/// The most files of a tree and versions of an entry one answer lists.
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
 
@@ -78,6 +85,32 @@ fn piece(bytes: &[u8], from: Option<u64>) -> Result<(Piece<'_>, Option<u64>), Re
 enum Piece<'b> {
     Text(&'b str),
     Bytes(&'b [u8]),
+}
+
+/// The piece of the file `bytes` that begins at `from`, as an answer has it, and
+/// where the next one begins.
+fn content(bytes: &[u8], from: Option<u64>) -> Result<(entry::Content, Option<u64>), Refusal> {
+    let (piece, next) = piece(bytes, from)?;
+    let content = match piece {
+        Piece::Text(text) => entry::Content::Text(text.to_owned()),
+        Piece::Bytes(bytes) => entry::Content::Base64(b64::encode(bytes)),
+    };
+    Ok((content, next))
+}
+
+/// The page of `files`, each a path and its size and in the order of their
+/// paths, that follows the one at `after`, and whether there are more.
+fn page<'f>(
+    files: impl Iterator<Item = (&'f str, u64)>,
+    after: Option<&str>,
+) -> (Vec<entry::File>, bool) {
+    let mut later = files.filter(|(path, _)| after.is_none_or(|after| *path > after));
+    let file = |(path, bytes): (&str, u64)| entry::File {
+        bytes,
+        path: path.to_owned(),
+    };
+    let listed = later.by_ref().take(FILES).map(file).collect();
+    (listed, later.next().is_some())
 }
 
 /// A stored text as the document it was read as.
@@ -145,6 +178,7 @@ fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
+    after: Option<&str>,
 ) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
@@ -161,8 +195,14 @@ fn described(
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
     let describe = |held: rows::Held| {
+        let files = held.scroll.as_ref().map(|files| {
+            let files = files.iter().map(|it| (it.path.as_str(), it.size));
+            let (files, more) = page(files, after);
+            entry::Files { files, more }
+        });
         Ok::<_, Refusal>(entry::Described {
             digest: held.manifest.digest.to_string(),
+            files,
             manifest: document(&held.manifest.canonical)?,
             version: held.manifest.entry.version().unwrap_or_default().to_owned(),
         })
@@ -202,6 +242,7 @@ async fn inspect(
     let (from, after) = (call.args().from, call.args().after.clone());
     let read = core.store().read(move |tx| {
         let rows = tx.athanor(&call.enter(tx)?);
+        let after = call.args().after.as_deref();
         let asked = &call.args().entry;
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
@@ -209,6 +250,15 @@ async fn inspect(
             return Ok(Read::Log(build, row.ok_or(NO_BUILD)?.log));
         }
         if let Some(path) = &call.args().file {
+            if let Some(version) = asked.version() {
+                let held = of.held(&rows, asked)?;
+                let files = held.scroll.as_ref().ok_or(NO_FILES)?;
+                if !files.iter().any(|it| it.path == *path) {
+                    return Err(sources::NO_FILE);
+                }
+                let archive = held.blob(&rows);
+                return Ok(Read::Held(version.to_owned(), path.clone(), archive));
+            }
             let tree = sources::needed(&rows, asked)?;
             return Ok(Read::File(path.clone(), tree));
         }
@@ -218,7 +268,7 @@ async fn inspect(
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source) = described(&of, &rows, asked)?;
+        let (answer, source) = described(&of, &rows, asked, after)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {
@@ -242,11 +292,7 @@ async fn inspect(
         Read::File(path, tree) => {
             let mut files = Sources::files(&core, &tree.files).await?;
             let bytes = files.remove(&path).ok_or(sources::NO_FILE)?;
-            let (piece, next) = piece(&bytes, from)?;
-            let content = match piece {
-                Piece::Text(text) => entry::Content::Text(text.to_owned()),
-                Piece::Bytes(bytes) => entry::Content::Base64(b64::encode(bytes)),
-            };
+            let (content, next) = content(&bytes, from)?;
             Ok(EntryInspectAnswer::File {
                 content,
                 next,
@@ -254,18 +300,27 @@ async fn inspect(
                 revision: tree.revision.0,
             })
         }
+        Read::Held(version, path, archive) => {
+            let mut files = bundle::read(&core.bytes(&archive).await?, SCROLL_BOUNDS)?;
+            let bytes = files.remove(&path).ok_or(CORRUPT)?;
+            let (content, next) = content(&bytes, from)?;
+            Ok(EntryInspectAnswer::Held {
+                content,
+                next,
+                path,
+                version,
+            })
+        }
         Read::Entry(mut answer, tree) => {
             if let (Some(tree), EntryInspectAnswer::Entry { source, .. }) = (tree, &mut *answer) {
                 let files = Sources::files(&core, &tree.files).await?;
-                let file = |(path, bytes): (String, Vec<u8>)| entry::File {
-                    bytes: bytes.len() as u64,
-                    path,
-                };
-                let is_later = |path: &String| after.as_ref().is_none_or(|after| path > after);
-                let mut later = files.into_iter().filter(|(path, _)| is_later(path));
+                let files = files
+                    .iter()
+                    .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
+                let (files, more) = page(files, after.as_deref());
                 *source = Some(entry::Source {
-                    files: later.by_ref().take(FILES).map(file).collect(),
-                    more: later.next().is_some(),
+                    files,
+                    more,
                     revision: tree.revision.0,
                 });
             }
@@ -278,6 +333,8 @@ async fn inspect(
 enum Read {
     Entry(Box<EntryInspectAnswer>, Option<sources::Tree>),
     File(String, sources::Tree),
+    /// Of which version of a scroll, the file's path, and that version's files.
+    Held(String, String, arca::BlobRef),
     /// Of which version, and its functions as they are stored.
     Functions(String, String),
     Log(prima::RunId, Option<arca::BlobRef>),
