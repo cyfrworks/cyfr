@@ -1334,7 +1334,7 @@ test("the registry on the screen is the one that is asked, for a search and each
   part.button("Get").click();
   await settle();
   assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: MINE }]);
-  assert.equal(made.classed("feedback")[0]?.textContent, `You have ${one.entry} now. Choose it under Details to use it.`);
+  assert.deepEqual(made.classed("feedback").map(({ textContent }) => textContent).filter(Boolean), [`You have ${one.entry} now. Choose it under Details to use it.`]);
   part.button("Search").click();
   await settle();
   assert.deepEqual(asked(), { registry: MINE, text: "rain" });
