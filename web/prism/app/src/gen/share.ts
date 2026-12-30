@@ -24,6 +24,7 @@ export interface Caps {
 }
 
 export interface Offered {
+  name: string;
   owner: PersonId;
   share: ShareId;
   subject: Subject;

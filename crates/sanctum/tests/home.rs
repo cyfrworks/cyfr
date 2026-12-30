@@ -1510,7 +1510,7 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     // It is known by its name before its id, and the digest nobody reads is
     // the last of it.
     let at = |label| facts.iter().position(|fact| fact.0 == label);
-    let on = format!("OpenAI ({KEY})");
+    let on = format!("“OpenAI” ({KEY})");
     assert_eq!(facts[at("Name").unwrap()].1, "OpenAI");
     assert_eq!(facts[at("On").unwrap()].1, on);
     assert!(at("Name") < at("On"), "{facts:?}");

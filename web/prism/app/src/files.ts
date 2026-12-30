@@ -11,7 +11,7 @@ import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, Page, Rows, bytes, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -37,7 +37,7 @@ function folder(ground: Ground, at: string): View {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
       return { items: files.files, next: files.next };
     },
-    (listed, again) => {
+    (listed, again, called) => {
       if ("folder" in listed) {
         const inner = `${at}${listed.folder}/`;
         // Everything in it goes: how much that is is said first, and only that goes.
@@ -45,10 +45,10 @@ function folder(ground: Ground, at: string): View {
           const counted = await kernel.call("file.list", { folder: inner, whole: true }).catch((error: unknown) => ({ trouble: why(error, "What is in this folder could not be counted.") }));
           if ("trouble" in counted) return counted;
           const { whole } = counted.files;
-          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
+          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest };
           return {
             instead() {
-              page.feedback(`${listed.folder}/ is gone already.`);
+              page.feedback(`${called} is gone already.`);
               again();
             },
           };
@@ -56,13 +56,13 @@ function folder(ground: Ground, at: string): View {
         const remove = async (whole: string) => {
           if (await page.does(() => kernel.call("file.delete", { path: inner, whole }))) again();
         };
-        return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: inner })), sure(words("file.delete").title, remove, { look, reads: "Counting what is in it…" }));
+        return row(called, pill("Folder"), button("Open", () => go({ page: "files", path: inner })), sure(words("file.delete").title, remove, { look, reads: "Counting what is in it…" }));
       }
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
       const isLook = path === APPEARANCE_PATH;
       return row(
-        name,
+        called,
         el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at)), isLook && el("span", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
@@ -71,6 +71,7 @@ function folder(ground: Ground, at: string): View {
       );
     },
     "This folder is empty.",
+    (listed) => ("folder" in listed ? [`${listed.folder}/`, `${listed.folder}/`] : [listed.file.name, listed.file.name]),
   );
   /** What is called `name` here. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
   const stood = (name: string, anew: () => Promise<boolean>, says: (size: number) => string) => {
@@ -310,16 +311,14 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    shown.replaceChildren(
-      ...found.map(({ offer, files, from, to, state, expires_at }) => {
-        const open = state === "offered";
-        const mine = from === people.me?.person;
-        const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
-        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
-        return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
-      }),
-      ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
-    );
+    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No files are offered in this thread."));
+    const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
+      const open = state === "offered";
+      const mine = from === people.me?.person;
+      const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+      return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
+    }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
+    rows.set(found);
   };
   const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: byWords.read(files) }), async () => {
     await read();

@@ -132,7 +132,7 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
 }
 
 /** The shared threads to choose among, and those put away too where `all` are wanted, by what each is called as that is asked. */
-export async function sharedChoices(ground: Ground, all = false): Promise<() => Choice[]> {
+export async function sharedChoices(ground: Ground, all = false): Promise<() => readonly Choice[]> {
   const threads = [...(await shared(ground))].filter(([, { archived }]) => all || !archived).map(([thread, sits]) => ({ thread, ...sits }));
   return () => sharedThreads(threads, (person) => ground.people.name(person));
 }
@@ -597,6 +597,11 @@ export class Threads {
       this.#links.set(place.thread ?? "today", made);
       return made;
     };
+    /** When each of `rows` that reads as another does was begun, by its words: those that were begun in one moment are numbered. */
+    const since = (rows: readonly Choice[]): ReadonlyMap<string, string> => {
+      const alike = rows.filter(([, words]) => rows.filter(([, other]) => other === words).length > 1);
+      return new Map(apart(alike.map(([id]) => [id, `Begun ${begun(id)}`])));
+    };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
     // A group says who else sits there, so that two of one title are told apart, and when it was begun where another reads the same.
     const shared = (ids: string[]) => {
@@ -605,12 +610,12 @@ export class Threads {
         const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
         return { id, label: title ?? seat ?? "Shared thread", seat, isPair: other !== undefined };
       });
-      return rows.map(({ id, label, seat, isPair }) => {
-        const alike = isPair ? [] : rows.filter((other) => !other.isPair && other.label === label && other.seat === seat);
-        // Those that were begun in one moment are numbered.
-        const since = alike.length > 1 ? apart(alike.map(({ id }) => [id, `Begun ${begun(id)}`]), []).find(([of]) => of === id)?.[1] : "";
-        return open(label, { page: "thread", thread: id }, isPair ? "person" : "shared", seat, isPair, since);
-      });
+      const groups = since(rows.filter(({ isPair }) => !isPair).map(({ id, label, seat }) => [id, `${label}, with ${seat}`]));
+      return rows.map(({ id, label, seat, isPair }) => open(label, { page: "thread", thread: id }, isPair ? "person" : "shared", seat, isPair, groups.get(id)));
+    };
+    const mine = (threads: readonly Thread[], called: (thread: Thread) => string) => {
+      const alike = since(threads.map((thread) => [thread.id, called(thread)]));
+      return threads.map((thread) => open(called(thread), { page: "thread", thread: thread.id }, "threads", undefined, false, alike.get(thread.id)));
     };
     const daily = open("Today", { page: "thread" }, "today");
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
@@ -632,8 +637,8 @@ export class Threads {
     }
     const called = (id: string) => this.#said.get(id)?.title ?? "No title";
     const groups = [
-      group("Your threads", of("workspace").map(({ id }) => open(called(id), { page: "thread", thread: id }, "threads"))),
-      group("With your crew", of("crew").map(({ id, member }) => open(member ? `${called(id)} (${member})` : called(id), { page: "thread", thread: id }, "threads"))),
+      group("Your threads", mine(of("workspace"), ({ id }) => called(id))),
+      group("With your crew", mine(of("crew"), ({ id, member }) => (member ? `${called(id)} (${member})` : called(id)))),
       group("Shared threads", shared(sits)),
       group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];

@@ -39,7 +39,7 @@ operations:
     comes_to: { shared: done }
     words:
       title: Share this
-      sentence: They can use it. It stays yours, and you can stop sharing at any time.
+      sentence: They can use it and read what you call it, and never see what it holds. It stays yours, and you can stop sharing at any time.
       labels: { subject: What, audience: Shared with, caps: Uses a day }
 
   share.audience:
@@ -71,8 +71,8 @@ operations:
     comes_to: { shared: done }
     words:
       title: Change who this is shared with
-      sentence: They can use it. It stays yours, and you can stop sharing at any time.
-      labels: { share: Share, audience: Shared with }
+      sentence: They can use it and read what you call it, and never see what it holds. It stays yours, and you can stop sharing at any time.
+      labels: { share: What, audience: Shared with }
 
   share.revoke:
     summary: Stop sharing a credential of yours.
@@ -132,7 +132,8 @@ operations:
             type: array
             maxItems: 100
             items: { $ref: "#/$defs/Share" }
-          # What others share with you. Whose it is, and nothing of its use.
+          # What others share with you. What it is called and whose it is, and
+          # nothing of its use.
           offered:
             type: array
             maxItems: 100
@@ -225,8 +226,10 @@ $defs:
   Offered:
     type: object
     additionalProperties: false
-    required: [share, subject, owner]
+    required: [share, subject, name, owner]
     properties:
       share: { $ref: "#/$defs/ShareId" }
       subject: { $ref: "#/$defs/Subject" }
+      # What its owner calls it, which their card told them is read here.
+      name: { type: string, minLength: 1, maxLength: 80 }
       owner: { $ref: "#/$defs/PersonId" }

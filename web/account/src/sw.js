@@ -11,7 +11,7 @@
 // the registry always go to the network.
 
 const CACHE = "cyfr-account-v1"
-const FILES = ["new", "sign", "add", "recover", "devices", "account.js", "account.css"]
+const FILES = ["new", "sign", "add", "recover", "devices", "publishing", "account.js", "account.css"]
 const NETWORK_MS = 3000
 
 const kept = (url) => url.origin === self.location.origin && FILES.some((file) => new URL(file, self.registration.scope).pathname === url.pathname)

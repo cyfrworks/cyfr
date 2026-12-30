@@ -636,12 +636,12 @@ async fn a_pairing_is_signed_for_with_everything_it_uses_shown() {
         (Platform::Telegram, None),
         (
             Platform::Slack,
-            Some(("Connects with", format!("slack-app ({OPENER})"))),
+            Some(("Connects with", format!("“slack-app” ({OPENER})"))),
         ),
         (Platform::Discord, None),
         (
             Platform::WhatsApp,
-            Some(("Signed with", format!("meta-secret ({SIGNER})"))),
+            Some(("Signed with", format!("“meta-secret” ({SIGNER})"))),
         ),
     ] {
         let card = asked(home.pair(&me, raw(pairing(platform))).await);
@@ -649,7 +649,7 @@ async fn a_pairing_is_signed_for_with_everything_it_uses_shown() {
         let sentence = shown.sentence.unwrap();
         let reads = format!("{} can read every message", platform.name());
         assert!(sentence.contains(&reads), "{sentence}");
-        let bot = format!("telegram-studio ({BOT})");
+        let bot = format!("“telegram-studio” ({BOT})");
         let mut expected = vec![("Bot", &*bot), ("Chat app", platform.word())];
         expected.extend(beside.as_ref().map(|(label, named)| (*label, &**named)));
         expected.sort_unstable();
@@ -680,7 +680,7 @@ async fn a_name_that_reads_like_a_credentials_id_is_shown_as_it_was_written() {
     assert_eq!(facts(card).await, [("Name".to_owned(), BOT.to_owned())]);
     let card = asked(home.put(&me, raw(a_key(BOT, "api_key", KEY, 1))).await);
     let shown = facts(card).await;
-    for (label, says) in [("Name", BOT.to_owned()), ("On", format!("{BOT} ({KEY})"))] {
+    for (label, says) in [("Name", BOT.to_owned()), ("On", format!("“{BOT}” ({KEY})"))] {
         assert!(shown.contains(&(label.to_owned(), says)), "{shown:?}");
     }
 }

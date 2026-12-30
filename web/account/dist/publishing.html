@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 CYFR Works Inc. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Publishing keys</title>
+<link rel="stylesheet" href="account.css">
+<script src="account.js" defer></script>
+</head>
+<body data-page="publishing">
+<header><span class="mark">CYFR</span></header>
+<main>
+<section id="refused" hidden>
+<h1>This page cannot continue</h1>
+<p id="refused-text"></p>
+</section>
+<section id="ask" hidden>
+<h1>Publishing keys</h1>
+<p>A CYFR publishes under your name with one of these. Your passkey is asked for twice.</p>
+<div class="actions"><button type="button" class="primary" id="open">Use your passkey</button></div>
+<p class="error" id="ask-error" role="alert" hidden></p>
+<p>No passkey on this device? <a href="recover">Use your recovery code</a>.</p>
+</section>
+<section id="list" hidden>
+<h1>Publishing keys</h1>
+<p>A CYFR publishes under your name with one of these. Whoever has it can publish too.</p>
+<ul class="keys" id="keys"></ul>
+<p class="hint" id="no-keys" hidden>You have no publishing key.</p>
+<p class="hint">A key ends by itself after a year without use, unless it is the last one used for its name. Replacing everything with your recovery code ends all of them. Removing a passkey or a device ends none.</p>
+<div id="make" hidden>
+<h2>Make a key</h2>
+<label for="label">Name of the key</label>
+<input id="label" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+<label for="namespace">Publish as</label>
+<select id="namespace"></select>
+<div class="actions"><button type="button" class="primary" id="make-key">Make a key</button></div>
+</div>
+<p id="no-name" hidden>To publish, <a href="new">get your @name</a> first.</p>
+<p class="error" id="list-error" role="alert" hidden></p>
+<div class="actions"><button type="button" id="look" hidden>Look again</button></div>
+</section>
+<section id="made" hidden>
+<h1>Copy it now</h1>
+<p>It is shown this once. In your CYFR, store it as a registry login, then choose it in Settings, under Registries.</p>
+<p class="code account" id="key"></p>
+<div class="actions">
+<button type="button" id="copy">Copy</button>
+<button type="button" class="primary" id="saved">I saved it</button>
+</div>
+</section>
+</main>
+<footer>
+<a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+<a href="/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+</footer>
+</body>
+</html>

@@ -6,54 +6,36 @@
 // operation (`cyfr-registry-request/v2`), the
 // answer for one handle (`cyfr-handle/v1`) and the
 // error envelope a refusal comes in. At an account's birth the page signs
-// `policy.accept` and `handle.claim` with the recovery key; a CYFR hands a
-// passkey a request to sign (`readToSign`) through /account/sign.
+// `policy.accept` and `handle.claim` with the recovery key; the publishing keys
+// page signs `tokens.*` with the person's passkey, and reads their answers
+// (`tokensAnswer`). No other page signs for the registry, and none signs a
+// request that somebody else wrote.
 
-import {Refusal, b64, binary, check, fields, isHost, isIdentifier, isDirectoryUrl, isMs, isObject, jcs, utf8} from "./encoding.js"
+import {Refusal, b64, check, fields, isHost, isIdentifier, isDirectoryUrl, isObject, jcs, utf8} from "./encoding.js"
 
 export const PROTOCOL = "cyfr-registry-request/v2"
 export const HANDLE_PROTOCOL = "cyfr-handle/v1"
 export const MAX_BYTES = 16384
-export const NONCE_BYTES = 16
 export const LIFETIME_MS = 120000
 
 /** The route the registry takes each operation at. */
 export const ROUTES = {
   "handle.claim": "/v1/namespaces/personal/claim",
-  "policy.accept": "/v1/legal/accept"
+  "policy.accept": "/v1/legal/accept",
+  "tokens.mint": "/v1/tokens/mint",
+  "tokens.list": "/v1/tokens/list",
+  "tokens.revoke": "/v1/tokens/revoke"
 }
 
-const ENVELOPE = ["protocol", "registry", "operation", "identifier", "nonce", "expires_at", "body"]
 const PERSONAL = /^[a-z0-9]+(-[a-z0-9]+)*$/
 const PUBLISHER_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 const LABEL = /^[\x20-\x7E]{1,64}$/
-const BLANK = /^[ \t\r\n]*$/
+const TOKEN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const TOKEN = /^cyfr_pt_[a-z2-7]{52}$/
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
 
-// Text as Prima's text fields hold it: non-empty, at most `max` UTF-8
-// bytes, no control character.
-const control = (value) => Array.from(value).some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)
-const text = (max) => (value) => typeof value === "string" && value !== "" && utf8(value).length <= max && !control(value)
 const slug = (value) =>
   typeof value === "string" && value.includes(".") && value.length <= 253 && value.split(".").every((label) => PUBLISHER_LABEL.test(label))
-
-// Each operation's body keys, each value checked by its key.
-const BODIES = {
-  "handle.claim": ["handle"],
-  "tokens.mint": ["label"],
-  "policy.accept": ["policy_version"],
-  "appeal.file": ["action_type", "action_ref", "argument"],
-  "publisher.claim": ["slug"],
-  "publisher.verify": ["slug", "label"]
-}
-const VALID = {
-  handle: (value) => isHandle(value),
-  label: (value) => typeof value === "string" && LABEL.test(value),
-  policy_version: text(128),
-  action_type: (value) => value === "takedown" || value === "ban",
-  action_ref: text(256),
-  argument: (value) => typeof value === "string" && utf8(value).length <= 4000 && !BLANK.test(value),
-  slug
-}
 
 /** Every refusal the registry writes: CYFR's name by the registry's code. */
 export const REFUSALS = {
@@ -83,6 +65,8 @@ export const REFUSALS = {
   DNS_TIMEOUT: "dns_timeout",
   POLICY_ACCEPTANCE_REQUIRED: "policy_required",
   RATE_LIMITED: "rate_limited",
+  NOT_YOUR_NAMESPACE: "not_your_namespace",
+  TOKEN_NOT_FOUND: "token_not_found",
   HANDLE_NOT_FOUND: "handle_not_found"
 }
 
@@ -91,28 +75,9 @@ export function isHandle(value) {
   return typeof value === "string" && value.length <= 39 && PERSONAL.test(value)
 }
 
-/**
- * Read the request a CYFR hands a passkey to sign: every field but
- * `signer` and `sig`, a known operation and exactly its body. Throws a
- * `Refusal` for anything else.
- */
-export function readToSign(map) {
-  if (!isObject(map)) throw new Refusal("request_malformed")
-  fields(map, ENVELOPE)
-  jcs(map)
-  check(map, "protocol", (value) => typeof value === "string")
-  check(map, "registry", isHost)
-  check(map, "operation", (value) => typeof value === "string")
-  check(map, "identifier", isIdentifier)
-  binary(map, "nonce", NONCE_BYTES)
-  check(map, "expires_at", isMs)
-  check(map, "body", isObject)
-  if (map.protocol !== PROTOCOL) throw new Refusal("wrong_protocol")
-  const keys = BODIES[map.operation]
-  if (!keys) throw new Refusal("unknown_operation")
-  fields(map.body, keys)
-  for (const key of keys) check(map.body, key, VALID[key])
-  return map
+/** Whether `value` is a name a person can give a publishing key: 1 to 64 printable ASCII characters. */
+export function isLabel(value) {
+  return typeof value === "string" && LABEL.test(value)
 }
 
 /** A request to sign, unsigned, from its fields; `nonce` as its 16 bytes. */
@@ -204,6 +169,57 @@ export function handleAnswer(bytes, handle, registry) {
   }
   const {protocol: _protocol, ...result} = answer
   return {answer: result}
+}
+
+// The members of each answer about tokens, and of a token in it.
+const LISTED = ["id", "label", "namespace", "created_at"]
+const isNamespace = (value) => isHandle(value) || slug(value)
+const isId = (value) => typeof value === "string" && TOKEN_ID.test(value)
+const listed = (token, more = {}) => {
+  const {last_used_at: used, ...rest} = token
+  fields(rest, [...LISTED, ...Object.keys(more)])
+  const time = (value) => typeof value === "string" && TIME.test(value)
+  check(token, "id", isId)
+  check(token, "label", isLabel)
+  check(token, "namespace", isNamespace)
+  check(token, "created_at", time)
+  if (used !== undefined) check(token, "last_used_at", time)
+  for (const [key, valid] of Object.entries(more)) check(token, key, valid)
+}
+const TOKENS = {
+  "tokens.mint": (answer) => listed(answer, {token: (value) => typeof value === "string" && TOKEN.test(value)}),
+  "tokens.list": (answer) => {
+    fields(answer, ["namespaces", "tokens"])
+    for (const all of [check(answer, "namespaces", Array.isArray), check(answer, "tokens", Array.isArray)]) for (const one of all) if (!isObject(one)) throw new Refusal("malformed_answer")
+    for (const {role, ...held} of answer.namespaces) {
+      fields(held, ["namespace", "kind"])
+      check(held, "namespace", held.kind === "personal" ? isHandle : slug)
+      if (held.kind === "personal" ? role !== undefined : held.kind !== "publisher" || !["admin", "member"].includes(role)) throw new Refusal("malformed_answer")
+    }
+    for (const token of answer.tokens) listed(token)
+  },
+  "tokens.revoke": (answer) => {
+    fields(answer, ["id"])
+    check(answer, "id", isId)
+  }
+}
+
+/**
+ * Read the registry's answer to the signed `operation` about tokens:
+ * `{answer}`, or `{error}`, the envelope's refusal or "malformed_answer".
+ */
+export function tokensAnswer(bytes, operation) {
+  const answer = parse(bytes)
+  if (isObject(answer) && Object.hasOwn(answer, "errors")) return {error: refusal(bytes)}
+  try {
+    if (!isObject(answer)) throw new Refusal("malformed_answer")
+    jcs(answer)
+    TOKENS[operation](answer)
+  } catch (error) {
+    if (error instanceof Refusal) return {error: "malformed_answer"}
+    throw error
+  }
+  return {answer}
 }
 
 function parse(bytes) {

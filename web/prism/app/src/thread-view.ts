@@ -15,7 +15,7 @@ import { Cards, cardView } from "./cards.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, icon, isCovered, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
-import { givenAt } from "../../shared/src/names.ts";
+import { apart, givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, Unanswered } from "./gen/thread.ts";
@@ -288,7 +288,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       readers.replaceChildren(alone ? aquaFace() : symbol("shared"), alone ? "Only you and your Aqua read this" : "Everyone here reads this");
     }
     chosen.hidden = carried.length === 0 && !picking;
-    chosen.replaceChildren(...carried.map((file) => button(`${file.name} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${file.name} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : []));
+    // Two files may have one name: each is known by where it lies.
+    const names = apart(carried.map(({ name }, nth) => [String(nth).padStart(6, "0"), name]));
+    chosen.replaceChildren(...carried.map((file, nth) => button(`${names[nth]?.[1]} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${names[nth]?.[1]} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : []));
     // What goes with the words is said above them, with the way to leave it out.
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;

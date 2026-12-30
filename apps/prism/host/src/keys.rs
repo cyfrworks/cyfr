@@ -375,13 +375,7 @@ mod tests {
             prima::json::read(request.as_bytes()).unwrap()
         };
         let sign_in = SignInRequest::read(&value("sign_in"), &home(), 1).unwrap();
-        for name in ["confirm", "registry"] {
-            assert_eq!(
-                SignInRequest::read(&value(name), &home(), 1),
-                None,
-                "{name}"
-            );
-        }
+        assert_eq!(SignInRequest::read(&value("confirm"), &home(), 1), None);
         let elsewhere = Home::parse("https://bob.example").unwrap();
         assert_eq!(SignInRequest::read(&value("sign_in"), &elsewhere, 1), None);
         let ends = sign_in.0.expires_at;

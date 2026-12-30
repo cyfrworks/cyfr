@@ -260,8 +260,9 @@ $defs:
       # Which of the lines a line is: one of `secret` asks to disclose one.
       line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
       # What exactly would be done, as it would be sent: on an ask, for as
-      # long as it waits. An outsider's text.
-      payload: { type: string, minLength: 1, maxLength: 4096 }
+      # long as it waits. An outsider's text, of 4,096 characters at most, with
+      # what nobody would see in it spelled out.
+      payload: { type: string, minLength: 1, maxLength: 6144 }
   Fact:
     type: object
     additionalProperties: false
@@ -288,7 +289,7 @@ $defs:
       # Who asks: a reagent by its reference, your Aqua, or any reagent.
       caller: { type: string, minLength: 1, maxLength: 200 }
       # What it is an answer about, in one line.
-      about: { type: string, minLength: 1, maxLength: 255 }
+      about: { type: string, minLength: 1, maxLength: 3700 }
       # Whether its person may have it be for any reagent (`system.broaden`).
       may_be_for_any: { type: boolean }
       # When it ends by itself. One without is good until it is forgotten.

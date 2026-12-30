@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Builds the account pages into dist/, which is tracked: one script, its
-// service worker, five pages and a stylesheet, which an account service serves
+// service worker, six pages and a stylesheet, which an account service serves
 // at /account/*. A home serves none of them.
 //
 //   node build.mjs           writes dist/
@@ -30,7 +30,7 @@ const built = async () => {
     entryPoints: [
       { in: "main.js", out: "account" },
       { in: "sw.js", out: "sw" },
-      ...["new", "sign", "add", "recover", "devices"].map((page) => `${page}.html`),
+      ...["new", "sign", "add", "recover", "devices", "publishing"].map((page) => `${page}.html`),
       "account.css",
     ],
     bundle: true,

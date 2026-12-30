@@ -15,9 +15,9 @@
     for (const byte of view) binary2 += String.fromCharCode(byte);
     return btoa(binary2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
-  function fromB64url(text2) {
-    if (typeof text2 !== "string" || !/^[A-Za-z0-9_-]*$/.test(text2)) throw new TypeError("not unpadded base64url");
-    const base64 = text2.replace(/-/g, "+").replace(/_/g, "/");
+  function fromB64url(text) {
+    if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text)) throw new TypeError("not unpadded base64url");
+    const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
     const binary2 = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
     const bytes2 = new Uint8Array(binary2.length);
     for (let i = 0; i < binary2.length; i++) bytes2[i] = binary2.charCodeAt(i);
@@ -49,7 +49,7 @@
   var ORIGIN = /^(https?):\/\/([^/:?#@]+)(?::(0|[1-9][0-9]{0,4}))?/;
   var MAX_URL_BYTES = 2048;
   var MAX_HOME_BYTES = 300;
-  var utf8 = (text2) => new TextEncoder().encode(text2);
+  var utf8 = (text) => new TextEncoder().encode(text);
   var b64 = b64url;
   function unb64(value, min, max = min) {
     if (typeof value !== "string") return null;
@@ -65,8 +65,8 @@
   function hex(bytes2) {
     return Array.from(bytes2, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  function fromHex(text2) {
-    return new Uint8Array(text2.match(/../g).map((pair) => parseInt(pair, 16)));
+  function fromHex(text) {
+    return new Uint8Array(text.match(/../g).map((pair) => parseInt(pair, 16)));
   }
   async function sha256(bytes2) {
     return new Uint8Array(await crypto.subtle.digest("SHA-256", typeof bytes2 === "string" ? utf8(bytes2) : bytes2));
@@ -96,8 +96,8 @@
     if (typeof value === "number" && Number.isSafeInteger(value)) return JSON.stringify(value);
     if (Array.isArray(value)) return "[" + value.map((item) => write(item, path)).join(",") + "]";
     if (isObject(value)) {
-      const names = Object.keys(value).sort();
-      return "{" + names.map((name) => JSON.stringify(name) + ":" + write(value[name], path.length ? path : [name])).join(",") + "}";
+      const names2 = Object.keys(value).sort();
+      return "{" + names2.map((name) => JSON.stringify(name) + ":" + write(value[name], path.length ? path : [name])).join(",") + "}";
     }
     return invalid(path[0] ?? "");
   }
@@ -571,93 +571,25 @@
     run: () => run
   });
 
-  // attempts.js
-  var PREFIX = "cyfr-account-attempt:";
-  var LIFETIME_MS = 24 * 60 * 60 * 1e3;
-  function attempts(storage2, now) {
-    const keys2 = () => {
-      try {
-        return Array.from({ length: storage2.length }, (_, i) => storage2.key(i)).filter((key) => key?.startsWith(PREFIX));
-      } catch (_error) {
-        return [];
-      }
-    };
-    const read2 = (key) => {
-      try {
-        return JSON.parse(storage2.getItem(key));
-      } catch (_error) {
-        return null;
-      }
-    };
-    const waitsOf = (identifier2) => read2(PREFIX + identifier2)?.waits ?? {};
-    const drop = (key) => {
-      try {
-        storage2.removeItem(key);
-      } catch (_error) {
-      }
-    };
-    return {
-      /** The attempts still open, oldest first; expired or unreadable ones are removed. */
-      list() {
-        const open = [];
-        for (const key of keys2()) {
-          const attempt2 = read2(key);
-          if (attempt2 && typeof attempt2.created_at === "number" && now() - attempt2.created_at < LIFETIME_MS) open.push(attempt2);
-          else drop(key);
-        }
-        return open.sort((a, b) => a.created_at - b.created_at);
-      },
-      /** When each refused request of the attempt `identifier` may be sent again, as any tab saved it. */
-      waits: waitsOf,
-      save(attempt2) {
-        const waits = { ...waitsOf(attempt2.identifier) };
-        for (const [request, until] of Object.entries(attempt2.waits ?? {})) waits[request] = Math.max(until, waits[request] ?? 0);
-        try {
-          storage2.setItem(PREFIX + attempt2.identifier, JSON.stringify({ ...attempt2, waits }));
-        } catch (_error) {
-        }
-      },
-      remove(identifier2) {
-        drop(PREFIX + identifier2);
-      }
-    };
-  }
-
   // registry.js
   var PROTOCOL2 = "cyfr-registry-request/v2";
   var HANDLE_PROTOCOL = "cyfr-handle/v1";
   var MAX_BYTES = 16384;
-  var NONCE_BYTES = 16;
-  var LIFETIME_MS2 = 12e4;
+  var LIFETIME_MS = 12e4;
   var ROUTES = {
     "handle.claim": "/v1/namespaces/personal/claim",
-    "policy.accept": "/v1/legal/accept"
+    "policy.accept": "/v1/legal/accept",
+    "tokens.mint": "/v1/tokens/mint",
+    "tokens.list": "/v1/tokens/list",
+    "tokens.revoke": "/v1/tokens/revoke"
   };
-  var ENVELOPE = ["protocol", "registry", "operation", "identifier", "nonce", "expires_at", "body"];
   var PERSONAL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   var PUBLISHER_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
   var LABEL = /^[\x20-\x7E]{1,64}$/;
-  var BLANK = /^[ \t\r\n]*$/;
-  var control = (value) => Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
-  var text = (max) => (value) => typeof value === "string" && value !== "" && utf8(value).length <= max && !control(value);
+  var TOKEN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  var TOKEN = /^cyfr_pt_[a-z2-7]{52}$/;
+  var TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
   var slug = (value) => typeof value === "string" && value.includes(".") && value.length <= 253 && value.split(".").every((label) => PUBLISHER_LABEL.test(label));
-  var BODIES = {
-    "handle.claim": ["handle"],
-    "tokens.mint": ["label"],
-    "policy.accept": ["policy_version"],
-    "appeal.file": ["action_type", "action_ref", "argument"],
-    "publisher.claim": ["slug"],
-    "publisher.verify": ["slug", "label"]
-  };
-  var VALID = {
-    handle: (value) => isHandle(value),
-    label: (value) => typeof value === "string" && LABEL.test(value),
-    policy_version: text(128),
-    action_type: (value) => value === "takedown" || value === "ban",
-    action_ref: text(256),
-    argument: (value) => typeof value === "string" && utf8(value).length <= 4e3 && !BLANK.test(value),
-    slug
-  };
   var REFUSALS = {
     REQUEST_MALFORMED: "request_malformed",
     WRONG_PROTOCOL: "wrong_protocol",
@@ -685,28 +617,15 @@
     DNS_TIMEOUT: "dns_timeout",
     POLICY_ACCEPTANCE_REQUIRED: "policy_required",
     RATE_LIMITED: "rate_limited",
+    NOT_YOUR_NAMESPACE: "not_your_namespace",
+    TOKEN_NOT_FOUND: "token_not_found",
     HANDLE_NOT_FOUND: "handle_not_found"
   };
   function isHandle(value) {
     return typeof value === "string" && value.length <= 39 && PERSONAL.test(value);
   }
-  function readToSign(map) {
-    if (!isObject(map)) throw new Refusal("request_malformed");
-    fields(map, ENVELOPE);
-    jcs(map);
-    check(map, "protocol", (value) => typeof value === "string");
-    check(map, "registry", isHost);
-    check(map, "operation", (value) => typeof value === "string");
-    check(map, "identifier", isIdentifier);
-    binary(map, "nonce", NONCE_BYTES);
-    check(map, "expires_at", isMs);
-    check(map, "body", isObject);
-    if (map.protocol !== PROTOCOL2) throw new Refusal("wrong_protocol");
-    const keys2 = BODIES[map.operation];
-    if (!keys2) throw new Refusal("unknown_operation");
-    fields(map.body, keys2);
-    for (const key of keys2) check(map.body, key, VALID[key]);
-    return map;
+  function isLabel(value) {
+    return typeof value === "string" && LABEL.test(value);
   }
   function compose({ registry: registry2, operation, identifier: identifier2, signer, nonce, now, body }) {
     return {
@@ -716,7 +635,7 @@
       identifier: identifier2,
       signer,
       nonce: b64(nonce),
-      expires_at: now + LIFETIME_MS2,
+      expires_at: now + LIFETIME_MS,
       body
     };
   }
@@ -763,12 +682,108 @@
     const { protocol: _protocol, ...result } = answer2;
     return { answer: result };
   }
+  var LISTED = ["id", "label", "namespace", "created_at"];
+  var isNamespace = (value) => isHandle(value) || slug(value);
+  var isId = (value) => typeof value === "string" && TOKEN_ID.test(value);
+  var listed2 = (token, more = {}) => {
+    const { last_used_at: used, ...rest } = token;
+    fields(rest, [...LISTED, ...Object.keys(more)]);
+    const time = (value) => typeof value === "string" && TIME.test(value);
+    check(token, "id", isId);
+    check(token, "label", isLabel);
+    check(token, "namespace", isNamespace);
+    check(token, "created_at", time);
+    if (used !== void 0) check(token, "last_used_at", time);
+    for (const [key, valid] of Object.entries(more)) check(token, key, valid);
+  };
+  var TOKENS = {
+    "tokens.mint": (answer2) => listed2(answer2, { token: (value) => typeof value === "string" && TOKEN.test(value) }),
+    "tokens.list": (answer2) => {
+      fields(answer2, ["namespaces", "tokens"]);
+      for (const all of [check(answer2, "namespaces", Array.isArray), check(answer2, "tokens", Array.isArray)]) for (const one of all) if (!isObject(one)) throw new Refusal("malformed_answer");
+      for (const { role, ...held } of answer2.namespaces) {
+        fields(held, ["namespace", "kind"]);
+        check(held, "namespace", held.kind === "personal" ? isHandle : slug);
+        if (held.kind === "personal" ? role !== void 0 : held.kind !== "publisher" || !["admin", "member"].includes(role)) throw new Refusal("malformed_answer");
+      }
+      for (const token of answer2.tokens) listed2(token);
+    },
+    "tokens.revoke": (answer2) => {
+      fields(answer2, ["id"]);
+      check(answer2, "id", isId);
+    }
+  };
+  function tokensAnswer(bytes2, operation) {
+    const answer2 = parse(bytes2);
+    if (isObject(answer2) && Object.hasOwn(answer2, "errors")) return { error: refusal(bytes2) };
+    try {
+      if (!isObject(answer2)) throw new Refusal("malformed_answer");
+      jcs(answer2);
+      TOKENS[operation](answer2);
+    } catch (error) {
+      if (error instanceof Refusal) return { error: "malformed_answer" };
+      throw error;
+    }
+    return { answer: answer2 };
+  }
   function parse(bytes2) {
     try {
       return JSON.parse(bytes2);
     } catch (_error) {
       return null;
     }
+  }
+
+  // attempts.js
+  var PREFIX = "cyfr-account-attempt:";
+  var LIFETIME_MS2 = 24 * 60 * 60 * 1e3;
+  function attempts(storage2, now) {
+    const keys2 = () => {
+      try {
+        return Array.from({ length: storage2.length }, (_, i) => storage2.key(i)).filter((key) => key?.startsWith(PREFIX));
+      } catch (_error) {
+        return [];
+      }
+    };
+    const read2 = (key) => {
+      try {
+        return JSON.parse(storage2.getItem(key));
+      } catch (_error) {
+        return null;
+      }
+    };
+    const waitsOf = (identifier2) => read2(PREFIX + identifier2)?.waits ?? {};
+    const drop = (key) => {
+      try {
+        storage2.removeItem(key);
+      } catch (_error) {
+      }
+    };
+    return {
+      /** The attempts still open, oldest first; expired or unreadable ones are removed. */
+      list() {
+        const open = [];
+        for (const key of keys2()) {
+          const attempt2 = read2(key);
+          if (attempt2 && typeof attempt2.created_at === "number" && now() - attempt2.created_at < LIFETIME_MS2) open.push(attempt2);
+          else drop(key);
+        }
+        return open.sort((a, b) => a.created_at - b.created_at);
+      },
+      /** When each refused request of the attempt `identifier` may be sent again, as any tab saved it. */
+      waits: waitsOf,
+      save(attempt2) {
+        const waits = { ...waitsOf(attempt2.identifier) };
+        for (const [request, until] of Object.entries(attempt2.waits ?? {})) waits[request] = Math.max(until, waits[request] ?? 0);
+        try {
+          storage2.setItem(PREFIX + attempt2.identifier, JSON.stringify({ ...attempt2, waits }));
+        } catch (_error) {
+        }
+      },
+      remove(identifier2) {
+        drop(PREFIX + identifier2);
+      }
+    };
   }
 
   // network.js
@@ -781,7 +796,7 @@
   };
   async function call(fetchFn, url, { method = "GET", body } = {}) {
     let response;
-    let text2;
+    let text;
     const controller = new AbortController();
     let timer;
     const late = new Promise((_resolve, reject) => {
@@ -800,7 +815,7 @@
         referrerPolicy: "no-referrer",
         signal: controller.signal
       });
-      text2 = await response.text();
+      text = await response.text();
     };
     try {
       await Promise.race([answer2(), late]);
@@ -812,13 +827,13 @@
     if (response.status >= 500) throw new Unreachable();
     let json;
     try {
-      json = JSON.parse(text2);
+      json = JSON.parse(text);
     } catch (_error) {
       json = null;
     }
     const said = response.headers.get("retry-after") ?? "";
-    const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS ? Number(said) : void 0;
-    return { status: response.status, text: text2, json, wait };
+    const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS2 ? Number(said) : void 0;
+    return { status: response.status, text, json, wait };
   }
   var refused = (reason, wait, detail = {}) => refuse(reason, reason === "rate_limited" ? { ...detail, wait } : detail);
   async function readConfig(origin, fetchFn) {
@@ -884,21 +899,28 @@
   function registry(origin, fetchFn) {
     const host = new URL(origin).hostname;
     const asked = async (path, read2) => {
-      const { text: text2, wait } = await call(fetchFn, `${origin}${path}`);
-      const found = read2(text2);
+      const { text, wait } = await call(fetchFn, `${origin}${path}`);
+      const found = read2(text);
       return found.error === "rate_limited" ? refused(found.error, wait) : found;
     };
     return {
       host,
       /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
-      handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text2) => handleAnswer(text2, name, host)),
+      handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),
       /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
-      nameOf: (identifier2) => asked(`/v1/identities/${identifier2}/handle`, (text2) => nameAnswer(text2, identifier2, host)),
+      nameOf: (identifier2) => asked(`/v1/identities/${identifier2}/handle`, (text) => nameAnswer(text, identifier2, host)),
       /** Send a signed operation's bytes: resolves to the registry's answer, or throws its refusal. */
       async send(operation, bytes2) {
-        const { status, text: text2, json, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
+        const { status, text, json, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
         if (status >= 200 && status < 300) return json;
-        return refused(refusal(text2), wait);
+        return refused(refusal(text), wait);
+      },
+      /** Send the bytes of a signed `operation` about tokens: resolves to its answer, throws its refusal, or `Unreachable` for one that does not read, which may have been carried out. */
+      async tokens(operation, bytes2) {
+        const { text, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
+        const found = tokensAnswer(text, operation);
+        if (found.error === "malformed_answer") throw new Unreachable();
+        return found.answer ?? refused(found.error, wait);
       }
     };
   }
@@ -978,6 +1000,20 @@
     const made = await env2.passkeys.assert({ challenge: await challenge(entry), allow: [session.credentialId] });
     return attach(entry, proofOf(made));
   }
+  async function requestByPasskey(env2, registry2, session, operation, body) {
+    const request = compose({
+      registry: registry2.host,
+      operation,
+      identifier: session.identifier,
+      signer: session.passkey.kid,
+      nonce: env2.random(16),
+      now: env2.now(),
+      body
+    });
+    const made = await env2.passkeys.assert({ challenge: await sha256(signingBytes2(request)), allow: [session.credentialId] });
+    if (env2.now() >= request.expires_at) refuse("timed_out");
+    return sent({ ...request, sig: Object.fromEntries(Object.entries(proofOf(made)).map(([part, bytes2]) => [part, b64(bytes2)])) });
+  }
   var deviceAdded = (env2, session, device) => signedByPasskey(env2, session, next(session.state, "add_key", { key: device }, { at: env2.now(), signer: session.passkey.kid }));
   async function shownName(place, identifier2) {
     const found = await place.registry.nameOf(identifier2);
@@ -1002,6 +1038,7 @@
     }
     return dir.read(identifier2);
   }
+  var toldApart = (items, text, code) => items.map((item) => items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item));
   var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
   function addedAt(entries) {
     const added = /* @__PURE__ */ new Map();
@@ -1017,8 +1054,8 @@
       const key = { kid: kid2, kind, ...added.get(kid2), current: kid2 === current2 };
       return { ...key, label: keyLabel(key) };
     });
-    const alike = ({ label }) => keys2.filter((key) => key.label === label).length > 1;
-    return keys2.map((key) => alike(key) ? { ...key, label: `${key.label} (${shortCode(key.kid)})` } : key);
+    const labels = toldApart(keys2, ({ label }) => label, ({ kid: kid2 }) => shortCode(kid2));
+    return keys2.map((key, at) => ({ ...key, label: labels[at] }));
   }
   function keyLabel({ kid: kid2, kind, maker, at, current: current2 }, locale = void 0) {
     const what = kind === "device" ? `Device ${shortCode(kid2)}` : maker ? `${maker} passkey` : "Passkey";
@@ -1038,7 +1075,6 @@
     no_account: "That passkey does not belong to an account here.",
     unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
     not_proven: "That passkey could not be checked. Try again.",
-    no_passkey: "This account has no passkey. Add one with your recovery code first.",
     name_taken: "That name is taken. Choose another.",
     name_empty: "Type your @name.",
     name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
@@ -1054,6 +1090,13 @@
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
     already_held: "This device or password manager already has your passkey. Make the new one on another.",
     timed_out: "That took too long. Try again.",
+    label_empty: "Give the key a name.",
+    label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
+    perhaps_made: "No answer came, so the key may have been made. Look again before you make another.",
+    perhaps_ended: "No answer came, so the key may have ended. Look again.",
+    not_your_namespace: "You may not publish under that name any more.",
+    namespace_reserved: "Nothing can be published under that name now.",
+    banned: "This account may not publish.",
     no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many tries. Wait a minute and try again."
   };
@@ -1062,6 +1105,7 @@
     if (error instanceof Unreachable) return WORDS.unreachable;
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
+    if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
@@ -1079,11 +1123,11 @@
   function only(doc, id) {
     for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id;
   }
-  function say(doc, id, text2) {
+  function say(doc, id, text) {
     const element2 = $(doc, id);
     waitSaid.delete(element2);
-    element2.textContent = text2;
-    element2.hidden = text2 === "";
+    element2.textContent = text;
+    element2.hidden = text === "";
   }
   var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
   var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
@@ -1146,29 +1190,29 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove) {
+  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR.` }) {
     const row = doc.createElement("li");
     row.setAttribute("data-kid", kid2);
-    const text2 = doc.createElement("span");
-    text2.textContent = label;
-    row.append(text2);
+    const text = doc.createElement("span");
+    text.textContent = label;
+    row.append(text);
     if (current2) return row;
     const ask = doc.createElement("button");
     ask.type = "button";
-    ask.textContent = "Remove";
+    ask.textContent = says.press;
     ask.addEventListener("click", () => {
       const question = doc.createElement("span");
-      question.textContent = `Remove ${label}? It stops working at every CYFR.`;
+      question.textContent = says.question;
       const yes = doc.createElement("button");
       yes.type = "button";
       yes.className = "danger";
-      yes.textContent = "Remove";
+      yes.textContent = says.press;
       yes.addEventListener("click", () => remove(yes));
       const keep = doc.createElement("button");
       keep.type = "button";
       keep.textContent = "Keep";
-      keep.addEventListener("click", () => row.replaceChildren(text2, ask));
-      row.replaceChildren(text2, question, yes, keep);
+      keep.addEventListener("click", () => row.replaceChildren(text, ask));
+      row.replaceChildren(text, question, yes, keep);
     });
     row.append(ask);
     return row;
@@ -1179,9 +1223,9 @@
     const value = doc.createElement("dd");
     value.append(
       ...lines.map((line) => {
-        const text2 = doc.createElement("bdi");
-        text2.textContent = line;
-        return text2;
+        const text = doc.createElement("bdi");
+        text.textContent = line;
+        return text;
       })
     );
     return [term, value];
@@ -1264,8 +1308,8 @@
     return signedByPasskey(env2, session, next(session.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
   }
   async function addition(env2, session, name) {
-    const listed2 = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023));
-    const own = await newPasskey(env2, session.identifier, name, listed2);
+    const listed3 = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023));
+    const own = await newPasskey(env2, session.identifier, name, listed3);
     const entry = next(session.state, "add_key", own, { at: env2.now(), signer: session.passkey.kid });
     try {
       return await signedByPasskey(env2, session, entry);
@@ -1370,9 +1414,9 @@
     }
     return [PREFIX2, ...symbols2.match(new RegExp(`.{${GROUP}}`, "g"))].join("-");
   }
-  async function decodeRecoveryCode(text2, crypto2 = globalThis.crypto) {
+  async function decodeRecoveryCode(text, crypto2 = globalThis.crypto) {
     if (typeof crypto2?.subtle?.digest !== "function") throw new TypeError("no WebCrypto");
-    const bytes2 = symbols(text2);
+    const bytes2 = symbols(text);
     if (!bytes2) return { error: "not_a_code" };
     const digest2 = bytes2.subarray(0, DIGEST_BYTES);
     const secret = bytes2.subarray(DIGEST_BYTES, DIGEST_BYTES + SECRET_BYTES);
@@ -1381,9 +1425,9 @@
     if (!check2.every((byte, i) => byte === expected[i])) return { error: "typo" };
     return { identifier: `per_${hex2(digest2)}`, secret: b64url(secret) };
   }
-  function symbols(text2) {
-    if (typeof text2 !== "string") return null;
-    const stripped = text2.replace(/[ \t\n\r-]/g, "");
+  function symbols(text) {
+    if (typeof text !== "string") return null;
+    const stripped = text.replace(/[ \t\n\r-]/g, "");
     if (/[\u0080-\uffff]/.test(stripped)) return null;
     const upper = stripped.replace(/[a-z]/g, (letter) => letter.toUpperCase());
     if (!upper.startsWith(PREFIX2)) return null;
@@ -1430,9 +1474,9 @@
     return { secret, key };
   }
   var codeFor = (identifier2, secret) => encodeRecoveryCode(identifier2, secret);
-  async function readCode(text2) {
-    if (!text2.trim()) refuse("code_empty");
-    const read2 = await decodeRecoveryCode(text2);
+  async function readCode(text) {
+    if (!text.trim()) refuse("code_empty");
+    const read2 = await decodeRecoveryCode(text);
     if (read2.error) refuse(read2.error);
     return { identifier: read2.identifier, key: await recoveryKey(fromB64url(read2.secret)) };
   }
@@ -1454,8 +1498,8 @@
   var CHALLENGE_BYTES = 32;
   var MAX_FRAGMENT_BYTES = 32768;
   var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"];
-  var BY_PURPOSE = { sign_in: [], confirm: ["subject"], registry: ["registry_request"] };
-  var OPTIONAL = { sign_in: [], confirm: ["record", "title"], registry: [] };
+  var BY_PURPOSE = { sign_in: [], confirm: ["subject"] };
+  var OPTIONAL = { sign_in: [], confirm: ["record", "title"] };
   var MAX_TITLE_BYTES = 255;
   function readRequest(map) {
     if (!isObject(map)) refuse("invalid_field", { field: "request" });
@@ -1471,14 +1515,6 @@
     if (Object.hasOwn(map, "record")) check(map, "record", isObject);
     if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
     else if (Object.hasOwn(map, "record")) refuse("missing_field", { field: "title" });
-    if (Object.hasOwn(map, "registry_request")) {
-      try {
-        readToSign(map.registry_request);
-      } catch (error) {
-        if (error instanceof Refusal) refuse("invalid_field", { field: "registry_request" });
-        throw error;
-      }
-    }
     return map;
   }
   var isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES;
@@ -1496,37 +1532,33 @@
   }
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
-    const names = Object.keys(details).sort();
-    const pairs = labels === void 0 ? names.map((name) => [name, name]) : labels;
+    const names2 = Object.keys(details).sort();
+    const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
     if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
-    if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null;
+    if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
     const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
     return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
-  function digest(request, signer) {
-    if (request.purpose === "registry") return sha256(utf8(jcs({ ...request.registry_request, signer })));
-    return sha256(utf8(jcs(request)));
-  }
-  function answer(request, { identifier: identifier2, credentialId, authenticatorData, clientData: clientData2, signature: signature2 }, signer) {
+  var digest = (request) => sha256(utf8(jcs(request)));
+  function answer(request, { identifier: identifier2, credentialId, authenticatorData, clientData: clientData2, signature: signature2 }) {
     return {
       challenge: request.challenge,
       identifier: identifier2,
       credential_id: b64(credentialId),
       authenticator_data: b64(authenticatorData),
       client_data: b64(clientData2),
-      signature: b64(signature2),
-      ...request.purpose === "registry" ? { signer } : {}
+      signature: b64(signature2)
     };
   }
   function fragment(object) {
     return b64(utf8(jcs(object)));
   }
-  function parseFragment(text2) {
-    if (typeof text2 !== "string") refuse("invalid_fragment");
-    if (text2.length > MAX_FRAGMENT_BYTES || utf8(text2).length > MAX_FRAGMENT_BYTES) refuse("too_large");
+  function parseFragment(text) {
+    if (typeof text !== "string") refuse("invalid_fragment");
+    if (text.length > MAX_FRAGMENT_BYTES || utf8(text).length > MAX_FRAGMENT_BYTES) refuse("too_large");
     try {
-      const bytes2 = fromB64url(text2);
-      if (b64(bytes2) !== text2) refuse("invalid_fragment");
+      const bytes2 = fromB64url(text);
+      if (b64(bytes2) !== text) refuse("invalid_fragment");
       const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
       const object = JSON.parse(json);
       if (!isObject(object) || jcs(object) !== json) refuse("invalid_fragment");
@@ -1537,32 +1569,19 @@
   }
 
   // pages/sign.js
-  var OPERATIONS = {
-    "handle.claim": ({ handle }, at) => `Claim the name @${handle} at ${at}`,
-    "policy.accept": ({ policy_version }, at) => `Accept the terms (version ${policy_version}) at ${at}`,
-    "tokens.mint": ({ label }, at) => `Create a publishing token named \u201C${label}\u201D at ${at}`,
-    "appeal.file": ({ action_type, action_ref, argument }, at) => `Appeal the ${action_type} ${action_ref} at ${at}, saying: \u201C${argument}\u201D`,
-    "publisher.claim": ({ slug: slug2 }, at) => `Claim the publisher name ${slug2} at ${at}`,
-    "publisher.verify": ({ slug: slug2, label }, at) => `Confirm the publisher name ${slug2} at ${at}, with a publishing token named \u201C${label}\u201D`
-  };
-  function describe(request) {
-    if (request.purpose === "sign_in") return `Sign in to ${cyfrAt(request.audience)}`;
-    if (request.purpose === "confirm") return "Confirm a change to your CYFR";
-    const { operation, body, registry: registry2 } = request.registry_request;
-    return OPERATIONS[operation](body, registry2);
-  }
+  var describe = ({ purpose, audience }) => purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR";
   function showAsked(doc, id, request, change) {
     $(doc, id).textContent = change ? change.what : describe(request);
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
     $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
   }
-  var isLate = (request, now) => now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity);
+  var isLate = (request, now) => now >= request.expires_at;
   function current(request, now) {
     if (isLate(request, now)) refuse("expired", { request });
     return request;
   }
-  function readSigned(text2, now) {
-    return current(readRequest(parseFragment(text2)), now);
+  function readSigned(text, now) {
+    return current(readRequest(parseFragment(text)), now);
   }
   async function goBack(request, env2, answered) {
     current(request, env2.now());
@@ -1571,27 +1590,12 @@
     env2.navigate(url);
   }
   async function sign(request, env2, made = null) {
-    if (request.purpose !== "registry") {
-      await named(request);
-      const allow = made ? [fromB64url(made.key.credential_id)] : void 0;
-      const assertion2 = await env2.passkeys.assert({ challenge: await digest(request), allow });
-      const identifier3 = made?.identifier ?? assertion2.identifier;
-      if (!identifier3) refuse("no_account");
-      return `${request.return}#${fragment(answer(request, { ...assertion2, identifier: identifier3 }))}`;
-    }
-    const place = await here(env2);
-    const { state } = await place.directory.read(request.registry_request.identifier);
-    const listed2 = state.keys.filter((key) => key.kind === "passkey");
-    if (listed2.length === 0) refuse("no_passkey");
-    let chosen = made?.key ?? listed2[0];
-    if (!made && listed2.length > 1) {
-      const picked = await env2.passkeys.assert({ challenge: env2.random(32), allow: listed2.map((key) => fromB64url(key.credential_id)) });
-      chosen = listed2.find((key) => key.credential_id === b64(picked.credentialId));
-      if (!chosen) refuse("unknown_passkey");
-    }
-    const assertion = await env2.passkeys.assert({ challenge: await digest(request, chosen.kid), allow: [fromB64url(chosen.credential_id)] });
-    const identifier2 = assertion.identifier ?? request.registry_request.identifier;
-    return `${request.return}#${fragment(answer(request, { ...assertion, identifier: identifier2 }, chosen.kid))}`;
+    await named(request);
+    const allow = made ? [fromB64url(made.key.credential_id)] : void 0;
+    const assertion = await env2.passkeys.assert({ challenge: await digest(request), allow });
+    const identifier2 = made?.identifier ?? assertion.identifier;
+    if (!identifier2) refuse("no_account");
+    return `${request.return}#${fragment(answer(request, { ...assertion, identifier: identifier2 }))}`;
   }
   async function run3(doc, env2) {
     let request;
@@ -1621,8 +1625,8 @@
   var STRONG = /(\*\*|__)(?=\S)([\s\S]*?\S)\1/y;
   var EMPHASIS = /([*_])(?=\S)([\s\S]*?\S)\1/y;
   var MAX_DEPTH = 8;
-  function markdown(doc, text2) {
-    return blocks(doc, String(text2).split(/\r\n|\r|\n/), 0);
+  function markdown(doc, text) {
+    return blocks(doc, String(text).split(/\r\n|\r|\n/), 0);
   }
   var starts = (line, depth) => HEADING.test(line) || depth < MAX_DEPTH && QUOTE.test(line) || ITEM.test(line);
   function blocks(doc, lines, depth) {
@@ -1660,7 +1664,7 @@
     }
     return out;
   }
-  function inline(doc, text2, depth, links) {
+  function inline(doc, text, depth, links) {
     const nodes = [];
     let plain = "";
     const flush = () => {
@@ -1668,10 +1672,10 @@
       plain = "";
     };
     let at = 0;
-    while (at < text2.length) {
-      const char = text2[at];
-      const intraword = char === "_" && at > 0 && /[\p{L}\p{N}]/u.test(text2[at - 1]);
-      const match = char === "\\" ? sticky(ESCAPED, text2, at) : char === "[" && links ? sticky(LINKED, text2, at) : (char === "*" || char === "_") && !intraword && depth < MAX_DEPTH ? sticky(STRONG, text2, at) ?? sticky(EMPHASIS, text2, at) : null;
+    while (at < text.length) {
+      const char = text[at];
+      const intraword = char === "_" && at > 0 && /[\p{L}\p{N}]/u.test(text[at - 1]);
+      const match = char === "\\" ? sticky(ESCAPED, text, at) : char === "[" && links ? sticky(LINKED, text, at) : (char === "*" || char === "_") && !intraword && depth < MAX_DEPTH ? sticky(STRONG, text, at) ?? sticky(EMPHASIS, text, at) : null;
       if (!match) {
         plain += char;
         at++;
@@ -1690,17 +1694,17 @@
     return nodes;
   }
   function link(doc, label, target, depth) {
-    const text2 = inline(doc, label, depth + 1, false);
-    if (!LINK_TARGET.test(target)) return text2;
-    const a = element(doc, "a", text2);
+    const text = inline(doc, label, depth + 1, false);
+    if (!LINK_TARGET.test(target)) return text;
+    const a = element(doc, "a", text);
     a.setAttribute("href", target);
     a.setAttribute("target", "_blank");
     a.setAttribute("rel", "noopener noreferrer");
     return [a];
   }
-  function sticky(pattern, text2, at) {
+  function sticky(pattern, text, at) {
     pattern.lastIndex = at;
-    return pattern.exec(text2);
+    return pattern.exec(text);
   }
   function element(doc, tag, children) {
     const made = doc.createElement(tag);
@@ -1719,8 +1723,8 @@
     $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`;
     box.hidden = true;
     try {
-      const { title, markdown: text2 } = await readTerms(policy.url, env2.fetch);
-      box.replaceChildren(...markdown(doc, text2));
+      const { title, markdown: text } = await readTerms(policy.url, env2.fetch);
+      box.replaceChildren(...markdown(doc, text));
       box.hidden = false;
       link2.textContent = title;
       link2.removeAttribute("href");
@@ -1793,8 +1797,8 @@
       this.attempts.save(this.attempt);
     }
     /** Continue an attempt kept in this browser with the code the person typed. */
-    async resume(kept, text2) {
-      const { identifier: identifier2, key } = await readCode(text2);
+    async resume(kept, text) {
+      const { identifier: identifier2, key } = await readCode(text);
       if (identifier2 !== kept.identifier) refuse("other_code");
       this.key = key;
       this.attempt = kept;
@@ -2019,16 +2023,151 @@
     go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2, creation.made()))));
   }
 
+  // pages/publishing.js
+  var publishing_exports = {};
+  __export(publishing_exports, {
+    Keys: () => Keys,
+    keyLine: () => keyLine,
+    names: () => names,
+    run: () => run5
+  });
+  var called = (namespace) => namespace.includes(".") ? namespace : `@${namespace}`;
+  var when = (time) => shownTime(Date.parse(time));
+  var names = (tokens) => toldApart(tokens, ({ label }) => label, ({ id }) => id.slice(0, 8));
+  var keyLine = (name, { namespace, created_at, last_used_at }) => `${name}, for ${called(namespace)}, made ${when(created_at)}, ${last_used_at ? `last used ${when(last_used_at)}` : "never used"}`;
+  var Keys = class {
+    constructor(env2, place) {
+      Object.assign(this, { env: env2, place, session: null, namespaces: [], tokens: [], unsure: null });
+    }
+    /** The namespaces the account may publish under and its keys, asked of the registry, once the passkey has named the account. */
+    async open() {
+      this.session ?? (this.session = await namedByPasskey(this.env, this.place.directory));
+      const { namespaces, tokens } = await this.ask("tokens.list", {});
+      Object.assign(this, { namespaces, tokens, unsure: null });
+    }
+    /** A new key of `namespace`, named `label`: resolves to its text, which nothing here keeps. */
+    async make(label, namespace) {
+      const { token, ...listed3 } = await this.change("perhaps_made", "tokens.mint", { label, namespace });
+      this.tokens = [listed3, ...this.tokens];
+      return token;
+    }
+    /** End the key `id`; one the registry has not as the account's any more has ended. */
+    async end(id) {
+      try {
+        await this.change("perhaps_ended", "tokens.revoke", { id });
+      } catch (error) {
+        if (error.reason !== "token_not_found") throw error;
+      }
+      this.tokens = this.tokens.filter((token) => token.id !== id);
+    }
+    /** `ask` for what changes the list: with no answer nobody knows it, which `unsure` says, the refusal `reason`, until it is read again. */
+    async change(reason, operation, body) {
+      try {
+        return await this.ask(operation, body);
+      } catch (error) {
+        if (!(error instanceof Unreachable)) throw error;
+        this.unsure = new Refusal(reason);
+        throw this.unsure;
+      }
+    }
+    async ask(operation, body) {
+      const { registry: registry2 } = this.place;
+      const bytes2 = await requestByPasskey(this.env, registry2, this.session, operation, body);
+      try {
+        return await registry2.tokens(operation, bytes2);
+      } catch (error) {
+        if (error instanceof Refusal && error.reason === "expired") refuse("timed_out");
+        throw error;
+      }
+    }
+  };
+  async function run5(doc, env2) {
+    let keys2;
+    try {
+      keys2 = new Keys(env2, await here(env2));
+    } catch (error) {
+      tell(doc, "refused-text", error);
+      only(doc, "refused");
+      return;
+    }
+    only(doc, "ask");
+    const label = $(doc, "label");
+    const namespace = $(doc, "namespace");
+    const look = $(doc, "look");
+    const makeKey = $(doc, "make-key");
+    const draw = () => {
+      const shown = names(keys2.tokens);
+      const rows = keys2.tokens.map(
+        (token, at) => keyRow(doc, { kid: token.id, label: keyLine(shown[at], token) }, (button) => act(button, () => keys2.end(token.id).then(draw)), {
+          press: "End",
+          question: `End ${shown[at]}? Nothing can be published with it any more. What is published stays.`
+        })
+      );
+      $(doc, "keys").replaceChildren(...rows);
+      $(doc, "no-keys").hidden = rows.length > 0;
+      $(doc, "make").hidden = keys2.namespaces.length === 0;
+      $(doc, "no-name").hidden = keys2.namespaces.length > 0;
+      const chosen = namespace.value;
+      namespace.replaceChildren(
+        ...keys2.namespaces.map((held) => {
+          const option = doc.createElement("option");
+          option.value = held.namespace;
+          option.textContent = called(held.namespace);
+          return option;
+        })
+      );
+      namespace.value = (keys2.namespaces.find((held) => held.namespace === chosen) ?? keys2.namespaces[0])?.namespace ?? "";
+      only(doc, "list");
+    };
+    const act = async (button, action) => {
+      await attempt(doc, button, "list-error", action);
+      look.hidden = !keys2.unsure;
+      makeKey.disabled = Boolean(keys2.unsure);
+      if (!keys2.unsure) return;
+      if ($(doc, "list-error").hidden) tell(doc, "list-error", keys2.unsure);
+      if (button === makeKey) look.focus();
+    };
+    const open = $(doc, "open");
+    open.addEventListener("click", () => attempt(doc, open, "ask-error", () => keys2.open().then(draw)));
+    look.addEventListener("click", () => act(look, () => keys2.open().then(draw)));
+    const forget = () => {
+      $(doc, "key").textContent = "";
+      $(doc, "copy").onclick = null;
+    };
+    const make = async () => {
+      const name = label.value.trim();
+      if (!name) refuse("label_empty");
+      if (!isLabel(name)) refuse("label_invalid");
+      const key = await keys2.make(name, namespace.value);
+      label.value = "";
+      draw();
+      $(doc, "key").textContent = key;
+      $(doc, "copy").textContent = "Copy";
+      $(doc, "copy").onclick = () => copyCode($(doc, "copy"), key);
+      only(doc, "made");
+    };
+    makeKey.addEventListener("click", () => act(makeKey, make));
+    $(doc, "saved").addEventListener("click", () => {
+      forget();
+      say(doc, "list-error", "");
+      draw();
+    });
+    env2.leaving(() => {
+      forget();
+      if (!$(doc, "made").hidden) draw();
+    });
+  }
+
   // pages/recover.js
   var recover_exports = {};
   __export(recover_exports, {
     Recovery: () => Recovery,
-    run: () => run5
+    run: () => run6
   });
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
-    static async open(env2, place, text2) {
-      const { identifier: identifier2, key } = await readCode(text2);
+    static async open(env2, place, text) {
+      const { identifier: identifier2, key } = await readCode(text);
       const recovery2 = new _Recovery(env2, place, identifier2, key);
       await recovery2.reread();
       return recovery2;
@@ -2104,7 +2243,7 @@
       Object.assign(this, read2, { landed: landing.entry, key: landing.key });
     }
   };
-  async function run5(doc, env2) {
+  async function run6(doc, env2) {
     let place;
     let request = null;
     let change = null;
@@ -2174,8 +2313,6 @@
       })
     );
     const welcome = async () => {
-      const signer = request.registry_request?.identifier;
-      if (signer && signer !== recovery2.identifier) refuse("other_code");
       $(doc, "make-name").textContent = await recovery2.name();
       for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
       only(doc, "make");
@@ -2221,7 +2358,7 @@
   }
 
   // main.js
-  var PAGES = { new: new_exports, sign: sign_exports, add: add_exports, recover: recover_exports, devices: devices_exports };
+  var PAGES = { new: new_exports, sign: sign_exports, add: add_exports, recover: recover_exports, devices: devices_exports, publishing: publishing_exports };
   function storage() {
     try {
       return window.localStorage;
@@ -2241,7 +2378,9 @@
     // The address alone changes: the page goes on showing what it shows, and
     // loaded again it is the page of its new address.
     readdress: (address) => window.history.replaceState(null, "", address),
-    print: () => window.print()
+    print: () => window.print(),
+    // The page is left, though a browser may show it again as it was.
+    leaving: (does) => window.addEventListener("pagehide", does)
   };
   window.addEventListener("hashchange", () => {
     document.body.hidden = true;

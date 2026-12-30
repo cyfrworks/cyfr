@@ -4,28 +4,47 @@
 // What a person shares and with whom, and what others share with them.
 
 import { button, el } from "../dom.ts";
-import type { Audience } from "../gen/share.ts";
-import type { Choice } from "../../../shared/src/names.ts";
+import type { Audience, Offered, Share } from "../gen/share.ts";
+import { type Choice, apart, begun } from "../../../shared/src/names.ts";
 import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
 import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
 
+/** How often a share may be used in a day, by each person and by all of them. */
+function limits({ each_person: each, everyone: all }: Share["caps"]): string {
+  if (each === undefined && all === undefined) return "No daily limit";
+  return `Each day ${each === undefined ? "no limit" : each.toLocaleString()} for each person, ${all === undefined ? "no limit" : all.toLocaleString()} in all`;
+}
+
 export function shares(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   /** What this person's credentials are called, and the threads they sit in, as they were when the list was read. */
   let names: Map<string, string> | undefined;
-  let threads: (() => Choice[]) | undefined;
+  let threads: (() => readonly Choice[]) | undefined;
   const credentials = async () => {
-    const found = new Map<string, string>();
+    const found: Choice[] = [];
     for (let after: string | undefined, more = true; more; ) {
       const answer = await kernel.call("vault.list", after ? { after } : {});
       if (!("entries" in answer)) break;
-      for (const { entry, name } of answer.entries.entries) found.set(entry, name);
+      for (const { entry, name } of answer.entries.entries) found.push([entry, name]);
       after = answer.entries.entries.at(-1)?.entry;
       more = answer.entries.more && after !== undefined;
     }
-    return found;
+    return new Map(apart(found));
+  };
+  /** All they share and all that is shared with them. */
+  const all = async () => {
+    const [yours, others]: [Share[], Offered[]] = [[], []];
+    for (let after: string | undefined, more = true; more; ) {
+      const answer = await kernel.call("share.list", after ? { after } : {});
+      if (!("shares" in answer)) break;
+      yours.push(...answer.shares.yours);
+      others.push(...answer.shares.offered);
+      after = [answer.shares.yours.at(-1)?.share, answer.shares.offered.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
+      more = answer.shares.more && after !== undefined;
+    }
+    return { yours, others };
   };
   const unread = el("div", { class: "acts", hidden: "" }, el("p", { class: "quiet", role: "status" }, "Not all of what these shares name could be read. Each can be ended all the same."), button("Read again", () => void list.again()));
   const read = async () => {
@@ -50,25 +69,23 @@ export function shares(ground: Ground, page: Page): void {
   const offered = el("div", { class: "rows" });
   const noOffers = empty("Nothing has been shared with you yet.");
   const list = page.list(
-    async (after) => {
-      if (after === undefined) await read();
-      const answer = await kernel.call("share.list", after ? { after } : {});
-      if (!("shares" in answer)) return { items: [] };
-      const { yours, offered: others, more } = answer.shares;
-      if (after === undefined) offered.replaceChildren(noOffers);
-      if (others.length > 0) noOffers.remove();
-      offered.append(...others.map(({ subject, owner }) => row(subject, people.shows(owner, (called) => `of ${called}`))));
-      const last = [yours.at(-1)?.share, others.at(-1)?.share].filter((share) => share !== undefined).sort().at(-1);
-      return { items: yours, next: more ? last : undefined };
+    async () => {
+      await read();
+      const { yours, others } = await all();
+      const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner }) => row(theirs.get(share), people.shows(owner, (called) => `of ${called}`))));
+      return { items: yours };
     },
-    ({ share, subject, audience, state, used_today }, again) =>
+    ({ share, subject, audience, caps, state, used_today }, again, made) =>
       row(
         names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
-        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${usesToday(used_today)}`),
+        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),
     "You haven’t shared anything yet.",
+    // A share has no name. When it was made tells it from any other, whatever else is the same of them.
+    ({ share }) => [share, `Shared ${begun(share)}`],
   );
   page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", unread, list.element), uses, part("Shared with you", offered));
 }

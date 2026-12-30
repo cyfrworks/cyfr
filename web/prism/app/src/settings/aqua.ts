@@ -326,8 +326,9 @@ export function aqua(ground: Ground, page: Page): void {
       const { notes } = await kernel.call("note.list", before ? { before } : {});
       return { items: notes.notes, next: notes.next };
     },
-    ({ note, body, by, at }, again) => row(body, `${by === "aqua" ? "your Aqua" : "you"}, ${when(at)}`, page.act("note.remove", { note }, again)),
+    ({ note, by, at }, again, called) => row(called, `${by === "aqua" ? "your Aqua" : "you"}, ${when(at)}`, page.act("note.remove", { note }, again)),
     "No notes have been kept.",
+    ({ note, body }) => [note, body],
   );
   const about = el("input", { type: "search", placeholder: "Find by what it is about", "aria-label": "Find what is remembered" });
   const memory = page.list(
@@ -337,9 +338,10 @@ export function aqua(ground: Ground, page: Page): void {
       const { memories, next } = (await kernel.call("memory.list", before ? { before: Number(before) } : {})).remembered;
       return { items: memories, next: next === undefined ? undefined : String(next) };
     },
-    ({ memory: named, text, kind, at, thread }, again) =>
-      row(text, [REMEMBERED[kind], when(at), thread && "of a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
+    ({ memory: named, kind, at, thread }, again, called) =>
+      row(called, [REMEMBERED[kind], when(at), thread && "of a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
     "Your Aqua hasn’t kept any memories here.",
+    ({ memory, text }) => [memory, text],
   );
   about.addEventListener("change", () => void memory.again());
   page.add(part("Crew", crew.element, rules.element, changing, add), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));

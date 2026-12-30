@@ -4,7 +4,7 @@
 (() => {
   // sw.js
   var CACHE = "cyfr-account-v1";
-  var FILES = ["new", "sign", "add", "recover", "devices", "account.js", "account.css"];
+  var FILES = ["new", "sign", "add", "recover", "devices", "publishing", "account.js", "account.css"];
   var NETWORK_MS = 3e3;
   var kept = (url) => url.origin === self.location.origin && FILES.some((file) => new URL(file, self.registration.scope).pathname === url.pathname);
   self.addEventListener("install", (event) => {

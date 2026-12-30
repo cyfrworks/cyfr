@@ -318,7 +318,6 @@ impl Account {
                 client_data: client_data.into_bytes(),
                 signature: signature.to_der().as_bytes().to_vec(),
             },
-            signer: None,
         };
         fragment(&answer.to_json())
     }

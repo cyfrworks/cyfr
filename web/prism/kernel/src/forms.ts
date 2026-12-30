@@ -14,7 +14,7 @@ import { type Credential, type Destination, type Held, destinationOf, documentOf
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
-import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads, titled } from "../../shared/src/names.ts";
+import { type Choice, type Names, type Sits, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -112,7 +112,7 @@ const TELLS = {
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
 const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
-const choice = (options: [value: string, label: string][]) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
+const choice = (options: readonly Choice[]) => el("select", {}, ...apart(options).map(([value, label]) => el("option", { value }, label)));
 /** Has `select` offer `options` by what each is called: none is chosen for its person, and what they chose stays while it is there. */
 function offers(select: HTMLSelectElement, options: readonly Choice[]): void {
   const chosen = select.value;
@@ -286,7 +286,7 @@ export class Forms {
     const kept = (control: HTMLInputElement, was = "") => (control.value === was ? was : control.value.trim());
     const as = held ? { entry: held.entry, revision: held.revision + 1 } : { entry: newEntry(), revision: 1 };
     const filled = this.ask(
-      !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${held.name} again` : `Replace ${held.name}`,
+      !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
       held
         ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : "What it holds now is gone once this is done."} Tool servers and programs that have it go on with the new one where it may be used as they use it. The card names each. What you allowed on a card asks you again.`
         : "It is sealed here, before it leaves this page.",
@@ -352,13 +352,15 @@ export class Forms {
     const names: Names = new Map(everyone.map(({ person, name }) => [String(person), typeof name === "string" ? name : undefined]));
     const name = (person: string) => calledHere(person, names, mine);
     // The home says of each whether it can be shared. One that has to be narrowed first is shown with that, and is no choice.
-    const offered = apart(entries.filter(({ shareable }) => shareable !== undefined).map(({ entry, name, hosts }) => [String(entry), `${titled(String(name)) ?? "No name"}, sent to ${(hosts as string[]).join(", ")}`]), [CHOOSE]);
+    const lent = entries.filter(({ shareable }) => shareable !== undefined);
+    const called = new Map(lendable(lent.map(({ entry, name }) => [String(entry), String(name)])));
+    const offered = lent.map(({ entry, hosts }): Choice => [String(entry), `${called.get(String(entry))}, sent to ${(hosts as string[]).join(", ")}`]);
     const isWide = (of: string) => entries.some(({ entry, shareable }) => entry === of && shareable !== "now");
     return {
       what: offered.filter(([of]) => !isWide(of)),
       wide: offered.filter(([of]) => isWide(of)),
       person: apart([...names.keys()].filter((person) => person !== mine).map((person): Choice => [person, name(person)]).sort(([, one], [, other]) => one.localeCompare(other)), [CHOOSE]),
-      thread: apart(sharedThreads(threads as unknown as Sits[], name), [CHOOSE]),
+      thread: sharedThreads(threads as unknown as Sits[], name),
     };
   }
 
@@ -367,7 +369,8 @@ export class Forms {
    * thread's members, or everyone here. Each is chosen by what it is called.
    * All of it is read once more as the form is sent: where what was chosen is
    * gone, or is called something else by now, nothing is sent, and its person
-   * looks again.
+   * looks again. It is read as it is called: whoever sits in a thread and is not
+   * named may be another, and the home's own card is signed for all who do.
    */
   async share(called?: AbortSignal): Promise<Filled> {
     const before = this.#open;
@@ -384,7 +387,7 @@ export class Forms {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(held?.thread.length ? field("Which thread", thread) : el("p", {}, "You sit in no shared thread."));
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read what you call it.")] : [el("p", {}, "You sit in no shared thread.")]));
       else who.replaceChildren();
     };
     const shows = (now: Shareable) => {
@@ -397,7 +400,7 @@ export class Forms {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
-      "They can use it and never see what it holds. You can end the share at any time.",
+      "They can use it and read what you call it, and never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;

@@ -125,7 +125,7 @@ impl Card {
         fields.may("asked_at", Value::as_integer)?;
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
-        fields.may("payload", some(4_096))?;
+        fields.may("payload", some(6_144))?;
         Ok(Self {
             id: fields.need("card", |it| CardId::parse(it.as_text()?).ok())?,
             revision: fields.need("revision", Value::as_integer)?,
@@ -209,11 +209,12 @@ mod tests {
             read(&card).err()
         };
         assert_eq!(changed("title", "a".repeat(300).into()), None);
+        assert_eq!(changed("payload", "a".repeat(6_144).into()), None);
         for (name, value) in [
             ("title", Json::from("a".repeat(301))),
             ("sentence", "a".repeat(401).into()),
             ("link", "a".repeat(513).into()),
-            ("payload", "a".repeat(4_097).into()),
+            ("payload", "a".repeat(6_145).into()),
             ("line", "door".into()),
             ("deadline", (-1).into()),
             ("verdict", "yes".into()),

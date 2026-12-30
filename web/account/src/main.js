@@ -10,10 +10,11 @@ import {passkeys} from "./ceremony.js"
 import * as add from "./pages/add.js"
 import * as devices from "./pages/devices.js"
 import * as created from "./pages/new.js"
+import * as publishing from "./pages/publishing.js"
 import * as recover from "./pages/recover.js"
 import * as sign from "./pages/sign.js"
 
-const PAGES = {new: created, sign, add, recover, devices}
+const PAGES = {new: created, sign, add, recover, devices, publishing}
 
 function storage() {
   try {
@@ -35,7 +36,9 @@ const env = {
   // The address alone changes: the page goes on showing what it shows, and
   // loaded again it is the page of its new address.
   readdress: (address) => window.history.replaceState(null, "", address),
-  print: () => window.print()
+  print: () => window.print(),
+  // The page is left, though a browser may show it again as it was.
+  leaving: (does) => window.addEventListener("pagehide", does)
 }
 
 // A page reads its address once, as it loads, and what it shows and its

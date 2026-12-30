@@ -70,6 +70,7 @@
     "frame_policy.json",
     "host_bridge.json",
     "host_control.json",
+    "names.json",
     "native_sign_in.json",
     "oauth_return.json",
     "place_wire.json",

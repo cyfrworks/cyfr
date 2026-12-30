@@ -692,7 +692,7 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
         ("Credential", "ghcr"),
         (
             "Always allows",
-            "Get this with the credential ghcr: r:acme.http at https://registry.example",
+            "Get this with the credential “ghcr”: r:acme.http at https://registry.example",
         ),
     ];
     assert_eq!(facts(&shown), expected);
@@ -781,7 +781,7 @@ async fn a_registrys_standing_answers_say_what_goes_with_each() {
     let [credential, none] = &abouts[..] else {
         panic!("two answers")
     };
-    assert!(credential.starts_with("Get this with the credential ghcr: r:acme.hhh"));
+    assert!(credential.starts_with("Get this with the credential “ghcr”: r:acme.hhh"));
     assert!(none.starts_with("Get this without a credential: r:acme.hhh"));
     let (credential, none) = (credential.clone(), none.clone());
     // The call that goes out bare is let out so, and with none that is kept.
