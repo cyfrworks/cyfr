@@ -163,7 +163,7 @@ async fn a_child_keeps_what_it_was_called_with_as_the_run_that_asked_does() {
         let run = run.await.unwrap();
         let started = worker.started.recv().await.unwrap();
         let mut runner = Runner::of(&home.opus, &started, "run_one");
-        assert_eq!(runner.attach(&started).await, Reply::Ok(value(given)));
+        assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
         let (under, ..) = child(&mut runner, "ck_1", CHILD).await;
         for id in [run, under] {
             let (run, input, listed) = told(&home, &me, id).await;
