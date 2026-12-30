@@ -1614,6 +1614,10 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
             Unanswered::ModelUnsure,
         ),
         (
+            Err(refused(Class::Uncertain, "answer_lost")),
+            Unanswered::ModelUnsure,
+        ),
+        (
             Err(refused(Class::InvalidArgument, "model_key_elsewhere")),
             Unanswered::KeyElsewhere,
         ),

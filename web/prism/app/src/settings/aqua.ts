@@ -13,7 +13,7 @@ const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "fr
 /** What stands in the place of what nobody chose for one who is added. */
 const NOBODYS = "As CYFR comes with it";
 /** What becomes of the rest once someone is made to think with something else. */
-const LETS_GO = "They think with the one you choose here, and with the other no more. Another program begins with its own effort and access.";
+const LETS_GO = "They think with the one you choose here, and with the other no more. Another program begins with a model, an effort and an access of its own.";
 
 /** What someone thinks with, field by field: a model or a program, and never both. */
 const thinking = (brain?: Brain): Field[] => [
@@ -39,8 +39,8 @@ function chosen({ thinks, reagent, model, program }: Record<string, any>, is?: B
   // How hard a program thinks and what it may do go with that program, and no form asks for them.
   const same = wasProgram?.name === program ? wasProgram : undefined;
   const { effort, access } = same ?? { effort: undefined, access: undefined };
-  // The model that is written there still is the other one's where a program is chosen in its place.
-  const its = wasModel?.model === model ? undefined : model;
+  // The model that is written there still is that of what was chosen before, and goes with it.
+  const its = same || (wasModel ?? wasProgram)?.model !== model ? model : undefined;
   return same && same.model === its ? {} : { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
 }
 
