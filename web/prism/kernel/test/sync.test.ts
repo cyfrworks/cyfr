@@ -532,7 +532,7 @@ test("a call too large for the socket that has to be signed for is this tab's to
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
   confirmations.session(SESSION);
   const args = { path: "data/a", content: { text: "x".repeat(300_000) } };
   told.door = { ok: false, json: async () => confirm };

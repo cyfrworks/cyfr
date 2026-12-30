@@ -17,7 +17,8 @@ use opus::testkit::Hosts;
 use opus::testkit::programs::brain::FakeBrain;
 use opus::{Brain, BrainAccount, BrainAnswer};
 use prima::dest::{Destination, Method};
-use prima::teller::{Answer, CredentialKind, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, CredentialKind, Job};
 use sanctum::VaultEntry;
 use sanctum::testing::{enters_anew, lets_in, revokes, store};
 
@@ -34,13 +35,19 @@ fn key() -> EntryId {
     EntryId::mint(1, [7; 10])
 }
 
-/// The key a test's person keeps by that id.
-fn kept(entry: EntryId, to: Destination) -> VaultEntry {
+/// The key a test's person keeps by that id, which goes where `provider`
+/// reads one.
+fn kept(entry: EntryId, provider: &str, to: Destination) -> VaultEntry {
+    let placement = match provider {
+        "anthropic" => "x-api-key: {}",
+        _ => "authorization: Bearer {}",
+    };
     VaultEntry {
         entry,
         revision: 1,
         name: entry.to_string(),
         destination: to,
+        placement: Some(Placement::declared(placement)),
         disclosable: false,
         live: true,
         entered: 1,
@@ -170,7 +177,7 @@ impl Keyed {
             ..home
         };
         let program = FakeBrain::scripted(&home.backends, command, script);
-        let entry = kept(key(), to);
+        let entry = kept(key(), provider, to);
         store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
         home.signs_for(&keyed(command, provider), false).await;
         Self {
@@ -259,19 +266,15 @@ async fn what_a_program_asks_goes_with_its_key_and_the_program_never_has_it() {
         binding,
         head,
         address,
-        placement,
-        field,
         ..
     } = job
     else {
         panic!("it is asked to send, and nothing else");
     };
-    assert_eq!((binding.entry, field), (key(), None));
+    assert_eq!(binding.entry, key());
     assert!(!binding.disclosable);
-    let Placement::Header { name, template } = placement else {
-        panic!("a key goes in a header");
-    };
-    assert_eq!((&*name, template.halves()), ("x-api-key", ("", "")));
+    let placement = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("x-api-key: {}"));
     assert_eq!(head.url, format!("{PROVIDER}{path}"));
     assert_eq!(address.to_string(), "93.184.215.14:443");
     assert_eq!(sent, b"{}");
@@ -430,7 +433,7 @@ async fn a_key_reads_nothing_that_was_asked_with_it_before() {
 }
 
 /// A provider that is nowhere, or at an address nothing may reach, is not
-/// reached, and no answer of one is taken for another address's or a part's.
+/// reached, and no answer of one is taken for another address's.
 #[tokio::test]
 async fn a_request_that_does_not_get_there_says_so() {
     let ask = || asking(vec![request("r1", "/v1/messages", 0)]);
@@ -446,7 +449,7 @@ async fn a_request_that_does_not_get_there_says_so() {
         assert_eq!(of.why().await.unwrap(), "unreached");
         assert!(of.custody.asked().is_empty());
     }
-    for status in [206, 302, 307] {
+    for status in [302, 307] {
         let of = Keyed::new(anywhere(), ask()).await;
         let _ = of.custody.clone().answers(Ok(answers(status)));
         let _brain = of.asks().await;
@@ -567,7 +570,7 @@ async fn a_key_that_is_entered_anew_is_confirmed_before_it_is_used() {
 #[tokio::test]
 async fn what_is_taken_from_another_ends_no_request() {
     let of = Keyed::new(anywhere(), asking(vec![request("r1", "/v1/messages", 0)])).await;
-    let other = kept(EntryId::mint(1, [8; 10]), destination());
+    let other = kept(EntryId::mint(1, [8; 10]), "anthropic", destination());
     let entry = other.entry;
     let home = &of.home;
     store(&home.sanctum, home.me, CredentialKind::ApiKey, other).await;
@@ -710,7 +713,7 @@ impl Keyed {
             lease: None,
             teller: None,
         };
-        let entry = kept(EntryId::mint(1, [9; 10]), anywhere());
+        let entry = kept(EntryId::mint(1, [9; 10]), "anthropic", anywhere());
         let mut program = keyed(brain::COMMAND, "anthropic");
         program["keys"][0]["entry"] = json!(entry.entry);
         store(&home.sanctum, me, CredentialKind::ApiKey, entry).await;

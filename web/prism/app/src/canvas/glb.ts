@@ -643,9 +643,13 @@ export function picture(bytes: Uint8Array, budget: PreflightBudget, block: Block
   return { media, bytes, width, height, shrink, charge };
 }
 
-/** What of a shape a screen draws by, and what one point of either takes. */
-export const OF_SHAPES = ["POSITION", "NORMAL"] as const;
+/** What of a shape a screen draws by, what one point of either takes as a home counts it, and what it takes on a graphics card: a texel of four numbers. */
+const OF_SHAPES = ["POSITION", "NORMAL"] as const;
 const SHAPE_BYTES = 12;
+const TEXEL_BYTES = 16;
+
+/** What the shapes a primitive morphs to are laid out by on a screen: what they look along where one says that, and where they go where one says either, for a graphics card draws no shape without places. */
+export const laidBy = (targets: NonNullable<GltfPrimitive["targets"]>) => OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined || (name === "POSITION" && target.NORMAL !== undefined)));
 
 /**
  * What the geometry of a file takes in memory, counted as its home counts
@@ -683,11 +687,16 @@ export function geometryBytes(glb: Glb): number {
  * its header as `buildModel` makes it: one buffer for each accessor a part
  * is drawn by, whichever parts name it; the triangles of a strip or a fan
  * written out, three points each, in place of the order the file has; and
- * the shapes each primitive morphs to. A home counts neither what a strip
- * is written out to nor leaves out what nothing is drawn by, so this is
- * another figure than `geometryBytes`, and the one a ledger is charged.
+ * the shapes each primitive morphs to, with places of zeros where they turn
+ * its normals alone. Those go there as one texture, a layer for each shape
+ * and a texel for each place or direction in it: a layer that is longer than
+ * `edge`, the longest edge of a texture there, is as many rows of that
+ * length as it takes, the last filled up. A home counts neither what a strip
+ * is written out to nor such places, counts a shape by its numbers alone,
+ * and does not leave out what nothing is drawn by, so this is another figure
+ * than `geometryBytes`, and the one a ledger is charged.
  */
-export function uploadBytes(glb: Glb): number {
+export function uploadBytes(glb: Glb, edge: number): number {
   const accessors = list(glb.json.accessors);
   const buffers = new Set<number>();
   const made: number[] = [];
@@ -698,8 +707,8 @@ export function uploadBytes(glb: Glb): number {
     if (mode === 5 || mode === 6) made.push(times(trianglesOf(glb, primitive), 3, points > 65_535 ? 4 : 2));
     else if (primitive.indices !== undefined) buffers.add(primitive.indices);
     const targets = list(primitive.targets);
-    const moved = OF_SHAPES.filter((name) => targets.some((target) => target[name] !== undefined)).length;
-    made.push(times(moved, SHAPE_BYTES, targets.length, points));
+    const texels = times(laidBy(targets).length, points);
+    made.push(times(texels > edge ? times(Math.ceil(texels / edge), edge) : texels, TEXEL_BYTES, targets.length));
   }
   // A buffer is made of an accessor's numbers one beside the other, without what fills a matrix's columns up.
   const packed = (index: number) => {
@@ -824,10 +833,12 @@ function hang(glb: Glb, primitive: GltfPrimitive, points: Float64Array, joints: 
  * Reads a model file's header and holds it to `budget`: the container, the
  * form of everything in it, the extensions it requires, its counts, every
  * accessor inside its view, a node graph that is a tree, every index and
- * position, and what its geometry and pictures take once they are drawn.
- * Nothing is uploaded or decoded for it.
+ * position, and what its geometry and pictures take once they are drawn, on
+ * a graphics card that takes `block` bytes for a block of a texture and
+ * textures of up to `edge` texels an edge. Nothing is uploaded or decoded for
+ * it.
  */
-export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: BlockBytes): Checked<Inspected> {
+export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: BlockBytes, edge: number): Checked<Inspected> {
   return checked(() => {
     if (bytes.length > budget.asset_bytes) unfit("It is larger than a canvas takes.");
     const glb = readGlb(bytes);
@@ -881,7 +892,7 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
       return [plus(triangles, moreTriangles), plus(dots, moreDots), plus(lines, moreLines)];
     }, [0, 0, 0]);
     const drawn = plus(triangles, dots, lines);
-    const [geometry_bytes, upload_bytes] = [geometryBytes(glb), uploadBytes(glb)];
+    const [geometry_bytes, upload_bytes] = [geometryBytes(glb), uploadBytes(glb, edge)];
     if (vertices > budget.asset_vertices) unfit(`It has ${vertices.toLocaleString("en")} vertices. Reduce them to ${budget.asset_vertices.toLocaleString("en")} or fewer.`);
     if (drawn > budget.asset_drawn) {
       const kind = dots === 0 && lines === 0 ? "triangles" : triangles === 0 && lines === 0 ? "points" : triangles === 0 && dots === 0 ? "line indices" : undefined;

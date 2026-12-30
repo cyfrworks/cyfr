@@ -11,10 +11,11 @@ import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
+import { Choices, type Ground, Page, bytes, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
+import { byWords } from "../../shared/src/lists.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -278,12 +279,16 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       reading++;
       offer.hidden = thread.read() === undefined;
       if (offer.hidden) return shown.replaceChildren();
-      void whom.offer(others());
+      void whom.offer(seated(ground, thread.read() as string));
       return read();
     },
   });
   void threads.offer(sharedChoices(ground));
-  const others = async (): Promise<Choice[]> => (await seated(ground, thread.read() as string)).map(({ person, words }) => [person, words]);
+  // Somebody may be called something else by now, or somebody else what they are.
+  people.says(thread.element, () => {
+    threads.anew();
+    whom.anew();
+  });
   const shown = el("div", { class: "rows" });
   let reading = 0;
   const read = async () => {
@@ -306,13 +311,13 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
         const open = state === "offered";
         const mine = from === people.me?.person;
         const what = files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ");
-        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, `${people.name(from)} to ${people.name(to)}`), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+        const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
         return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
       }),
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };
-  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: several(files) }), async () => {
+  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: byWords.read(files) }), async () => {
     await read();
     page.feedback("Offered.");
   }, "Offer files to someone");

@@ -29,8 +29,8 @@ use prima::locus::instance;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
-    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, RequestHead,
-    Sealed, SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
+    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, RequestHead, Sealed,
+    SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
 };
 use prima::{Class, EntryId, Generation, HomeId, Mark, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
@@ -396,6 +396,10 @@ impl Connection {
         if !self.is_open || self.failed.is_some() || self.exchange.done() {
             return Err(SOCKET_OVER);
         }
+        // The first that a platform is sent is the message with the token.
+        if !self.is_injected && !matches!(said, Said::Inject) {
+            return Err(MESSAGE_FIRST);
+        }
         self.waiting.push_back(match said {
             Said::Data(bytes) => Piece::Data(Arc::new(bytes), 0),
             Said::Inject if self.is_injected => return Err(MESSAGE_SPENT),
@@ -679,7 +683,7 @@ impl dyn Courier {
     ) -> Result<Envelope, Refusal> {
         let job = Job::Seal {
             generation,
-            binding,
+            binding: Box::new(binding),
             sealed,
         };
         match self.answered(job).await? {
@@ -725,8 +729,6 @@ impl dyn Courier {
             envelope: held.envelope,
             head: request.head,
             address: request.address,
-            placement: request.placement,
-            field: request.field,
             limits: SendLimits {
                 request_bytes: length,
                 ..request.limits
@@ -1000,7 +1002,7 @@ pub struct Floor {
     pub intake: IntakeKey,
 }
 
-/// One request to send with a credential placed in it.
+/// One request to send with a credential in the place that is bound to.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attach {
     /// The line this request was allowed as: the digest whoever sends it
@@ -1009,10 +1011,6 @@ pub struct Attach {
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
     pub address: SocketAddr,
-    pub placement: Placement,
-    /// Which field of a bundle is placed. A credential of any other kind
-    /// has the one, and names none.
-    pub field: Option<String>,
     pub limits: SendLimits,
     pub body: Vec<u8>,
 }
@@ -1196,9 +1194,9 @@ impl Relayed {
         self.rest.say(Said::Data(bytes)).await
     }
 
-    /// Has the message with the token in it go out here, behind what was
-    /// sent before and before what is sent next. It goes once, and within
-    /// 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
+    /// Has the message with the token in it go out, the first that the
+    /// platform is sent: nothing is sent or ended before it. It goes once,
+    /// and within 30 seconds of the head (`prima::teller::INJECT_WITHIN_MS`).
     pub async fn inject(&mut self) -> Result<(), Refusal> {
         self.rest.say(Said::Inject).await
     }
@@ -1407,6 +1405,7 @@ fn held(allowed: Allowed) -> Result<(Generation, Held), Refusal> {
         generation,
         binding,
         envelope,
+        bound: _,
     } = *allowed.credential.ok_or(NOTHING_TO_ATTACH)?;
     let binding = Box::new(binding);
     Ok((generation, Held { binding, envelope }))
@@ -1446,6 +1445,14 @@ pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
     Reason::new("send_answer_too_large"),
     "The request may have been carried out: its answer is more than CYFR reads.",
 );
+/// The other side answered with a part, or compressed, in which no credential
+/// would be found: it is not passed on. What it did with the request is not
+/// known.
+pub const ANSWER_UNMASKABLE: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_answer_unmaskable"),
+    "The answer came in part or compressed, and is not passed on.",
+);
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
     Class::Forbidden,
@@ -1481,7 +1488,13 @@ pub(crate) const SOCKET_OVER: Refusal = Refusal::new(
     Reason::new("connection_over"),
     "The connection has ended.",
 );
-/// A socket takes its one message once.
+/// A socket takes nothing before its one message.
+pub(crate) const MESSAGE_FIRST: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("message_first"),
+    "The bot has not signed in on this connection yet.",
+);
+/// And that once.
 pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("message_spent"),
@@ -1491,16 +1504,17 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
-/// own answer: its provider refused the grant. That it answered too much is
-/// said, and is no less uncertain: a request is measured before it is sent, so
-/// what was too large by then came back.
+/// own answer: its provider refused the grant. That it answered too much, or
+/// in a form that is not passed on, is said, and is no less uncertain: a
+/// request is measured before it is sent, so what was too large by then came
+/// back.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
     if sent && why != Why::GrantRefused {
-        return if why == Why::TooLarge {
-            ANSWER_TOO_LARGE
-        } else {
-            UNCERTAIN
+        return match why {
+            Why::TooLarge => ANSWER_TOO_LARGE,
+            Why::Unmaskable => ANSWER_UNMASKABLE,
+            _ => UNCERTAIN,
         };
     }
     let (class, reason, message) = match why {
@@ -1564,7 +1578,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::TemplateRefused => (
             Class::InvalidArgument,
             "template_refused",
-            "The message needs exactly one place for the credential.",
+            "The message has the credential anywhere but as its token.",
         ),
         Why::DestinationMismatch => (
             Class::Forbidden,
@@ -1579,7 +1593,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::HeaderRefused => (
             Class::InvalidArgument,
             "header_refused",
-            "The request sets a header it may not set.",
+            "The request says something only its credential may, or a header it may not set.",
         ),
         Why::TooLarge => (
             Class::InvalidArgument,
@@ -1683,12 +1697,15 @@ mod tests {
             NOT_ITS_ANSWER,
             UNAVAILABLE,
             UNCERTAIN,
+            ANSWER_TOO_LARGE,
+            ANSWER_UNMASKABLE,
             NOT_THIS_REQUEST,
             NOTHING_TO_ATTACH,
             NOTHING_TO_DISCLOSE,
             NOTHING_KEPT,
             NOTHING_DISCLOSED,
             SOCKET_OVER,
+            MESSAGE_FIRST,
             MESSAGE_SPENT,
         ];
         let theirs = std::iter::successors(Some(TellerRefusal::Malformed), |why| after(*why));

@@ -3,6 +3,10 @@
 
 //! A webhook as whoever sends to it meets one.
 
+use compendium::ops::entry::EntryInspectWebhookIs;
+use compendium::ops::{
+    EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer, EntryRemoveAnswer,
+};
 use opus::WEBHOOK_RECEIVED;
 use prima::EntryId;
 use prima::teller::Job;
@@ -28,6 +32,135 @@ pub fn noting() -> Value {
 /// One that starts a function which takes a delivery.
 fn pushing(function: &str, input: Value) -> Value {
     webhook(json!({ "reagent": { "entry": "r:local.hook", "function": function, "input": input } }))
+}
+
+/// What `entry.inspect` says of a webhook that is to start `function` of
+/// `entry`: whether it may, what was looked at, and which may.
+async fn told(
+    home: &Home,
+    entry: &str,
+    function: &str,
+) -> (EntryInspectWebhookIs, Option<String>, Vec<String>) {
+    let args = to_raw_value(&json!({ "entry": entry, "webhook": function })).unwrap();
+    let (me, gate) = (me(home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+    let EntryInspectAnswer::Webhook {
+        fills,
+        is,
+        digest,
+        others,
+    } = answer.unwrap()
+    else {
+        panic!("of a webhook")
+    };
+    assert_eq!(fills, "webhook");
+    (is, digest, others)
+}
+
+/// Its person is told before they sign what the home would say after.
+#[tokio::test]
+async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
+    use EntryInspectWebhookIs::{Takes, TakesNone, Unknown, Unused};
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    hook::held(&home, hook::LEAST).await;
+    // It is one reagent, by whichever of its names and functions.
+    let (_, content, _) = told(&home, "r:local.hook", "local:hook/api#push").await;
+    assert!(content.is_some());
+    let named = |entry: &str, function: &str| {
+        let mut args = pushing(function, json!({}));
+        args["starts"]["reagent"]["entry"] = json!(entry);
+        args
+    };
+    let agree = async |entry: &str, all: [(&str, EntryInspectWebhookIs, Option<&str>); 5]| {
+        for (function, is, refused) in all {
+            let function = format!("local:hook/api#{function}");
+            let (told, digest, others) = told(&home, entry, &function).await;
+            assert_eq!(told, is, "{entry} {function}");
+            assert_eq!(digest, content.clone().filter(|_| is != Unused));
+            let others: Vec<_> = others.iter().map(String::as_str).collect();
+            let all: &[&str] = if is == Unused {
+                &[]
+            } else {
+                &["local:hook/api#push"]
+            };
+            assert_eq!(others, all);
+            let made = creates(&home, None, named(entry, &function)).await;
+            let why = made
+                .err()
+                .map(|why| why.refusal().reason.as_str().to_owned());
+            assert_eq!(why.as_deref(), refused, "{entry} {function}");
+        }
+    };
+    for entry in ["r:local.hook", "r:local.hook:1.0.0"] {
+        let all = [
+            ("push", Takes, None),
+            ("pushes", TakesNone, Some("function_takes_no_delivery")),
+            ("holds", Unknown, Some("function_unknown")),
+            ("pull", Unknown, Some("function_unknown")),
+            ("", Unknown, Some("function_unknown")),
+        ];
+        agree(entry, all).await;
+    }
+    let off = to_raw_value(&json!({ "entry": "r:local.hook" })).unwrap();
+    let (me, gate) = (me(&home), home.sanctum.gate());
+    let off = gate.admit(&me, RawCall::new(off.into()));
+    let off = EntryHandlers::deactivate(&*home.compendium, off.await.unwrap()).await;
+    assert!(matches!(off, Ok(EntryDeactivateAnswer::Deactivated { .. })));
+    for entry in ["r:local.hook", "r:local.hook:1.0.0"] {
+        let all = ["push", "pushes", "holds", "pull", ""];
+        agree(entry, all.map(|it| (it, Unused, Some("entry_not_active")))).await;
+    }
+}
+
+/// What was looked at is what is asked for: another that is in use by the time
+/// it is made is one nobody looked at, though it would do. So is one that was
+/// removed and made again under the same version.
+#[tokio::test]
+async fn a_webhook_is_not_made_of_another_reagent_than_was_looked_at() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let push = "local:hook/api#push";
+    let looks = async || {
+        let (is, digest, _) = told(&home, "r:local.hook", push).await;
+        assert_eq!(is, EntryInspectWebhookIs::Takes);
+        digest.unwrap()
+    };
+    let makes = async |digest: &str| {
+        let mut args = pushing(push, json!({}));
+        args["digest"] = json!(digest);
+        creates(&home, None, args).await.map(drop)
+    };
+    hook::held(&home, hook::LEAST).await;
+    let first = looks().await;
+    makes(&first).await.unwrap();
+    for (manifest, wit) in [
+        (hook::most(), hook::WIT.to_owned()),
+        (
+            hook::LEAST.to_owned(),
+            hook::WIT.replace("branch: string", "branch: u32"),
+        ),
+    ] {
+        removes_hook(&home).await;
+        home.holds_component("hook", &manifest, &wit).await;
+        let now = looks().await;
+        assert_ne!(now, first);
+        let refused = makes(&first).await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), "entry_changed");
+        makes(&now).await.unwrap();
+    }
+    // The very same, made again, is what was looked at.
+    removes_hook(&home).await;
+    hook::held(&home, hook::LEAST).await;
+    makes(&first).await.unwrap();
+}
+
+/// Removes every version of the reagent, as its person does.
+async fn removes_hook(home: &Home) {
+    let args = to_raw_value(&json!({ "entry": "r:local.hook" })).unwrap();
+    let (me, gate) = (me(home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let gone = EntryHandlers::remove(&*home.compendium, call.await.unwrap()).await;
+    assert!(matches!(gone, Ok(EntryRemoveAnswer::Removed { .. })));
 }
 
 /// What GitHub sends beside a body, and what it never should.
@@ -307,6 +440,10 @@ async fn a_webhook_that_could_take_no_delivery_is_not_made() {
         ),
         (
             pushing("local:hook/api#pull", json!({})),
+            "function_unknown",
+        ),
+        (
+            pushing("local:hook/api#holds", json!({})),
             "function_unknown",
         ),
         (

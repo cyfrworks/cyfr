@@ -179,6 +179,7 @@ impl RunHandlers for Opus {
             let rows = tx.athanor(&call.enter(tx)?);
             let args = call.args();
             let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
+            opus.lately.notes(&rows, args.run, tx.now().0)?;
             drew_on!(call, view);
             let input = input(&call, &rows, args.run)?;
             let uncertain = view.uncertain_posts.iter().take(POSTS);
@@ -193,11 +194,14 @@ impl RunHandlers for Opus {
             };
             let returned = returned.map(|text| piece(&text, args.from)).transpose()?;
             let (output, next) = returned.unzip();
+            let changes = view.changes.as_deref().map(Document::parse).transpose();
+            let changes = changes.map_err(|_| rows::CORRUPT)?;
             Ok(RunGetAnswer::Run {
                 run: run::Run {
                     input: input.as_deref().map(first),
                     ..view.into()
                 },
+                changes,
                 input,
                 output,
                 next: next.flatten(),
@@ -274,14 +278,17 @@ impl RunHandlers for Opus {
     ) -> BoxFuture<'_, Result<Source<Event<run::RunEvent>>, Refusal>> {
         Box::pin(async move {
             let (grant, store) = (Arc::new(grant), self.sanctum.store().clone());
-            let of = store.clone();
+            let (of, lately) = (store.clone(), self.lately.clone());
             let read = move |after: Seq| {
-                let (grant, store) = (grant.clone(), of.clone());
+                let (grant, store, lately) = (grant.clone(), of.clone(), lately.clone());
                 let looks = move |tx: &ReadTx<'_>| {
                     let (rows, run) = (grant.read(tx)?, grant.subject().run);
                     let answered = rows::run(&rows, run)?.ok_or(runs::NOT_FOUND)?.answered;
                     let told = rows::told_of(&rows, run, after, AT_ONCE)?;
                     let more = told.len() as u64 == AT_ONCE;
+                    if !told.is_empty() {
+                        lately.notes(&rows, run, tx.now().0)?;
+                    }
                     let events = told.into_iter().map(|rows::ToldOf(seq, told)| {
                         let data = match told {
                             Told::Said(event) => run::RunEvent::Said(document(&event)?),

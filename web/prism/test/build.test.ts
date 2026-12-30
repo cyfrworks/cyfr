@@ -54,7 +54,7 @@ test("only the application's native adapter imports Tauri", async () => {
   await assert.rejects(planted("app/src/main.ts", 'void import(`@tauri-apps/api/core`);'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
 });
 
-const files = { kernel: "kernel/src/dom.ts", app: "app/src/kernel.ts" } as const;
+const files = { kernel: "kernel/src/dom.ts", app: "app/src/kernel.ts", shared: "shared/src/lists.ts" } as const;
 const imports: [ring: keyof typeof files, code: string, says: RegExp][] = [
   ["kernel", 'import { quiet } from "quiet-dep"; (globalThis as any).a = quiet;', /kernel\/ bundles node_modules\/quiet-dep/],
   ["kernel", 'import type { Quiet } from "quiet-dep"; export type A = Quiet;', /kernel\/src\/dom\.ts imports quiet-dep/],
@@ -65,6 +65,10 @@ const imports: [ring: keyof typeof files, code: string, says: RegExp][] = [
   ["app", 'import { el } from "../../kernel/src/dom.ts"; (globalThis as any).a = el;', /app\/ bundles kernel\/src\/dom\.ts/],
   ["app", 'import type { ToApp } from "../../kernel/src/wire/port.ts"; export type A = ToApp;', /app\/src\/kernel\.ts imports \.\.\/\.\.\/kernel/],
   ["app", 'import { el } from "linked-kernel/src/dom.ts"; (globalThis as any).a = el;', /app\/ bundles kernel\/src\/dom\.ts/],
+  // What both read from reads from neither, and from no package.
+  ["shared", 'import type { ToApp } from "../../kernel/src/wire/port.ts"; export type A = ToApp;', /shared\/src\/lists\.ts imports \.\.\/\.\.\/kernel/],
+  ["shared", 'import type { Refusal } from "../../app/src/kernel.ts"; export type A = Refusal;', /shared\/src\/lists\.ts imports \.\.\/\.\.\/app/],
+  ["shared", 'import type { Quiet } from "quiet-dep"; export type A = Quiet;', /shared\/src\/lists\.ts imports quiet-dep/],
 ];
 for (const [ring, code, says] of imports) {
   test(`${ring}/ builds no more with: ${code.split(";")[0]}`, () => assert.rejects(planted(files[ring], code), says));

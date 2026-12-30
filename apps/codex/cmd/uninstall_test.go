@@ -110,6 +110,8 @@ type uninstallScenario struct {
 	authErr       error
 	authenticated int
 	compose       []byte
+	// marks are the projects Docker marks as a folder's before the uninstall.
+	marks map[string]string
 }
 
 // newUninstallScenario builds the scenario. It fails at once unless no sh,
@@ -277,7 +279,9 @@ func (s *uninstallScenario) runDown() {
 func (s *uninstallScenario) run(yes bool) (string, error) {
 	s.t.Helper()
 	s.t.Chdir(s.dir)
-	openRealEngine(s.docker)
+	marks := map[string]string{}
+	maps.Copy(marks, s.marks)
+	openRealEngine(&markedDocker{marks: marks, under: s.docker})
 	var out bytes.Buffer
 	err := runUninstall(context.Background(), &out, yes)
 	return out.String(), err
@@ -285,6 +289,7 @@ func (s *uninstallScenario) run(yes bool) (string, error) {
 
 // openRealEngine has every command open the access engine itself, over d.
 func openRealEngine(d access.Docker) {
+	d = marked(d)
 	openEngine = func(dir string) (stackEngine, error) {
 		e, err := access.Open(dir, d)
 		if err != nil {
@@ -350,15 +355,15 @@ func (s *uninstallScenario) images() []string {
 // volumeCall is the uninstall's one look at the stack's volumes, before
 // its plan is shown: the volumes are kept.
 func (s *uninstallScenario) volumeCall() string {
-	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(s.dir)
+	return "volume ls -q --filter label=com.docker.compose.project=" + projectName(s.dir)
 }
 
 // ownCalls are the docker calls the uninstall makes after the stop: its
 // networks, the tailnet join's among them, and images removed, its volumes
 // listed and kept.
 func (s *uninstallScenario) ownCalls() []string {
-	label := "label=com.docker.compose.project=" + access.ProjectName(s.dir)
-	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + access.ProjectName(s.dir), "network rm n1 n2 j1"}
+	label := "label=com.docker.compose.project=" + projectName(s.dir)
+	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + projectName(s.dir), "network rm n1 n2 j1"}
 	for _, image := range s.images() {
 		calls = append(calls, "image rm "+image)
 	}
@@ -442,8 +447,16 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 			if err != nil {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 			}
-			if got, want := listing(t, s.dir), listing(t, s.down); !maps.Equal(got, want) {
-				t.Errorf("the folder after cyfr uninstall differs from the one after cyfr down:\nuninstall %v\ndown      %v", got, want)
+			folder, downs := listing(t, s.dir), listing(t, s.down)
+			// Each folder's record of its project names the folder itself.
+			record := filepath.Join(".cyfr", "project.json")
+			if folder[record] == "" || downs[record] == "" {
+				t.Errorf("a folder has no record of its project: %q and %q", folder[record], downs[record])
+			}
+			delete(folder, record)
+			delete(downs, record)
+			if !maps.Equal(folder, downs) {
+				t.Errorf("the folder after cyfr uninstall differs from the one after cyfr down:\nuninstall %v\ndown      %v", folder, downs)
 			}
 			if got := homeListing(); !maps.Equal(got, homeBefore) {
 				t.Errorf("the scenario's home changed:\nbefore %v\nafter  %v", homeBefore, got)
@@ -667,7 +680,10 @@ func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
 	for _, env := range []string{"a .env that does not say how CYFR is reached", "no .env"} {
 		t.Run(env, func(t *testing.T) {
 			s := newUninstallScenario(t)
+			own := s.ownCalls()
 			if env == "no .env" {
+				s.marks = map[string]string{projectName(s.dir): s.dir}
+				recorded(t, s.dir, projectName(s.dir))
 				if err := os.Remove(filepath.Join(s.dir, ".env")); err != nil {
 					t.Fatal(err)
 				}
@@ -682,7 +698,7 @@ func TestUninstallTakesOffAFirstRunNotFinished(t *testing.T) {
 			if !strings.HasPrefix(out, "cyfr uninstall removes:\n"+plan) || !strings.Contains(out, "CYFR is uninstalled.") {
 				t.Errorf("cyfr uninstall said\n%s\nwant the plan's first line\n%s", out, plan)
 			}
-			if own := s.ownCalls(); !slices.Equal(s.docker.calls[len(s.docker.calls)-len(own):], own) {
+			if !slices.Equal(s.docker.calls[len(s.docker.calls)-len(own):], own) {
 				t.Errorf("docker ran\n%s\nwant it to end on the uninstall's own calls\n%s", strings.Join(s.docker.calls, "\n"), strings.Join(own, "\n"))
 			}
 			if exists(s.self) {

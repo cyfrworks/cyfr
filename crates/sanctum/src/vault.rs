@@ -8,16 +8,18 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
+use arca::{AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::teller::Held;
+use prima::placement::Placement;
+use prima::teller::{CredentialKind, Held};
 use prima::{AthanorId, Class, EntryId, Reason, Refusal, SessionId};
 
 use crate::Core;
+use crate::deck;
 use crate::grants;
 use crate::live::Live;
-use crate::rows::{AskedGrant, EntryRow, EntryState, Kept, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState, Kept};
 use crate::shares::Sharing;
 use crate::tables::{Rows, RowsMut};
 
@@ -45,6 +47,17 @@ pub(crate) const NOT_NEXT: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("revision_not_next"),
     "This credential changed. Look at it again.",
+);
+
+const PLACED_WRONGLY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("placement_refused"),
+    "A credential of this kind does not go there in a request.",
+);
+const PLACED_NOWHERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("placement_unsaid"),
+    "Say where in a request this credential goes.",
 );
 
 /// Whether `revision` is the one after what `athanor` holds of an entry: 1
@@ -104,6 +117,25 @@ pub(crate) fn make_room(
         .try_for_each(|row| Ok(rows.drop_entry(row.id)?))
 }
 
+/// Fails unless a credential of `kind` may be bound to go in `placement`: one
+/// that goes in the home's requests says where, and one that goes in none says
+/// nothing.
+pub(crate) fn is_placed(
+    kind: CredentialKind,
+    placement: Option<&Placement>,
+) -> Result<(), Refusal> {
+    let goes_in_none = matches!(
+        kind,
+        CredentialKind::OauthClient | CredentialKind::Signing | CredentialKind::Bundle
+    );
+    match placement {
+        Some(placement) if placement.takes(kind) => Ok(()),
+        Some(_) => Err(PLACED_WRONGLY),
+        None if goes_in_none => Ok(()),
+        None => Err(PLACED_NOWHERE),
+    }
+}
+
 /// Keeps `sealed` as what its entry holds from here on, and deletes the
 /// envelopes of the athanor's that this leaves nobody to read. The entry's
 /// row is of that revision already.
@@ -135,6 +167,9 @@ pub struct VaultEntry {
     pub name: String,
     /// Everywhere it may be sent.
     pub destination: Destination,
+    /// The one place of a request it goes in, or none for one that goes in
+    /// no request.
+    pub placement: Option<Placement>,
     /// Whether code may ever be shown it.
     pub disclosable: bool,
     /// Whether it may be attached now. One that a restore suspended waits
@@ -160,16 +195,13 @@ impl Vault {
 
     /// The entry, if `owner`'s athanor has it. One that ended is there no
     /// more, and one whose person is still at its provider's page is not
-    /// there yet. Whoever entered by a share finds none.
+    /// there yet.
     pub fn entry<'x>(
         &self,
         tx: &impl Tx<'x>,
         owner: &AthanorGrant<'x>,
         entry: EntryId,
     ) -> Result<Option<VaultEntry>, Refusal> {
-        if owner.access() != Access::Own {
-            return Ok(None);
-        }
         let core = &self.core;
         core.judge.entry(&core.rows(tx), owner.athanor(), entry)
     }
@@ -180,15 +212,13 @@ impl Vault {
         tx: &impl Tx<'x>,
         owner: &AthanorGrant<'x>,
     ) -> Result<Vec<VaultEntry>, Refusal> {
-        if owner.access() != Access::Own {
-            return Ok(Vec::new());
-        }
         let core = &self.core;
         core.judge.entries(&core.rows(tx), owner.athanor())
     }
 
     /// Ends the entry for good, with its shares, every standing answer that
-    /// names it and all that was sealed of it: nothing the home keeps opens
+    /// names it, every card that waits for leave to use it, a borrower's too,
+    /// and all that was sealed of it: nothing the home keeps opens
     /// it again. One that ended already stays so.
     pub fn revoke<'x>(
         &self,
@@ -196,9 +226,6 @@ impl Vault {
         owner: &AthanorGrant<'x>,
         entry: EntryId,
     ) -> Result<(), Refusal> {
-        if owner.access() != Access::Own {
-            return Err(NO_ENTRY);
-        }
         let core = &self.core;
         core.judge
             .revoke(&core.rows_mut(tx), owner.athanor(), entry)
@@ -253,6 +280,7 @@ pub(crate) fn known(row: EntryRow) -> Option<VaultEntry> {
         revision: row.revision,
         name: row.name,
         destination: row.destination,
+        placement: row.placement,
         disclosable: row.disclosable,
         live,
         entered: row.entered,
@@ -296,8 +324,9 @@ impl Keeping for Live {
         // Whoever was shown it stays written, and is masked no more: what
         // they still write is refused (`Kept::disclosed`).
         rows.drop_envelopes(entry)?;
-        self.end_of(rows, athanor, &Subject::Entry(entry))?;
+        self.end_of(rows, athanor, entry)?;
         rows.drop_answers_by_entry(entry)?;
+        deck::withdraw_of(rows, entry)?;
         rows.signal(VAULT);
         Ok(())
     }

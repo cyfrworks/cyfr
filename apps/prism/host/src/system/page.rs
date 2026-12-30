@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::identity::grammar::Home;
 use prima::json::Value;
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use prima::{EntryId, PersonId, Secret, SharedThreadId};
 use serde::Serialize;
@@ -179,6 +180,7 @@ pub struct SecretForm {
     pub name: String,
     pub provider: Option<String>,
     pub destination: Destination,
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     pub typed: Typed,
 }
@@ -427,7 +429,7 @@ fn secret_form(fields: Fields<'_>, kinds: &[CredentialKind]) -> Result<SecretFor
             "disclosable",
             "fields",
         ],
-        &["provider", "client"],
+        &["provider", "client", "placement"],
     )?;
     let kind = fields.need("kind", |it| {
         let kind = kind(it.as_text()?)?;
@@ -459,6 +461,15 @@ fn secret_form(fields: Fields<'_>, kinds: &[CredentialKind]) -> Result<SecretFor
     // A bundle is for code to be shown and a secret that signs is compared:
     // neither is sent anywhere, and every other is.
     let is_sent = !matches!(kind, CredentialKind::Bundle | CredentialKind::Signing);
+    // Where in a request it goes is said of each that is sent, but of a
+    // client's secret: the teller sends that in what it asks a provider itself.
+    let placement = fields.may("placement", |it| {
+        let placement = Placement::parse(it.as_text()?).ok()?;
+        placement.takes(kind).then_some(placement)
+    })?;
+    if placement.is_none() && is_sent && kind != CredentialKind::OauthClient {
+        return Err(Unfit("placement"));
+    }
     let method = |it: &str| serde_json::from_value::<Method>(it.into()).ok();
     Ok(SecretForm {
         name: fields
@@ -483,6 +494,7 @@ fn secret_form(fields: Fields<'_>, kinds: &[CredentialKind]) -> Result<SecretFor
                 (is_sent || paths.is_empty()).then_some(paths)
             })?,
         },
+        placement,
         disclosable: fields.need("disclosable", |it| {
             let disclosable = it.as_bool()?;
             let is_fit = match kind {

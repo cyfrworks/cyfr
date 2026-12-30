@@ -28,13 +28,21 @@ const MAX_CHAT_CHARS: usize = 64;
 /// or the chat app's identifier for the chat that was paired. Where a chat is
 /// between one person and the bot, that identifies the person's account at
 /// the chat app. Nothing is told of the code it waits for or of the token it
-/// calls with, of the hash of either or of any secret.
-fn listed(channel: ChannelRow, standing: &StandingRow) -> Result<Channel, Refusal> {
+/// calls with, of the hash of either or of any secret. One that is active and
+/// silent, since it lacks a token it goes by (`has_its_tokens`), says so.
+fn listed(
+    channel: ChannelRow,
+    standing: &StandingRow,
+    has_its_tokens: bool,
+) -> Result<Channel, Refusal> {
     let unread = StoreError::Corrupt {
         statement: "STANDING",
     };
     let (state, reason) = match &standing.state {
-        StandingState::Active => (ChannelState::Active, None),
+        StandingState::Active => {
+            let silent = (!has_its_tokens).then_some(ChannelReason::TokenUnfit);
+            (ChannelState::Active, silent)
+        }
         StandingState::Revoked => (ChannelState::Revoked, None),
         StandingState::Suspended(reason) => {
             let reason = match reason.as_str() {
@@ -119,15 +127,19 @@ impl ChannelHandlers for Sanctum {
             let mut page = rows.channels_after(athanor, after.as_deref().unwrap_or_default())?;
             let more = page.len() > PAGE;
             page.truncate(PAGE);
-            let mut channels = Vec::with_capacity(page.len());
+            let mut told = Vec::with_capacity(page.len());
             for channel in page {
                 let standing = rows.standing(channel.standing)?;
                 let standing = standing.ok_or(StoreError::Corrupt {
                     statement: "CHANNELS_AFTER",
                 })?;
-                channels.push(listed(channel, &standing)?);
+                let has_its_tokens = channels::has_its_tokens(&core.chats, &rows, &channel)?;
+                told.push(listed(channel, &standing, has_its_tokens)?);
             }
-            Ok(ChannelListAnswer::Channels { channels, more })
+            Ok(ChannelListAnswer::Channels {
+                channels: told,
+                more,
+            })
         }))
     }
 

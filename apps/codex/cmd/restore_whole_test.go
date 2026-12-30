@@ -140,7 +140,7 @@ func TestARestorePutsBackWhatItCheckedWhateverBecomesOfTheSnapshot(t *testing.T)
 			}
 			for at, want := range map[string]string{
 				filepath.Join(volume, filepath.FromSlash(signIn)): "token-of-the-program",
-				databaseAt: sqliteBytes, ".env": string(r.env), composeName: compose,
+				databaseAt: sqliteBytes, ".env": ofFolder(r.project, string(r.env)), composeName: compose,
 				locusEnvFile: "LOCUS_X=saved\n", "docker-compose.override.yml": savedOverride,
 			} {
 				if got := read(t, at); got != want {
@@ -373,6 +373,9 @@ func TestARestoreRefusesAFileTheSnapshotHasNot(t *testing.T) {
 	for _, name := range ownerFiles {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				if name == caddyfile {
+					s.lose(name)
+				}
 				if name == "compose.override.yml" {
 					s.edit("docker-compose.override.yml", savedOverride)
 				}

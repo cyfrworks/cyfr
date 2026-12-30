@@ -29,7 +29,9 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
 export function home(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   const { me } = people;
-  if (me) page.add(part("Your standing", facts({ id_here: me.person, administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })));
+  // Said only where there is a limit to be over.
+  const over = el("p", { class: "quiet", hidden: "" }, "When you keep more than your limit, your oldest finished runs are deleted to make room.");
+  if (me) page.add(part("Your standing", facts({ id_here: me.person, administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state }), over));
   const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
   const caps = el("div", {}, loading);
   const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
@@ -38,6 +40,7 @@ export function home(ground: Ground, page: Page): void {
     loading.remove();
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
+    over.hidden = held.athanor_bytes === undefined;
     const said = Object.entries(names).map(([name, label]) => {
       const value = held[name as keyof typeof names];
       return row(label, value === undefined ? "No limit" : value.toLocaleString());

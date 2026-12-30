@@ -16,10 +16,10 @@ use sanctum::ops::{
     InvitationHandlers, InvitationRevoke, PairingHandlers, PairingReadmit, PairingRemove,
     PairingSettle, PairingWaiting, SessionEnd, SessionList, SessionLock, SessionUnlock,
     SettingsGet, SettingsHandlers, SettingsUpdate, ShareAudience, ShareCreate, ShareList,
-    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadHandlers, SharedThreadList,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultIntake,
-    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
+    ShareRevoke, SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
+    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
+    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
+    VaultIntake, VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 
 use super::*;
@@ -251,6 +251,7 @@ async fn every_operation(
         ShareRevoke: json!({ "share": share }),
         SharedThreadAdd: json!({ "thread": thread, "person": person }),
         SharedThreadCreate: json!({ "title": "a" }),
+        SharedThreadEveryone: json!({}),
         SharedThreadList: json!({}),
         SharedThreadPair: json!({ "person": person }),
         SharedThreadPeople: json!({ "thread": thread }),
@@ -264,7 +265,8 @@ async fn every_operation(
         SystemSettle: json!({ "card": card, "revision": 0, "verdict": "deny" }),
         VaultAuthorize: json!({
             "entry": entry, "revision": 1, "name": "a", "provider": "a",
-            "destination": destination, "returns": "browser",
+            "destination": destination, "placement": "authorization: Bearer {}",
+            "returns": "browser",
         }),
         VaultIntake: json!({}),
         VaultList: json!({}),

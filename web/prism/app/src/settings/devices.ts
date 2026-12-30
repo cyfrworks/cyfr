@@ -6,19 +6,22 @@
 import { el } from "../dom.ts";
 import { type Ground, type Page, empty, part, pill, row, when } from "../parts.ts";
 
+/** How a device stands, as its row says it. */
+const STANDS = { admitted: "Paired", suspended: "Suspended", removed: "Removed" };
+
 export function devices(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const sessions = el("div", { class: "rows" });
   const list = page.list(
-    async () => {
-      const { listed } = await kernel.call("session.list", {});
+    async (after) => {
+      const { listed } = await kernel.call("session.list", after ? { after } : {});
       const rows = listed.sessions.map(({ address, here, opened_at, expires_at }) =>
         row(address, el("span", { class: "setting-meta" }, here && pill("This session"), `Opened ${when(opened_at)} · Expires ${when(expires_at)}`)),
       );
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
-      return { items: listed.devices };
+      return { items: listed.devices, next: listed.more ? listed.devices.at(-1)?.device : undefined };
     },
-    ({ device, name, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(state === "admitted" ? "Paired" : "Removed"), when(at)), state === "admitted" && page.act("pairing.remove", { device }, again)),
+    ({ device, name, calls_itself, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(STANDS[state]), [state === "suspended" && "Let it back in under Security", calls_itself && `Calls itself ${calls_itself} now`, when(at)].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
     "No device of yours is paired.",
   );
   const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.");

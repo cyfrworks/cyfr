@@ -47,7 +47,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
   const store = new FakeStore();
   const guard = new Guard(() => performance.now());
   const card = { waits: false };
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
   confirmations.session(SESSION);
   const forms = new Forms(confirmations, () => card.waits, guard);
   const bar = new Bar(guard, () => card.waits || forms.dialog.open);

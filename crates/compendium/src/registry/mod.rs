@@ -452,7 +452,8 @@ impl Registries {
             let chosen = next.registries.iter();
             for registry in chosen.filter(|it| !before.registries.contains(it)) {
                 if let Some(credential) = registry.credential {
-                    cards.is_for_registry(tx, &op, credential, &api(&registry.address))?;
+                    let api = api(&registry.address);
+                    cards.is_for_registry(tx, &op, credential, &api, &client::bearer())?;
                 }
             }
             let at = match next == before {
@@ -488,7 +489,7 @@ impl Registries {
             let next = before.with_one(registry)?;
             if let Some(credential) = args.entry {
                 let address = Address::parse(&args.address)?.to_string();
-                cards.is_for_registry(tx, &op, credential, &api(&address))?;
+                cards.is_for_registry(tx, &op, credential, &api(&address), &client::bearer())?;
             }
             // Everything that could refuse it has: the signature is used up
             // in the commit that keeps it.

@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
@@ -21,6 +21,7 @@ use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
+use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
@@ -29,15 +30,16 @@ use prima::{
 
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
+use crate::devices::is_by_passkey;
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
-use crate::people::signed_by;
+use crate::people::{SignedWith, signed_by};
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
-use crate::{Admitted, Core, shares};
+use crate::{Admitted, Core};
 
 const UNSIGNED: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -61,6 +63,9 @@ pub enum LineKind {
         /// Everywhere the manifest may send it, which is what a standing
         /// answer is for.
         destination: Destination,
+        /// Where in a request the manifest has it go. A credential that is
+        /// bound to go anywhere else in one does not fit.
+        placement: Placement,
         /// Where this request goes, which the credential has to cover.
         to: To,
     },
@@ -86,6 +91,9 @@ pub enum LineKind {
     Secret {
         need: String,
         field: String,
+        /// The addresses its person had the code send to, which a standing
+        /// answer is for too. None where its manifest leaves them none.
+        addresses: Vec<String>,
         to: Reader,
     },
     /// What a reagent asks leave for itself: an action its manifest
@@ -109,6 +117,9 @@ pub enum LineKind {
         /// standing answer of it stands (`Cards::forgets`).
         entry: Option<EntryRef>,
         registry: Option<Registry>,
+        /// Whether it would have that send where it does not now: no standing
+        /// answer is for that.
+        elsewhere: bool,
     },
     /// What a run or a turn is about to say where others read, which drew
     /// on what some of them could not have read.
@@ -224,6 +235,27 @@ impl Fact {
 }
 
 impl Fact {
+    /// The same of a list, every item of it whole. A card has no room for more
+    /// than it shows, and is not raised.
+    pub fn whole<'t>(label: &str, items: impl IntoIterator<Item = &'t String>) -> Vec<Self> {
+        let mut pieces: Vec<String> = Vec::new();
+        for item in items {
+            let item = spelled(item);
+            match pieces.last_mut() {
+                Some(piece) if piece.chars().count() + 2 + item.chars().count() <= PIECE_CHARS => {
+                    piece.push_str(", ");
+                    piece.push_str(&item);
+                }
+                _ => pieces.push(item),
+            }
+        }
+        let written = |value| Self {
+            untrusted: true,
+            ..Self::said(label, value)
+        };
+        pieces.into_iter().map(written).collect()
+    }
+
     /// Names that a model or an outsider wrote: how many there are, as many of
     /// them as there is room for, and how many are not shown. None of them is
     /// shown in part, but for one that is longer than a fact by itself.
@@ -299,12 +331,19 @@ pub struct Allowed {
     /// The credential to attach and the opening that asks, for a line that
     /// names one.
     pub(crate) credential: Option<Box<Attachable>>,
-    /// The share it is attached by and who uses that, for a credential of
-    /// somebody else's.
-    pub(crate) lent: Option<(ShareId, PersonId)>,
+    /// What it is attached by, for a credential of somebody else's.
+    pub(crate) lent: Option<Lent>,
     /// The field to disclose, for a secret's line. It is attached to
     /// nothing, and what is attached is disclosed to nobody.
     pub(crate) disclosure: Option<Box<Disclosure>>,
+}
+
+/// A share as it was when a call by it was allowed, and who uses it.
+#[derive(Clone, Copy)]
+pub(crate) struct Lent {
+    pub(crate) share: ShareId,
+    pub(crate) revision: u64,
+    pub(crate) by: PersonId,
 }
 
 impl Allowed {
@@ -335,6 +374,9 @@ pub struct Attaches {
 /// A credential as it is handed to the teller, which alone opens it.
 pub(crate) struct Attachable {
     pub(crate) generation: Generation,
+    /// How the credential stood as leave to use it was given (`deck::bound`):
+    /// it is handed over as that and as no other.
+    pub(crate) bound: Digest,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
 }
@@ -444,6 +486,8 @@ pub struct Confirmed<'x> {
     /// and each detail under the name of the argument it is of.
     pub(crate) resource: Option<String>,
     pub(crate) details: BTreeMap<String, Detail>,
+    /// How the thing it is for stood then (`deck::Stands`).
+    pub(crate) stood: Option<Digest>,
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
@@ -477,6 +521,8 @@ pub struct ToolServer {
     /// Where it is, as they were shown it.
     pub url: String,
     pub entry: EntryId,
+    /// Where in a request the server reads it.
+    pub placement: Placement,
 }
 
 /// A program its person added, as they signed for it.
@@ -505,6 +551,8 @@ pub struct ProgramKey {
     /// The provider's base address, as its person was shown it. It is attached
     /// to nothing that is not there or below it.
     pub url: String,
+    /// Where in a request the provider reads it.
+    pub placement: Placement,
 }
 
 /// Which one, and never where it goes.
@@ -602,6 +650,13 @@ pub struct Also {
     pub name: &'static str,
     pub label: &'static str,
     pub value: Detail,
+}
+
+impl Also {
+    pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        let value = Detail::Text(value.into());
+        Self { name, label, value }
+    }
 }
 
 /// What the owner of the thing a change defines says of that change.
@@ -802,19 +857,20 @@ impl Cards {
         deck::is_used_up(&rows, by, fence, (number, tx.now().0))
     }
 
-    /// Fails where what `allowed` attaches is somebody else's and they share it
-    /// no more with whom it was allowed to: the share it was allowed by ended,
-    /// or is with others by now, or either of the two gave up their seat in the
-    /// thread it is with. No other share is taken for it. Whoever sends a
-    /// request asks this in the transaction that writes down that it is sent:
-    /// what was allowed may be over since, and from there on nobody takes it
-    /// back. The use was counted as it was allowed, and is not counted here.
+    /// Fails where what `allowed` attaches may be attached no more. The
+    /// credential ended, or waits for its person: it is not found. Its person
+    /// entered, authorized or narrowed it since: that is another one, and this
+    /// is stale. Or it is somebody else's, and the share it was allowed by
+    /// ended, is with others by now, or lost either of its two seats: that is
+    /// not found either, and no other share is taken for it.
+    ///
+    /// Whoever sends a request asks this in the transaction that writes down
+    /// that it is sent: what was allowed may be over since, and from there on
+    /// nobody takes it back. A use of a share was counted as it was allowed,
+    /// and is not counted here.
     pub fn stands(&self, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
-        let Some((share, person)) = allowed.lent else {
-            return Ok(());
-        };
-        let stands = shares::stands(&self.core, tx, person, share)?;
-        stands.then_some(()).ok_or(deck::NO_CREDENTIAL)
+        let judge = &self.core.judge;
+        judge.stands_still(&self.core, tx, allowed)
     }
 
     /// Settles a card as `system.settle` was called: with a verdict the
@@ -872,8 +928,13 @@ impl Cards {
             }
             // The account's own key signed the very record the card
             // holds, at the address the card was raised at.
-            let (request, _) = deck::signing(&row)?;
-            signed_by(&core, found.person, &home, &request, &signed).await?;
+            let (request, record) = deck::signing(&row)?;
+            let by = if is_by_passkey(&record) {
+                SignedWith::Passkey
+            } else {
+                SignedWith::AnyKey
+            };
+            signed_by(&core, found.person, &home, &request, (&signed, by)).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
         // While the home's storage is depleted any answer is taken where what
@@ -908,22 +969,17 @@ impl Cards {
     /// admitted by still stands in `tx`. The call is their own, made by
     /// themselves in a session or by a device, or a turn's that they let do
     /// this with this very credential (`Cards::turn`). The credential is one
-    /// of their own athanor. Whatever else acts for them is refused here: a
+    /// of their own athanor, and is bound to go in `placement`, where a
+    /// registry reads it. Whatever else acts for them is refused here: a
     /// chat, which answers cards and is handed no credential, and a run,
     /// which asks on a line of its own. Nothing else is taken for the call,
     /// so nobody who entered an athanor another way is allowed by this:
     ///
     /// ```compile_fail,E0308
-    /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
-    ///     let entry = prima::EntryId::mint(1, [1; 10]);
-    ///     let _ = cards.registry(tx, shared, entry);
-    /// }
-    /// ```
-    ///
-    /// ```compile_fail,E0308
     /// fn act(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, grant: &arca::AthanorGrant<'_>) {
     ///     let entry = prima::EntryId::mint(1, [1; 10]);
-    ///     let _ = cards.registry(tx, grant, entry);
+    ///     let placement = prima::placement::Placement::declared("x-key: {}");
+    ///     let _ = cards.registry(tx, grant, entry, &placement);
     /// }
     /// ```
     pub fn registry<'x, O: Operation>(
@@ -931,10 +987,11 @@ impl Cards {
         tx: &impl Tx<'x>,
         call: &Admitted<O>,
         entry: EntryId,
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
-        let athanor = registry_asker(tx, call, Some(entry))?;
+        let (athanor, leave) = registry_asker(tx, call, Some(entry))?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        judge.registry(&self.core, &rows, athanor, entry)
+        judge.registry(&self.core, &rows, athanor, (entry, leave), placement)
     }
 
     /// The same of one request that carries no credential, to a registry that
@@ -951,17 +1008,19 @@ impl Cards {
 
     /// Fails unless `entry` is a credential `call`'s person keeps for the
     /// registry whose every request is below `api`: one of their own for
-    /// registries, in use, that something may be pulled with there.
+    /// registries, in use, that something may be pulled with there, and that
+    /// goes in `placement`, where that registry reads it.
     pub fn is_for_registry<'x, O: Operation>(
         &self,
         tx: &impl Tx<'x>,
         call: &Admitted<O>,
         entry: EntryId,
         api: &str,
+        placement: &Placement,
     ) -> Result<(), Refusal> {
         let athanor = call.enter(tx)?.athanor();
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        judge.is_for_registry(&rows, athanor, entry, api)
+        judge.is_for_registry(&rows, athanor, entry, (api, placement))
     }
 
     /// Whether `entry`, which `call`'s person keeps for a registry, may be sent
@@ -1030,7 +1089,7 @@ impl Cards {
         method: Method,
         line: Digest,
     ) -> Result<Allowed, Refusal> {
-        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let (rows, athanor) = (self.core.rows(tx), owner.athanor());
         let judge = &self.core.judge;
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
@@ -1049,7 +1108,7 @@ impl Cards {
         entry: &EntryRef,
         doing: Option<&OpName>,
     ) -> Result<(), Refusal> {
-        deck::forgets(&self.core.rows_mut(tx), own(owner)?, entry, doing)
+        deck::forgets(&self.core.rows_mut(tx), owner.athanor(), entry, doing)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if
@@ -1064,7 +1123,7 @@ impl Cards {
         owner: &AthanorGrant<'x>,
         program: &Program,
     ) -> Result<Vec<VaultEntry>, Refusal> {
-        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let (rows, athanor) = (self.core.rows(tx), owner.athanor());
         let judge = &self.core.judge;
         judge.program_may(&self.core, &rows, athanor, program)
     }
@@ -1082,7 +1141,7 @@ impl Cards {
         to: &SessionOwner,
     ) -> Result<Vec<Allowed>, Refusal> {
         let judge = &self.core.judge;
-        judge.program_session(&self.core, tx, own(owner)?, program, to)
+        judge.program_session(&self.core, tx, owner.athanor(), program, to)
     }
 
     /// Leave for one request with `method` to `url` of `program` of `owner`'s,
@@ -1096,7 +1155,7 @@ impl Cards {
         (method, url): (Method, &str),
         line: Digest,
     ) -> Result<Allowed, Refusal> {
-        let (rows, athanor) = (self.core.rows(tx), own(owner)?);
+        let (rows, athanor) = (self.core.rows(tx), owner.athanor());
         let judge = &self.core.judge;
         judge.program_key(
             &self.core,
@@ -1118,7 +1177,7 @@ impl Cards {
         defined: Defined<'_>,
     ) -> Result<(), Refusal> {
         let judge = &self.core.judge;
-        judge.undefine(&self.core, tx, own(owner)?, defined)
+        judge.undefine(&self.core, tx, owner.athanor(), defined)
     }
 
     /// The same of one that is removed, which its person calls `name`. What
@@ -1132,7 +1191,7 @@ impl Cards {
         name: &str,
     ) -> Result<(), Refusal> {
         let rows = self.core.rows_mut(tx);
-        deck::undefines(&self.core, &rows, own(owner)?, defined, name)?;
+        deck::undefines(&self.core, &rows, owner.athanor(), defined, name)?;
         self.undefine(tx, owner, defined)
     }
 
@@ -1180,16 +1239,6 @@ impl Cards {
     }
 }
 
-/// The athanor of `owner`, whose own person acts there. Whoever visits it by
-/// a share is given nothing of its owner's vault, and is told what anyone
-/// is of a definition that was given nothing.
-fn own(owner: &AthanorGrant<'_>) -> Result<AthanorId, Refusal> {
-    match owner.access() {
-        Access::Own => Ok(owner.athanor()),
-        Access::Share => Err(deck::NOT_CONFIRMED),
-    }
-}
-
 /// What is decided of cards: a guarded call, a card nobody watches, a
 /// credential its person uses themselves or gives what they define, and a
 /// signature that is used up.
@@ -1205,17 +1254,23 @@ pub(crate) trait Asking: Send + Sync {
     /// Decides a guarded call (`Cards::check`).
     fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
 
+    /// Whether what `allowed` attaches may be attached still
+    /// (`Cards::stands`).
+    fn stands_still(&self, core: &Core, tx: &WriteTx<'_>, allowed: &Allowed)
+    -> Result<(), Refusal>;
+
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
 
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
+    /// What a person's own pull or push of a release allows, and a turn's with
+    /// the revision of the entry it has leave to use (`Cards::registry`).
     fn registry(
         &self,
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
+        placement: &Placement,
     ) -> Result<Allowed, Refusal>;
 
     /// Whether a person keeps a credential for a registry
@@ -1225,7 +1280,7 @@ pub(crate) trait Asking: Send + Sync {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
-        api: &str,
+        reads: (&str, &Placement),
     ) -> Result<(), Refusal>;
 
     /// Whether a registry's credential may read `url` (`Cards::registry_reads`).
@@ -1315,25 +1370,31 @@ pub(crate) trait Asking: Send + Sync {
 }
 
 /// The athanor of whoever `call` may ask a registry for, with `credential` or
-/// with none, if the right it was admitted by still stands in `tx`.
+/// with none, if the right it was admitted by still stands in `tx`, and the
+/// revision of that credential a turn's person let it use.
 fn registry_asker<'x, O: Operation>(
     tx: &impl Tx<'x>,
     call: &Admitted<O>,
     credential: Option<EntryId>,
-) -> Result<AthanorId, Refusal> {
+) -> Result<(AthanorId, Option<u64>), Refusal> {
     const NOT_ITS_PERSON: Refusal = Refusal::new(
         Class::Forbidden,
         Reason::new("registry_not_its_person"),
         "Only its person can do this.",
     );
     let owner = call.enter(tx)?;
+    let leave = call.goes_with();
+    let with = leave.map(|it| it.map(|(entry, _)| entry));
     let theirs = match call.actor() {
         Actor::Person(_) => call.execution().is_none(),
-        Actor::Turn { .. } => call.goes_with(credential),
+        Actor::Turn { .. } => with == Some(credential),
         Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
     };
-    (theirs && owner.access() == Access::Own)
-        .then_some(owner.athanor())
+    theirs
+        .then_some((
+            owner.athanor(),
+            leave.flatten().map(|(_, revision)| revision),
+        ))
         .ok_or(NOT_ITS_PERSON)
 }
 
@@ -1351,6 +1412,15 @@ impl Asking for Live {
         deck::line(core, tx, line)
     }
 
+    fn stands_still(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        deck::stands(core, tx, allowed)
+    }
+
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
         deck::leave(core, tx, card)
     }
@@ -1360,9 +1430,10 @@ impl Asking for Live {
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
+        deck::registry(core, rows, athanor, entry, placement)
     }
 
     fn is_for_registry(
@@ -1370,9 +1441,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
-        api: &str,
+        (api, placement): (&str, &Placement),
     ) -> Result<(), Refusal> {
-        deck::is_for_registry(rows, athanor, entry, api)
+        deck::is_for_registry(rows, athanor, entry, api, placement)
     }
 
     fn registry_reads(

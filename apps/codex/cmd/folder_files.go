@@ -168,6 +168,14 @@ type folderFile struct {
 	saved  bool
 	gone   bool
 	linked bool
+	// only is, of a file that is to be gone, what has to be so of the one there
+	// last thing before it is taken away; nil for nothing.
+	only func() bool
+	// plain is of the file of certificates, which goes to no place of CYFR's own
+	// and through no link (plainPlace), and said how it is named to a person where
+	// that is not by its name.
+	plain bool
+	said  string
 }
 
 // settle says on Windows who may open the file's temporary one.
@@ -231,6 +239,9 @@ func (s *snapshotFiles) folderFiles() ([]folderFile, error) {
 		files = append(files, folderFile{name: filepath.FromSlash(name), data: data, mode: 0644, gone: gone})
 	}
 	for _, name := range append(slices.Clone(ownerFiles), composePart) {
+		if name == caddyfile && s.laidStill() {
+			files = append(files, folderFile{name: name, gone: true, linked: true, only: s.laidStill})
+		}
 		if !s.parts[name] {
 			continue
 		}
@@ -253,8 +264,13 @@ func (f folderFile) read() (folderFile, error) {
 	if f.linked {
 		read = readOwned
 	}
-	now := folderFile{name: f.name, linked: f.linked}
+	now := folderFile{name: f.name, linked: f.linked, plain: f.plain, said: f.said}
 	var err error
+	if f.plain {
+		if err = plainPlace(f.name); err != nil {
+			return now, err
+		}
+	}
 	if now.data, now.mode, err = read(f.name); errors.Is(err, fs.ErrNotExist) {
 		now.gone = true
 		return now, nil
@@ -277,47 +293,61 @@ func (f folderFile) is(now folderFile) bool {
 	return f.mode == now.mode && bytes.Equal(f.data, now.data) && (f.list == "" || f.list == list)
 }
 
-// put makes the file what f is, durably, and leaves one that is so already
-// alone, so whatever else is true of it stays.
-func (f folderFile) put() error {
+// says is how the file is named to a person.
+func (f folderFile) says() string { return cmp.Or(f.said, f.name) }
+
+// put makes the file what f is, durably, and answers whether it did, also where
+// it failed since. One that is so already it leaves alone, so whatever else is true
+// of it stays.
+func (f folderFile) put() (made bool, err error) {
 	if now, err := f.read(); err == nil && f.is(now) {
-		return nil
+		return false, nil
 	}
-	var err error
+	if f.plain {
+		if err := plainPlace(f.name); err != nil {
+			return false, err
+		}
+	}
 	switch {
+	case f.gone && f.only != nil && !f.only():
+		return false, f.another()
 	case f.gone:
 		err = removeProjectFile(f.name)
 	case f.linked:
-		at := resolvedOr(f.name)
-		if err := writeFileFor(at, f.data, f.mode, func(tmp, _ string) error { return f.settle(tmp) }); err != nil {
-			return err
-		}
-		return access.SyncDir(filepath.Dir(at))
+		return f.write(access.ReplaceFile)
 	default:
 		err = putProjectFile(f.name, f.data, f.mode, f.settle)
 	}
 	if err != nil || !fileExists(filepath.Dir(f.name)) {
-		return err
+		return err == nil, err
 	}
-	return syncDir(filepath.Dir(f.name))
+	return true, syncDir(filepath.Dir(f.name))
+}
+
+// write writes the file, one of the person's own, whole beside its name, or the one
+// a link there leads to, and has place give it that name, durably
+// (access.ReplaceFile, or access.PlaceFile where nothing may be at it). placed says
+// that it has it, whatever failed since.
+func (f folderFile) write(place func(from, to string) error) (placed bool, err error) {
+	at := resolvedOr(f.name)
+	if err := writeFileFor(at, f.data, f.mode, func(tmp, _ string) error { return f.settle(tmp) }, place); err != nil {
+		return false, err
+	}
+	return true, access.SyncDir(filepath.Dir(at))
 }
 
 // refuseFolder refuses, before anything stops, a restore that could not give
 // CYFR's folder the files of snap: it holds one of ownerFiles that snap does
-// not, which would go on configuring what is put back; what is at the name of one
+// not, which would go on configuring what is put back, unless the update that took
+// snap put it there (laidStill); what is at the name of one
 // that is replaced is no file; or this account may not write where one goes. A
 // file the person has made since is theirs, so it is named and not removed.
 func refuseFolder(snap *snapshotFiles) error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%s cannot be restored: %s; nothing was changed", snap.dir, fmt.Sprintf(format, args...))
 	}
-	if _, _, err := composeSet(); err != nil {
-		return refuse("%v", err)
-	}
-	for _, name := range ownerFiles {
-		if _, err := os.Lstat(name); err == nil && !snap.parts[name] {
-			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
-		}
+	if err := refuseBeside(snap); err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -354,6 +384,23 @@ func refuseFolder(snap *snapshotFiles) error {
 	return nil
 }
 
+// refuseBeside refuses where CYFR's folder holds a file that would go on
+// configuring what is put back and that snap has not: one of ownerFiles, or another
+// compose file than the ones compose is to read.
+func refuseBeside(snap *snapshotFiles) error {
+	if access.HasComposeFile(".") {
+		if _, _, err := composeSet(); err != nil {
+			return fmt.Errorf("%s cannot be restored: %v; nothing was changed", snap.dir, err)
+		}
+	}
+	for _, name := range ownerFiles {
+		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !(name == caddyfile && snap.laidStill()) {
+			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
+		}
+	}
+	return nil
+}
+
 // composeSet is the compose files of CYFR's folder: docker-compose.yml, which is
 // the one that a snapshot holds and a restore puts back, and the override compose
 // reads after it, "" for none. It is refused where compose would read another
@@ -369,8 +416,9 @@ func composeSet() (main, override string, err error) {
 	return main, override, nil
 }
 
-// holdFolder reads the files of CYFR's folder that the restore replaces, for a
-// refusal to put back, and refuses what refuseFolder does once more, since the
+// holdFolder reads the files of CYFR's folder that the restore changes, which it
+// does only while they are so, and that those the snapshot has not are not there,
+// and refuses what refuseFolder does once more, since the
 // folder may have changed until the stop was through.
 func (r *restorer) holdFolder() error {
 	r.barredBy, _ = restoreBarred(".env")
@@ -381,25 +429,24 @@ func (r *restorer) holdFolder() error {
 	if err != nil {
 		return err
 	}
-	r.files = files
-	for _, f := range files {
-		now, err := f.read()
-		if err != nil {
+	r.files, r.held = files, map[string]folderFile{}
+	all := append(slices.Clone(files), folderFile{name: ".env", linked: true})
+	for _, name := range ownerFiles {
+		if !r.snap.parts[name] {
+			all = append(all, folderFile{name: name, linked: true})
+		}
+	}
+	for _, f := range all {
+		if r.held[f.name], err = f.read(); err != nil {
 			return fmt.Errorf("%s does not read (%v)", f.name, err)
 		}
-		r.held = append(r.held, now)
 	}
-	env, err := folderFile{name: ".env", linked: true}.read()
-	if err != nil {
-		return fmt.Errorf(".env does not read (%v)", err)
-	}
-	r.heldEnv = &env
-	if roots := r.snap.rootsHere(); roots != "" {
-		now, err := folderFile{name: roots}.read()
-		if err != nil {
-			return fmt.Errorf("%s does not read (%v)", r.snap.rootsSaid(roots), r.snap.rootsQuiet(err))
+	if roots, err := r.snap.rootsFile(); err != nil {
+		return err
+	} else if roots != nil {
+		if r.held[roots.name], err = roots.read(); err != nil {
+			return fmt.Errorf("%s does not read (%v)", roots.says(), r.snap.rootsQuiet(err))
 		}
-		r.heldRoots = &now
 	}
 	return nil
 }
@@ -412,37 +459,11 @@ func (r *restorer) putFolderFiles(composed bool) error {
 			continue
 		}
 		r.made = append(r.made, absentDirs(filepath.Dir(f.name))...)
-		if err := f.put(); err != nil {
+		if err := r.change(f); err != nil {
 			return fmt.Errorf("put %s in place: %w", f.name, err)
 		}
 	}
 	return nil
-}
-
-// putBackHeld gives every file of CYFR's folder that the restore replaced back
-// as it was, each with the permissions it had, .env and the bar in it last; and
-// the one of certificates through an os.Root of the folder and no link
-// (plainPlace).
-func (r *restorer) putBackHeld() error {
-	var errs []error
-	if f := r.heldRoots; f != nil {
-		err := plainPlace(f.name)
-		if err == nil {
-			err = f.put()
-		}
-		errs = append(errs, r.snap.rootsQuiet(err))
-	}
-	for _, f := range slices.Backward(r.held) {
-		errs = append(errs, f.put())
-	}
-	err := errors.Join(errs...)
-	if err == nil && r.heldEnv != nil {
-		err = r.heldEnv.put()
-	}
-	if head, headErr := r.engine.Head(); headErr == nil {
-		r.head = head
-	}
-	return err
 }
 
 // absentDirs are the folder p and those above it that are not there, the topmost

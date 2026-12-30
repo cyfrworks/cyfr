@@ -82,7 +82,7 @@ test("the application is told that a card is open and asks for a host form", asy
 
 test("what the browser is asked for goes to the kernel as it is, and what its person said comes back", async () => {
   const { kernel, posted, heard } = ported();
-  const asked = [kernel.openLink("https://a.example/"), kernel.openLink("https://b.example/"), kernel.copy("text"), kernel.download({ kind: "file", path: "data/a" }), kernel.form("share_form"), kernel.form("pair_form")];
+  const asked = [kernel.openLink("https://a.example/"), kernel.openLink("https://b.example/"), kernel.copy("text"), kernel.download({ kind: "file", path: "data/a" }), kernel.form("share_form"), kernel.form("pair_form"), kernel.replace("ent_1")];
   assert.deepEqual(posted, [
     { t: "host", id: 1, act: "open_link", arg: "https://a.example/" },
     { t: "host", id: 2, act: "open_link", arg: "https://b.example/" },
@@ -90,9 +90,10 @@ test("what the browser is asked for goes to the kernel as it is, and what its pe
     { t: "host", id: 4, act: "download", arg: { kind: "file", path: "data/a" } },
     { t: "host", id: 5, act: "share_form" },
     { t: "host", id: 6, act: "pair_form" },
+    { t: "host", id: 7, act: "secret_form", arg: "ent_1" },
   ]);
-  for (const [at, ok] of [{ opened: {} }, { cancelled: {} }, { copied: {} }, { saved: {} }, { state: "done" }, { state: "closed" }].entries()) heard({ t: "ret", id: at + 1, ok });
-  assert.deepEqual(await Promise.all(asked), [true, false, true, true, { state: "done" }, { state: "closed" }]);
+  for (const [at, ok] of [{ opened: {} }, { cancelled: {} }, { copied: {} }, { saved: {} }, { state: "done" }, { state: "closed" }, { state: "signing" }].entries()) heard({ t: "ret", id: at + 1, ok });
+  assert.deepEqual(await Promise.all(asked), [true, false, true, true, { state: "done" }, { state: "closed" }, { state: "signing" }]);
 });
 
 test("a stream that fell behind is read again from what the home still holds, and one that is over is not", () => {
