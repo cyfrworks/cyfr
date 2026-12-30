@@ -43,10 +43,15 @@ const NO_FILES: Refusal = Refusal::new(
     Reason::new("no_files"),
     "Only a scroll's version has files to read. Name the entry without a version for its source.",
 );
+const NOT_IN_IT: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("file_not_found"),
+    "This version has no such file.",
+);
 const NO_DIGEST: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("digest_missing"),
-    "Name the files the piece before was of, by the digest it answered.",
+    "Name the files that what came before was of, by the digest it answered.",
 );
 const ANOTHER: Refusal = Refusal::new(
     Class::Stale,
@@ -183,9 +188,16 @@ impl From<BuildView> for build::Build {
 }
 
 /// The files of the version `held`, if it is a scroll's and they are those that
-/// whoever goes on reading had.
-fn files_of<'h>(held: &'h Held, digest: Option<&str>) -> Result<&'h [ScrollFile], Refusal> {
+/// whoever `goes_on` reading had.
+fn files_of<'h>(
+    held: &'h Held,
+    digest: Option<&str>,
+    goes_on: bool,
+) -> Result<&'h [ScrollFile], Refusal> {
     let files = held.scroll.as_deref().ok_or(NO_FILES)?;
+    if goes_on && digest.is_none() {
+        return Err(NO_DIGEST);
+    }
     let same = digest.is_none_or(|digest| digest == held.artifact.to_string());
     same.then_some(files).ok_or(ANOTHER)
 }
@@ -212,10 +224,12 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
+    // Without a version, the page is of the source.
+    let after = after.filter(|_| asked.version().is_some());
     let describe = |held: Held| {
         let files = match held.scroll {
             Some(_) => {
-                let files = files_of(&held, digest)?.iter();
+                let files = files_of(&held, digest, after.is_some())?.iter();
                 let (files, more) = page(files.map(|it| (it.path.as_str(), it.size)), after);
                 Some(entry::Files {
                     digest: held.artifact.to_string(),
@@ -264,7 +278,10 @@ async fn inspect(
     call: Admitted<EntryInspect>,
 ) -> Result<EntryInspectAnswer, Refusal> {
     let of = core.clone();
-    let (from, after) = (call.args().from, call.args().after.clone());
+    let from = call.args().from;
+    // With a version, the page is of its own files.
+    let unversioned = call.args().entry.version().is_none();
+    let after = call.args().after.clone().filter(|_| unversioned);
     let read = core.store().read(move |tx| {
         let rows = tx.athanor(&call.enter(tx)?);
         let digest = call.args().digest.as_deref();
@@ -278,12 +295,10 @@ async fn inspect(
         if let Some(path) = &call.args().file {
             if let Some(version) = asked.version() {
                 let held = of.held(&rows, asked)?;
-                let files = files_of(&held, digest)?;
-                if digest.is_none() && from.is_some_and(|from| from > 0) {
-                    return Err(NO_DIGEST);
-                }
+                let goes_on = from.is_some_and(|from| from > 0);
+                let files = files_of(&held, digest, goes_on)?;
                 if !files.iter().any(|it| it.path == *path) {
-                    return Err(sources::NO_FILE);
+                    return Err(NOT_IN_IT);
                 }
                 let archive = held.blob(&rows);
                 return Ok(Read::Held(version.to_owned(), path.clone(), archive));
