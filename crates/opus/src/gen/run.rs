@@ -47,6 +47,12 @@ pub mod run {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
+            input: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
             next: Option<u64>,
             #[serde(
                 default,
@@ -287,7 +293,16 @@ pub mod run {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum RunStopAnswer {
         #[serde(rename = "ended")]
-        Ended { run: ::prima::RunId, state: State },
+        Ended {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            answered: Option<Answered>,
+            run: ::prima::RunId,
+            state: State,
+        },
         #[serde(rename = "stopped")]
         Stopped { run: ::prima::RunId },
     }
@@ -379,6 +394,23 @@ pub mod run {
         ::serde::Serialize
     )]
     #[serde(remote = "Self")]
+    pub enum Answered {
+        #[serde(rename = "ok")]
+        Ok,
+        #[serde(rename = "err")]
+        Err,
+    }
+    ::prima::name_only!(Answered);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
     pub enum CallRefusal {
         #[serde(rename = "call_unknown_function")]
         CallUnknownFunction,
@@ -423,6 +455,12 @@ pub mod run {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub answered: Option<Answered>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub call_refusal: Option<CallRefusal>,
         #[serde(
             default,
@@ -438,6 +476,12 @@ pub mod run {
         pub ended_at: Option<u64>,
         pub entry: ::prima::EntryRef,
         pub function: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub input: Option<String>,
         pub origin: RunOrigin,
         #[serde(
             default,
@@ -460,6 +504,12 @@ pub mod run {
         pub standing: Option<::prima::StandingId>,
         pub started_at: u64,
         pub state: State,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadId>,
     }
     ::prima::object_only!(Run);
     impl ::std::fmt::Debug for Run {
@@ -482,6 +532,9 @@ pub mod run {
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
+            if let Some(value) = &self.input {
+                ::prima::op::check_text("input", value, 0, 200)?;
+            }
             if let Some(value) = &self.parent {
                 ::prima::op::check_written("parent", value, 41, 41)?;
             }
@@ -498,6 +551,9 @@ pub mod run {
                 0,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -531,6 +587,12 @@ pub mod run {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Stands {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub answered: Option<Answered>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",

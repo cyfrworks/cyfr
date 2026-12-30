@@ -75,6 +75,7 @@ operations:
         properties:
           run: { $ref: "#/$defs/RunId" }
           state: { $ref: "#/$defs/State" }
+          answered: { $ref: "#/$defs/Answered" }
     words:
       title: Stop this run
       labels: { run: Run }
@@ -106,6 +107,10 @@ operations:
         required: [run, uncertain]
         properties:
           run: { $ref: "#/$defs/Run" }
+          # The beginning of what its function was called with, by name, as
+          # JSON: one that ends in … went on. Its person alone is told, and no
+          # turn. Nothing is kept of what a run of a turn was called with.
+          input: { type: string, maxLength: 4096 }
           # What its function returned, as JSON, once it completed.
           output: { type: string, maxLength: 32768 }
           next: { type: integer, minimum: 1, maximum: 9007199254740991 }
@@ -187,6 +192,12 @@ $defs:
     maxLength: 41
     x-rust: prima::CardId
     examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
+  ThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadId
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
   StandingId:
     type: string
     minLength: 40
@@ -204,6 +215,10 @@ $defs:
   State:
     type: string
     enum: [admitted, running, parked, completed, failed, stopped, lapsed, uncertain]
+  # Which case a completed run returned, of a function that is declared to
+  # return a `result`: `err` is the reagent's own word that it did not do what
+  # it was asked. A run that ended before this was kept has none.
+  Answered: { type: string, enum: [ok, err] }
   CallRefusal:
     type: string
     enum: [call_unknown_function, call_missing_argument, call_invalid_arguments, call_unsupported_type, call_arguments_too_large]
@@ -217,6 +232,9 @@ $defs:
       entry: { $ref: "#/$defs/Entry" }
       function: { $ref: "#/$defs/Function" }
       state: { $ref: "#/$defs/State" }
+      answered: { $ref: "#/$defs/Answered" }
+      # The first of its input, as run.get has more of it.
+      input: { type: string, maxLength: 200 }
       # The card it waits at.
       card: { $ref: "#/$defs/CardId" }
       # The reason the call was refused before the reagent ran.
@@ -227,6 +245,9 @@ $defs:
       origin: { type: string, enum: [interactive, programmatic, schedule, webhook, feed] }
       # What of yours started it while you were away.
       standing: { $ref: "#/$defs/StandingId" }
+      # Of one your Aqua started, or that such a run asked for: the thread of
+      # yours the turn was in.
+      thread: { $ref: "#/$defs/ThreadId" }
       # The run that asked for it.
       parent: { $ref: "#/$defs/RunId" }
       started_at: { $ref: "#/$defs/Time" }
@@ -255,4 +276,5 @@ $defs:
     required: [state]
     properties:
       state: { $ref: "#/$defs/State" }
+      answered: { $ref: "#/$defs/Answered" }
       card: { $ref: "#/$defs/CardId" }

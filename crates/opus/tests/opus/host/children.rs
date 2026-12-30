@@ -13,7 +13,7 @@ use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
 use super::*;
 
 pub(super) const PARENT: &str = "r:local.parent";
-const CHILD: &str = "r:local.child:1.0.0";
+pub(super) const CHILD: &str = "r:local.child:1.0.0";
 
 /// A home whose first person holds a reagent that may start another, and
 /// itself, and what reads and writes their files.

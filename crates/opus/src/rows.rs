@@ -21,21 +21,21 @@ use prima::locus::authority::{Limits, parse_duration};
 use prima::locus::host_api::Pin;
 use prima::{
     AthanorId, CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq,
-    StandingId,
+    StandingId, ThreadId,
 };
 
 use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
-use crate::runs::{EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
+use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
     ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
-    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO,
-    LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS,
-    RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE,
-    SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE,
+    LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST,
+    POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE,
+    SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -554,6 +554,20 @@ pub(crate) fn forget(home: &impl HomeRows, now: u64) -> Result<(), StoreError> {
     home.run(OVER, [("kept_until", stored(now))]).map(drop)
 }
 
+/// The most bytes kept of what a run was called with.
+const INPUT_BYTES: usize = 4 * 1024;
+
+/// `text`, or as much of its beginning as fits `most` bytes with a `…` that
+/// says it went on.
+fn beginning(mut text: String, most: usize) -> String {
+    const ON: char = '…';
+    if text.len() > most {
+        text.truncate(text.floor_char_boundary(most - ON.len_utf8()));
+        text.push(ON);
+    }
+    text
+}
+
 /// The key a post whose answer is waited for is written down under.
 fn post<'a>(run: &'a str, post: &'a UncertainPost) -> [(&'static str, Value<'a>); 3] {
     [
@@ -615,6 +629,8 @@ pub(crate) struct Run {
     pub(crate) function: String,
     pub(crate) origin: Origin,
     pub(crate) standing: Option<StandingId>,
+    /// The thread of the turn it was started in.
+    pub(crate) thread: Option<ThreadId>,
     pub(crate) parent: Option<RunId>,
     /// The run its whole tree is counted against.
     pub(crate) root: RunId,
@@ -622,6 +638,8 @@ pub(crate) struct Run {
     /// The credential its requests were said to use, by its person's name
     /// for it.
     pub(crate) connection: Option<String>,
+    /// Which case it returned, of a function that returns a `result`.
+    pub(crate) answered: Option<Answered>,
     /// Every scope whose rows it was shown.
     pub(crate) read_scopes: ScopeSet,
     pub(crate) started_at: u64,
@@ -664,16 +682,23 @@ impl Record for Run {
             _ => None,
         };
         let parent = optional(row, "parent_id")?;
+        let answered = optional(row, "answered")?;
+        let thread = optional(row, "thread_id")?;
+        let thread = thread.map(|thread| id(&thread, |text| ThreadId::parse(text).ok()));
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
             standing: standing_id(row)?,
+            thread: thread.transpose()?,
             parent: parent.as_deref().map(run).transpose()?,
             root: run(row.text("root_id")?)?,
             depth: u32::try_from(natural(row, "depth")?).map_err(|_| CORRUPT)?,
             connection: optional(row, "connection")?,
+            answered: answered
+                .map(|case| id(&case, Answered::from_name))
+                .transpose()?,
             read_scopes: read_scopes(row.text("read_scopes")?)?,
             started_at: natural(row, "started_at")?,
             ended_at: number(row, "ended_at")?,
@@ -687,6 +712,22 @@ impl Record for Run {
 pub(crate) fn run(rows: &impl ScopedRead, id: RunId) -> Result<Option<Run>, StoreError> {
     let id = id.to_string();
     rows.one(RUN, [("run_id", Value::Text(&id))])
+}
+
+struct Input(String);
+
+impl Record for Input {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("input")?.to_owned()))
+    }
+}
+
+/// The beginning of what the run `id` was called with, where it is kept: its
+/// person's to read, and no turn's.
+pub(crate) fn input(rows: &impl ScopedRead, id: RunId) -> Result<Option<String>, StoreError> {
+    let id = id.to_string();
+    let input: Option<Input> = rows.one(INPUT, [("run_id", Value::Text(&id))])?;
+    Ok(input.map(|input| input.0))
 }
 
 struct Card(CardId);
@@ -726,8 +767,10 @@ fn seen(rows: &impl ScopedRead, run: Run) -> Result<RunView, StoreError> {
         entry: run.entry,
         function: run.function,
         state,
+        answered: run.answered,
         origin: run.origin,
         standing: run.standing,
+        thread: run.thread,
         parent: run.parent,
         read_scopes: run.read_scopes,
         started_at: run.started_at,
@@ -773,9 +816,15 @@ pub(crate) struct Admits<'a> {
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
     pub(crate) function: &'a str,
+    /// The function's arguments by name.
+    pub(crate) input: &'a json::Value,
     pub(crate) origin: Origin,
     pub(crate) person: PersonId,
     pub(crate) standing: Option<StandingId>,
+    /// The thread of the turn it is started in. What such a run is called
+    /// with may be what others said there, and is not kept: it would stay
+    /// when its person's seat is gone.
+    pub(crate) thread: Option<ThreadId>,
     /// The run that asks for it, its root and how deep this one is.
     pub(crate) under: Option<(RunId, RunId, u32)>,
     pub(crate) key: Option<String>,
@@ -807,6 +856,11 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
     let digest = digest.map(|digest| digest.to_string());
     let connection = connection.flatten().map_or(Value::Null, Value::Text);
     let first = stored(Generation::FIRST.get());
+    let thread = new.thread.map(|thread| thread.to_string());
+    let input = match new.thread {
+        Some(_) => None,
+        None => Some(beginning(json::write(new.input), INPUT_BYTES)),
+    };
     let row = [
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
@@ -814,6 +868,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),
         ("standing_id", text(&standing)),
+        ("thread_id", text(&thread)),
         ("parent_id", text(&parent)),
         ("root_id", Value::Text(&root)),
         ("depth", stored(u64::from(depth))),
@@ -826,6 +881,8 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("refusal", Value::Null),
         ("output", Value::Null),
         ("ended_at", Value::Null),
+        ("input", text(&input)),
+        ("answered", Value::Null),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
     let attempt = [
@@ -859,19 +916,25 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
     HomeRows::run(rows, ADD_LIVE, live).map(drop)
 }
 
-/// Writes down in its athanor how a run ended, unless it says so already.
-/// True when it did not.
-pub(crate) fn end(rows: &impl ScopedTx, run: RunId, end: &RunEnd) -> Result<bool, StoreError> {
+/// Writes down in its athanor how a run ended, and which case it returned,
+/// unless it says so already. True when it did not.
+pub(crate) fn end(
+    rows: &impl ScopedTx,
+    run: RunId,
+    end: &RunEnd,
+    answered: Option<Answered>,
+) -> Result<bool, StoreError> {
     let run = run.to_string();
     let (ended, refusal) = spelled(end)?;
-    let output = match end {
-        RunEnd::Completed(output) => Some(json::write(output)),
-        _ => None,
+    let (output, answered) = match end {
+        RunEnd::Completed(output) => (Some(json::write(output)), answered.map(Answered::name)),
+        _ => (None, None),
     };
     let ending = [
         ("ended", Value::Text(ended)),
         ("refusal", text(&refusal)),
         ("output", text(&output)),
+        ("answered", answered.map_or(Value::Null, Value::Text)),
         ("ended_at", stored(rows.now().0)),
         ("run_id", Value::Text(&run)),
     ];

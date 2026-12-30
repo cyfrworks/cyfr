@@ -35,7 +35,7 @@ const ENTRY: Json = {
   described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
   source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
 };
-const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed" };
+const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };
 
 /** What `op` answers of `args`, or nothing where the stub reads no such thing. */
 export function reads(op: string, args: Json): Json | undefined {
@@ -73,7 +73,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "run.list":
       return { runs: { runs: [RUNNING] } };
     case "run.get":
-      return { run: { run: RUNNING, output: `{"said": "${HOSTILE.replaceAll('"', "'")}"}`, uncertain: [] } };
+      return { run: { run: RUNNING, input: RUNNING.input, output: `{"said": "${HOSTILE.replaceAll('"', "'")}"}`, uncertain: [] } };
     case "schedule.list":
       return { schedules: { schedules: [{ schedule: STANDING, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { cron: { expression: "0 8 * * 1-5", zone: 60 } }, next: AT }] } };
     case "feed.list":
