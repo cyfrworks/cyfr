@@ -44,7 +44,7 @@ impl Chats {
 
     /// Whether the card `press` names waits still, as its person's own page
     /// finds it.
-    async fn waits(&self, card: CardId) -> bool {
+    pub async fn waits(&self, card: CardId) -> bool {
         let args = json!({ "card": card, "revision": 0, "verdict": "deny" });
         let settled = self.house.calls(&self.cookie, "system.settle", &args);
         settled.await.status == 200
