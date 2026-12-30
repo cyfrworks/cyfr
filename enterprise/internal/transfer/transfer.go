@@ -451,6 +451,11 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 				return fmt.Errorf("the home is not signed over: %w", err)
 			}
 		}
+		if row.KID == "" {
+			// It was handed over before hostd.db was put back (went), and the backup was made
+			// before it was known here to what key. So that was said back then.
+			return e.arrived(ctx, t, row)
+		}
 		if err := e.tells(ctx, t, handedOff, said{KID: row.KID, Generation: row.Predecessor, AuthorityRev: &held.AuthorityRev}); err != nil {
 			return err
 		}
@@ -516,23 +521,37 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 // the storage said of an earlier stay counts, nor who has the storage's key. Nothing of the
 // home opens here from then on.
 func (e *Transfers) went(ctx context.Context, t *under, row store.Transfer) (bool, error) {
+	opening, err := e.passed(ctx, row)
+	if err != nil || opening == 0 {
+		return false, err
+	}
+	return true, e.finds(ctx, t, row, opening)
+}
+
+// passed is the opening after which the home was handed over that is not known here to be, or 0.
+func (e *Transfers) passed(ctx context.Context, row store.Transfer) (opening int64, err error) {
 	claim, _, err := e.Group.Claim(ctx, row.Home)
 	if err != nil || claim == nil || claim.Owner == e.self && claim.OfferedTo == "" {
-		return false, err
+		return 0, err
 	}
 	kept, err := e.Witness.Kept(row.Home)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	last := max(kept.Generation, row.Predecessor)
-	opening, err := e.Book.Passed(ctx, row.Home)
+	opening, err = e.Book.Passed(ctx, row.Home)
 	if err != nil || last == 0 || opening < last || claim.Generation < opening || claim.Generation == opening && claim.Owner != e.self {
-		return false, err
+		return 0, err
 	}
+	return opening, nil
+}
+
+// finds writes down that the home was handed over after that opening.
+func (e *Transfers) finds(ctx context.Context, t *under, row store.Transfer, opening int64) error {
 	e.Log.Warn("a home was handed over before hostd.db was put back, and is another node's", "transfer", row.ID, "home", row.Home, "to", row.To, "state", row.State)
 	next := row
 	next.State, next.Predecessor = store.TransferHandedOff, opening
-	return true, e.gone(ctx, t, next)
+	return e.gone(ctx, t, next)
 }
 
 // gone writes down that the home was handed over.
@@ -1073,20 +1092,30 @@ func (e *Transfers) Abandon(ctx context.Context, id string) error {
 	case handed(next.State):
 		return replica.ErrHanded
 	}
-	if gone, err := e.went(ctx, t, next); err != nil {
-		return err
-	} else if gone {
+	within, over := context.WithTimeout(ctx, keepsWithin)
+	defer over()
+	opening := int64(0)
+	if err := e.settles(within, func() (err error) { opening, err = e.passed(within, next); return err }); err != nil {
+		return fmt.Errorf("whose the home is by now is not known, and the transfer goes on: %w", err)
+	}
+	if opening > 0 {
+		if err := e.finds(ctx, t, next, opening); err != nil {
+			return err
+		}
 		return replica.ErrHanded
 	}
 	bars := false
 	if next.State != store.TransferPreparing {
 		// Whether it was handed over is the claim's to say: this process may have
 		// ended before it wrote down that it was.
-		err := e.keeps(ctx, next)
+		err := e.keeps(within, next)
 		switch {
 		case errors.Is(err, replica.ErrHanded) && next.State == store.TransferShipped:
 			next.State = store.TransferHandedOff
-			return errors.Join(err, e.gone(ctx, t, next))
+			if err := e.gone(ctx, t, next); err != nil {
+				return err
+			}
+			return err
 		case errors.Is(err, replica.ErrHanded):
 			// This transfer has handed nothing over before it has shipped: what says
 			// so is of an earlier one, however little is known here of the last opening.
@@ -1184,8 +1213,15 @@ func (e *Transfers) keeps(ctx context.Context, row store.Transfer) error {
 	}
 	ctx, done := context.WithTimeout(ctx, keepsWithin)
 	defer done()
+	return e.settles(ctx, func() error {
+		return e.Group.Keep(ctx, row.Home, row.To, max(held.Generation, row.Predecessor))
+	})
+}
+
+// settles asks the storage whose a home is, and again until ctx ends where it does not say.
+func (e *Transfers) settles(ctx context.Context, asks func() error) error {
 	for {
-		err := e.Group.Keep(ctx, row.Home, row.To, max(held.Generation, row.Predecessor))
+		err := asks()
 		if err == nil || errors.Is(err, replica.ErrHanded) || errors.Is(err, replica.ErrElsewhere) || errors.Is(err, replica.ErrPutBack) {
 			return err
 		}

@@ -411,10 +411,15 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if err := b.node.Remove(within, listed[0].ID); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("one that is being made was removed: %v", err)
 		}
-		for i, taken := range []bool{false, false, true} {
-			if err := <-made; errors.Is(err, ErrNameTaken) != taken || err != nil != taken {
-				t.Errorf("%d: %v", i, err)
+		// The one that is refused may be told so before the one that has the name is told of that.
+		var refused []error
+		for range cap(made) {
+			if err := <-made; err != nil {
+				refused = append(refused, err)
 			}
+		}
+		if len(refused) != 1 || !errors.Is(refused[0], ErrNameTaken) {
+			t.Errorf("two of one name are made: %v", refused)
 		}
 		b.did("add one.example", "make /srv/homes/ 50000 50001", "row closed", "add two.example", "make /srv/homes/ 50002 50003", "row closed")
 
