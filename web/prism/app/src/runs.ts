@@ -51,13 +51,14 @@ export function run(ground: Ground, named: string): View {
         if (!shown) about.replaceChildren(button("Try again", read));
         return;
       }
-      const { run, output: text, next, uncertain } = answer.run;
+      const { run, changes, output: text, next, uncertain } = answer.run;
       if (start === 0) {
         output.replaceChildren();
         const { entry, function: called, state, reason, origin, started_at, ended_at, parent } = run;
         about.replaceChildren(
           facts({ reagent: entry, function: called, state, why: reason, started_by: origin, started: when(started_at), ended: ended_at && when(ended_at) }),
           el("div", { class: "acts" }, !OVER.includes(state) && page.act("run.stop", { run: named }, read), parent !== undefined && button("What started it", () => go({ page: "automation", run: parent }))),
+          ...(changes ? [part("Changed defaults", facts(changes))] : []),
           ...(uncertain.length > 0 ? [part("May or may not have been done", ...uncertain.map(({ op, key }) => row(op, key)))] : []),
         );
         shown = true;

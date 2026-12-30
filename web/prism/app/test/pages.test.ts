@@ -187,6 +187,19 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.throws(() => made.button("People"));
 });
 
+test("a run says what its person had changed of the reagent's defaults as it began", async () => {
+  const ran = { entry: "r:local.asks:1.0.0", function: "api#go", state: "completed", origin: "interactive", started_at: 1, ended_at: 2 };
+  const { ground: on } = await ground({
+    "run.get": ({ run }: Json) => ({ run: { run: { run, ...ran }, uncertain: [], ...(run === "exec_changed" ? { changes: { base_url: "https://gw.example" } } : {}) } }),
+  });
+  const said = async (named: string) => {
+    const parts = (await shown(run(on, named))).classed("part");
+    return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent;
+  };
+  assert.match((await said("exec_changed")) ?? "", /https:\/\/gw\.example/);
+  assert.equal(await said("exec_plain"), undefined);
+});
+
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
   const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

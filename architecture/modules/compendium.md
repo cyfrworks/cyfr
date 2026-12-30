@@ -150,9 +150,11 @@ An entry reference has the form `kind:namespace.name[:version]`. The kind is one
 | `needs.<name>` | A credential need: `type`, `reason`, `required`, `fields`, `hosts`, and `attach {in, name, template}` when attached without disclosure |
 | `asks` | Action names a reagent may raise through `ask` |
 | `dependencies.static` | Exact references a reagent may `invoke` |
-| `defaults` | Values a person may override; overrides survive every release |
+| `defaults` | Values a person may override; overrides survive every release, and every run has them (§4.5) |
 
 A tincture's manifest also has `tincture`, its page. **A scroll's has an empty `scroll: {}`, which declares the kind**, and may otherwise have only `description`, `tags`, and `category`: `caps`, `needs`, `asks`, `dependencies`, `examples`, `defaults`, and `tincture` are refused, since a scroll has no authority to declare. It cannot say where it mounts.
+
+**A host may be left to the person.** In `caps.egress.domains` and in a need's `hosts`, `{base_url}` stands for the host of the default `base_url`. Such a default is an address: `https://`, one host's name, and a path if it needs one, without a port, a query, or a `/` at its end. A version that ships another value there is refused, as is a changed one. A credential's `{base_url}` must be reached by `caps.egress` as `{base_url}` or `*`, so changing the address never leaves a key with a host the run cannot reach.
 
 Unknown members are refused. Any limit exceeding the platform ceiling is refused at validation and never clamped. A manifest declares what a run may attempt to reach, but grants no authority on its own.
 
@@ -195,6 +197,8 @@ Each athanor keeps at most one active version per entry in `compendium_activatio
 
 - `activate` commits the new activation row and `compendium.entry.activated` in the same transaction. Runs admitted before that commit finish on the version they started with.
 - An activation with `follows = release` advances automatically when a release ships a newer seed version. An activation that is `pinned`, or where the person overrode a default or forked the entry, remains unchanged and the newer version is offered instead. **Updated defaults never overwrite what a person customized.**
+- **Changed defaults are the entry's, in every version of it.** `Entries::runnable` answers the version's defaults with the changes in their place, and the hosts they come to. A version that cannot have a change, because it has no such default or takes no such value, is not run as it shipped: the run is refused (`changes_do_not_fit`), and the refusal names the change and how to undo it.
+- **Another host is said on the card.** When a turn's `entry.activate` would have an entry send requests to another host than it does now, by its version or by its defaults, the card names both hosts. The change gives no credential to anyone: a key goes to the new host only where its own destination covers that ([SECURITY.md](../SECURITY.md) §8.2).
 - `deactivate` switches an entry off. Its versions, source, and builds stay, and what the person changed of its defaults is kept for whichever version they choose next. No release switches it on again: a newer seed version is stored and offered. Whatever was allowed that would activate it again is dropped in the same transaction, also where the entry was off already. An activation's revision only rises while the entry is there, across `deactivate` too, so consent to one activation is never consent to a later one. A caller that names an exact version still finds it, as it finds any version that is stored and not active.
 - **Scrolls in use have a common limit.** Activating a scroll is refused (`scrolls_too_large`) where all active scrolls together would pass what one program is given: 8,192 files or 128 MiB (`keeper_protocol.json`, `pack_bounds`). A release that would pass it leaves its version offered.
 - **Each version of a scroll is consented to by itself.** A turn that activates one has its person asked every time, on a card that names the version, its files' digest, and the hooks, MCP servers, and scripts in it ([SECURITY.md](../SECURITY.md) §6.1).

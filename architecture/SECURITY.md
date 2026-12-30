@@ -328,7 +328,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 
 | Caller | Permitted destinations | Enforced by |
 |---|---|---|
-| Reagent run (no connection) | Hosts allowed by manifest and user approval | Opus decides and pins IP; Locus dials |
+| Reagent run (no connection) | Hosts allowed by manifest, with its person's own address where it leaves them one, and user approval | Opus decides and pins IP; Locus dials |
 | Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
 | Program session or build that names hosts | Those hosts by name, over TLS on port 443 of the addresses they resolved to at startup | `locus-guard`, by TLS SNI |
 | Program session or build that names none | Any public address | `locus-guard` |

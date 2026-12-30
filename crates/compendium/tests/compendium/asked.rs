@@ -911,6 +911,72 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
     assert_eq!(of("Not shown").len(), 4);
 }
 
+/// Where an entry sends requests is its person's to say, and a turn that
+/// would have it send them to another host than now says so on its card,
+/// whichever of the version and the defaults makes it so.
+#[tokio::test]
+async fn a_card_says_which_other_host_an_entry_would_send_to() {
+    let home = Turned::new().await;
+    let addressed = |at: &str, host: &str| {
+        json!({
+            "caps": { "egress": { "domains": [host] } },
+            "needs": { "key": {
+                "type": "api_key:a", "reason": "r", "hosts": [host],
+                "attach": { "in": "header", "name": "Authorization", "template": "{value}" },
+            } },
+            "defaults": { "at": at },
+        })
+    };
+    // The first version names its one host itself, and offers what it does
+    // not use.
+    for (version, more) in [
+        ("1.0.0", addressed("https://a.example", "a.example")),
+        ("1.1.0", addressed("https://a.example", "{at}")),
+        ("1.2.0", addressed("https://b.example", "{at}")),
+    ] {
+        let named = entry(&format!("r:local.sends:{version}"));
+        let more = more.to_string();
+        let more = format!(",{}", &more[1..more.len() - 1]);
+        let shipped = Shipped::read(&release("sends", "sends", version, &more), &named).unwrap();
+        let filled = home.home.fill(athanor_of(me()), &[shipped]).await;
+        filled.unwrap();
+    }
+    let sends = |version: &str, at: Option<&str>| {
+        let entry = format!("r:local.sends:{version}");
+        match at {
+            Some("") => json!({ "entry": entry, "changes": {} }),
+            Some(at) => json!({ "entry": entry, "changes": { "at": at } }),
+            None => json!({ "entry": entry }),
+        }
+    };
+    home.does("entry.activate", sends("1.0.0", Some("https://gw.example")))
+        .await;
+    let key = "Goes there only if you allowed it for that host";
+    let steps = [
+        // What was changed while it did nothing does something from now on.
+        (sends("1.1.0", None), Some(("gw.example", "a.example"))),
+        // Another path of the host it sends to is no other host.
+        (sends("1.1.0", Some("https://gw.example/v1")), None),
+        (sends("1.2.0", None), None),
+        // So is going back.
+        (sends("1.2.0", Some("")), Some(("b.example", "gw.example"))),
+        (sends("1.1.0", None), Some(("a.example", "b.example"))),
+    ];
+    for (args, elsewhere) in steps {
+        let card = home.asked("entry.activate", &args).await;
+        let (_, _, facts) = home.shown(card).await;
+        let of = |label: &str| {
+            let fact = facts.iter().find(|(it, _)| it == label);
+            fact.map(|(_, value)| value.as_str())
+        };
+        let shown = of("Sends requests to?").zip(of("Instead of?"));
+        assert_eq!(shown, elsewhere, "{args}");
+        assert_eq!(of("Your key"), elsewhere.map(|_| key), "{args}");
+        home.says(card, "allow_once").await.unwrap();
+        home.goes("entry.activate", &args).await;
+    }
+}
+
 /// What was allowed for good that would have an entry run again is over once
 /// its person switched it off, and so is a yes nobody used. The rest of what
 /// was allowed of it stands.

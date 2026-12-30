@@ -11,7 +11,7 @@ use arca::{
 };
 use compendium::Runnable;
 use prima::digest::Digest;
-use prima::json::{self, Value, object};
+use prima::json::{self, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
@@ -221,6 +221,9 @@ pub struct RunView {
     /// At the version it ran.
     pub entry: EntryRef,
     pub function: String,
+    /// What its person had changed of its entry's defaults as it began, as
+    /// JSON.
+    pub changes: Option<String>,
     pub state: RunState,
     pub origin: Origin,
     /// What of its person's started it while they were away.
@@ -431,12 +434,19 @@ fn keyed(person: PersonId, key: &str) -> String {
     format!("{person}/{key}")
 }
 
-/// The document a runner calls a reagent's function with.
-pub(crate) fn call_document(function: &str, arguments: &Value) -> String {
-    json::write(&object([
-        ("function", function.into()),
-        ("args", arguments.clone()),
-    ]))
+/// The document a runner calls a function of `runnable` with: the function,
+/// its arguments, and the version's defaults as its person has them, where it
+/// has any.
+pub(crate) fn call_document(runnable: &Runnable, function: &str, arguments: &Value) -> String {
+    let mut document = Members::from([
+        ("function".to_owned(), function.into()),
+        ("args".to_owned(), arguments.clone()),
+    ]);
+    if !runnable.defaults.is_empty() {
+        let defaults = Value::Object(runnable.defaults.clone());
+        document.insert("defaults".to_owned(), defaults);
+    }
+    json::write(&Value::Object(document))
 }
 
 /// A run, as whoever has its person's rows asks for it.
@@ -692,7 +702,7 @@ impl Opus {
         if !bytes.is_ok_and(crate::host::deliverable) {
             return Err(UNDELIVERABLE);
         }
-        let input = call_document(new.function, new.input);
+        let input = call_document(&runnable, new.function, new.input);
         if json::write(&Value::from(input.as_str())).len() > MAX_INPUT_BYTES {
             return Err(INPUT_TOO_LARGE);
         }
@@ -703,6 +713,7 @@ impl Opus {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                changes: runnable.changes.as_deref(),
                 function: new.function,
                 origin: new.origin,
                 person: new.person,
@@ -1204,6 +1215,7 @@ mod tests {
                 id: run,
                 entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
                 manifest: Digest::of(b"its manifest"),
+                changes: None,
                 function: "api#fetch",
                 origin: Origin::Interactive,
                 person: me,

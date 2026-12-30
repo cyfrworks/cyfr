@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{AthanorGrant, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, WriteTx};
-use compendium::{Compendium, Need, Runnable};
+use compendium::{Compendium, Moved, Need, Runnable};
 use prima::digest::Digest;
 use prima::json::{Value, object};
 use prima::locus::envelope::Retry;
@@ -169,12 +169,9 @@ struct Live<'t, 'x> {
 }
 
 impl Live<'_, '_> {
-    /// What the run runs, as its athanor holds that version: a version is
-    /// never changed, so it is what the run was admitted with.
+    /// What the run was admitted with.
     fn runnable(&self, of: &Of) -> Result<Runnable, Refusal> {
-        of.compendium
-            .entries()
-            .runnable(&self.rows, &self.run.entry)
+        self.run.runnable(&of.compendium.entries(), &self.rows)
     }
 }
 
@@ -445,6 +442,10 @@ fn decide(
     if let Standing::Allowed(pin) = standing {
         return Ok((None, pin));
     }
+    let moved = match &guarded.kind {
+        LineKind::Credential { to, .. } => runnable.moved.iter().find(|it| it.host == to.host),
+        _ => None,
+    };
     let credential = matches!(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
@@ -454,7 +455,14 @@ fn decide(
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
-            answered(unconnected(&why.message))
+            answered(match moved {
+                Some(Moved { default, host }) => unconnected(&format!(
+                    "{} It goes to {host} because you changed {default}: keep a credential for \
+                     that host, or go back to what the reagent ships with.",
+                    why.message
+                )),
+                None => unconnected(&why.message),
+            })
         }
         // Nor of what another shares, which was used as often as its owner
         // allows in a day.

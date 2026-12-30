@@ -17,6 +17,7 @@ mod asking;
 mod builds;
 mod bundle;
 mod component;
+mod defaults;
 mod entries;
 mod events;
 mod handlers;
@@ -54,6 +55,7 @@ pub use builds::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, BuildState, BuildView, Builds, Library,
     Output, Plan, Toolchain,
 };
+pub use defaults::Moved;
 pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
 pub use events::{
     BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
@@ -113,6 +115,21 @@ impl Core {
             return shelf.held(entry).ok_or(rows::NOT_FOUND);
         }
         rows::find(rows, entry)?.ok_or(rows::NOT_FOUND)
+    }
+
+    /// What the person of `rows` changed of the defaults of `entry`, which is
+    /// of every version of it.
+    fn changes(
+        &self,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<Option<String>, Refusal> {
+        #[cfg(feature = "testkit")]
+        if self.listed.is_some() {
+            return Ok(None);
+        }
+        let active = rows::activated(rows, entry)?;
+        Ok(rows::last(rows, entry, active.as_ref())?.changes)
     }
 
     /// The bytes some row of this crate's said it holds.
