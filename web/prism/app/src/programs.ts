@@ -6,35 +6,106 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, turns, when } from "./parts.ts";
+import type { Listed } from "./gen/vault.ts";
+import { type Choice, Choices, type Field, type Ground, type Listing, Missing, type Page, bytes, fills, metadata, part, row, turns, when } from "./parts.ts";
 import { reading } from "./reading.ts";
-import { type Column, type NamedWords, named, rows } from "./rows.ts";
+import { type Column, type NamedWords, type Picks, named, rows } from "./rows.ts";
+import { fitting, goesTo, hostOf, listed } from "./settings/credentials.ts";
 
-/** Where each provider is asked, unless its key is one of another address. */
-const PROVIDERS: Record<string, string> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com/v1", xai: "https://api.x.ai/v1" };
+/** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
+const PROVIDERS: Record<string, { url: string; placement: string }> = {
+  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}" },
+  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}" },
+  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}" },
+};
+/** The providers that the program of each driver asks with a key it is never shown, by the word its command begins with. */
+export const ASKS: Record<string, string[]> = { "cyfr-claude-code": ["anthropic"], "cyfr-codex": ["openai"], "cyfr-antigravity": [], "cyfr-opencode": ["anthropic", "openai", "xai"], "cyfr-grok": ["xai"] };
+/** Those a key can be given for with `command`: its driver's own, and every one where it names no driver that has any. */
+function askedBy(command: string): string[] {
+  const its = ASKS[(command.trim().split(/\s+/)[0] ?? "").replace(/^\/opt\/cyfr\/bin\//, "")] ?? [];
+  return its.length > 0 ? its : Object.keys(PROVIDERS);
+}
 
 type Inspected = ProgramInspectAnswer["program"];
 
 const HOSTS: NamedWords = { all: "Every public host", only: "Only these hosts", one: "A host", like: "api.example.com" };
-const FIELDS_OF_A_VARIABLE: Column[] = [
+/** The credentials of a person, for the rows that each choose one: read once, and once more as another is stored. */
+interface Stored {
+  picks(fits: (one: Listed) => boolean, lacks: () => string, stood?: string): Picks;
+  kindOf(entry: string): string | undefined;
+}
+/** Has every row that chooses a credential choose from what is stored by now. */
+function storedOf(ground: Ground, page: Page): Stored {
+  let all: readonly Listed[] = [];
+  let reads: Promise<void> | undefined;
+  const lists = new Map<Choices, () => Choice[]>();
+  const offers = (choices: Choices, now: () => Choice[]) => void choices.offer((reads as Promise<void>).then(() => now));
+  const read = () => (reads = listed(ground).then((now) => void (all = now)));
+  const again = async () => {
+    await read().catch(() => {});
+    for (const [choices, now] of lists) if (choices.known) choices.anew(); else offers(choices, now);
+  };
+  return {
+    kindOf: (entry) => all.find((one) => one.entry === entry)?.kind,
+    picks(fits, lacks, stood) {
+      const choices = new Choices("None fits");
+      const now = () => fitting(all, fits, stood);
+      if (!reads) void read().catch(() => {});
+      lists.set(choices, now);
+      offers(choices, now);
+      const adds = button("Add a credential", () => fills(page, () => ground.kernel.form("secret_form"), again));
+      return { choices, follows: () => choices.anew(), lacks: () => (fitting(all, fits).length === 0 ? [lacks(), " ", adds] : undefined) };
+    },
+  };
+}
+
+/** What its person may let code read. */
+const isShown = ({ kind, disclosable }: Listed) => disclosable && ["api_key", "bundle", "oauth"].includes(kind);
+const variables = (stored: Stored): Column[] => [
   { name: "name", label: "Variable", like: "NAME" },
   { name: "kind", label: "What it is", options: [["text", "A text"], ["entry", "A credential"]] },
-  { name: "value", label: "Text or credential", like: "a text, or ent_…", long: true },
-  { name: "field", label: "Which of a bundle's", like: "a bundle's field" },
+  { name: "text", label: "Text", like: "a text", long: true, has: ({ kind }) => kind === "text" },
+  { name: "entry", label: "Credential", pick: (_, { entry }) => stored.picks(isShown, () => "You have no credential that code may see. Store one, and choose there that code may see it.", entry), has: ({ kind }) => kind === "entry" },
+  { name: "field", label: "Which of a bundle's", like: "a bundle's field", has: ({ kind, entry = "", field }) => kind === "entry" && (!!field || stored.kindOf(entry) === "bundle") },
 ];
-const FIELDS_OF_A_KEY: Column[] = [
-  { name: "provider", label: "Provider", options: Object.keys(PROVIDERS).map((provider) => [provider, provider]) },
-  { name: "entry", label: "Credential", like: "ent_…" },
+const keys = (stored: Stored, command: () => string): Column[] => [
+  { name: "provider", label: "Provider", options: () => askedBy(command()).map((provider) => [provider, provider]) },
+  {
+    name: "entry",
+    label: "Credential",
+    pick(row, { entry }) {
+      /** Where the key of the row goes, and how it is read there. */
+      const asked = () => {
+        const { provider = "", url = "" } = row();
+        const { url: own, placement } = PROVIDERS[provider] ?? { url: "", placement: "" };
+        return { placement, host: hostOf(url.trim() || own) };
+      };
+      const fits = ({ kind, placement, hosts }: Listed) => {
+        const { placement: read, host } = asked();
+        return ["api_key", "oauth"].includes(kind) && placement === read && (host === undefined || goesTo(hosts, host));
+      };
+      const lacks = () => {
+        const { placement, host } = asked();
+        return `You have no credential that is sent to ${host ?? "that address"} as ${placement}. Store one that is.`;
+      };
+      return stored.picks(fits, lacks, entry);
+    },
+  },
   { name: "url", label: "Its address", like: "the provider's own" },
 ];
 
 const environmentOf = (filled: Record<string, string>[]) =>
-  filled.map(({ name = "", kind, value = "", field }) => {
-    if (kind === "text" && field) throw new Missing(`${name} is a text, and has no field.`);
-    return { name, is: kind === "text" ? { text: value } : { credential: { entry: value.trim(), ...(field && { field }) } } };
+  filled.map(({ name = "", kind, text = "", entry, field }) => {
+    if (kind === "text") return { name, is: { text } };
+    if (!entry) throw new Missing(`Which credential ${name || "a variable"} is has to be chosen.`);
+    return { name, is: { credential: { entry, ...(field && { field }) } } };
   });
-const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", value: is.text } : { name, kind: "entry", value: is.credential.entry, field: is.credential.field ?? "" }));
-const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url = "" }) => ({ provider, entry: entry.trim(), url: url.trim() || (PROVIDERS[provider] ?? "") }) as Keys[number]);
+const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", text: is.text } : { name, kind: "entry", entry: is.credential.entry, field: is.credential.field ?? "" }));
+const keysOf = (filled: Record<string, string>[]) =>
+  filled.map(({ provider = "", entry, url = "" }) => {
+    if (!entry) throw new Missing(`Which credential is the key for ${provider} has to be chosen.`);
+    return { provider, entry, url: url.trim() || (PROVIDERS[provider]?.url ?? "") } as Keys[number];
+  });
 
 const DID = { installed: "It is installed", updated: "It is up to date now", unchanged: "It was up to date", unknown: "It was done, and the program does not say which version it is" };
 const NOT_DONE = {
@@ -145,13 +216,18 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     "You have no programs.",
   );
   const size = { columns: 100, rows: 30 };
-  const fields = (is?: Inspected): Field[] => [
-    { name: "command", exact: true, kind: /[\r\n]/.test(is?.command ?? "") ? "long" : "text", value: is?.command ?? "" },
-    { name: "environment", make: () => rows(FIELDS_OF_A_VARIABLE, environmentIs(is?.environment ?? []), "Add a variable") },
-    { name: "keys", label: "Provider keys, which the program never sees", make: () => rows(FIELDS_OF_A_KEY, is?.keys.map((key) => ({ ...key })) ?? [], "Add a key") },
-    { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
-    named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all")),
-  ];
+  const stored = storedOf(ground, page);
+  const fields = (is?: Inspected): Field[] => {
+    let command = is?.command ?? "";
+    const given = rows(keys(stored, () => command), is?.keys.map((key) => ({ ...key })) ?? [], "Add a key");
+    return [
+      { name: "command", exact: true, kind: /[\r\n]/.test(command) ? "long" : "text", value: command, typed: (text) => ((command = text), given.follows()) },
+      { name: "environment", make: () => rows(variables(stored), environmentIs(is?.environment ?? []), "Add a variable") },
+      { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
+      { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
+      named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all")),
+    ];
+  };
   const given = ({ command, environment, keys, kept, hosts }: Record<string, any>) => ({
     command,
     environment: environmentOf(environment),
