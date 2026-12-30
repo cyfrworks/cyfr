@@ -152,7 +152,7 @@ enum Out {
     },
     Reply {
         id: Id,
-        question: Question,
+        question: Id,
     },
 }
 
@@ -178,6 +178,7 @@ pub(crate) struct Session {
     owed: Vec<Id>,
     later: Option<Later>,
     asks: BTreeSet<Id>,
+    /// A question stays open until its reply is taken or it is withdrawn.
     questions: BTreeMap<Id, Question>,
     /// The runs of the program's own tools that have not ended.
     own: BTreeSet<Id>,
@@ -251,6 +252,16 @@ impl Session {
         (self.out.is_none() && self.end.is_none()).then_some(&later.id)
     }
 
+    /// Whether the program still waits on this question.
+    pub(crate) fn question_is_open(&self, question: &Id) -> bool {
+        self.questions.contains_key(question)
+    }
+
+    /// Takes the question whose reply was refused, if it was still open.
+    pub(crate) fn take_refused_question(&mut self, question: &Id) -> bool {
+        self.questions.remove(question).is_some()
+    }
+
     /// When the program has been silent for too long. A call waiting for
     /// the home suspends that wait. A program question and its reply stay
     /// on the silence clock.
@@ -301,10 +312,7 @@ impl Session {
             (_, Out::Answer { ask, .. }) => {
                 self.asks.remove(ask);
             }
-            (_, Out::Reply { question, .. }) => {
-                self.questions.remove(&question.id);
-            }
-            (_, Out::Start { .. } | Out::Work { .. }) => {}
+            (_, Out::Start { .. } | Out::Work { .. } | Out::Reply { .. }) => {}
         }
         self.out = Some(out);
         self.heard_at = now;
@@ -372,7 +380,7 @@ impl Session {
                 question.takes(&reply.outcome).map_err(NotWritten::Unfit)?;
                 Ok(Out::Reply {
                     id: reply.id.clone(),
-                    question: question.clone(),
+                    question: question.id.clone(),
                 })
             }
             Command::Start(_)
@@ -389,14 +397,11 @@ impl Session {
     /// it carried is for `left` to say.
     pub(crate) fn unsent(&mut self) {
         match self.out.take() {
-            None | Some(Out::Work { .. }) => {}
+            None | Some(Out::Work { .. } | Out::Reply { .. }) => {}
             Some(Out::Start { .. }) => self.program = Program::Down,
             Some(Out::Post { id, .. }) => self.later = Some(Later { id, rested: true }),
             Some(Out::Answer { ask, .. }) => {
                 self.asks.insert(ask);
-            }
-            Some(Out::Reply { question, .. }) => {
-                self.questions.insert(question.id.clone(), question);
             }
         }
     }
@@ -446,7 +451,10 @@ impl Session {
                 }
             }
             Some(Out::Answer { ask, .. }) => left.answer = Some(ask.clone()),
-            Some(Out::Reply { question, .. }) => left.reply = Some(question.id.clone()),
+            Some(Out::Reply { question, .. }) => {
+                left.questions.retain(|open| open != question);
+                left.reply = Some(question.clone());
+            }
         }
         left
     }
@@ -559,6 +567,10 @@ impl Session {
                     self.owed.push(id);
                 }
                 self.woke = false;
+                true
+            }
+            Some(Out::Reply { question, .. }) => {
+                self.questions.remove(&question);
                 true
             }
             out => out.is_some(),

@@ -33,8 +33,8 @@ use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
-    Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainSaid, BrainSession,
-    BrainStart, Opus, RunEnd, RunState,
+    Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReplied, BrainSaid,
+    BrainSession, BrainStart, BrainStop, Opus, PROGRAM_PERMISSION_DENIED, RunEnd, RunState,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -656,7 +656,7 @@ impl Engine {
         (request, program, who, tools): (&BrainRequest, &Program, &Crewed, &[Tool]),
         mind: &mut Option<Mind>,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
-        let failed = |why| Ok(Some(brain_failed(why)));
+        let failed = |why| self.program_failed(turn, open, why);
         if mind.is_none() {
             let goes_on = open.session.clone().map(|name| BrainSession {
                 name,
@@ -669,13 +669,16 @@ impl Engine {
                 effort: program.effort.clone(),
                 access: program.access.clone(),
                 goes_on,
-                instructions: Some(who.text.clone()),
+                instructions: Some(format!(
+                    "{}\n\nCYFR does not grant permission in a turn. A denial of a program prompt comes from CYFR.",
+                    who.text
+                )),
                 tools: brain::for_program(tools)?,
             };
             let brain = match self.opus.programs().brain(&turn.claim(), start).await {
                 Ok(brain) => brain,
                 Err(why) if why.class == Class::Stale => return Ok(None),
-                Err(why) => return failed(why),
+                Err(why) => return failed(why).await,
             };
             let began = brain.began().clone();
             // One that is new, or another than the turn had, heard nothing.
@@ -688,6 +691,7 @@ impl Engine {
                 posts: Vec::new(),
                 shown: None,
                 made: BTreeSet::new(),
+                denied: false,
                 at: None,
             });
         }
@@ -729,7 +733,7 @@ impl Engine {
                 // It was told this before whoever told it was gone.
                 _ if began.as_ref().is_some_and(|it| has(&it.held)) => Ok(Vec::new()),
                 _ if began.as_ref().is_some_and(|it| has(&it.uncertain)) => {
-                    return failed(brain::NOT_KNOWN_TOLD);
+                    return failed(brain::NOT_KNOWN_TOLD).await;
                 }
                 Next::Results(results) if own(results) => {
                     let sight = match telling.looks(Past::Heard) {
@@ -741,14 +745,14 @@ impl Engine {
                     };
                     let sight = match sight {
                         Ok(sight) => sight,
-                        Err(why) => return failed(why),
+                        Err(why) => return failed(why).await,
                     };
                     let mut told = Vec::new();
                     for came in results {
-                        let (content, failed) = came.told(sight);
-                        match mind.brain.answer(came.call, content, failed).await {
+                        let (content, is_error) = came.told(sight);
+                        match mind.brain.answer(came.call, content, is_error).await {
                             Ok(posted) => told.push(posted),
-                            Err(why) => return Ok(Some(brain_failed(why))),
+                            Err(why) => return failed(why).await,
                         }
                         mind.made.remove(came.call);
                     }
@@ -797,9 +801,9 @@ impl Engine {
                 }
             };
             match told {
-                Err(why) => return failed(why),
+                Err(why) => return failed(why).await,
                 Ok(told) if told.iter().any(|it| matches!(it, BrainPosted::Refused(_))) => {
-                    return failed(UNREADABLE);
+                    return failed(UNREADABLE).await;
                 }
                 Ok(_) => {}
             }
@@ -808,6 +812,7 @@ impl Engine {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
+                notice: None,
                 came: None,
             });
         }
@@ -822,39 +827,106 @@ impl Engine {
             }
             at.has_it = false;
         }
-        if let Some(came) = &at.came {
-            return Ok(Some(came.clone()));
-        }
         loop {
+            if let Some((prompt, body)) = &at.notice {
+                if self
+                    .program_notice(turn, open, prompt.clone(), body)
+                    .await?
+                    .is_none()
+                {
+                    return Ok(None);
+                }
+                at.notice = None;
+            }
+            if let Some(came) = &at.came {
+                return Ok(Some(came.clone()));
+            }
             let events = match mind.brain.next().await {
                 None => Some(brain::over()),
                 Some(BrainSaid::Asks(question)) => {
-                    let why = match brain::rejection(&question) {
-                        Some(reply) => match mind.brain.reply(&question.question, &reply).await {
-                            Ok(BrainPosted::Taken) => continue,
-                            Ok(_) => brain::BRAIN_FAILED,
-                            Err(why) => why,
-                        },
-                        None => brain::BRAIN_FAILED,
+                    let replied = match brain::rejection(&question) {
+                        Some(reply) => mind.brain.reply(&question.question, &reply).await,
+                        None if !mind.brain.question_is_open(&question.question) => continue,
+                        None => Ok(BrainReplied::Refused),
                     };
-                    Some(brain_failed(why))
+                    match replied {
+                        Ok(BrainReplied::Withdrawn) => continue,
+                        Ok(replied) => {
+                            at.notice = Some((
+                                format!("question:{}", question.question),
+                                brain::prompt_notice(&question),
+                            ));
+                            mind.denied = replied == BrainReplied::Taken;
+                            (!mind.denied).then(|| brain_failed(PROGRAM_PERMISSION_DENIED))
+                        }
+                        Err(why) => return failed(why).await,
+                    }
+                }
+                Some(BrainSaid::Over(ended)) if ended.asked => {
+                    at.notice = Some(("driver:asked".to_owned(), brain::UNANSWERABLE_PROMPT));
+                    Some(brain_failed(PROGRAM_PERMISSION_DENIED))
                 }
                 Some(said) => {
                     if let BrainSaid::Calls(call) = &said {
                         mind.made.insert(call.call.clone());
                     }
                     // What waited for its turn to end is given to it now.
-                    if let (BrainSaid::Rests { .. }, Some(shown)) = (&said, &mut mind.shown) {
-                        shown.waits = false;
+                    if let BrainSaid::Rests { answered, stop, .. } = &said {
+                        if let Some(shown) = &mut mind.shown {
+                            shown.waits = false;
+                        }
+                        let denied = std::mem::take(&mut mind.denied);
+                        if denied
+                            && *stop == BrainStop::Cancelled
+                            && at.hearing.cancelled_here(answered)
+                        {
+                            at.came = Some(brain_failed(PROGRAM_PERMISSION_DENIED));
+                            continue;
+                        }
                     }
                     at.hearing.hears(said)
                 }
             };
             if let Some(events) = events {
-                at.came = Some(events.clone());
-                return Ok(Some(events));
+                at.came = Some(events);
             }
         }
+    }
+
+    async fn program_failed(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        why: Refusal,
+    ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
+        if why.reason == PROGRAM_PERMISSION_DENIED.reason
+            && self
+                .program_notice(
+                    turn,
+                    open,
+                    "driver:asked".to_owned(),
+                    brain::UNANSWERABLE_PROMPT,
+                )
+                .await?
+                .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(brain_failed(why)))
+    }
+
+    async fn program_notice(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        prompt: String,
+        body: &'static str,
+    ) -> Result<Option<()>, Refusal> {
+        let of = open.clone();
+        self.write(turn, move |_, _, turns| {
+            turns.program_notice(&of, &prompt, body)
+        })
+        .await
     }
 
     /// Shows the program the picture of `look` in a post of its own, before
@@ -1163,6 +1235,8 @@ struct Mind {
     shown: Option<Shown>,
     /// The calls this process made and was not told of yet.
     made: BTreeSet<String>,
+    /// The native turn took a turned-down prompt, until it rests.
+    denied: bool,
     /// The step it thinks for.
     at: Option<Thinking>,
 }
@@ -1199,6 +1273,8 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
+    /// A turned-down prompt that still needs to be written to the thread.
+    notice: Option<(String, &'static str)>,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
 }

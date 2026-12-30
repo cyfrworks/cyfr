@@ -61,6 +61,13 @@ const TOO_MANY_TOOLS: Refusal = invalid(
     "These are more tools than the program takes.",
 );
 
+/// A turn cannot grant the leave its program asks for.
+pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("program_permission_denied"),
+    "The program asked for permission. CYFR does not grant it during a turn.",
+);
+
 /// The generation a driver is told each start is of. A process holds one
 /// program, so it has no other.
 const GENERATION: u64 = 1;
@@ -357,13 +364,30 @@ impl Brain {
         &mut self,
         question: &str,
         reply: &BrainReply,
-    ) -> Result<BrainPosted, Refusal> {
+    ) -> Result<BrainReplied, Refusal> {
+        let question = words::id(question).ok_or(UNFIT)?;
+        if !self.mind.question_is_open(&question) {
+            return Ok(BrainReplied::Withdrawn);
+        }
         let command = Command::Reply(Reply {
             id: self.mind.names()?,
-            question: words::id(question).ok_or(UNFIT)?,
+            question: question.clone(),
             outcome: reply.outcome().ok_or(UNFIT)?,
         });
-        self.tells(command).await
+        match self.tells(command).await {
+            Ok(BrainPosted::Taken) => Ok(BrainReplied::Taken),
+            Ok(_) if self.mind.take_refused_question(&question) => Ok(BrainReplied::Refused),
+            Ok(_) => Ok(BrainReplied::Withdrawn),
+            Err(_) if self.mind.over().is_none() && !self.mind.question_is_open(&question) => {
+                Ok(BrainReplied::Withdrawn)
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Whether the program still waits on a question it carried.
+    pub fn question_is_open(&self, question: &str) -> bool {
+        words::id(question).is_some_and(|id| self.mind.question_is_open(&id))
     }
 
     async fn tells(&mut self, command: Command) -> Result<BrainPosted, Refusal> {

@@ -315,6 +315,8 @@ pub struct BrainCounts {
 pub struct BrainOver {
     /// Why, in a sentence for its person.
     pub reason: String,
+    /// The driver could not carry a question the program asked.
+    pub asked: bool,
     pub left: BrainLeft,
 }
 
@@ -418,6 +420,16 @@ pub enum BrainReply {
     /// A form's values by its fields' names. One can be the person's secret.
     Submitted(Members),
     Declined,
+}
+
+/// What happened to a reply to a program's question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrainReplied {
+    Taken,
+    /// The program no longer waited on the question.
+    Withdrawn,
+    /// The program still waited on the question and refused this reply.
+    Refused,
 }
 
 /// What a program can be started with.
