@@ -104,11 +104,14 @@ export function workspace(transport: Transport): void {
   let shown: View | undefined;
   /** The view of today's thread, while it is not known which that is. */
   let today: ThreadView | undefined;
+  /** Which thread is shown, where that is known by its address. */
+  let threadHere: string | undefined;
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
     today = undefined;
     threadShown = undefined;
+    threadHere = place.page === "thread" ? place.thread : undefined;
     trouble.textContent = "";
     drawer(false);
     listed.hidden = place.page !== "thread";
@@ -175,6 +178,7 @@ export function workspace(transport: Transport): void {
   function known(): void {
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
+    if (threadHere !== undefined) threadShown?.relist(threads.listed(threadHere));
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */

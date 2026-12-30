@@ -769,17 +769,34 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua is working…");
 });
 
-test("the thread of one of the crew who is retired says who answers there", async () => {
+test("who answers next in the thread of one of the crew is said by how they stand now, and an old answer only says who gave it", async () => {
   const { ground: on, kernel } = await ground();
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
-  const made = await shown(threadView(on, { listed, known() {}, changed() {} }, THREAD));
+  const retired = { ...listed, retired: true };
+  const reads: string[] = [];
+  const view = threadView(on, { listed: retired, known: (thread) => void reads.push(thread), changed() {} }, THREAD);
+  const made = await shown(view);
   const told = () => (made.classed("turn")[0] as Page).textContent;
+  const INSTEAD = "scout is retired: your Aqua answers what you say here.";
+  // Before anything is said, whoever answered last.
+  assert.equal(told(), INSTEAD);
   kernel.says(THREAD, { turn: { id: "t", state: "answered", member: "scout" } }, 1);
-  assert.equal(told(), "");
+  assert.equal(told(), INSTEAD);
   kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 2);
-  assert.equal(told(), "scout is retired, so your Aqua answers here. Your Aqua is working…");
+  assert.equal(told(), `${INSTEAD} Your Aqua is working…`);
   kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 3);
-  assert.equal(told(), "scout is retired, so your Aqua answers here.");
+  // They are brought back: that an Aqua gave the last answer says nothing of the next.
+  view.relist(listed);
+  assert.equal(told(), "");
+  kernel.says(THREAD, { turn: { id: "v", state: "working", member: "scout" } }, 4);
+  assert.equal(told(), "scout is working…");
+  kernel.says(THREAD, { turn: { id: "v", state: "failed", member: "scout", why: "told_to_wait" } }, 5);
+  assert.match(told(), /^scout could not answer\. /);
+  assert.deepEqual(reads, []);
+  // They were retired elsewhere since, which the turn that begins shows: the list is read again, once.
+  kernel.says(THREAD, { turn: { id: "w", state: "working" } }, 6);
+  kernel.says(THREAD, { turn: { id: "w", state: "waiting" } }, 7);
+  assert.deepEqual(reads, [THREAD]);
 });
 
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {

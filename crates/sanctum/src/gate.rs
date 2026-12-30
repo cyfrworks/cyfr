@@ -360,6 +360,11 @@ pub struct RawCall {
     pub idem: Option<String>,
     /// The card whose signature the call was repeated with.
     pub confirmation: Option<CardId>,
+    /// When whoever calls first made it under this key, for one who cannot say
+    /// what came of that. Its key is kept for `IDEMPOTENCY_RETENTION_MS` and is
+    /// free then, for this very call too: from then on it is not made, and
+    /// nobody knows whether it was (`NOT_KNOWN`).
+    pub first_at: Option<WallTime>,
 }
 
 impl RawCall {
@@ -368,6 +373,7 @@ impl RawCall {
             args,
             idem: None,
             confirmation: None,
+            first_at: None,
         }
     }
 
@@ -504,6 +510,8 @@ pub(crate) struct Met {
     /// that again is answered what it was.
     pub(crate) earlier: Option<Arc<DecisionRow>>,
     pub(crate) confirmation: Option<CardId>,
+    /// When it was first made (`RawCall::first_at`).
+    pub(crate) first_at: Option<WallTime>,
     /// The arguments of a change that defines something: what its card said of
     /// that is asked once more as the change is made. None for any other call.
     pub(crate) defining: Option<Arc<Members>>,
@@ -523,10 +531,18 @@ pub(crate) fn digest(args: &RawValue) -> Digest {
 }
 
 impl Met {
+    /// Whether it was first made so long before `now` that nothing says any
+    /// more what came of it. It is asked where no row holds its key.
+    pub(crate) fn is_forgotten(&self, now: WallTime) -> bool {
+        let since = self.first_at.map(|first| now.0.saturating_sub(first.0));
+        self.once && since.is_some_and(|since| since >= IDEMPOTENCY_RETENTION_MS)
+    }
+
     fn call(caller: &Caller, name: OpName, raw: &RawCall) -> Self {
         Self {
             idem: raw.idem.as_deref().and_then(IdempotencyKey::parse),
             confirmation: raw.confirmation,
+            first_at: raw.first_at,
             ..Self::of(caller, Named::Operation(name), &raw.args)
         }
     }
@@ -549,6 +565,7 @@ impl Met {
             light: false,
             earlier: None,
             confirmation: None,
+            first_at: None,
             defining: None,
             tried: None,
         }
@@ -909,8 +926,10 @@ pub(crate) trait Judge:
     /// is `KEY_TAKEN`. One whose first has no ending is `STILL_AT_WORK` while
     /// that is being answered and `NOT_KNOWN` after. One whose first was
     /// refused by its owner is refused so again, and one whose first was
-    /// answered is `Recorded::Again`, with what that was read from. A
-    /// decision that cannot be written is not made.
+    /// answered is `Recorded::Again`, with what that was read from. One that
+    /// says it was made before the time a key is kept, and whose key nothing
+    /// holds, is `NOT_KNOWN` too (`RawCall::first_at`). A decision that cannot
+    /// be written is not made.
     ///
     /// Of a call that only takes authority away nothing is written here, and
     /// nothing is waited for but what its key says: it is

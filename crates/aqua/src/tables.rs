@@ -137,6 +137,9 @@ arca::statements! { AquaTables;
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
+    // The one that changed last: whoever goes on in a thread does so alone.
+    LATEST_TURN = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 1";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
@@ -207,6 +210,7 @@ arca::statements! { AquaTables;
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.name = :name";
+    CREW_HEAD = query "SELECT c.kind, c.retired FROM own_aqua_crew c WHERE c.name = :name";
     ADD_CREW = insert aqua_crew (name, kind, revision, retired, shipped, offered, at);
     SET_CREW = update aqua_crew
         set "revision = :revision, retired = :retired, shipped = :shipped,
@@ -627,6 +631,21 @@ impl Record for StepRow {
             idem: row.text("idem")?.to_owned(),
             run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
             at: WallTime(number(row, "at")?),
+        })
+    }
+}
+
+/// Whether one of the crew is there, whatever becomes of reading them.
+pub(crate) struct HeadRow {
+    pub(crate) kind: String,
+    pub(crate) retired: bool,
+}
+
+impl Record for HeadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            kind: row.text("kind")?.to_owned(),
+            retired: flag(row, "retired")?,
         })
     }
 }

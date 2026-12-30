@@ -616,10 +616,12 @@ async fn a_program_is_told_what_was_said_since_it_last_spoke() {
 
 /// What a chat asked waited for its person's account, and what she asked behind
 /// it was answered. The program is told the chat's once: as what it is asked
-/// once it may be, or, where she stopped it, before what she says next.
+/// once it may be, or, where she stopped it, before what she says next: also
+/// where her stop comes as its turn has just begun and told it nothing yet.
 #[tokio::test]
 async fn a_program_is_told_once_what_waited_while_others_were_answered() {
-    for is_stopped in [false, true] {
+    for stopped in ["never", "as it waits", "as it begins"] {
+        let is_stopped = stopped != "never";
         let (home, program, _service) = thinking(|_| None).await;
         testing::resident(&home.sanctum, me()).await;
         let made = testing::Made {
@@ -640,12 +642,13 @@ async fn a_program_is_told_once_what_waited_while_others_were_answered() {
         assert!(home.begun().is_none());
         home.say("k2", "And tidy up").await;
         home.carry().await;
+        if stopped != "as it waits" {
+            testing::resumes(&home.sanctum, me()).await;
+            hears(&home, "aqua.next").await;
+        }
         if is_stopped {
             home.stop(me(), thread).await.unwrap();
             home.say("k3", "Go on").await;
-        } else {
-            testing::resumes(&home.sanctum, me()).await;
-            hears(&home, "aqua.next").await;
         }
         home.carry().await;
         let posts = program.heard("post");
@@ -653,7 +656,7 @@ async fn a_program_is_told_once_what_waited_while_others_were_answered() {
         let [context, content] = ["context", "content"].map(|it| texts(&posts[2][it]));
         let told: Vec<_> = context.iter().chain(&content).collect();
         let once = told.iter().filter(|it| it.contains("Water the plants"));
-        assert_eq!(once.count(), 1, "{is_stopped}: {told:?}");
+        assert_eq!(once.count(), 1, "{stopped}: {told:?}");
         let asked = if is_stopped {
             "Go on"
         } else {

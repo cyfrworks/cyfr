@@ -50,7 +50,8 @@ fn of(why: &Refusal) -> Unanswered {
         "program_folder_full" => Unanswered::FolderFull,
         "program_post_uncertain" | "program_uncertain" => Unanswered::ProgramUnsure,
         "program_no_room" => Unanswered::NothingRuns,
-        "run_uncertain" => Unanswered::ModelUnsure,
+        // The Gate says the second, of a run it cannot say was started.
+        "run_uncertain" | "answer_lost" => Unanswered::ModelUnsure,
         "run_lapsed" => Unanswered::NobodyAllowed,
         "run_stopped" => Unanswered::RunStopped,
         "storage_depleted" => Unanswered::NoRoom,

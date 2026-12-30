@@ -49,6 +49,8 @@ export interface ThreadView extends View {
   reach(live: boolean, restarted: boolean): void;
   restoreDraft(draft: string): void;
   rename(title: string): void;
+  /** What the list of threads says of this one was read again. */
+  relist(listed: Listed | undefined): void;
 }
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
@@ -62,6 +64,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let empty = kept.fresh === true;
   const flask = brew();
   const turnWords = el("span");
+  /** The turn for which the list of threads was read again. */
+  let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
@@ -281,10 +285,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     showHistory(state);
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
-    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
+    // Who answers this one. Who answers next is as the one it is with stands now.
+    const who = state.turn?.member ?? "Your Aqua";
+    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
-    const member = kept.listed?.member;
-    const instead = member !== undefined && state.turn && state.turn.member !== member && `${member} is retired, so your Aqua answers here.`;
+    // The list was read before the one it is with was retired, or brought back.
+    const { turn: last } = state;
+    if (kept.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (kept.listed.retired === true)) {
+      relisted = last.id;
+      kept.known(kept.listed.id);
+    }
+    const instead = kept.listed?.retired === true && `${kept.listed.member} is retired: your Aqua answers what you say here.`;
     const notice = [state.elsewhere, instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
@@ -450,10 +461,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   keepMessages(true);
   shows("talk");
   showHistory(thread.state);
+  if (kept.listed?.retired) draw(thread.state);
   if (known) draws(known);
   return {
     element,
     adopt: (of) => thread.adopt(of),
+    relist(listed) {
+      if (listed) kept.listed = listed;
+      draw(thread.state);
+    },
     rename(title) {
       heading.textContent = title;
       heading.setAttribute("title", title);

@@ -82,6 +82,7 @@ export interface Thread {
   id: ThreadId;
   kind: "daily" | "workspace" | "crew";
   member?: Name;
+  retired?: boolean;
   title: string;
 }
 
