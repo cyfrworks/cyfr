@@ -212,6 +212,11 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 
 Any call outside the manifest's declarations is refused without prompting and recorded.
 
+**What a guest is told of a call that came to nothing** is one of three (`cyfr:host/types.error`), and a guest asks again by it:
+
+- **`storage.*`** goes by the class of the home's refusal, through Prima's one mapping (`Class::guest_case`), and each case has a shape of its own on the wire, which the runner reads back (`guest_error.json`'s `cases`). `refused` is a call of which nothing was done: the home would not or could not decide it, its attempt was over, or it ended while its person was waited for. `failed` was begun and could not be finished, such as a read of a file whose bytes are gone or do not come from the disk, or an append behind one, or it met an outage once what its person allowed was used up, also as the home writes down what a run has read, before it is told any of it. An outage before anything was begun is `refused`, a transaction that took too long among them. `uncertain` had no answer, or one that nobody can vouch for.
+- **`secrets.get` and `secrets.token`** are `failed` wherever the home answers `unavailable`, since that word does not say on which side of a line the call stopped. Before the transaction that uses up the person's yes has committed, nothing was done. After it the account's token may be under renewal at its provider, which can use up the refresh token, and a call made again finds what that left.
+
 **Cards belong to Sanctum.** When no standing answer covers a guarded call, Opus asks `sanctum::cards` to raise a `Line` card (or an `Ask` card for `ask.ask`) with the call facts (attempt, call, manifest digest, and requested action) and parks the attempt on the returned card ID. Sanctum formats the card, streams it on `system.cards`, and settles it via `system.settle` after verifying the answering surface. Opus resumes on `sanctum.card.settled` and re-reads the answer inside the transaction that performs the call. An unwatched run terminates as `lapsed` at an uncovered line, while its card remains open.
 
 ### 4.5 Egress

@@ -95,6 +95,12 @@ impl Answer {
         }
     }
 
+    /// A call that began, or was done, and failed, which its runner tells its
+    /// guest as that and as no refusal.
+    pub(crate) fn failed(message: &str) -> Self {
+        Self::refused("failed").with("message", message.into())
+    }
+
     /// The same answer, naming more beside its refusal.
     pub(crate) fn with(self, name: &str, value: Value) -> Self {
         match self {

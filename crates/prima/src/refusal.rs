@@ -390,7 +390,7 @@ mod tests {
     fn guest_error_render() {
         let vectors = vectors("guest_error");
         vectors.assert_sections(
-            &["version", "envelope", "encode_error", "render"],
+            &["version", "envelope", "encode_error", "render", "cases"],
             // The names a runner gives its own refusals, and how it answers
             // what is not JSON.
             &[
@@ -405,6 +405,14 @@ mod tests {
             ],
         );
         assert_eq!(vectors.section("version"), 1);
+        for told in vectors.cases("cases") {
+            let case = match class(text(&told["class"])).guest_case() {
+                GuestCase::Refused => "refused",
+                GuestCase::Failed => "failed",
+                GuestCase::Uncertain => "uncertain",
+            };
+            assert_eq!(told["error"], case, "{told}");
+        }
         // One refusal of each class, and the sentence a guest is told. The
         // one class that is left out has its sentence in another file.
         let confirm = crate::testkit::vectors("confirmation");
