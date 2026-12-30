@@ -476,6 +476,7 @@ async fn a_tincture_made_from_a_built_one_can_be_built() {
             from: None,
             functions: None,
             log: None,
+            webhook: None,
         };
         let call = home.admit::<EntryInspect>(args).await;
         let answer = EntryHandlers::inspect(&*home.compendium, call).await;

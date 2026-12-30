@@ -35,14 +35,6 @@ export class Page {
     this.tagName = tagName;
   }
 
-  get value(): string {
-    return this.#value;
-  }
-  /** A line for a text has no breaks, and a longer text has each of its breaks as one character: a browser drops and changes them as they are given. */
-  set value(text: string) {
-    this.#value = this.tagName === "input" ? text.replace(/[\r\n]/g, "") : this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : text;
-  }
-
   get innerHTML(): string {
     throw new Error("no HTML is read here");
   }
@@ -53,10 +45,10 @@ export class Page {
   get value(): string {
     return this.#value;
   }
-  /** What a field is given leaves the caret at its end. */
-  set value(value: string) {
-    this.#value = value;
-    this.selectionStart = this.selectionEnd = value.length;
+  /** A line for a text has no breaks, and a longer text has each of its breaks as one character: a browser drops and changes them as they are given. The caret is left at its end. */
+  set value(text: string) {
+    this.#value = this.tagName === "input" ? text.replace(/[\r\n]/g, "") : this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : text;
+    this.selectionStart = this.selectionEnd = this.#value.length;
   }
   setRangeText(text: string, from: number, to: number, _: "preserve"): void {
     const [start, end] = [this.selectionStart, this.selectionEnd].map((at) => (at <= from ? at : at < to ? from : at - (to - from) + text.length)) as [number, number];
