@@ -688,7 +688,7 @@ test("a program for thinking is installed from its row, and what came of it is s
     made.button(label).click();
     await settle();
   }
-  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: true }, { columns: 100, rows: 30 }]);
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: 3 }, { columns: 100, rows: 30 }]);
   end();
 });
 
