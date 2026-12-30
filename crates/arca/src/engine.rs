@@ -632,13 +632,14 @@ impl Engine {
         })
     }
 
-    /// The place of the last record that was emitted, of those that are kept.
-    pub(crate) fn emitted(&self) -> Result<Seq, StoreError> {
-        self.own("outbox", |db| {
-            let last = "SELECT coalesce(max(seq), 0) FROM main.outbox";
-            let last = db.row(last, params![], |row| unsigned(row, 0))?;
-            Ok(Seq(last.unwrap_or(0)))
-        })
+    /// The place of the last record there was, kept still or not. The table
+    /// itself says so of none that is gone: SQLite keeps it beside.
+    pub(crate) fn last_record(&self) -> Result<Seq, StoreError> {
+        let last = self.own("outbox", |db| {
+            let sql = "SELECT seq FROM sqlite_sequence WHERE name = 'outbox'";
+            db.row(sql, [], |row| unsigned(row, 0))
+        })?;
+        Ok(Seq(last.unwrap_or(0)))
     }
 
     /// Whether it is time to delete records again, and nobody was told so yet.

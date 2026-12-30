@@ -11,7 +11,7 @@ use arca::{Lane, ReadTx, StandingRev, StoreError, WriteTx};
 use prima::op::{CallerClass, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, SharedThreadId, Stage,
+    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, Seq, SharedThreadId, Stage,
     StandingId, StreamDecl,
 };
 
@@ -430,15 +430,31 @@ fn once(
     Ok(Ok(Recorded::First(Some(working))))
 }
 
+/// Whether `person`'s account was closed since what `record` recorded was
+/// asked for.
+pub(crate) fn is_closed_since(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    record: Seq,
+) -> Result<bool, Refusal> {
+    let row = rows.person(person)?;
+    Ok(row.is_some_and(|row| row.closed_since(record)))
+}
+
 /// What `found` comes to for work of `person`'s, started by `via` if it was
 /// by something that acts for them: a right that is gone is gone for it, and
-/// what waits for their account to be read waits.
+/// what waits for their account to be read waits. What was asked for by
+/// `record`, and the account closed after, is over for good.
 pub(crate) fn go_on(
     found: Result<Found, Refusal>,
     rows: &Rows<'_, '_>,
     person: PersonId,
     via: Option<StandingId>,
+    record: Seq,
 ) -> Result<GoOn, Refusal> {
+    if is_closed_since(rows, person, record)? {
+        return Ok(GoOn::Never);
+    }
     match found.and_then(|_| people::unpaused(rows, person, via)) {
         Ok(()) => Ok(GoOn::Now),
         Err(why) if people::is_paused(&why) => Ok(GoOn::Later),
@@ -653,8 +669,9 @@ impl Judge for Live {
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
+        record: Seq,
     ) -> Result<GoOn, Refusal> {
-        go_on(whose(rows, person, via), rows, person, via)
+        go_on(whose(rows, person, via), rows, person, via, record)
     }
 
     fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {

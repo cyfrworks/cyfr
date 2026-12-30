@@ -424,7 +424,7 @@ pub fn delivered<'x>(
 ) -> Delivered<'x> {
     let last = tx
         .engine()
-        .emitted()
+        .last_record()
         .unwrap_or_else(|why| panic!("{why:?}"));
     Delivered::of(tx, Seq(last.0 + 1), scope, record)
 }

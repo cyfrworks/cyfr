@@ -61,6 +61,19 @@ pub trait ExecutionFences: Send + Sync {
     /// taken over, or is another person's is not.
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal>;
 
+    /// The place among the home's records (`arca::Delivered::seq`) of what last
+    /// asked for `execution`, a step of a turn, while `rows` hold it open as
+    /// `holds` says. One whose person's account was closed after that is
+    /// refused, whoever read the account since. None for one they do not, for
+    /// an attempt of a run, and of an owner that has no turns.
+    fn asked_by(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        Ok(None)
+    }
+
     /// Everything `execution` has drawn on so far, while `rows` hold it open
     /// as `holds` says: what it writes was written from these. None for one
     /// they do not, and of an owner that keeps no account of it: nothing is

@@ -31,7 +31,7 @@ use prima::teller::{
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
+    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
     SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
@@ -100,7 +100,9 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, pauses, read_before, resident, resumes, seat, unseat};
+pub use shares::{
+    lend, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat, unseat,
+};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -786,6 +788,7 @@ impl Judge for Allow {
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
+        record: Seq,
     ) -> Result<GoOn, Refusal> {
         let is_over = via.is_some_and(|via| {
             let taken = lock(&self.rights.0);
@@ -799,7 +802,7 @@ impl Judge for Allow {
         } else {
             self.whose(rows, person, via)
         };
-        crate::live::go_on(found, rows, person, via)
+        crate::live::go_on(found, rows, person, via, record)
     }
 
     /// The one of `people()` who does, and nothing that stands for them.
@@ -984,6 +987,7 @@ impl Judge for Refuse {
         _rows: &Rows<'_, '_>,
         _person: PersonId,
         _via: Option<StandingId>,
+        _record: Seq,
     ) -> Result<GoOn, Refusal> {
         Err(self.why.clone())
     }

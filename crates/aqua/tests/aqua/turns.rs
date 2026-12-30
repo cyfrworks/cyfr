@@ -287,6 +287,17 @@ impl ExecutionFences for Steps {
         }
     }
 
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
+
     fn read_scopes(
         &self,
         rows: &AthanorRead<'_, '_>,
@@ -1765,6 +1776,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         place: None,
         answer: to_raw_value(&json!({ "found": "Hello" })).unwrap(),
         read: ScopeSet::from_iter([lent, shared]),
+        is_repeat: false,
     });
     let thread = home.say("k1", "Hi").await;
     let turn = turn(&home, thread).await;

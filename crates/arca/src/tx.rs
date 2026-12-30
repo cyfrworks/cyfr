@@ -588,7 +588,7 @@ pub trait ScopedTx: ScopedRead {
     /// later, however late a consumer hears: a record that is owed and has a
     /// later place (`Delivered::seq`) is of something that happened since,
     /// and any other of something that had happened by then.
-    fn emitted(&self) -> Result<Seq, StoreError>;
+    fn last_record(&self) -> Result<Seq, StoreError>;
 
     /// Tells whoever watches `head` to look again, once this commits.
     fn signal(&self, head: Head);
@@ -880,8 +880,8 @@ macro_rules! scoped_tx {
                 self.tx.emit(Some(self.scope), &record)
             }
 
-            fn emitted(&self) -> Result<Seq, StoreError> {
-                self.tx.engine.emitted()
+            fn last_record(&self) -> Result<Seq, StoreError> {
+                self.tx.engine.last_record()
             }
 
             fn signal(&self, head: Head) {
@@ -972,6 +972,13 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
     /// Owes a reaction in `scope`, or in the home itself.
     pub fn emit(&self, scope: Option<ScopeId>, record: OutboxRecord) -> Result<Seq, StoreError> {
         self.tx.emit(scope, &record)
+    }
+
+    /// The place of the last record the home was given, by this transaction
+    /// or an earlier one, whether or not it is kept still. Whatever is
+    /// recorded after this has a later one, whatever the clock says.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
     }
 
     pub fn signal(&self, head: Head) {

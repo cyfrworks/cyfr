@@ -858,7 +858,8 @@ pub enum GoOn {
     Now,
     /// Once their account is read again (`PERSON_RESUMED`).
     Later,
-    /// What started it acts no more, or the home lets them in no more.
+    /// What started it acts no more, the home lets them in no more, or their
+    /// account was closed since it was asked for.
     Never,
 }
 
@@ -983,6 +984,7 @@ pub(crate) trait Judge:
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
+        record: Seq,
     ) -> Result<GoOn, Refusal>;
 
     /// Whether whoever was `found` is let ask for what is the home's own
@@ -1017,6 +1019,13 @@ impl Core {
             let rows = tx.read_athanor(&grant);
             if !self.fences.holds(&rows, execution)? {
                 return Err(NOT_OPEN);
+            }
+            // Whoever does it was cancelled as the account was closed, unless
+            // they had not begun to: the account may be read again by now.
+            if let Some(record) = self.fences.asked_by(&rows, execution)?
+                && crate::live::is_closed_since(&self.rows(tx), found.person, record)?
+            {
+                return Err(ENDED);
             }
         }
         // Counted and written down for whoever answers the call, whichever

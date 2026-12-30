@@ -64,6 +64,7 @@ fn new_person(at: u8, account: &str, log: String) -> PersonRow {
         log,
         read_at: 0,
         paused: crate::rows::Paused::No,
+        closed_after: None,
     }
 }
 

@@ -871,7 +871,7 @@ pub(super) async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -
 }
 
 /// The schedule fires, and nobody hears of it yet.
-async fn fires_unheard(home: &Home, schedule: StandingId, nth: u64) {
+pub(super) async fn fires_unheard(home: &Home, schedule: StandingId, nth: u64) {
     let sanctum = home.sanctum.clone();
     let fired = home.sanctum.store().write(Lane::Normal, move |tx| {
         opus::testkit::fires(&sanctum, tx, schedule, nth)

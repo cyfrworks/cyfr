@@ -794,7 +794,7 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     let Some(mut row) = known.filter(|row| !row.is_closed()) else {
         return Ok(());
     };
-    row.close();
+    row.close(rows.last_record()?);
     rows.set_person(&row)?;
     end_all(core, tx, row.id)
 }
@@ -1202,6 +1202,7 @@ impl Arrival {
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
                     paused: Paused::No,
+                    closed_after: None,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
