@@ -33,11 +33,11 @@ use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
     Renewal,
 };
-use crate::deck;
+use crate::deck::{self, Stands};
 use crate::entropy;
 use crate::gate::{Basis, Caller};
 use crate::handlers::{BINDING, read};
-use crate::instead::{STAYS, Taken, instead};
+use crate::instead::{STAYS, instead};
 use crate::live::whose;
 use crate::ops::vault::Returns;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
@@ -558,9 +558,9 @@ fn taken(
     (name, provider, oauth): (&str, &str, &OauthBinding),
     destination: &Destination,
     scopes: &[String],
-) -> Result<Taken, Refusal> {
+) -> Result<Stands, Refusal> {
     let Some(held) = held else {
-        return Ok(Taken::default());
+        return Ok(Stands::default());
     };
     let now = EntryRow {
         name: name.to_owned(),
@@ -597,7 +597,7 @@ impl AskedGrant {
     fn is_instead_of(&self, rows: &Rows<'_, '_>, held: Option<&EntryRow>) -> Result<(), Refusal> {
         let of = (&*self.name, &*self.provider, &self.oauth);
         let taken = taken(rows, held, of, &self.destination, &self.scopes)?;
-        (taken.bound == self.instead).then_some(()).ok_or(NOT_NEXT)
+        (taken.stood == self.instead).then_some(()).ok_or(NOT_NEXT)
     }
 }
 
@@ -609,16 +609,22 @@ pub(crate) fn confirming(
     athanor: AthanorId,
     decl: &OpDecl,
     asked: Arguments<'_>,
-) -> Result<Vec<Also>, Refusal> {
+) -> Result<Stands, Refusal> {
     if decl.name != VaultAuthorize::NAME {
-        return Ok(Vec::new());
+        return Ok(Stands::default());
     }
     let args: VaultAuthorizeArgs = read(asked)?;
     let client = through(rows, athanor, &args).map_err(|why| why.at(Stage::Fresh))?;
-    let mut shown = shown(athanor, &client);
     let taken = taken_by(rows, &args, &client).map_err(|why| why.at(Stage::Fresh))?;
-    shown.extend(taken.shown);
-    Ok(shown)
+    says(athanor, &client, taken).map_err(|why| why.at(Stage::Fresh))
+}
+
+/// What a confirmation has to say of `client`, and of the account whose place
+/// is `taken`.
+fn says(athanor: AthanorId, client: &Through, taken: Stands) -> Result<Stands, Refusal> {
+    let mut said = shown(athanor, client);
+    said.extend(taken.said);
+    Stands::of(said, &taken.stood)
 }
 
 /// The same of the account that `args` ask for through `client`.
@@ -626,17 +632,11 @@ fn taken_by(
     rows: &Rows<'_, '_>,
     args: &VaultAuthorizeArgs,
     client: &Through,
-) -> Result<Taken, Refusal> {
+) -> Result<Stands, Refusal> {
     let of = (&*args.name, &*client.provider, &client.oauth);
     let scopes = args.scopes.as_deref().unwrap_or_default();
     let held = rows.entry(args.entry)?;
     taken(rows, held.as_ref(), of, &args.destination, scopes)
-}
-
-/// What a confirmation has to say: of the client, and of what stands there.
-struct Says {
-    client: Vec<Also>,
-    instead: Taken,
 }
 
 /// What `call` asks for, if everything about it may be so in `tx`, the page
@@ -645,14 +645,13 @@ fn asked<'x>(
     core: &Core,
     tx: &impl Tx<'x>,
     call: &Admitted<VaultAuthorize>,
-) -> Result<(AthanorId, AskedGrant, String, Says), Refusal> {
+) -> Result<(AthanorId, AskedGrant, String, Stands), Refusal> {
     let athanor = call.enter(tx)?.athanor();
     let (rows, args) = (core.rows(tx), call.args());
     let client = through(&rows, athanor, args)?;
-    let says = Says {
-        client: shown(athanor, &client),
-        instead: taken_by(&rows, args, &client)?,
-    };
+    let taken = taken_by(&rows, args, &client)?;
+    let instead = taken.stood;
+    let says = says(athanor, &client, taken)?;
     // Back to where they are signed in, which is where they are known.
     let session = call.session().ok_or(NO_SESSION)?;
     let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
@@ -667,7 +666,7 @@ fn asked<'x>(
         oauth: client.oauth,
         scopes: args.scopes.clone().unwrap_or_default(),
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
-        instead: says.instead.bound,
+        instead,
         session: session.id,
     };
     Ok((athanor, asked, client.sign_in_url, says))
@@ -719,12 +718,7 @@ pub(crate) async fn begin(
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it.
             let signed = call.consume_confirmation(tx)?;
-            if !signed.shows(&says.client) {
-                return Err(CLIENT_CHANGED);
-            }
-            if !says.instead.is_as_signed(&signed) {
-                return Err(NOT_NEXT);
-            }
+            signed.holds_for(&says)?;
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
             let entry = call.args().entry;
             vault::make_room(&rows, athanor, entry, &asked.name, now)?;

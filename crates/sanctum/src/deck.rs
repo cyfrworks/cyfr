@@ -38,7 +38,6 @@ use crate::flow;
 use crate::gate::{Admission, Basis, Execution, Found, Met, Named};
 use crate::grants;
 use crate::handlers::BINDING;
-use crate::instead::BOUND;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
@@ -550,7 +549,7 @@ fn fact(label: &str, value: String) -> system::Fact {
 /// never run together where there is room. What a secret is bound to comes
 /// last: it is there to be signed, and says nothing to whoever reads the rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
-    let is_bound = |(name, _): &&(String, String)| [BINDING, BOUND].contains(&name.as_str());
+    let is_bound = |(name, _): &&(String, String)| name == BINDING;
     let (bound, said): (Vec<_>, Vec<_>) = preview.labels.iter().partition(is_bound);
     let shown = |are_filled| {
         let mut facts = details(preview, &said, are_filled);
@@ -951,8 +950,12 @@ pub(crate) fn fresh(
     {
         return Ok(());
     }
-    let stands = defining(core, tx, &change.basis, decl, asked);
-    let Stands { first, stood } = stands.map_err(|why| why.at(Stage::Fresh))?;
+    let defining = defining(core, tx, &change.basis, decl, asked);
+    let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
+    let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
+    let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
+    // No operation is of more than one of the three.
+    let stood = defining.stood.or(replacing.stood).or(through.stood);
     if let Some(mut row) = named {
         // A signature is good for a while, and for what its card said. One
         // that was not used in it, or that was given for a thing that stands
@@ -968,9 +971,7 @@ pub(crate) fn fresh(
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
     crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
-    let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
-    let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let mut row = current(&rows, row, now).map_err(read)?;
@@ -995,15 +996,15 @@ pub(crate) fn fresh(
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
-    also.extend(replacing);
+    also.extend(replacing.said);
     also.extend(broadening);
     also.extend(naming);
-    also.extend(through);
+    also.extend(through.said);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let asked = Content {
         args: asked,
         called: &called,
-        first,
+        first: defining.said,
         also,
     };
     let preview =
@@ -1045,14 +1046,33 @@ pub(crate) fn fresh(
     Err(GateRejection::confirm(card))
 }
 
-/// What a confirmation says first of the thing it defines, and how that thing
-/// stands now. Nothing for a change that defines none.
+/// What a confirmation says of the thing it is for as that is now, and how it
+/// stands. Nothing for a change whose confirmation says nothing of that.
 #[derive(Default)]
 pub(crate) struct Stands {
-    pub(crate) first: Vec<Also>,
-    /// Of all that is said first and of each credential the change gives, as
-    /// it is bound: a card holds for no other.
-    stood: Option<Digest>,
+    pub(crate) said: Vec<Also>,
+    /// A card holds for the thing as it stood then, and for no other.
+    pub(crate) stood: Option<Digest>,
+}
+
+impl Stands {
+    /// Of what is `said`, and of what a card does not say, or not as it is
+    /// `kept`.
+    pub(crate) fn of(said: Vec<Also>, kept: &impl Serialize) -> Result<Self, Refusal> {
+        let each = said.iter().map(|it| {
+            let value = match &it.value {
+                Detail::Text(text) => std::slice::from_ref(text),
+                Detail::List(items) => items,
+            };
+            (it.name, it.label, value)
+        });
+        let each: Vec<_> = each.collect();
+        let stood = serde_json::to_string(&(each, kept)).map_err(|_| UNSHOWN)?;
+        Ok(Self {
+            said,
+            stood: Some(Digest::of(stood.as_bytes())),
+        })
+    }
 }
 
 /// What a confirmation of `decl` shows of the thing it defines, as that
@@ -1079,21 +1099,7 @@ pub(crate) fn defining<'x>(
         let entry = own_entry(&rows, athanor, id, |_| true)?;
         credentials.push((id, entry.as_ref().map(bound).transpose()?));
     }
-    let said: Vec<_> = first
-        .iter()
-        .map(|it| {
-            let value = match &it.value {
-                Detail::Text(text) => std::slice::from_ref(text),
-                Detail::List(items) => items,
-            };
-            (it.name, it.label, value)
-        })
-        .collect();
-    let stood = serde_json::to_string(&(said, credentials)).map_err(|_| UNSHOWN)?;
-    Ok(Stands {
-        first,
-        stood: Some(Digest::of(stood.as_bytes())),
-    })
+    Stands::of(first, &credentials)
 }
 
 /// The credentials `definition` was signed for with that it is not given any
@@ -1195,9 +1201,7 @@ pub(crate) fn confirmed<'x>(
         let decl = core.catalog.operation(&admission.named);
         let decl = decl.ok_or(NOT_SIGNED)?;
         let stands = defining(core, tx, &admission.basis, decl, Arguments(args))?;
-        if row.stood != stands.stood {
-            return Err(OUTDATED);
-        }
+        is_as_said(row.stood, &stands)?;
     }
     let (_, record) = signing(&row)?;
     row.state = CardState::Spent;
@@ -1208,8 +1212,23 @@ pub(crate) fn confirmed<'x>(
         call: (admission.named.clone(), admission.digest),
         resource: record.preview.resource,
         details: record.preview.details,
+        stood: row.stood,
         used_in: PhantomData,
     })
+}
+
+/// Fails where what a card was for, which stood as `stood` then, is not as it
+/// `stands` now.
+fn is_as_said(stood: Option<Digest>, stands: &Stands) -> Result<(), Refusal> {
+    (stood == stands.stood).then_some(()).ok_or(OUTDATED)
+}
+
+impl Confirmed<'_> {
+    /// Fails where what its person was told of the thing they signed for is
+    /// not how it `stands`, in the transaction that makes the change.
+    pub(crate) fn holds_for(&self, stands: &Stands) -> Result<(), Refusal> {
+        is_as_said(self.stood, stands)
+    }
 }
 
 /// The standing answers that allowing `row` for good leaves: one to each line
@@ -3215,6 +3234,7 @@ mod tests {
                 call: (OpName::declared("program.create"), Digest::of(b"args")),
                 resource: None,
                 details: details.into(),
+                stood: None,
                 used_in: std::marker::PhantomData,
             };
             (

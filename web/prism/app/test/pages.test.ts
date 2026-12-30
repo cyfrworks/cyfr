@@ -167,7 +167,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 });
 
 test("what a credential holds is replaced in the kernel's form, and code is kept from it on the page", async () => {
-  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
+  const listed = { entry: "ent_1", name: " OpenAI ", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
   const account = { ...listed, entry: "ent_2", name: "Mail", kind: "oauth", disclosable: false };
   const ended = { ...listed, entry: "ent_3", name: "Old", state: "revoked" };
   const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] };
@@ -187,7 +187,7 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
   made.button("Change").click();
   await settle();
-  await fill(made, "Change OpenAI", { "Code may see it": false });
+  await fill(made, "Change  OpenAI ", { "Code may see it": false });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", disclosable: false }]);
 });
 

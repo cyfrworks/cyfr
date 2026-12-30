@@ -1054,16 +1054,17 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
         }
     }
 
-    // One that was given it since is not what was signed for.
+    // One that was given it since is on another card, and was on none before.
     let two = Two::new().await;
     let put = || a_key("OpenAI", "api_key", KEY, 2);
     let card = asked(two.home.put(&two.bob, raw(put())).await);
     answer(two.home.signs(&two.bob, &bob(), card).await);
     let given = Definition::ToolServer(docs());
     assert_eq!(two.defines(&given).await, Ok(()));
-    two.home.seals();
-    let stale = (Class::Stale, "revision_not_next".to_owned(), Stage::Handler);
-    assert_eq!(why(two.home.put(&two.bob, with(card, put())).await), stale);
+    let again = asked(two.home.put(&two.bob, with(card, put())).await);
+    assert_ne!(again, card);
+    let facts = two.home.card(&two.bob, again).await.facts;
+    assert!(facts.iter().any(|fact| fact.label == on));
     assert_eq!(two.stands(&given).await, Ok(()));
 }
 

@@ -428,15 +428,9 @@ pub struct Confirmed<'x> {
     /// and each detail under the name of the argument it is of.
     pub(crate) resource: Option<String>,
     pub(crate) details: BTreeMap<String, Detail>,
+    /// How the thing it is for stood then (`deck::Stands`).
+    pub(crate) stood: Option<Digest>,
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
-}
-
-impl Confirmed<'_> {
-    /// Whether its person was shown each of `also` as it is here.
-    pub(crate) fn shows(&self, also: &[Also]) -> bool {
-        let mut also = also.iter();
-        also.all(|it| self.details.get(it.name) == Some(&it.value))
-    }
 }
 
 /// Who signed, and the digest of what: never what it said.

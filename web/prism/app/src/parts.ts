@@ -301,8 +301,11 @@ function control({ kind = "text", value, options = [], like, exact, make }: Fiel
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
+  // What nobody touched is read as it was given, whatever the control made of it.
+  const shown = element.value;
   const read = (): Value => {
-    const typed = kind === "long" || exact ? element.value : element.value.trim();
+    const isLeft = kind !== "choice" && element.value === shown;
+    const typed = isLeft ? first : kind === "long" || exact ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;
