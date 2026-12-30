@@ -47,7 +47,7 @@ case $path in
     { printf '\xef\xbb\xbf'; sed 's/^/2026-12-30T06:00:00.1234567Z /' "$GH/$run/said"; } >"$GH/$run/log"
     [ -z "${LOST:-}" ] || { echo 'gh: the answer was lost' >&2; exit 1; }
     echo "$run" ;;
-  runs\?branch=*)
+  workflows/one-check.yml/runs\?branch=*)
     branch=${path#*branch=} branch=${branch%%&*}
     for run in "$GH"/[0-9]*; do [ "$(cat "$run/branch")" != "$branch" ] || echo "${run##*/}"; done ;;
   runs/*/cancel) echo "$path" >>"$GH/stopped" ;;

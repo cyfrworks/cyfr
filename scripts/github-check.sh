@@ -101,13 +101,13 @@ git push --quiet origin "$own:refs/heads/$branch" 2>"$work/said" ||
   give_up "it could not be pushed: $(cat "$work/said")"
 
 # GitHub answers with the run it started. A start whose answer was lost is
-# found by the branch, which no other run is of.
+# found among this workflow's by the branch, which no other of them is of.
 for wait in 2 5 10 0; do
   run=$(gh api -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" \
     -F return_run_details=true -q .workflow_run_id 2>"$work/said") || run=''
   [[ $run =~ ^[0-9]+$ ]] && break
   pause "$wait"
-  run=$(gh api "$actions/runs?branch=$branch&event=workflow_dispatch" -q '.workflow_runs[0].id // empty' 2>/dev/null) || run=''
+  run=$(gh api "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" -q '.workflow_runs[0].id // empty' 2>/dev/null) || run=''
   [[ $run =~ ^[0-9]+$ ]] && break
   run=''
 done

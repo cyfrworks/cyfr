@@ -10,7 +10,11 @@ name: One check
 # The command comes to its shell through the environment, and is written into
 # no script. Whoever may start this may push here, and all it is given is to
 # read what is public: it has no secret, the checkout keeps no credentials,
-# and it reads the caches main left and saves none.
+# and GitHub lets it read the caches main left and save none.
+#
+# It runs on a branch try/<name> alone, whose commit is the script's own. On
+# another it is passed over, so that no commit a release or a pull request is
+# judged by has its result.
 
 on:
   workflow_dispatch:
@@ -23,6 +27,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: read
+
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
@@ -30,6 +36,7 @@ env:
 jobs:
   command:
     name: The command
+    if: startsWith(github.ref, 'refs/heads/try/')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
