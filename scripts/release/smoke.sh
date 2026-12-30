@@ -206,7 +206,7 @@ ok 'cyfr up sets a CYFR up, tells its setup link, and it answers on this machine
 755 0:0 /data/locus/public
 400 0:0 /data/locus/homes/$(sed -n 's/^CYFR_INSTANCE_ID=//p' "$home/.env").json" ] || fail 'the folders are not their users alone'
 [ "$(of cyfrd '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}') $(of teller '{{.Config.User}}')" = '10001:10001 true 10002:10001' ] || fail 'the two programs are not two users'
-[ "$(of cyfrd '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^CYFR')" = 1 ] || fail 'cyfrd is told something by its environment'
+[ "$(of cyfrd '{{range .Config.Env}}{{println .}}{{end}}' | grep -c '^CYFR')" = 0 ] || fail 'cyfrd is told something by its environment'
 ! grep -q KEYRING "$home/.env" || fail 'a keyring is in .env'
 in_data 'cat /data/home/home.json' >"$work/home.json"
 python3 -I - "$work/home.json" "$home/.env" "$root/contracts/vectors/host_control.json" <<'PY'
