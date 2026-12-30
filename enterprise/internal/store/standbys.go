@@ -87,7 +87,7 @@ var (
 
 // Standbys are all there are, the oldest first, those that are over too.
 func (s *Store) Standbys() ([]Stand, error) {
-	rows, err := s.db.Query(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at, restored
+	rows, err := s.asks(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at, restored
 		FROM standbys ORDER BY rowid`)
 	if err != nil {
 		return nil, err

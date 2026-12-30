@@ -77,7 +77,7 @@ const said = "address, kvm, capacity_bytes, available_bytes, cpu_capacity, activ
 
 // Nodes are all there are, by their ids.
 func (s *Store) Nodes() ([]Node, error) {
-	rows, err := s.db.Query("SELECT id, public_key, dials, held, " + said + " FROM nodes ORDER BY id")
+	rows, err := s.asks("SELECT id, public_key, dials, held, " + said + " FROM nodes ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (s *Store) Dial(id, at string) error {
 func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 	var public []byte
 	var held bool
-	err := s.db.QueryRow("SELECT public_key, held FROM nodes WHERE id = ?", id).Scan(&public, &held)
+	err := s.asksOne("SELECT public_key, held FROM nodes WHERE id = ?", []any{id}, &public, &held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUntrusted
 	}
@@ -156,7 +156,7 @@ const emptied = `node_id = ?1 AND EXISTS (SELECT 1 FROM nodes WHERE id = ?1
 // Emptied are the homes that are kept in object storage and of which nothing is written down
 // as kept at the node any more once it is trusted no more (Untrust).
 func (s *Store) Emptied(id string) (homes []string, err error) {
-	rows, err := s.db.Query("SELECT home_id FROM credentials WHERE "+emptied+" AND EXISTS (SELECT 1 FROM homes WHERE id = home_id AND replicated = 1) ORDER BY home_id", id)
+	rows, err := s.asks("SELECT home_id FROM credentials WHERE "+emptied+" AND EXISTS (SELECT 1 FROM homes WHERE id = home_id AND replicated = 1) ORDER BY home_id", id)
 	if err != nil {
 		return nil, err
 	}

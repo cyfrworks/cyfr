@@ -248,7 +248,7 @@ const waited = `SELECT (SELECT count(*) FROM homes WHERE held = 1 AND state <> '
 
 // Held is what is held yet of a hostd.db that was put back, and Restoring whether anything is.
 func (s *Store) Held() (is Found, err error) {
-	return is, s.db.QueryRow(waited).Scan(&is.Homes, &is.Nodes)
+	return is, s.asksOne(waited, nil, &is.Homes, &is.Nodes)
 }
 
 func (s *Store) Restoring() (bool, error) {
@@ -290,7 +290,7 @@ var ErrHolds = errors.New("homes are held for a restore yet, and no other node i
 // Misses is whether this node may have homes by their claims of which nothing is here, since
 // hostd.db was put back, and nobody was told of those yet. Missed is that they were.
 func (s *Store) Misses() (is bool, err error) {
-	return is, s.db.QueryRow("SELECT misses FROM run").Scan(&is)
+	return is, s.asksOne("SELECT misses FROM run", nil, &is)
 }
 
 func (s *Store) Missed() error { return s.one("run", "UPDATE run SET misses = 0") }

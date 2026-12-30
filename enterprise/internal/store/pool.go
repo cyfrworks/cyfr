@@ -81,7 +81,7 @@ var ErrRemoved = errors.New("the home is not this node's")
 
 // Credentials are all there are, those too that are live no more.
 func (s *Store) Credentials() ([]Credential, error) {
-	rows, err := s.db.Query("SELECT home_id, node_id, by_node, term, epoch, live, opening, silent FROM credentials ORDER BY home_id, node_id")
+	rows, err := s.asks("SELECT home_id, node_id, by_node, term, epoch, live, opening, silent FROM credentials ORDER BY home_id, node_id")
 	if err != nil {
 		return nil, err
 	}
@@ -408,8 +408,8 @@ func awaited(tx *sql.Tx, home, has string) error {
 // was one. A home of this node's own (Home.Theirs) has none that is live by another's word.
 func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = s.db.QueryRow(`SELECT by_node, term, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`), opening, silent
-		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Term, &c.Epoch, &c.Live, &c.Opening, &c.Silent)
+	err = s.asksOne(`SELECT by_node, term, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`), opening, silent
+		FROM credentials WHERE home_id = ? AND node_id = ?`, []any{home, node}, &c.By, &c.Term, &c.Epoch, &c.Live, &c.Opening, &c.Silent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
@@ -460,7 +460,7 @@ const (
 
 // Drain is how this node stands.
 func (s *Store) Drain() (is Drain, err error) {
-	return is, s.db.QueryRow("SELECT drain FROM pool").Scan(&is)
+	return is, s.asksOne("SELECT drain FROM pool", nil, &is)
 }
 
 // SetDrain writes down how this node stands.
