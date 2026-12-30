@@ -583,13 +583,15 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* The panel, its head over the messages and the composer at their foot, stands
  * flush beside the strip, and the canvas has all the rest. Pinned, the panel
  * has a place of its own; not pinned it lies over the canvas. */
-.thread { display: grid; grid-template: var(--head) minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 20rem; }
+.thread { display: grid; grid-template: minmax(var(--head), auto) minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 20rem; }
 .thread-head { grid-area: 1 / 1; position: relative; display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding-inline: var(--space-4) var(--space-2); border-block-end: var(--rule) var(--border-default); }
 .thread-head > h1 { flex: 1; min-width: 0; }
 .thread-head > :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-head > p { flex: none; max-width: 40%; margin-inline-end: var(--space-1); font-size: 13px; }
-.thread-head > p.pair { max-width: none; overflow: visible; }
+/* Whom a pair is with is never cut short: it wraps, the title gives way first, and what is pressed beside them keeps its place. */
+.thread-head > p.pair { flex: 0 1 auto; min-width: 0; max-width: none; padding-block: 2px; overflow: visible; overflow-wrap: anywhere; white-space: normal; line-height: 1.15; }
 .thread-head:has(> p.pair) > h1 { flex: 1 1 0; }
+.thread-head:has(> p.pair) > :not(h1, p) { flex: none; }
 .thread-head .icon { border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .thread-head .icon:hover, .thread-head .icon[aria-pressed="true"], .manage[open] > summary { background: var(--surface-subtle); color: var(--ink-primary); }
 .seated { flex: none; background: var(--accent-soft); color: var(--accent-strong); }
@@ -1122,7 +1124,9 @@ summary::-webkit-details-marker { display: none; }
   .thread-link > span { max-width: 100%; }
   .thread-link .thread-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
   .thread-link:not(.pair) small { display: none; }
-  .thread-link.pair .thread-title { -webkit-line-clamp: 1; }
+  /* A pair's title takes one line where whom it is with stands under it. Where nobody titled it, the title is who it is with, and wraps whole as that line does. */
+  .thread-link.pair:has(small) .thread-title { -webkit-line-clamp: 1; }
+  .thread-link.pair:not(:has(small)) .thread-title { display: block; overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: none; }
   .thread-link.pair small { display: block; overflow-wrap: anywhere; }
   .thread-group h2 { padding-inline: 0; font-size: 11px; line-height: 1.2; text-align: center; }
   .new-thread > summary { border-color: transparent; background: transparent; color: var(--ink-secondary); }
@@ -1155,7 +1159,7 @@ summary::-webkit-details-marker { display: none; }
   .drawer-shade { grid-area: page; z-index: 5; display: block; background: var(--surface-scrim); }
 
   /* One of the two is shown at a time, under the one head. */
-  .thread { grid-template: var(--head) auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .thread { grid-template: minmax(var(--head), auto) auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .thread > .thread-head, .thread:not(.drawn) > .thread-head { padding-inline: 144px var(--space-1); }
   .thread .manage .form-panel { inset-inline-end: var(--space-1); }
   .pane-tools { display: none; }
