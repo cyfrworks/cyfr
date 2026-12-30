@@ -328,8 +328,7 @@ func TestACYFRWhoseDiskIsAwayKeepsItsStack(t *testing.T) {
 						t.Errorf("while it runs, the copy answered %v", err)
 					}
 					// No word helps while it runs.
-					info, _ := os.Stat(a.dir)
-					if err := takes(t, a.dir, a.copyOf, &Moved{Project: "home", From: a.h.dir, at: info}); !errors.As(err, new(errRuns)) {
+					if err := takes(t, a.dir, a.copyOf, &Moved{Project: "home", From: a.h.dir, at: folderNow(a.dir)}); !errors.As(err, new(errRuns)) {
 						t.Errorf("said to be moved while it runs, it answered %v", err)
 					}
 					a.first.st.Marks["home"] = a.dir

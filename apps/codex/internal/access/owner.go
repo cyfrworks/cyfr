@@ -371,7 +371,7 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + strings.Join(left, ", ") + ", and nothing says which folder's CYFR made them", how: how}
 	}
 	m := &Moved{Project: n.name, From: from[0], Dir: e.dir, Why: why, said: n.said, mark: markArgs(n.name, placeOf(e.dir), owner.turn+1)}
-	m.at, _ = os.Stat(e.dir)
+	m.at = folderNow(e.dir)
 	switch said := e.moved; {
 	case said == nil || said.Project != m.Project || said.From != m.From:
 		return owned{}, m
@@ -531,6 +531,22 @@ func (e errCopy) Error() string {
 	return fmt.Sprintf("What Docker holds as %s is of the CYFR in %s, and that folder %s, so one of the two is a copy of the other. Nothing was started or changed. "+
 		"To act on that CYFR, set CYFR_FOLDER to %s. To make this folder, %s, a CYFR of its own, put the line %s=%s into its .env: it then has nothing of what Docker holds of the other%s",
 		e.name, e.other, same, e.other, e.dir, ProjectVar, newName(), moved)
+}
+
+// folderNow is the folder at dir now, to be told from another that is there later
+// (os.SameFile), nil where it does not open. It is asked of the folder opened: of a
+// path, Windows would say which one it is when they are compared.
+func folderNow(dir string) os.FileInfo {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	return info
 }
 
 // placeOf is the one path a folder is known by, whatever link or short name it is
