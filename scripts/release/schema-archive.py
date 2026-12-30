@@ -48,6 +48,8 @@ FOLDER = "/srv/cyfr/home"
 # cyfrd's user, whose alone what is in its folder has to be (Dockerfile).
 CYFRD = 10001
 NAMES = ["schema.json", "home.db"]
+# What a run of a queue's names all it makes by, which its end takes away.
+RUN = os.environ.get("PROOF_RUN_PREFIX", "")
 
 
 class Refused(Exception):
@@ -94,7 +96,7 @@ class Home:
 
     def __init__(self, image):
         self.image = image
-        self.name = f"{os.environ.get('PROOF_RUN_PREFIX', '')}cyfr-schema-{os.getpid()}-{os.urandom(4).hex()}"
+        self.name = f"{RUN}cyfr-schema-{os.getpid()}-{os.urandom(4).hex()}"
 
     def __enter__(self):
         return self
@@ -166,7 +168,7 @@ def made(image, database):
 
 
 def make(tree, version, image, wanted, archive):
-    with tempfile.TemporaryDirectory(prefix="cyfr-schema.") as work:
+    with tempfile.TemporaryDirectory(prefix=RUN + "cyfr-schema.") as work:
         database, migrations = pathlib.Path(work) / "home.db", []
         for domain, number, its, release in made(image, database):
             file = in_tree(tree, domain, number)
@@ -201,7 +203,7 @@ def read(tree, version, archive, image):
             raise Refused("its migrations do not come to its schema, or its home is another")
     except (OSError, tarfile.TarError, ValueError, KeyError, TypeError) as why:
         raise Refused(f"{archive} is no archive of a schema: {why!r}")
-    with tempfile.TemporaryDirectory(prefix="cyfr-schema.") as work, Home(image) as home:
+    with tempfile.TemporaryDirectory(prefix=RUN + "cyfr-schema.") as work, Home(image) as home:
         database = pathlib.Path(work) / "home.db"
         database.write_bytes(held["home.db"])
         if recorded(database) != rows:

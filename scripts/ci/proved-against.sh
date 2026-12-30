@@ -17,7 +17,7 @@
 set -euo pipefail
 
 [ "$#" -eq 2 ] && [ -n "$1" ] && [ -s "$2" ] || { echo "usage: $0 VERSION RECORD" >&2; exit 64; }
-work=$(mktemp -d "${TMPDIR:-/tmp}/cyfr-proved-against.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-proved-against.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 proved=$(cat "$2")
 last=$("$(dirname "$0")/last-schema.sh" "$work/schema.tar.gz") || exit 1
