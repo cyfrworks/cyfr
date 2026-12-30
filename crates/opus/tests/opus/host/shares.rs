@@ -25,6 +25,7 @@ fn key(number: u8, name: &str) -> VaultEntry {
         revision: 1,
         name: name.to_owned(),
         destination: serde_json::from_value(destination).unwrap(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: 1,

@@ -141,7 +141,10 @@ fn a_secret_is_of_its_kind() {
     let mut bundle = secret_submit();
     bundle["kind"] = "bundle".into();
     bundle["fields"] = json!([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}]);
-    // It is for code to see, and is sent nowhere.
+    // It is for code to see: it goes in no request, and is sent nowhere.
+    let placed = submit(&secret_page(), &bundle);
+    assert_eq!(placed.err(), Some(Unfit("placement")));
+    bundle.as_object_mut().unwrap().remove("placement");
     let sent = submit(&secret_page(), &bundle);
     assert_eq!(sent.err(), Some(Unfit("hosts")));
     for to in ["hosts", "paths", "methods"] {
@@ -162,10 +165,17 @@ fn a_secret_is_of_its_kind() {
     assert_eq!(submit(&secret_page(), &client).err(), Some(Unfit("client")));
     client["client"] = json!({"id": "c", "sign_in_url": "https://p.example/a",
         "exchange_url": "https://p.example/t"});
+    // The teller sends its secret itself, in no place that is said here.
+    let placed = submit(&secret_page(), &client);
+    assert_eq!(placed.err(), Some(Unfit("placement")));
+    client.as_object_mut().unwrap().remove("placement");
     assert!(submit(&secret_page(), &client).is_ok());
     let mut key = secret_submit();
     key["client"] = client["client"].clone();
     assert_eq!(submit(&secret_page(), &key).err(), Some(Unfit("client")));
+    key.as_object_mut().unwrap().remove("client");
+    key.as_object_mut().unwrap().remove("placement");
+    assert_eq!(submit(&secret_page(), &key).err(), Some(Unfit("placement")));
     client["client"]["more"] = 1.into();
     assert_eq!(submit(&secret_page(), &client).err(), Some(Unfit("client")));
 }
