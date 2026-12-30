@@ -10,7 +10,7 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, DONE_ELSEWHERE, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
+import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
@@ -54,13 +54,22 @@ export interface Browser {
 
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
-const REFUSED = "This link was not accepted.";
+/** What is said of a link the home itself did not take, each by the reason the home gives for it. An invitation that is used, taken back or run out is refused as an account nobody let in is, and the home says no more than that. */
+const DEAD = {
+  setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
+  invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
+} as const;
+/** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
+const AGAIN = "That did not sign you in. Try again.";
 /** Whether `outcome` is the home's own no to a call that was signed for. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
 const isRefused = (outcome: Outcome): boolean => "refusal" in outcome && outcome.refusal.stage !== "surface" && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
-/** What each link's page says it does, under what its button is called. */
+/** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
+const CHECKED = "Whether it is still good is checked once you are signed in.";
+/** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
 const OPENS = {
-  setup: ["Set up this CYFR", "Whoever signs in with this link becomes an administrator of this CYFR."],
-  invite: ["Join this CYFR", "This link lets one person into this CYFR: whoever signs in with it first."],
+  setup: ["Set up this CYFR", `Whoever signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
+  invite: ["Join this CYFR", `This link lets one person into this CYFR: whoever signs in with it first. ${CHECKED}`],
+  sign_in: ["Sign in to this CYFR", "Its administrators let people in. If you have no place here, ask one of them to let you in."],
 } as const;
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
@@ -270,7 +279,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
-    const opens = signIn.hidden || door.kind === "sign_in" ? undefined : OPENS[door.kind];
+    const opens = signIn.hidden ? undefined : OPENS[door.kind];
     outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []));
     on.textContent = signIn.textContent;
     return layer;
@@ -522,7 +531,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const challenge = answer?.ok ? answer.said : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
     else if (answer?.after !== undefined) status.textContent = later(answer.after);
-    else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : UNREACHED;
+    // Nothing of a link is judged here: its word goes to the home with what is signed. So whatever the home answers now passes, and the same button is pressed again.
+    else status.textContent = answer ? AGAIN : UNREACHED;
   };
   for (const button of [signIn, on]) button.addEventListener("click", enter);
 
@@ -597,17 +607,18 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else {
       const { kind, ...word } = left;
       const answer = await post(DOORS[kind], { signed, ...word });
-      // A home that was not reached, or takes no more from here now, has not taken the link: it is as good as it was, for a new signature.
-      if ((!answer || answer.after !== undefined) && isLink(left)) {
-        invited(left);
-        return stand(answer?.after === undefined ? UNREACHED : later(answer.after));
-      }
-      if (answer?.after !== undefined) notice = later(answer.after);
       const { reason, message } = answer?.ok !== true && isObject(answer?.said) ? answer.said : {};
       const why = typeof message === "string" ? message : "";
-      // Whoever was removed from this CYFR is told that and not of the link, which was good.
-      // A link that is refused opens no older session.
-      if (!answer?.ok && kind !== "sign_in") return stand(reason === "removed" && why ? why : REFUSED);
+      if (isLink(left) && !answer?.ok) {
+        // Whoever was removed from this CYFR is told that and not of the link, which was good. A link that is refused opens no older session.
+        if (reason === "removed" && why) return stand(why);
+        // What the home itself says of the link is the end of it, and is told as what it is, with what to do about it.
+        if (reason === DEAD[left.kind][0]) return stand(DEAD[left.kind][1]);
+        // Anything else passes: a home that was not reached or is busy, a signature whose time ran out, an answer that was lost. The link is as good as it was, for a new signature.
+        invited(left);
+        return stand(!answer ? UNREACHED : answer.after !== undefined ? later(answer.after) : why || AGAIN);
+      }
+      if (answer?.after !== undefined) notice = later(answer.after);
       unsigned = why;
     }
   }
