@@ -28,6 +28,7 @@ import { POINTED, pointing } from "./pick.ts";
 import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
+import { Sent } from "./sent.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -180,6 +181,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
   /** A note of a person's own hand: their words, put on the board where they look. */
   const words = el("textarea", { rows: "3", maxlength: String(NOTE_CHARS), "aria-label": "What the note says", placeholder: "Write a note" });
+  const sent = new Sent(words);
   const unadded = el("p", { class: "trouble", role: "alert" });
   const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
   const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
@@ -365,22 +367,25 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * home has written it, and so does anything typed while it was on its way.
    */
   async function addNote(): Promise<void> {
-    const typed = words.value;
-    const text = typed.trim();
+    const text = words.value.trim();
     if (text === "") return words.focus();
     const within = (middle: number) => Math.max(-REACH, Math.min(REACH - NOTE_SIDE, Math.round(middle - NOTE_SIDE / 2)));
     unadded.textContent = "";
+    // Some browsers give a button that is pressed no focus: whoever pressed it is at it all the same.
+    add.focus();
     add.disabled = true;
-    const refused = await store.add({ node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } });
+    sent.begin();
+    const unkept = await store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } } }]);
+    if (unkept === undefined) await sent.take();
     add.disabled = false;
     if (ended) return;
-    if (refused !== undefined) return void (unadded.textContent = refused);
-    // What was typed since is still to be added: only what the home wrote is taken out of the field.
-    if (words.value !== typed) return void (words.value = words.value.startsWith(typed) ? words.value.slice(typed.length).trimStart() : words.value);
-    words.value = "";
+    if (unkept !== undefined) return void (unadded.textContent = unkept);
+    // Whoever went on to the field writes on in it.
+    const at = document.activeElement;
+    if (words.value.trim() !== "" || at === words) return;
     adding.open = false;
-    // Whoever uses the keyboard stays at the control they used.
-    (adding.children[0] as HTMLElement).focus();
+    // Whoever stayed at Add stays at the control. A button that is disabled may leave the focus to the page itself.
+    if (at === add || at === document.body) (adding.children[0] as HTMLElement).focus();
   }
 
   /** Begins the reading again, where it ended and nothing reads it. */
@@ -915,7 +920,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
       // Each is written as the node it was when the hand took it.
-      else if (ops.length > 0) store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
+      else if (ops.length > 0) void store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
     } else if (ended === "marquee" && marquee) {
       const within = marquee;
       selected = store.inside().flatMap((of) => (of.rect && !of.hidden && meets(of.rect, within) ? [of.node] : [])).slice(0, POINTED);
