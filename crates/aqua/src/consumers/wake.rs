@@ -74,6 +74,7 @@ impl Consumer for Wake {
             surface,
             key: &key,
             read: &ScopeSet::new(),
+            asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
         let next = engine.turns(tx, &rows).begin(thread)?;
@@ -104,6 +105,7 @@ fn used<'x>(
         surface: "canvas",
         key: &key,
         read: &told.source_scopes,
+        asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
     let next = engine.turns(tx, rows).begin(thread)?;

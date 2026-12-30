@@ -11,6 +11,7 @@ use prima::json::Document;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
+use serde::de::DeserializeOwned;
 
 use crate::activation::Follows;
 use crate::asking::Acted;
@@ -31,7 +32,7 @@ use crate::ops::{
 use crate::registry::{Changed, Published, Stands};
 use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
-use crate::sources::{self, SourceWritten, Sources};
+use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -155,13 +156,22 @@ impl From<Origin> for entry::Origin {
     }
 }
 
+/// Why a build made nothing, by the name its row has, if it is one of those
+/// that everybody is told.
+fn known<W: DeserializeOwned>(why: &str) -> Option<W> {
+    serde_json::from_value(serde_json::Value::from(why)).ok()
+}
+
 impl From<BuildView> for entry::Build {
     fn from(view: BuildView) -> Self {
         let (state, reason) = match view.state {
             BuildState::Queued => (entry::BuildState::Queued, None),
             BuildState::Running => (entry::BuildState::Running, None),
             BuildState::Built => (entry::BuildState::Built, None),
-            BuildState::Refused(why) => (entry::BuildState::Refused, Some(why)),
+            BuildState::Refused(why) => {
+                let why = known(&why).unwrap_or(entry::Why::Other);
+                (entry::BuildState::Refused, Some(why))
+            }
         };
         Self {
             build: view.build,
@@ -178,7 +188,10 @@ impl From<BuildView> for build::Build {
             BuildState::Queued => (build::BuildState::Queued, None),
             BuildState::Running => (build::BuildState::Running, None),
             BuildState::Built => (build::BuildState::Built, None),
-            BuildState::Refused(why) => (build::BuildState::Refused, Some(why)),
+            BuildState::Refused(why) => {
+                let why = known(&why).unwrap_or(build::Why::Other);
+                (build::BuildState::Refused, Some(why))
+            }
         };
         Self {
             build: view.build,
@@ -336,9 +349,12 @@ async fn inspect(
             version,
         }),
         Read::File(path, tree) => {
-            let mut files = Sources::files(&core, &tree.files).await?;
-            let bytes = files.remove(&path).ok_or(sources::NO_FILE)?;
-            let (content, next) = content(&bytes, from)?;
+            let wanted = path.clone();
+            let read = core.opens(&tree.files, move |archive| {
+                let bytes = bundle::file(&archive, TREE_BOUNDS, &wanted)?;
+                content(&bytes.ok_or(sources::NO_FILE)?, from)
+            });
+            let (content, next) = read.await?;
             Ok(EntryInspectAnswer::File {
                 content,
                 next,
@@ -350,7 +366,7 @@ async fn inspect(
             let digest = archive.digest.to_string();
             let wanted = path.clone();
             let read = core.opens(&archive, move |archive| {
-                let bytes = bundle::file(archive, SCROLL_BOUNDS, &wanted)?;
+                let bytes = bundle::file(&archive, SCROLL_BOUNDS, &wanted)?;
                 content(&bytes.ok_or(CORRUPT)?, from)
             });
             let (content, next) = read.await?;
@@ -364,11 +380,14 @@ async fn inspect(
         }
         Read::Entry(mut answer, tree) => {
             if let (Some(tree), EntryInspectAnswer::Entry { source, .. }) = (tree, &mut *answer) {
-                let files = Sources::files(&core, &tree.files).await?;
-                let files = files
-                    .iter()
-                    .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
-                let (files, more) = page(files, after.as_deref());
+                let listed = core.opens(&tree.files, move |archive| {
+                    let files = bundle::read(&archive, TREE_BOUNDS)?;
+                    let files = files
+                        .iter()
+                        .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
+                    Ok(page(files, after.as_deref()))
+                });
+                let (files, more) = listed.await?;
                 *source = Some(entry::Source {
                     files,
                     more,
@@ -413,7 +432,7 @@ impl EntryHandlers for Compendium {
                     description: it.description,
                     entry: it.entry,
                     follows: follows.map(Into::into),
-                    origin: it.origin.into(),
+                    origin: it.origin.map(Into::into),
                 }
             });
             Ok(EntrySearchAnswer::Entries {
@@ -553,24 +572,29 @@ impl BuildHandlers for Compendium {
         Box::pin(async move {
             let entry = call.args().entry.unversioned();
             let (named, core) = (entry.clone(), self.core.clone());
-            let tree = core.store().read(move |tx| {
+            let read = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
-                sources::needed(&rows, &named)
+                let tree = sources::needed(&rows, &named)?;
+                Ok::<_, Refusal>((tree, rows::versions(&rows, &named)?))
             });
-            let tree = tree.await?;
+            let (tree, versions) = read.await?;
+            let is_stored = |entry: &prima::EntryRef| {
+                let mut versions = versions.iter();
+                versions.any(|it| Some(it.version.as_str()) == entry.version())
+            };
+            let invalid = |why: &Refusal| BuildValidateAnswer::Invalid {
+                message: why.message.to_string(),
+                reason: why.reason.as_str().to_owned(),
+            };
             match self.builds().validate(&entry, &tree.files).await {
+                Ok(plan) if is_stored(plan.entry()) => Ok(invalid(&builds::VERSION_STORED)),
                 Ok(plan) => Ok(BuildValidateAnswer::Valid {
                     entry: plan.entry().clone(),
                     toolchain: plan.toolchain.to_owned(),
                 }),
                 // What is wrong with the source is the answer. Anything else
                 // is why there is none.
-                Err(why) if why.class == Class::InvalidArgument => {
-                    Ok(BuildValidateAnswer::Invalid {
-                        message: why.message.to_string(),
-                        reason: why.reason.as_str().to_owned(),
-                    })
-                }
+                Err(why) if why.class == Class::InvalidArgument => Ok(invalid(&why)),
                 Err(why) => Err(why),
             }
         })

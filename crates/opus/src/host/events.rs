@@ -22,13 +22,13 @@ use prima::{Class, Generation, Reason, RunId};
 use sanctum::{Items, Raw, Reader, Source};
 use tokio::sync::OwnedMutexGuard;
 
-use super::{LOST, Of, denied, unread};
+use super::{ENDED, LOST, Live, Of, answered, denied, unread};
 use crate::core::budget::Kind;
 use crate::core::unsaid::{Place, asked, places, without};
 use crate::locus::host::{Answer, Call};
 use crate::places::Use;
 use crate::runs::RUN_EVENTS;
-use crate::{Opus, rows};
+use crate::{Opus, kept, rows};
 
 /// The most bytes one event spans, and how many a run may say.
 const MAX_EVENT_BYTES: usize = 64 * 1024;
@@ -192,8 +192,8 @@ impl Opus {
                     }
                 });
             }
-            if !live.holder {
-                write(&live.rows, at.run, std::mem::take(&mut said))?;
+            if !live.holder && !write(&live, std::mem::take(&mut said))? {
+                return answered(Answer::refused(ENDED));
             }
             Ok((replies, said, live.holder))
         });
@@ -219,7 +219,11 @@ impl Opus {
         }
         let written = self.step(move |tx| {
             let live = of.live(tx, false)?;
-            Ok(write(&live.rows, of.run, said)?)
+            if write(&live, said)? {
+                Ok(())
+            } else {
+                answered(Answer::refused(ENDED))
+            }
         });
         match written.await {
             Ok(()) => {
@@ -344,11 +348,14 @@ impl Opus {
     }
 }
 
-/// Tells whoever reads the run's events each of `said`.
-fn write(rows: &impl arca::ScopedTx, run: RunId, said: Vec<Value>) -> Result<(), arca::StoreError> {
+/// Tells whoever reads the run's events each of `said`. False where its tree
+/// has said all it may, and ended there.
+pub(super) fn write(live: &Live<'_, '_>, said: Vec<Value>) -> Result<bool, Refusal> {
+    live.home.signal(RUN_EVENTS);
     for event in said {
-        rows::tell(rows, run, &rows::Told::Said(event))?;
+        if !kept::says(&live.rows, live.run.root, live.run.id, event)? {
+            return Ok(false);
+        }
     }
-    rows.signal(RUN_EVENTS);
-    Ok(())
+    Ok(true)
 }

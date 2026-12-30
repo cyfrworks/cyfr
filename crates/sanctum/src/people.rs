@@ -42,6 +42,7 @@ use crate::authority::StandingKind;
 use crate::deck;
 use crate::devices;
 use crate::entropy;
+use crate::events;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
@@ -729,10 +730,11 @@ pub(crate) fn keep(
     // One that came slower and says the same was not the last to be read.
     row.read_at = row.read_at.max(reading.at);
     row.log = json::write(&state.to_json());
-    if !core.freshness.is_over(&row, tx.now().0) {
-        row.paused = Paused::No;
+    if core.freshness.is_over(&row, tx.now().0) {
+        rows.set_person(&row)?;
+    } else {
+        resume(&rows, row)?;
     }
-    rows.set_person(&row)?;
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
     let is_gone = |kid: &Digest| {
@@ -792,7 +794,7 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     let Some(mut row) = known.filter(|row| !row.is_closed()) else {
         return Ok(());
     };
-    row.close();
+    row.close(rows.last_record()?);
     rows.set_person(&row)?;
     end_all(core, tx, row.id)
 }
@@ -887,6 +889,12 @@ pub(crate) fn unpaused(
     Ok(())
 }
 
+/// Whether `why` refuses what waits until its person's account is read again
+/// (`unpaused`): nothing of it has failed.
+pub fn is_paused(why: &Refusal) -> bool {
+    why.reason == DIRECTORY_UNREAD.reason
+}
+
 /// How much of `person`'s waits once their account cannot be believed: all
 /// of it where a session of theirs that goes on at `now`, or a device, is
 /// at an address others reach, and else what they are reached by, if
@@ -915,6 +923,19 @@ fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Re
     } else {
         Paused::No
     })
+}
+
+/// Writes `row`, whose account was just read and is believed: whoever was
+/// paused goes on, and what waited of theirs is told so.
+pub(crate) fn resume(rows: &RowsMut<'_, '_>, mut row: PersonRow) -> Result<(), Refusal> {
+    let was = std::mem::replace(&mut row.paused, Paused::No);
+    rows.set_person(&row)?;
+    if was != Paused::No
+        && let Some(athanor) = rows.athanor_of(row.id)?
+    {
+        events::person_resumed(rows, athanor.id, row.id, entropy::bytes()?)?;
+    }
+    Ok(())
 }
 
 /// Pauses `person`, whose account was last read too long ago to be believed,
@@ -1181,6 +1202,7 @@ impl Arrival {
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
                     paused: Paused::No,
+                    closed_after: None,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;

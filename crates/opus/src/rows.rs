@@ -28,6 +28,7 @@ use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
+use crate::kept;
 use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
@@ -188,13 +189,13 @@ pub(crate) fn optional(row: &Row<'_>, name: &str) -> Result<Option<String>, Stor
     }
 }
 
-fn natural(row: &Row<'_>, name: &str) -> Result<u64, StoreError> {
+pub(crate) fn natural(row: &Row<'_>, name: &str) -> Result<u64, StoreError> {
     u64::try_from(row.integer(name)?).map_err(|_| CORRUPT)
 }
 
 /// What is stored of a number: every one here is far below the most a row
 /// holds.
-fn stored(number: u64) -> Value<'static> {
+pub(crate) fn stored(number: u64) -> Value<'static> {
     Value::Integer(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
@@ -304,7 +305,7 @@ impl Record for Live {
     }
 }
 
-struct Count(u64);
+pub(crate) struct Count(pub(crate) u64);
 
 impl Record for Count {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
@@ -335,19 +336,9 @@ impl Record for UncertainPost {
 
 /// The attempt of `run` that is open, or that ended of late, whoever's the
 /// run is.
-pub(crate) fn live(home: &impl HomeRows, run: RunId) -> Result<Option<Live>, StoreError> {
+pub(crate) fn live(home: &impl HomeLooks, run: RunId) -> Result<Option<Live>, StoreError> {
     let run = run.to_string();
-    home.one(LIVE, [("run_id", Value::Text(&run))])
-}
-
-/// Whom `run` answers to, for one whose attempt is open or ended of late.
-pub(crate) fn whose(
-    home: &HomeRead<'_, '_, OpusTables>,
-    run: RunId,
-) -> Result<Option<PersonId>, StoreError> {
-    let run = run.to_string();
-    let live: Option<Live> = home.one(LIVE, [("run_id", Value::Text(&run))])?;
-    Ok(live.map(|live| live.person))
+    home.look(LIVE, [("run_id", Value::Text(&run))])
 }
 
 /// The attempt is given out, to be stopped at `deadline`.
@@ -877,6 +868,9 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("answered", Value::Null),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
+    if new.under.is_none() {
+        kept::begins(rows, new.id)?;
+    }
     let attempt = [
         ("run_id", Value::Text(&run)),
         ("generation", first),

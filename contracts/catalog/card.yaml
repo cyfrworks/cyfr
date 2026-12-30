@@ -77,6 +77,9 @@ operations:
         thread: { $ref: "#/$defs/ThreadRef" }
         # This one alone, however it stands.
         card: { $ref: "#/$defs/ThreadCardId" }
+        # What a dismissal of this one drops with it: all that stands inside
+        # it, however deep, open or done.
+        inside: { $ref: "#/$defs/ThreadCardId" }
         # Those that are done, dropped or dismissed, in place of the open
         # ones.
         closed: { type: boolean }
@@ -96,7 +99,7 @@ operations:
           next: { $ref: "#/$defs/ThreadCardId" }
     words:
       title: Cards
-      labels: { thread: Thread, card: Card, closed: Closed ones, after: After }
+      labels: { thread: Thread, card: Card, inside: Inside, closed: Closed ones, after: After }
 
   card.open_link:
     summary: Whether a card holds a link, before you are sent to it.
@@ -139,6 +142,12 @@ $defs:
     maxLength: 40
     x-rust: prima::ThreadRef
     examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
   ThreadCardId:
     type: string
     minLength: 40
@@ -152,6 +161,9 @@ $defs:
   Words: { type: string, maxLength: 4096 }
   # Any JSON but null, as its text.
   Params: { type: string, minLength: 1, maxLength: 4096 }
+  # Which cards stand inside a card, however deep, each at its revision:
+  # another once any of them is another, comes or goes.
+  Holds: { type: string, minLength: 16, maxLength: 16 }
   # Which question it is: another once its words, or what may be picked, are.
   Question: { type: string, minLength: 16, maxLength: 16 }
   Act:
@@ -186,9 +198,13 @@ $defs:
   Dismiss:
     type: object
     additionalProperties: false
-    required: [card]
+    required: [card, seen, holds]
     properties:
       card: { $ref: "#/$defs/ThreadCardId" }
+      # The revision it was shown at, and what stood inside it then: where
+      # either is another by now, nothing is dismissed.
+      seen: { $ref: "#/$defs/Revision" }
+      holds: { $ref: "#/$defs/Holds" }
   Change:
     type: object
     additionalProperties: false
@@ -216,9 +232,13 @@ $defs:
   Card:
     type: object
     additionalProperties: false
-    required: [card, key, revision, card_kind, title, text, mark, stands, waits, asks, after, made_at]
+    required: [card, by, key, revision, holds, card_kind, title, text, mark, stands, waits, asks, after, made_at]
     properties:
       card: { $ref: "#/$defs/ThreadCardId" }
+      # Whose Aqua put it there.
+      by: { $ref: "#/$defs/PersonId" }
+      # What stands inside it, as a dismissal of it names it.
+      holds: { $ref: "#/$defs/Holds" }
       # What it is called by: `C3`, or `2026-12-04/C3` of an earlier day.
       key: { type: string, minLength: 2, maxLength: 32 }
       revision: { $ref: "#/$defs/Revision" }
@@ -236,6 +256,9 @@ $defs:
         type: array
         maxItems: 8
         items: { type: string, minLength: 1, maxLength: 100 }
+      # The question it asks as it reads now, which an answer names. A card
+      # that asks nothing has none.
+      question: { $ref: "#/$defs/Question" }
       # The card it is inside.
       inside: { $ref: "#/$defs/ThreadCardId" }
       # What it comes after.
@@ -248,7 +271,8 @@ $defs:
       made_at: { $ref: "#/$defs/Time" }
       closed_at: { $ref: "#/$defs/Time" }
       # Its text, its answer's words or both end early here: whole, it is more
-      # than one answer holds.
+      # than a turn is told at once. A person who asks for one card alone is
+      # told all of it.
       cut: { type: boolean }
   Answered:
     type: object

@@ -18,6 +18,8 @@
 !seed/
 !LICENSE
 !LICENSES/
+# No home is given a tincture.
+seed/entries/local/t/
 **/target/
 **/node_modules/
 web/prism/dist/

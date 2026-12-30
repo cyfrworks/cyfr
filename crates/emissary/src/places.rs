@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use prima::{Ingress, Refusal};
 use sanctum::Client;
 
-use crate::kernel::BUSY;
+use crate::asking::Holder;
+use crate::kernel::{BUSY, MAX_CALLS, MAX_SOCKETS};
 
 /// Places that are taken one at a time, each by somebody.
 pub struct Places<W> {
@@ -110,6 +111,66 @@ impl Shares {
         }
     }
 }
+
+/// What somebody whom the home knows holds at once: their session's, their
+/// chat's or their device's sockets, and the calls it waits for over HTTP.
+/// Each has its own bound, and together they are at most half of what a
+/// listener takes of one peer, so that one of them leaves room for others.
+/// Beside that half there are a few places for calls that only take authority
+/// away.
+pub(crate) struct Holders {
+    all: Arc<Places<Holder>>,
+    sockets: Arc<Places<Holder>>,
+    calls: Arc<Places<Holder>>,
+    takes_away: Arc<Places<Holder>>,
+}
+
+/// The most places of one holder's for calls that only take authority away.
+/// Of a listener that takes few it is a quarter of what it takes of one peer,
+/// and never none.
+const MAX_TAKING_AWAY: usize = 4;
+
+impl Holders {
+    pub(crate) fn of(of_a_peer: usize) -> Self {
+        let places = |of_one| Places::new(of_one, usize::MAX);
+        Self {
+            all: places((of_a_peer / 2).max(1)),
+            sockets: places(MAX_SOCKETS),
+            calls: places(MAX_CALLS),
+            takes_away: places((of_a_peer / 4).clamp(1, MAX_TAKING_AWAY)),
+        }
+    }
+
+    /// A place for one more socket of `holder`'s, or none.
+    pub(crate) fn socket(&self, holder: &Holder) -> Option<Held> {
+        self.one(&self.sockets, holder)
+    }
+
+    /// The same for a call.
+    pub(crate) fn call(&self, holder: &Holder) -> Option<Held> {
+        self.one(&self.calls, holder)
+    }
+
+    /// A place beside those for a call that only takes authority away.
+    pub(crate) fn takes_away(&self, holder: &Holder) -> Option<Held> {
+        let place = self.takes_away.one(holder.clone())?;
+        Some(Box::new(place))
+    }
+
+    fn one(&self, of: &Arc<Places<Holder>>, holder: &Holder) -> Option<Held> {
+        let places = (self.all.one(holder.clone())?, of.one(holder.clone())?);
+        Some(Box::new(places))
+    }
+
+    /// How many there are that hold a socket.
+    pub(crate) fn with_a_socket(&self) -> usize {
+        self.sockets.taken().len()
+    }
+}
+
+/// Whichever place something has. It is kept for as long as its connection is
+/// open, and is of no other use.
+pub(crate) type Held = Box<dyn Send + Sync>;
 
 /// The place of one that has proven nothing, by the network it is in.
 pub(crate) type Stranger = Place<String>;
@@ -231,5 +292,55 @@ mod tests {
         let room = strangers.lets_go(Ingress::Proxy);
         assert!(room.is_some() && strangers.lets_go(Ingress::Proxy).is_none());
         assert!(strangers.lets_go(Ingress::Tunnel).is_some());
+    }
+
+    #[test]
+    fn a_holder_has_its_sockets_and_its_calls_and_half_of_what_there_is_for_both() {
+        let holder = |of: &str| Holder::Device(of.to_owned());
+        let most = |of_a_peer, sockets_first: bool| {
+            let (holders, own) = (Holders::of(of_a_peer), holder("own"));
+            let mut held = Vec::new();
+            let mut count = |sockets: bool| {
+                let before = held.len();
+                while let Some(one) = match sockets {
+                    true => holders.socket(&own),
+                    false => holders.call(&own),
+                } {
+                    held.push(one);
+                }
+                held.len() - before
+            };
+            let (first, second) = (count(sockets_first), count(!sockets_first));
+            // Another has its own.
+            assert!(holders.socket(&holder("other")).is_some());
+            (first, second)
+        };
+        assert_eq!(most(512, true), (8, 64));
+        assert_eq!(most(512, false), (64, 8));
+        assert_eq!(most(64, true), (8, 24));
+        assert_eq!(most(8, true), (4, 0));
+        assert_eq!(most(8, false), (4, 0));
+        assert_eq!(most(1, true), (1, 0));
+    }
+
+    /// Those that only take authority away find a few places beside, however
+    /// many ordinary ones are taken, and no more than that: another holder
+    /// still comes in.
+    #[test]
+    fn what_takes_away_has_a_few_places_beside() {
+        for (of_a_peer, few) in [(1, 1), (4, 1), (8, 2), (16, 4), (512, 4)] {
+            let (holders, own) = (Holders::of(of_a_peer), Holder::Device("own".to_owned()));
+            let mut held = Vec::new();
+            held.extend(std::iter::from_fn(|| holders.call(&own)));
+            held.extend(std::iter::from_fn(|| holders.socket(&own)));
+            let ordinary = held.len();
+            held.extend(std::iter::from_fn(|| holders.takes_away(&own)));
+            assert_eq!(held.len() - ordinary, few, "{of_a_peer}");
+            assert!(of_a_peer < 3 || held.len() < of_a_peer, "{of_a_peer}");
+            let other = Holder::Device("other".to_owned());
+            assert!(holders.takes_away(&other).is_some());
+            held.pop();
+            assert!(holders.call(&own).is_none() && holders.takes_away(&own).is_some());
+        }
     }
 }

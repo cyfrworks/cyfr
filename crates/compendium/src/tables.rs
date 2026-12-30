@@ -14,6 +14,7 @@ arca::domain! {
         compendium_entries: Athanor,
         compendium_versions: Athanor,
         compendium_activations: Athanor,
+        compendium_changes: Athanor,
         compendium_seeded: Athanor,
         compendium_shipped: Home,
         compendium_sources: Athanor,
@@ -30,6 +31,10 @@ arca::domain! {
         compendium_sources.files_digest held_by files_holder,
         compendium_builds.sources_digest held_by sources_holder,
         compendium_builds.log_digest held_by log_holder,
+    }
+    row_bytes {
+        compendium_versions.stored_bytes,
+        compendium_changes.stored_bytes,
     }
 }
 
@@ -54,36 +59,44 @@ arca::statements! { CompendiumTables;
         FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
     // One of its versions says what an entry is: the one that runs, or the
     // last that was stored where none does.
-    ENTRIES = query "SELECT e.entry, e.origin, e.revision, a.version AS active, a.follows, v.version, v.manifest
+    ENTRIES = query "SELECT e.entry AS entry, e.origin, a.version AS active, a.follows, v.version, v.manifest
         FROM own_compendium_entries e
         LEFT JOIN own_compendium_activations a ON a.entry = e.entry
         JOIN own_compendium_versions v ON v.entry = e.entry
         WHERE e.entry > :after AND v.version = coalesce(a.version, (SELECT w.version
             FROM own_compendium_versions w WHERE w.entry = e.entry
             ORDER BY w.stored_at DESC, w.version DESC LIMIT 1))
-        ORDER BY e.entry LIMIT :most";
+        UNION ALL SELECT s.entry AS entry, NULL, NULL, NULL, NULL, NULL FROM own_compendium_sources s
+        WHERE s.entry > :after AND NOT EXISTS (SELECT 1 FROM own_compendium_entries o WHERE o.entry = s.entry)
+        ORDER BY entry LIMIT :most";
     ENTRY = query "SELECT e.origin, e.revision FROM own_compendium_entries e WHERE e.entry = :entry";
     ADD_ENTRY = insert compendium_entries (entry, origin, revision, forked_from);
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
         artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, scroll_files,
-        provenance, stored_at);
+        provenance, stored_bytes, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
-    ACTIVATION = query "SELECT a.version, a.follows, a.changes, a.revision
-        FROM own_compendium_activations a WHERE a.entry = :entry";
-    ADD_ACTIVATION = insert compendium_activations (entry, version, follows, changes, revision);
+    ACTIVATION = query "SELECT a.version, a.follows, c.changes, a.revision
+        FROM own_compendium_activations a LEFT JOIN own_compendium_changes c ON c.entry = a.entry
+        WHERE a.entry = :entry";
+    ADD_ACTIVATION = insert compendium_activations (entry, version, follows, revision);
     SET_ACTIVATION = update compendium_activations
-        set "version = :version, follows = :follows, changes = :changes, revision = :revision"
+        set "version = :version, follows = :follows, revision = :revision"
         where "entry = :entry";
     // What the last activation of an entry left, of one that runs no version.
-    SET_ASIDE = query "SELECT e.changes, coalesce(e.activation_revision, 0) AS activation_revision
-        FROM own_compendium_entries e WHERE e.entry = :entry";
+    SET_ASIDE = query "SELECT c.changes, coalesce(e.activation_revision, 0) AS activation_revision
+        FROM own_compendium_entries e LEFT JOIN own_compendium_changes c ON c.entry = e.entry
+        WHERE e.entry = :entry";
     SETS_ASIDE = update compendium_entries
-        set "changes = :changes, activation_revision = :activation_revision, revision = revision + 1"
+        set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
+    ADD_CHANGES = insert compendium_changes (entry, changes, stored_bytes);
+    SET_CHANGES = update compendium_changes
+        set "changes = :changes, stored_bytes = :stored_bytes" where "entry = :entry";
+    DROP_CHANGES = delete compendium_changes where "entry = :entry";
 
     SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
     ADD_SEEDED = insert compendium_seeded (entry);

@@ -134,6 +134,36 @@ async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
             .is_empty()
     );
 
+    // One that was written and never built is among them, in its place, and is
+    // said to come from nowhere yet.
+    home.write("r:local.github", 0, &[("a.txt", "a")])
+        .await
+        .unwrap();
+    home.write("s:local.pack", 0, &[("SKILL.md", "a")])
+        .await
+        .unwrap();
+    let mut all: Vec<_> = shipped_names()
+        .chain(["r:local.github", "s:local.pack", "t:local.weather-lookup"].map(str::to_owned))
+        .collect();
+    all.sort_unstable();
+    assert_eq!(search(&home, None, None).await, all);
+    assert_eq!(
+        search(&home, Some("github"), Some(Kind::Reagent)).await[0],
+        "r:local.github"
+    );
+    let args = EntrySearchArgs {
+        after: None,
+        kind: None,
+        text: Some("local.github".to_owned()),
+    };
+    let call = home.admit::<EntrySearch>(args).await;
+    let found = EntryHandlers::search(&*home.compendium, call)
+        .await
+        .unwrap();
+    let EntrySearchAnswer::Entries { entries, .. } = found;
+    let origins: Vec<_> = entries.into_iter().map(|it| it.origin).collect();
+    assert_eq!(origins, [None, Some(Origin::Seed)]);
+
     // Somebody else's athanor has none of them, and says so as of an entry
     // that never was.
     let other = person(people().seated[1]);
@@ -709,6 +739,157 @@ impl Quota for Waits {
             Ok(CapacityCeiling::Unlimited.into())
         })
     }
+}
+
+/// So many bytes and no more, for everyone.
+pub struct At(pub u64);
+
+impl Quota for At {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::At(self.0).into()) })
+    }
+}
+
+/// What a version says of itself is stored for its person as its artifact is,
+/// and they are charged for it: a copy there is no room for is refused before
+/// anything is stored, and what is removed gives its room back.
+#[tokio::test]
+async fn what_a_version_says_of_itself_is_charged_with_what_it_is() {
+    let home = Home::new();
+    let root = release("entries", "kept", "1.0.0", "");
+    let wit = root.join("entries/local/r/kept/1.0.0/wit/world.wit");
+    let said = std::fs::read_to_string(&wit).unwrap();
+    // It says a hundred thousand bytes more than it needs to.
+    let more = format!("{said}// {}\n", "x".repeat(100_000));
+    std::fs::write(&wit, more).unwrap();
+    let shipped = Shipped::read(&root, &entry("r:local.kept:1.0.0")).unwrap();
+    assert_eq!(home.fill(athanor_of(me()), &[shipped]).await, Ok(1));
+    let size = home.read(athanor_of(me()), |compendium, rows| {
+        let kept = compendium.entries().runnable(rows, &entry("r:local.kept"));
+        Ok(kept?.artifact.size)
+    });
+    let size = size.await.unwrap();
+    assert!(size < 10_000, "{size}");
+
+    let forks = async |ceiling: u64, into: &str| {
+        let builds = Arc::new(FakeBuilds::default());
+        let quota = Arc::new(At(ceiling));
+        let held = Compendium::new(
+            home.sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
+        let args = EntryForkArgs {
+            entry: entry("r:local.kept"),
+            into: entry(into),
+        };
+        let call = home.admit::<EntryFork>(args).await;
+        let forked = EntryHandlers::fork(&held, call).await;
+        forked
+            .map(drop)
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    let full = Err("storage_quota_reached".to_owned());
+    // Both artifacts are far within it, and what both say is not.
+    assert_eq!(forks(150_000, "r:local.mine").await, full);
+    assert!(inspect(&home, "r:local.mine").await.is_err());
+    assert_eq!(forks(250_000, "r:local.mine").await, Ok(()));
+    assert_eq!(forks(250_000, "r:local.yours").await, full);
+    // The same again is the one that was made, for which there is no more room.
+    assert_eq!(forks(250_000, "r:local.mine").await, Ok(()));
+    assert_eq!(forks(1, "r:local.mine").await, Ok(()));
+    assert_eq!(home.sanctum.store().collect().await, Ok(0));
+    remove(&home, "r:local.mine").await.unwrap();
+    home.sanctum.store().collect().await.unwrap();
+    assert_eq!(forks(250_000, "r:local.yours").await, Ok(()));
+}
+
+/// What one version was given room for is taken up by none that says more of
+/// itself, though it is of the same name and has the same component.
+#[tokio::test]
+async fn the_room_of_a_version_is_taken_up_by_no_other() {
+    let home = Home::new();
+    let athanor = athanor_of(me());
+    let more = format!(r#","defaults":{{"note":"{}"}}"#, "x".repeat(20_000));
+    let [small, large] = ["", more.as_str()].map(|more| {
+        let root = release("mixed", "mixed", "1.0.0", more);
+        Shipped::read(&root, &entry("r:local.mixed:1.0.0")).unwrap()
+    });
+    assert_eq!(small.artifact(), large.artifact());
+    let follows = async |staged: &Shipped| {
+        let seed = home.compendium.seed();
+        let filling = seed
+            .stage(athanor, std::slice::from_ref(staged))
+            .await
+            .unwrap();
+        let (compendium, large) = (home.compendium.clone(), large.clone());
+        let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            compendium.seed().follow(tx, &grant, &[large], filling)
+        });
+        followed.await.map(|stored| stored.len())
+    };
+    let refused = follows(&small).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "seed_not_staged");
+    assert!(inspect(&home, "r:local.mixed").await.is_err());
+    assert_eq!(home.sanctum.store().collect().await, Ok(1));
+    assert_eq!(follows(&large).await, Ok(1));
+}
+
+/// What a person changed of an entry's defaults is stored for them too, once,
+/// whether a version of it runs or none does, and going back to what ships
+/// gives the room back.
+#[tokio::test]
+async fn what_is_changed_of_an_entrys_defaults_is_charged() {
+    let home = Home::new();
+    let defaults = r#","defaults":{"note":"a"}"#;
+    for name in ["kept", "other"] {
+        holds(&home, name, "1.0.0", defaults).await;
+    }
+    let activates = async |name: &str, changes: serde_json::Value| {
+        let builds = Arc::new(FakeBuilds::default());
+        let quota = Arc::new(At(100_000));
+        let held = Compendium::new(
+            home.sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
+        let changes = Document::parse(&changes.to_string()).unwrap();
+        let args = EntryActivateArgs {
+            entry: entry(&format!("r:local.{name}:1.0.0")),
+            changes: Some(changes),
+        };
+        let call = home.admit::<EntryActivate>(args).await;
+        let activated = EntryHandlers::activate(&held, call).await;
+        activated
+            .map(drop)
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    let changed = async |name: &str| {
+        let answer = inspect(&home, &format!("r:local.{name}")).await.unwrap();
+        let EntryInspectAnswer::Entry { changes, .. } = answer else {
+            panic!("an entry")
+        };
+        changes.map(|it| prima::json::write(it.value()).len())
+    };
+    let note = |bytes: usize| json!({ "note": "x".repeat(bytes) });
+    let full = Err("storage_quota_reached".to_owned());
+    assert_eq!(activates("kept", note(60_000)).await, Ok(()));
+    assert_eq!(activates("other", note(60_000)).await, full);
+    assert_eq!(changed("other").await, None);
+    home.deactivate("r:local.kept").await.unwrap();
+    assert_eq!(changed("kept").await, Some(60_011));
+    assert_eq!(activates("other", note(60_000)).await, full);
+    // Whoever has too much may have less.
+    assert_eq!(activates("kept", note(30_000)).await, Ok(()));
+    assert_eq!(activates("other", note(50_000)).await, Ok(()));
+    assert_eq!(activates("kept", json!({})).await, Ok(()));
+    assert_eq!(changed("kept").await, None);
+    assert_eq!(activates("other", note(60_000)).await, Ok(()));
 }
 
 /// Writes `path` of `r:local.mine` as it was read at `at`, and has `meanwhile`

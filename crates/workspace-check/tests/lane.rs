@@ -51,6 +51,7 @@ const FRAGMENTS: [&str; 5] = [
 
 /// Where every family is written together, for the native client.
 const NATIVE: &str = "apps/prism/host/src/gen/catalog.rs";
+const PRISM_ARGUMENTS: &str = "web/prism/test/generated/call-arguments.json";
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -94,6 +95,8 @@ impl Repository {
             let text = std::fs::read_to_string(workspace().join(path)).unwrap();
             this.write(path, &text);
         }
+        // The generator works on the tree it was built from alone.
+        this.copy("contracts/gen/src");
         this.write("Cargo.toml", "[workspace]\nmembers = [\"crates/aqua\"]\n");
         this.write(
             "crates/aqua/Cargo.toml",
@@ -116,6 +119,19 @@ impl Repository {
         let at = self.0.join(path);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(at, text).unwrap();
+    }
+
+    /// The folder at `path` as this workspace has it, with every folder in it.
+    fn copy(&self, path: &str) {
+        for entry in std::fs::read_dir(workspace().join(path)).unwrap() {
+            let entry = entry.unwrap();
+            let inner = format!("{path}/{}", entry.file_name().to_str().unwrap());
+            if entry.path().is_dir() {
+                self.copy(&inner);
+            } else {
+                self.write(&inner, &std::fs::read_to_string(entry.path()).unwrap());
+            }
+        }
     }
 
     fn edit(&self, path: &str, from: &str, to: &str) {
@@ -187,8 +203,12 @@ fn an_aqua_family_in_all_five_outputs_is_fast() {
     repository.commit();
     assert_eq!(repository.lane(), before);
 
-    // A bound is of the wire, so the digest moved in each place that has it.
-    for path in [NATIVE, "crates/cyfrd/src/gen/catalog_digest.rs"] {
+    // A wire bound changes both the digest and the test argument schemas.
+    for path in [
+        NATIVE,
+        "crates/cyfrd/src/gen/catalog_digest.rs",
+        PRISM_ARGUMENTS,
+    ] {
         let line = format!("fast      {path}: generated, of every family\n");
         assert!(before.1.contains(&line), "{}", before.1);
     }
@@ -210,7 +230,7 @@ fn an_aqua_family_in_all_five_outputs_is_fast() {
 
 #[test]
 fn a_fragment_edited_by_hand_has_no_lane() {
-    for path in FRAGMENTS.into_iter().chain([NATIVE]) {
+    for path in FRAGMENTS.into_iter().chain([NATIVE, PRISM_ARGUMENTS]) {
         let name = path.replace('/', "-");
         let repository = Repository::new(&name);
         let text = std::fs::read_to_string(repository.0.join(path)).unwrap();
