@@ -107,7 +107,7 @@ test("a call that is handed back takes its person to the page of its form, which
   const typed = (body: Page) => body.classed("page")[0]?.tagged("input").map(({ value }) => value) ?? [];
   // With the first word of the home, as an application that was loaded anew is told it: it opens there.
   const first = await opened(1200, {}, undefined, server);
-  assert.deepEqual([first.heading(), said(first.body), typed(first.body).includes("https://mcp.example/mcp")], ["Tool servers", SAID, false]);
+  assert.deepEqual([first.heading(), said(first.body), typed(first.body).some((value) => value === server.args.at.url.url)], ["Tool servers", SAID, false]);
   // Later, while its person is elsewhere: they are taken there.
   const later = await opened();
   assert.equal(later.heading(), "Today");
