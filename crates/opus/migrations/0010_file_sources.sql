@@ -7,11 +7,15 @@
 ALTER TABLE opus_files RENAME COLUMN read_scopes TO source_scopes;
 ALTER TABLE opus_file_offers RENAME COLUMN read_scopes TO source_scopes;
 
--- What a file is called, and where it is, was chosen from something as well.
--- That stays for as long as it is called so, whatever is written into it.
--- Whoever wrote a file from before gave it its name.
+-- What a file is called was chosen from something as well, and so was what
+-- the folders it is in are called. Either stays for as long as that is called
+-- so, whatever is written into the file. Of a folder every file in it says so,
+-- for as long as there is one. Whoever wrote a file from before gave it its
+-- name and its place.
 ALTER TABLE opus_files ADD COLUMN name_scopes TEXT NOT NULL DEFAULT '[]';
-UPDATE opus_files SET name_scopes = source_scopes;
+ALTER TABLE opus_files ADD COLUMN folder_scopes TEXT NOT NULL DEFAULT '[]';
+UPDATE opus_files SET name_scopes = source_scopes, folder_scopes = source_scopes
+    WHERE source_scopes <> '[]';
 
 -- A file that was accepted is from the thread it was offered in.
 ALTER TABLE opus_file_receipts ADD COLUMN source_scopes TEXT NOT NULL DEFAULT '[]';

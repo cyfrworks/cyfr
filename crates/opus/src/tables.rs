@@ -483,44 +483,47 @@ arca::statements! { OpusTables;
     ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
     REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
 
-    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.source_scopes, f.name_scopes
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.source_scopes, f.name_scopes, f.folder_scopes
         FROM own_opus_files f WHERE f.path = :path";
     FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
         WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
     // The next folder that has a file of its own, up to where a folder ends.
     NEXT_FOLDER = query "SELECT f.folder FROM own_opus_files f
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
+    // One in `:folder`, which ends at `:end`: directly in it, where one is.
+    FOLDER_NAMED = query "SELECT f.folder_scopes FROM own_opus_files f
+        WHERE f.folder >= :folder AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
     // What the files between two paths were written and named from.
-    SOURCES_AMONG = query "SELECT DISTINCT f.source_scopes, f.name_scopes FROM own_opus_files f
+    SOURCES_AMONG = query "SELECT DISTINCT f.source_scopes, f.name_scopes, f.folder_scopes FROM own_opus_files f
         WHERE f.path >= :from AND f.path < :end";
-    FILES_UNDER = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes FROM own_opus_files f
+    FILES_UNDER = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes, f.folder_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
     // Of those, the ones that came to where they are by a revision.
-    FILES_UPTO = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes FROM own_opus_files f
+    FILES_UPTO = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes, f.folder_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end AND f.placed <= :upto ORDER BY f.path LIMIT :most";
     // All of a folder, by what its files were written and named from: how many
     // they are and what they come to, with the revision of each.
-    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.source_scopes, f.name_scopes
-        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.source_scopes, f.name_scopes";
+    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.source_scopes, f.name_scopes, f.folder_scopes
+        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.source_scopes, f.name_scopes, f.folder_scopes";
     // A file that was accepted has its room before it is in its place.
     FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
         FROM own_opus_files f";
-    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, source_scopes, name_scopes);
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, source_scopes, name_scopes, folder_scopes);
     SET_FILE = update opus_files
         set "digest = :digest, size = :size, revision = :revision, placed = :revision, written_at = :written_at, source_scopes = :source_scopes"
         where "path = :path";
     SET_READ_FOR = update opus_files set "source_scopes = :source_scopes" where "path = :path";
     MOVE_FILE = update opus_files
-        set "path = :to, folder = :folder, placed = :placed, name_scopes = :name_scopes" where "path = :path";
+        set "path = :to, folder = :folder, placed = :placed, name_scopes = :name_scopes, folder_scopes = :folder_scopes" where "path = :path";
     // Everything in the folder `:from`, which ends at `:end`. Each keeps what
-    // it was named from, and has what whoever moves it had `:read` beside
-    // that, a list without its brackets. One that is there twice is one.
+    // the folders it is in were named from, and has beside that what this one
+    // is now, a list without its brackets. One that is there twice is one.
     MOVE_FOLDER = update opus_files
         set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed,
-            name_scopes = CASE
-                WHEN instr(name_scopes, :read) > 0 THEN name_scopes
-                WHEN name_scopes = '[]' THEN '[' || :read || ']'
-                ELSE substr(name_scopes, 1, length(name_scopes) - 1) || ',' || :read || ']' END"
+            folder_scopes = CASE
+                WHEN instr(folder_scopes, :named_from) > 0 THEN folder_scopes
+                WHEN folder_scopes = '[]' THEN '[' || :named_from || ']'
+                ELSE substr(folder_scopes, 1, length(folder_scopes) - 1) || ',' || :named_from || ']' END"
         where "path > :from AND path < :end";
     DROP_FILE = delete opus_files where "path = :path";
 
