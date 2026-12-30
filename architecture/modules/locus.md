@@ -67,7 +67,7 @@ A saved VM's memory holds whatever its programs held, their keys among it. The V
 - **The setting.** `LOCUS_CHECKPOINT_DIR` names the folder an operator mounted the volume at, inside the Locus container. It is an absolute path no space sees, such as `/var/lib/cyfr-checkpoints`. It is the keeper's alone, and no role reads it.
 - **The proof.** `internal/checkpoint` opens the volume's folder once and keeps it open. It asks the kernel which block device that open folder is on, and what that device is (`/sys/dev/block/*/dm/uuid`). It accepts a dm-crypt device, or one that stands on dm-crypt devices alone, such as a logical volume on LUKS. dm-verity and dm-integrity encrypt nothing and are refused. The store's own folders, and each VM's, must be on that very device and mount: anything mounted below the volume is refused, a folder of the same device too. What the keeper does there it does from the folders it opened and proved, so what is mounted at a path meanwhile, the volume's own among them, is neither read, written nor emptied. A signed checkpoint is taken back unless its four files are found at their paths, each on the volume. The VMM's space is not built on another folder than the one proved, nor on one with anything mounted in it. It is asked at the keeper's start, before each saving and before each waking.
 - **No proof, no writing.** Without the setting, where the proof fails, or where the keeper cannot read what a checkpoint is bound to, it says so in its log and saves nothing.
-- **Size.** A VM is saved only where its whole memory fits and an eighth of the volume stays free.
+- **Size.** Before freezing the guest, the store reserves space for its boot memory, its plugged memory rounded up to whole slots plus 256 MiB for scattering, its VMM state and its manifest. A reservation credits the blocks the VMM has already written because the volume counts those blocks as used. Admission leaves an eighth of the volume free. The reservation lasts through a successful save or until the partial files have been discarded and the VMM has stopped writing.
 - **Backups.** The volume is apart from the kept homes, so no backup of those holds a checkpoint. It needs none of its own: no checkpoint outlives the keeper that wrote it.
 
 ```text
@@ -109,7 +109,7 @@ A session's streams to its role stay open while its VM sleeps. The session is to
 ## 7. To wake
 
 1. All the memory the VM may hold is reserved, in its turn among the starts that wait. Where there is none within a start's wait, the work that came is refused and the VM sleeps on.
-2. The manifest, every digest and the record are verified, and the record says the checkpoint is spent.
+2. The manifest, every digest and the record are verified, and the record says the checkpoint is spent. The VM's end cancels verification and prevents the checkpoint from loading.
 3. A new VMM, with a new route that allows nothing yet, loads the checkpoint and stands still.
 4. The guest goes on with every program frozen. The host gives it fresh entropy, the time and its card's address. The guest credits the entropy, reseeds its generator and proves it by an HMAC under that entropy over bytes it drew after.
 5. The control, memory and stream connections are made again, and each stream goes on from the byte it was at.
