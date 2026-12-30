@@ -12,11 +12,11 @@ use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{EntryRef, ScopeSet};
 use sanctum::authority::StandingKind;
-use sanctum::testing::{people, work_ended};
+use sanctum::testing::{people, person, work_ended};
 
 use super::*;
 use crate::feeds::Results;
-use crate::ops::{RunGet, RunGetAnswer, RunHandlers};
+use crate::ops::{RunEvents, RunGet, RunGetAnswer, RunHandlers};
 use crate::ports::RunReaders;
 use crate::runs::{CLAIM_MS, NewRun, Origin, RunState};
 use crate::schedules;
@@ -197,6 +197,24 @@ impl Kept {
 
     async fn ends(&self, run: RunId) {
         self.home.ends(run, RunEnd::Completed(Json::Null)).await;
+    }
+
+    /// Somebody reads `run`, and is answered.
+    async fn reads(&self, run: RunId) {
+        let (opus, now) = (self.home.opus.clone(), self.clock.now().0);
+        let lately = opus.lately.clone();
+        let begins = self
+            .home
+            .among(move |rows| Ok(lately.notes(rows, run, now)?));
+        let begins = begins.await;
+        opus.lately.keeps(self.home.store(), begins).await;
+    }
+
+    /// Since when readings hold the tree under `root`, as its row says.
+    fn read_from(&self, root: RunId) -> Option<u64> {
+        let from =
+            format!("SELECT coalesce(read_from, '') FROM opus_trees WHERE root_id = '{root}'");
+        self.asked(&from)[0][0].parse().ok()
     }
 
     async fn is_told(&self, run: RunId) -> bool {
@@ -780,8 +798,7 @@ async fn a_run_that_was_read_late_still_goes_before_a_newer_one() {
 }
 
 /// None goes for a while after its end was told, or somebody read it: they may
-/// be about to say that they wait for it, or be half through. A home that was
-/// just opened does not know who was.
+/// be about to say that they wait for it, or be half through.
 #[tokio::test]
 async fn a_run_that_was_read_of_late_does_not_give_way() {
     let mut full = Full::new([], 2).await;
@@ -790,35 +807,99 @@ async fn a_run_that_was_read_of_late_does_not_give_way() {
     full.kept.ends(told).await;
     full.kept.heard().await;
     full.runs.push(told);
-    let now = || full.kept.clock.now().0;
-    full.kept.home.opus.lately.reads(full.runs[0], now());
+    full.kept.reads(full.runs[0]).await;
     let blobs = full.may(0);
     full.kept.looks().await;
     assert_eq!(full.stages(), ["told", "gone", "told"]);
     assert!(blobs.charge(own, 1).await.is_err());
     // It is read on shortly before that is over.
     full.kept.clock.advance_ms(LATELY_MS - 1);
-    let now = full.kept.clock.now().0;
-    full.kept.home.opus.lately.reads(full.runs[0], now);
+    full.kept.reads(full.runs[0]).await;
     full.kept.clock.advance_ms(1);
     full.kept.looks().await;
     assert_eq!(full.stages(), ["told", "gone", "gone"]);
     full.kept.clock.advance_ms(LATELY_MS - 1);
     full.kept.looks().await;
     assert_eq!(full.stages(), ["gone"; 3]);
+}
 
-    let full = Full::new([], 1).await;
-    let mut full = Full {
-        kept: full.kept.off_for(0, &[]).await,
-        ..full
-    };
-    full.may(0);
-    full.kept.clock.advance_ms(LATELY_MS - 1);
-    full.kept.looks().await;
-    assert_eq!(full.stages(), ["read"]);
-    full.kept.clock.advance_ms(1);
-    full.kept.looks().await;
-    assert_eq!(full.stages(), ["gone"]);
+/// Whoever was reading a run as the home closed has their ten minutes from when
+/// it is open again, for no longer than their hour from the first time and
+/// however often it opens. What nobody was reading goes at once. It is so where
+/// room is needed and where its own time is up.
+#[tokio::test]
+async fn a_run_that_is_being_read_stays_as_the_home_opens_again() {
+    let minute = 60 * 1_000;
+    for is_past in [true, false] {
+        let mut full = Full::new([], 2).await;
+        if !is_past {
+            full.kept.clock.advance_ms(KEPT_MS);
+        }
+        let read = full.runs[1];
+        full.kept.reads(read).await;
+        let first = full.kept.clock.now().0;
+        assert_eq!(full.kept.read_from(read), Some(first));
+        full.kept = full.kept.off_for(2_000, &[]).await;
+        if is_past {
+            full.may(0);
+        }
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", "told"], "{is_past}");
+        full.kept.clock.advance_ms(LATELY_MS - 1);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", "told"], "{is_past}");
+        full.kept.clock.advance_ms(1);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", "gone"], "{is_past}");
+
+        // Read on in every opening, none of which is open for ten minutes.
+        let mut full = Full::new([], 1).await;
+        if !is_past {
+            full.kept.clock.advance_ms(KEPT_MS);
+        }
+        let (read, first) = (full.runs[0], full.kept.clock.now().0);
+        while full.kept.clock.now().0 < first + HELD_MS {
+            full.kept.reads(read).await;
+            assert_eq!(full.kept.read_from(read), Some(first), "{is_past}");
+            full.kept = full.kept.off_for(9 * minute, &[]).await;
+            if is_past {
+                full.may(0);
+            }
+            if full.kept.clock.now().0 < first + HELD_MS {
+                full.kept.looks().await;
+                assert_eq!(full.stages(), ["told"], "{is_past}");
+            }
+        }
+        full.kept.reads(read).await;
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone"], "{is_past}");
+    }
+}
+
+/// Once nobody has read it for an hour, or for as long again as readings held it
+/// where the home does not know, the next who does begins anew in its row too.
+#[tokio::test]
+async fn when_a_run_was_first_read_is_written_once_for_each_time() {
+    let mut full = Full::new([], 1).await;
+    let root = full.runs[0];
+    assert_eq!(full.kept.read_from(root), None);
+    let first = full.kept.clock.now().0;
+    for after in [0, 1, HELD_MS - 1] {
+        full.kept.clock.advance_ms(after);
+        full.kept.reads(root).await;
+        assert_eq!(full.kept.read_from(root), Some(first));
+    }
+    full.kept.clock.advance_ms(HELD_MS);
+    full.kept.reads(root).await;
+    let second = full.kept.clock.now().0;
+    assert_eq!(full.kept.read_from(root), Some(second));
+
+    full.kept = full.kept.off_for(2 * HELD_MS - 1, &[]).await;
+    full.kept.reads(root).await;
+    assert_eq!(full.kept.read_from(root), Some(second));
+    full.kept = full.kept.off_for(1, &[]).await;
+    full.kept.reads(root).await;
+    assert_eq!(full.kept.read_from(root), Some(second + 2 * HELD_MS));
 }
 
 /// Whoever reads a run again and again has it stay for no longer than an hour
@@ -847,7 +928,7 @@ async fn a_run_is_not_kept_by_reading_it_again_and_again() {
             assert!(next <= begun + HELD_MS + sweeps, "{how}");
             full.kept.clock.advance_ms(next - full.kept.clock.now().0);
             if next == reads_at {
-                full.kept.home.opus.lately.reads(root, next);
+                full.kept.reads(root).await;
                 reads_at += every;
             } else {
                 full.kept.looks().await;
@@ -872,97 +953,17 @@ async fn a_run_that_was_read_long_ago_is_held_for_its_next_reader() {
     let root = full.runs[0];
     for left in [1, 0] {
         full.kept.home.opus.lately = Arc::default();
-        let read = |full: &Full| {
-            let now = full.kept.clock.now().0;
-            full.kept.home.opus.lately.reads(root, now);
-        };
-        read(&full);
+        full.kept.reads(root).await;
         full.kept.clock.advance_ms(HELD_MS - left);
-        read(&full);
-        let now = full.kept.clock.now().0;
-        let until = full.kept.home.opus.lately.until(root, now);
+        full.kept.reads(root).await;
+        let (now, from) = (full.kept.clock.now().0, full.kept.read_from(root));
+        let until = full.kept.home.opus.lately.until(root, from, now);
         let expected = if left == 0 { LATELY_MS } else { 1 };
         assert_eq!(until, Some(now + expected));
     }
     full.may(0);
     full.kept.looks().await;
     assert_eq!(full.stages(), ["told"]);
-}
-
-/// A home that opens as a run's time is up does not know who was reading it,
-/// and has it stay for as long as they may be. It gives it no time beside that.
-#[tokio::test]
-async fn a_run_whose_time_is_up_as_the_home_opens_stays_a_little_longer() {
-    let full = Full::new([], 1).await;
-    let root = full.runs[0];
-    let kept = full.kept.off_for(KEPT_MS, &[]).await;
-    kept.looks().await;
-    assert!(kept.is_told(root).await);
-    kept.clock.advance_ms(LATELY_MS - 1);
-    kept.looks().await;
-    assert!(kept.is_told(root).await);
-    kept.clock.advance_ms(1);
-    kept.looks().await;
-    assert_eq!(kept.stage(root), None);
-}
-
-/// A home that is never open for ten minutes together never knows who read what
-/// before. Room is made for its person all the same, an hour after it was first
-/// to be: none of what goes on being read goes, and the next one does.
-#[tokio::test]
-async fn a_home_that_opens_again_and_again_makes_room() {
-    let minute = 60 * 1_000;
-    for (is_read, left) in [(false, ["gone", "read"]), (true, ["told", "gone"])] {
-        let mut full = Full::new([], 2).await;
-        for opened in 0..=6 {
-            full.kept = full.kept.off_for(minute, &[]).await;
-            full.may(2 * full.each - 1);
-            if is_read {
-                let now = full.kept.clock.now().0;
-                full.kept.home.opus.lately.reads(full.runs[0], now);
-            }
-            full.kept.looks().await;
-            if opened < 6 {
-                assert_eq!(full.stages(), ["read", "read"], "{opened}");
-                full.kept.clock.advance_ms(9 * minute);
-                full.kept.looks().await;
-                assert_eq!(full.stages(), ["read", "read"], "{opened}");
-            }
-        }
-        assert_eq!(full.stages(), left);
-    }
-}
-
-/// The hour is of one time that room is to be made: whoever stores no more than
-/// they may by then has theirs from the start the next time.
-#[tokio::test]
-async fn room_that_is_needed_no_more_is_waited_for_anew() {
-    let mut full = Full::new([], 2).await;
-    for (is_past, stays) in [(true, true), (false, true), (true, true), (true, false)] {
-        full.kept = full.kept.off_for(HELD_MS, &[]).await;
-        full.may(2 * full.each - u64::from(is_past));
-        full.kept.looks().await;
-        let first = if stays { "read" } else { "gone" };
-        assert_eq!(full.stages(), [first, "read"]);
-    }
-}
-
-/// Nor does one whose time is up stay for ever in such a home.
-#[tokio::test]
-async fn a_run_whose_time_is_up_goes_from_a_home_that_opens_again_and_again() {
-    let minute = 60 * 1_000;
-    let full = Full::new([], 1).await;
-    let (root, mut kept) = (full.runs[0], full.kept);
-    let up = kept.clock.now().0 - LATELY_MS + KEPT_MS;
-    kept = kept.off_for(KEPT_MS, &[]).await;
-    while kept.clock.now().0 < up + HELD_MS {
-        kept.looks().await;
-        assert!(kept.is_told(root).await);
-        kept.clock.advance_ms(9 * minute);
-        kept = kept.off_for(minute, &[]).await;
-    }
-    kept.looks().await;
-    assert_eq!(kept.stage(root), None);
 }
 
 /// Which ended first is in what order they did. One that ended while the clock
@@ -989,6 +990,91 @@ async fn a_run_that_ended_by_a_clock_that_was_ahead_goes_before_a_newer_one() {
         full.kept.looks().await;
         assert_eq!(full.stages(), left);
     }
+}
+
+/// Nor does it wait longer than a newer one where it had been told of by then:
+/// its ten minutes are of the time as it is now.
+#[tokio::test]
+async fn a_run_that_was_told_of_by_a_clock_that_was_ahead_goes_before_a_newer_one() {
+    for ahead in [HELD_MS / 2, DAY_MS] {
+        let kept = Kept::open().await;
+        let mut runs = Vec::new();
+        for _ in 0..2 {
+            let run = kept.begins().await;
+            by_hand(&kept.folder.0, &kept.events(run, 10, 1_000));
+            runs.push(run);
+        }
+        kept.clock.advance_ms(ahead);
+        kept.ends(runs[0]).await;
+        kept.heard().await;
+        kept.looks().await;
+        assert_eq!(kept.stage(runs[0]).unwrap().0, "told");
+        kept.clock.set_back_ms(ahead);
+        kept.ends(runs[1]).await;
+        let mut full = Full::of(kept, Arc::default(), runs).await;
+        full.may(2 * full.each - 1);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", "read"], "{ahead}");
+    }
+}
+
+/// The home may write down that a run ended while its person's rows are out of
+/// reach. It has its place among the others from then on, whenever its rows say
+/// so too and in whatever order they come to.
+#[tokio::test]
+async fn runs_whose_ends_were_kept_for_them_go_in_the_order_of_those() {
+    let kept = Kept::open().await;
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let run = kept.begins().await;
+        by_hand(&kept.folder.0, &kept.events(run, 10, 1_000));
+        runs.push(run);
+    }
+    // They are written down by their ids, and those are not in that order.
+    runs.sort_by_key(|run| std::cmp::Reverse(run.to_string()));
+    for run in runs[..2].iter().copied() {
+        let ends = kept.home.among(move |rows| {
+            let leaves = rows::Leaves {
+                written: false,
+                kill: false,
+                kept_until: rows.now().0,
+            };
+            Ok(rows::end_live(rows, run, &RunEnd::Stopped, &leaves)?)
+        });
+        assert!(ends.await);
+    }
+    // One that ends in its rows meanwhile is behind them.
+    kept.home.ends(runs[2], RunEnd::Stopped).await;
+    let kept = kept.off_for(1_000, &[]).await;
+    assert!(!kept.home.among(crate::runs::written_down).await);
+    let mut full = Full::of(kept, Arc::default(), runs).await;
+    for left in [["gone", "read", "read"], ["gone", "gone", "read"]] {
+        let gone = left.iter().filter(|it| **it == "gone").count() as u64;
+        full.may((3 - gone) * full.each);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), left);
+    }
+}
+
+/// What could not be done of a tree is tried again after its longer wait, which
+/// a clock that was set right by less leaves as it is.
+#[tokio::test]
+async fn what_could_not_be_done_waits_its_own_time() {
+    let kept = Kept::open().await;
+    let root = kept.begins().await;
+    kept.ends(root).await;
+    kept.heard().await;
+    kept.looks().await;
+    let due = kept.clock.now().0 + NOT_IN_MS;
+    let retries =
+        format!("UPDATE opus_trees SET due_at = {due}, retries = 1 WHERE root_id = '{root}'");
+    by_hand(&kept.folder.0, &retries);
+    kept.looks().await;
+    assert_eq!(kept.stage(root), Some(("told".to_owned(), due)));
+    kept.clock.set_back_ms(1);
+    kept.looks().await;
+    let due = kept.clock.now().0 + KEPT_MS;
+    assert_eq!(kept.stage(root), Some(("read".to_owned(), due)));
 }
 
 /// One that waited long enough for whoever was told of it goes before a newer
@@ -1028,6 +1114,8 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
         of.unwrap().sql
     };
     let (list, _) = named("kept_runs").split_once("-- `history` is").unwrap();
+    let since = named("order_of_ends").split_once("-- For the last of them.");
+    let (_, since) = since.unwrap();
     let before = [
         "DROP TABLE opus_trees; DROP TABLE opus_kept;".to_owned(),
         list.to_owned(),
@@ -1037,6 +1125,7 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
              ('{open}', '{athanor}', 0, 'open', NULL)"
         ),
         named("charged_runs").to_owned(),
+        since.to_owned(),
     ];
     let kept = kept.off_for(0, &before).await;
     let ended = "SELECT 1 FROM opus_trees t JOIN opus_runs r ON r.run_id = t.root_id
@@ -1056,15 +1145,12 @@ async fn the_list_of_a_home_that_charged_nothing_is_taken_over() {
     assert_eq!(kept.stage(open).unwrap().0, "told");
 }
 
-/// What a run returned is read a piece at a time, and stays for whoever has the
-/// first of it to read on, though its person is over what they may store.
-#[tokio::test]
-async fn a_result_that_is_being_read_stays_to_its_last_piece() {
-    let mut home = Home::open().await;
+/// A home whose person has one run, which returned `returned` and may go.
+async fn has_returned(returned: &str) -> (Home, RunId) {
+    let home = Home::open().await;
     let (athanor, person) = (home.athanor(), people().seated[0]);
     let root = home.among(move |rows| admitted(rows, person, None)).await;
-    let returned = "x".repeat(50_000);
-    home.ends(root, RunEnd::Completed(Json::from(returned.as_str())))
+    home.ends(root, RunEnd::Completed(Json::from(returned)))
         .await;
     let known = home.store().write(Lane::Normal, move |tx| {
         crate::usage::counts(&tx.home(), athanor, person)
@@ -1076,6 +1162,45 @@ async fn a_result_that_is_being_read_stays_to_its_last_piece() {
         home.opus.looks_after_runs(&mut None).await.unwrap();
         home.clock.advance_ms(LATELY_MS);
     }
+    (home, root)
+}
+
+/// Whoever is answered of a run, or told what happened in it, finds it there in
+/// the next opening of the home, which knows no more than the rows.
+#[tokio::test]
+async fn who_is_answered_of_a_run_finds_it_in_the_next_opening() {
+    for by_events in [false, true] {
+        let (mut home, root) = has_returned("done").await;
+        let args = serde_json::json!({ "run": root });
+        if by_events {
+            let subject = serde_json::value::to_raw_value(&args).unwrap();
+            let subject = sanctum::RawSubject(subject.into());
+            let me = person(people().seated[0]);
+            let grant = home.sanctum.gate().open::<RunEvents>(&me, subject).await;
+            let events = RunHandlers::events(&home.opus, grant.unwrap(), None).await;
+            assert!(events.unwrap().next().await.is_some());
+        } else {
+            let call = home.admits::<RunGet>(args).await;
+            RunHandlers::get(&home.opus, call).await.unwrap();
+        }
+        home.clock.advance_ms(2_000);
+        home.opus.lately = Arc::new(Lately::opened(home.clock.now().0));
+        home.opus.blobs = home.store().blobs(Arc::new(Ceiling(0)));
+        for stays in [true, false] {
+            home.opus.looks_after_runs(&mut None).await.unwrap();
+            let told = home.among(move |rows| Ok(rows::view(rows, root)?.is_some()));
+            assert_eq!(told.await, stays, "{by_events}");
+            home.clock.advance_ms(LATELY_MS);
+        }
+    }
+}
+
+/// What a run returned is read a piece at a time, and stays for whoever has the
+/// first of it to read on, though its person is over what they may store.
+#[tokio::test]
+async fn a_result_that_is_being_read_stays_to_its_last_piece() {
+    let returned = "x".repeat(50_000);
+    let (mut home, root) = has_returned(&returned).await;
     let (mut read, mut from) = (String::new(), None::<u64>);
     loop {
         let args = match from {

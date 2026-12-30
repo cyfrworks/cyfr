@@ -16,11 +16,11 @@
 //!
 //! Where its person stores more than they may, the trees that ended first go
 //! before their time is up, as many as bring them back under it, and before
-//! anything else of theirs is looked at. Which ended first is in what order they
-//! did, whatever a clock said. What can go so takes no room from their
-//! files (`yields_bytes`), and what it was charged for goes once they need it.
-//! None goes that somebody read of late (`Lately`). A person with no such limit
-//! is touched by none of it.
+//! anything else of theirs is looked at. They ended in the order their first
+//! ends were written down in, whatever a clock said. What can go so takes no
+//! room from their files (`yields_bytes`), and what it was charged for goes
+//! once they need it. None goes that somebody read of late (`Lately`). A person
+//! with no such limit is touched by none of it.
 //!
 //! What an athanor ran before the list was there is taken up in the same way.
 //! Each person the home knows has their turn, a piece at a time: however much
@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use arca::{
     AthanorRead, AthanorTx, Change, HomeRead, HomeTx, Lane, Record, Row, RowQuota, ScopedRead,
-    ScopedTx, StorageAllowance, StoreError, Tx, Value, WriteTx,
+    ScopedTx, StorageAllowance, Store, StoreError, Tx, Value, WriteTx,
 };
 use prima::json;
 use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
@@ -49,9 +49,9 @@ use crate::runs::{Ending, RUN_ENDS, RunEnd, settle, undecided};
 use crate::tables::{
     ADD_KEPT, ADD_TREE, COUNTING, COUNTS_ON, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS,
     DROP_ITS_OCCURRENCES, DROP_KEPT, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_RUN,
-    DUE_TREE, EVENT_BYTES, FORGOTTEN, GIVES_WAY, HISTORY, HISTORY_STANDS, HISTORY_WAITS, KEPT,
-    KEPT_UNTIL, KEPT_YIELDS, LAST_END, OpusTables, ROOM_WAITS, RUN_BYTES, TENDED, TENDS, TREE_ENDS,
-    TREE_ROW, TREE_SAID, TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
+    DUE_TREE, ENDED_AT, EVENT_BYTES, FORGOTTEN, GIVES_WAY, HISTORY, HISTORY_STANDS, HISTORY_WAITS,
+    KEPT, KEPT_UNTIL, KEPT_YIELDS, OpusTables, READ_FROM, RUN_BYTES, TENDED, TENDS, TREE_ENDS,
+    TREE_READ, TREE_ROW, TREE_SAID, TREE_STANDS, TREE_TOLD, TREE_WAITS, TREES_AHEAD, TURNS,
 };
 
 /// How long a tree is kept once nobody has its end to read any more: no
@@ -83,8 +83,7 @@ const UNREAD_MS: u64 = 60 * 1_000;
 /// they may be about to read on, or to say that they wait for it.
 const LATELY_MS: u64 = 10 * 60 * 1_000;
 /// How long readings hold a tree at the most, from the first of them, and how
-/// long nobody has to have read it before the next is a first again. A home that
-/// opens again and again holds one no longer for those it does not know of.
+/// long nobody has to have read it before the next is a first again.
 const HELD_MS: u64 = 60 * 60 * 1_000;
 const TROUBLE_MS: u64 = 60 * 1_000;
 const NOT_IN_MS: u64 = 60 * 60 * 1_000;
@@ -151,8 +150,6 @@ struct Turn {
     athanor: AthanorId,
     person: PersonId,
     history: Option<String>,
-    /// Since when they wait for room, as the home did not know who read what.
-    room_from: Option<u64>,
 }
 
 impl Record for Turn {
@@ -161,7 +158,6 @@ impl Record for Turn {
             athanor: AthanorId::parse(row.text("athanor_id")?).map_err(|_| CORRUPT)?,
             person: PersonId::parse(row.text("person_id")?).map_err(|_| CORRUPT)?,
             history: optional(row, "history")?,
-            room_from: rows::number(row, "room_from")?,
         })
     }
 }
@@ -176,13 +172,17 @@ impl Record for GivesWay {
     }
 }
 
-/// Which trees that are over somebody read of late, by their roots, as this
-/// opening knows. A result is read a piece at a time, and nobody says that they
-/// are through: a tree goes only once nobody has read any of it for a while. It
-/// is not theirs to keep so: readings hold it for so long from the first of
-/// them, whichever of its runs each is of, and then for no longer. The first is
-/// known until nobody has read any of it for as long again, so that however far
-/// apart they are the sweep has had its time with it before one holds it anew.
+/// Which trees that are over somebody read of late, by their roots. A result is
+/// read a piece at a time, and nobody says that they are through: a tree goes
+/// only once nobody has read any of it for a while. It is not theirs to keep so:
+/// readings hold it for so long from the first of them, whichever of its runs
+/// each is of, and then for no longer. The first is known until nobody has read
+/// any of it for as long again, so that however far apart they are the sweep has
+/// had its time with it before one holds it anew.
+///
+/// The first is in the tree's own row as well (`read_from`), and the last is
+/// known to this opening alone. So of a tree that was read before the home opened
+/// it is known from when, and any reading of that may have been the last before.
 #[derive(Default)]
 pub(crate) struct Lately {
     /// When the home opened.
@@ -190,10 +190,19 @@ pub(crate) struct Lately {
     read: Mutex<HashMap<RunId, Readings>>,
 }
 
-/// When the first and the last of some readings were.
+/// When the first and the last of some readings were, and whether the tree's row
+/// has the first.
 struct Readings {
     first: u64,
     last: u64,
+    is_kept: bool,
+}
+
+/// Readings of a tree that began, and that its row does not say yet.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Begins {
+    root: RunId,
+    first: u64,
 }
 
 impl Lately {
@@ -206,52 +215,96 @@ impl Lately {
 
     /// `run` is read now by whoever has entered `rows`. What goes on goes
     /// nowhere, and the time a reading has begins no sooner than its tree is
-    /// over.
+    /// over. Whoever is answered has what begins with that written down first
+    /// (`keeps`).
     pub(crate) fn notes(
         &self,
         rows: &impl ScopedRead,
         run: RunId,
         now: u64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<Begins>, StoreError> {
         let of = rows::run(rows, run)?;
         let root = match of {
             Some(of) if of.root != run => rows::run(rows, of.root)?,
             root => root,
         };
-        if let Some(root) = root.filter(|root| root.end.is_some()) {
-            self.reads(root.id, now);
-        }
-        Ok(())
+        let Some(root) = root.filter(|root| root.end.is_some()) else {
+            return Ok(None);
+        };
+        let id = root.id.to_string();
+        let kept: Option<Count> = rows.one(READ_FROM, [("root_id", Value::Text(&id))])?;
+        Ok(self.reads(root.id, kept.map(|kept| kept.0), now))
     }
 
-    /// Some of the tree under `root` is read now.
-    pub(crate) fn reads(&self, root: RunId, now: u64) {
+    /// Some of the tree under `root` is read now, whose row says that readings of
+    /// it began at `kept`. What begins with this one is answered.
+    fn reads(&self, root: RunId, kept: Option<u64>, now: u64) -> Option<Begins> {
+        let since = self.since(now);
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         read.retain(|_, of| now.saturating_sub(of.last) < HELD_MS);
-        let readings = read.entry(root).or_insert(Readings {
-            first: now,
-            last: now,
+        let readings = read.entry(root).or_insert_with(|| {
+            // Of those before the home opened nobody knows which was the last:
+            // they go on for as long again as they held it, unless nobody has
+            // read it for so long since.
+            let goes_on = |first: &u64| {
+                *first <= since && now < *first + 2 * HELD_MS && now < since + HELD_MS
+            };
+            let kept = kept.map(|first| first.min(now)).filter(goes_on);
+            Readings {
+                first: kept.unwrap_or(now),
+                last: now,
+                is_kept: kept.is_some(),
+            }
         });
         readings.last = now;
+        let first = readings.first;
+        (!readings.is_kept).then_some(Begins { root, first })
     }
 
-    /// Until when the tree under `root` does not go for whoever read it.
-    fn until(&self, root: RunId, now: u64) -> Option<u64> {
+    /// Writes down what `begins` for the next opening of the home, before whoever
+    /// reads is answered. It is written once. Where it cannot be, they are
+    /// answered all the same, and it is tried again as they read on.
+    pub(crate) async fn keeps(&self, store: &Store, begins: Option<Begins>) {
+        let Some(Begins { root, first }) = begins else {
+            return;
+        };
+        let kept = store.write(Lane::Control, move |tx| {
+            let id = root.to_string();
+            let from = [("read_from", stored(first)), ("root_id", Value::Text(&id))];
+            tx.home::<OpusTables>().run(TREE_READ, from).map(drop)
+        });
+        if kept.await.is_ok() {
+            let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+            let of = read.get_mut(&root).filter(|of| of.first == first);
+            if let Some(of) = of {
+                of.is_kept = true;
+            }
+        }
+    }
+
+    /// Until when the tree under `root`, whose row says that readings of it began
+    /// at `kept`, does not go for whoever read it.
+    fn until(&self, root: RunId, kept: Option<u64>, now: u64) -> Option<u64> {
+        let since = self.since(now);
         let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        let of = read.get_mut(&root)?;
-        // By a clock that was ahead.
-        (of.first, of.last) = (now.min(of.first), now.min(of.last));
-        let until = (of.last + LATELY_MS).min(of.first + HELD_MS);
-        (until > now).then_some(until)
+        let (first, last) = match read.get_mut(&root) {
+            Some(of) => {
+                // By a clock that was ahead.
+                (of.first, of.last) = (now.min(of.first), now.min(of.last));
+                (of.first, of.last)
+            }
+            None => (kept?.min(now), since),
+        };
+        // What began since the home opened, and is known no more, is long over.
+        let until = (last + LATELY_MS).min(first + HELD_MS);
+        (first <= last && until > now).then_some(until)
     }
 
-    /// Until when the home does not know who read what before it opened, if it
-    /// opened as lately as that.
-    fn is_new_until(&self, now: u64) -> Option<u64> {
+    /// When the home opened, by the clock as it is `now`.
+    fn since(&self, now: u64) -> u64 {
         let mut since = self.since.lock().unwrap_or_else(PoisonError::into_inner);
         *since = now.min(*since);
-        let until = *since + LATELY_MS;
-        (until > now).then_some(until)
+        *since
     }
 }
 
@@ -363,6 +416,12 @@ fn add(
     home.run(ADD_TREE, tree).map(drop)
 }
 
+/// When readings of the tree under `root` began, as its row says.
+fn read_from(home: &impl HomeRows, root: &str) -> Result<Option<u64>, StoreError> {
+    let from: Option<Count> = home.one(READ_FROM, [("root_id", Value::Text(root))])?;
+    Ok(from.map(|from| from.0))
+}
+
 fn stands(home: &impl HomeRows, root: RunId, stage: Stage, due_at: u64) -> Result<(), StoreError> {
     let root = root.to_string();
     let now = [
@@ -379,15 +438,13 @@ pub(crate) fn begins(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreE
     add(rows, (&root, rows.scope()), None)
 }
 
-/// The tree under `root` is over, after every other of its athanor that is. One
-/// that was is as it was: how far the home is with it, and what of it gives way,
-/// is not begun anew.
+/// The tree under `root` is over, and has the place among its athanor's that its
+/// first end was given. One that was is as it was: how far the home is with it,
+/// and what of it gives way, is not begun anew.
 pub(crate) fn ended(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
     let id = root.to_string();
-    let athanor = rows.scope().to_string();
-    let last: Option<Count> =
-        HomeRows::one(rows, LAST_END, [("athanor_id", Value::Text(&athanor))])?;
-    let ended_at = rows.now().0.max(last.map_or(0, |last| last.0 + 1));
+    let ended_at: Option<Count> = HomeRows::one(rows, ENDED_AT, [("run_id", Value::Text(&id))])?;
+    let ended_at = ended_at.map_or(rows.now().0, |at| at.0);
     if has(rows, &id)?.is_none() {
         return add(rows, (&id, rows.scope()), Some(ended_at));
     }
@@ -674,7 +731,7 @@ impl Opus {
                 if unread()? {
                     return Ok(stands(home, root, Stage::Over, now + UNREAD_MS)?);
                 }
-                if let Some(until) = self.lately.until(root, now) {
+                if let Some(until) = self.lately.until(root, read_from(home, &id)?, now) {
                     return Ok(stands(home, root, Stage::Told, until)?);
                 }
                 yields(rows, &id, true)?;
@@ -685,18 +742,11 @@ impl Opus {
             }
             Stage::Read => {
                 // Its whole time begins anew once they have. Whoever reads it
-                // has it stay for that, and its time is up as it was. For
-                // whoever read it before the home opened it stays so long after
-                // that time at the most, however often the home opens.
+                // has it stay for that, and its time is up as it was.
                 let again = if unread()? {
                     Some((Stage::Over, now + UNREAD_MS))
                 } else {
-                    let up: Option<Count> =
-                        home.one(KEPT_UNTIL, [("root_id", Value::Text(&id))])?;
-                    let up = up.ok_or(CORRUPT)?.0;
-                    let is_up = (up..up.saturating_add(HELD_MS)).contains(&now);
-                    let unknown = self.lately.is_new_until(now).filter(|_| is_up);
-                    let until = self.lately.until(root, now).max(unknown);
+                    let until = self.lately.until(root, read_from(home, &id)?, now);
                     until.map(|until| (Stage::Told, until))
                 };
                 if let Some((stage, due_at)) = again {
@@ -843,13 +893,17 @@ impl Opus {
         let turns = turns.await?;
         let behind = turns.last().filter(|_| turns.len() as u64 == TURNS_AT_ONCE);
         let behind = behind.map(|(last, ..)| last.athanor);
-        for (turn, gives_way, due) in turns {
-            let Turn {
+        for (
+            Turn {
                 athanor, person, ..
-            } = turn;
+            },
+            gives_way,
+            due,
+        ) in turns
+        {
             *last = Some(athanor);
             if gives_way && !within.contains(&athanor) {
-                if self.makes_room(&turn).await? {
+                if self.makes_room(athanor, person).await? {
                     return Ok(Looked::Did);
                 }
                 within.insert(athanor);
@@ -868,15 +922,12 @@ impl Opus {
         Ok(behind.map_or(Looked::Around, |_| Looked::Idle))
     }
 
-    /// Has some of the trees of whose `turn` it is go, where they store more than
-    /// they may, and says whether it did. What each stores is added up by itself:
-    /// of somebody of whom it cannot be told in time nothing goes, and it is asked
-    /// again in the next round. Nothing goes either while the home was not open
-    /// for so long that it knows who read what of late, for so long at the most
-    /// from when room was first to be made, however often it opens meanwhile.
-    async fn makes_room(&self, turn: &Turn) -> Result<bool, Refusal> {
+    /// Has some of the trees of `person` go, where they store more than they
+    /// may, and says whether it did. What each stores is added up by itself: of
+    /// somebody of whom it cannot be told in time nothing goes, and it is asked
+    /// again in the next round.
+    async fn makes_room(&self, athanor: AthanorId, person: PersonId) -> Result<bool, Refusal> {
         let store = self.sanctum.store();
-        let (athanor, person) = (turn.athanor, turn.person);
         let Ok(allowance) = self.blobs.allowance(athanor).await else {
             return Ok(false);
         };
@@ -884,32 +935,7 @@ impl Opus {
             let is_past = allowance.past(tx)? > 0;
             Ok::<_, Refusal>(is_past.then_some(allowance))
         });
-        let Ok(past) = past.await else {
-            return Ok(false);
-        };
-        let now = store.now().0;
-        let is_unknown = past.is_some() && self.lately.is_new_until(now).is_some();
-        // None by a clock that was ahead.
-        let from = turn.room_from.filter(|from| *from <= now);
-        let room_from = is_unknown.then(|| from.unwrap_or(now));
-        if room_from != turn.room_from {
-            let waits = store.write(Lane::Control, move |tx| {
-                let athanor = athanor.to_string();
-                let waits = [
-                    ("room_from", room_from.map_or(Value::Null, stored)),
-                    ("athanor_id", Value::Text(&athanor)),
-                ];
-                let home = tx.home::<OpusTables>();
-                Ok::<_, Refusal>(home.run(ROOM_WAITS, waits).map(drop)?)
-            });
-            match waits.await {
-                Ok(()) => {}
-                Err(why) if why.class == Class::NotOwner => return Err(why),
-                Err(_) => return Ok(false),
-            }
-        }
-        let is_held = room_from.is_some_and(|from| now < from + HELD_MS);
-        let Some(allowance) = past.filter(|_| !is_held) else {
+        let Ok(Some(allowance)) = past.await else {
             return Ok(false);
         };
         let opus = self.clone();
@@ -940,7 +966,11 @@ impl Opus {
         let waits = store.write(Lane::Control, move |tx| {
             let (home, at) = (tx.home::<OpusTables>(), tx.now().0 + wait);
             match &of.due {
-                Due::Tree { root, stage } => stands(&home, *root, *stage, at)?,
+                Due::Tree { root, .. } => {
+                    let root = root.to_string();
+                    let waits = [("due_at", stored(at)), ("root_id", Value::Text(&root))];
+                    home.run(TREE_WAITS, waits)?;
+                }
                 Due::History { .. } => {
                     let athanor = of.athanor.to_string();
                     let athanor = ("athanor_id", Value::Text(&athanor));
@@ -981,22 +1011,24 @@ impl Opus {
 
     /// Takes back so many of the times a clock that was ahead gave a tree: none
     /// is looked at later than what comes to the same now, nor kept longer than
-    /// one that was read now. Says whether there may be more.
+    /// one that was read now. What could not be done waits longest, and is tried
+    /// at once then. Says whether there may be more.
     async fn sets_back(&self) -> Result<bool, Refusal> {
         let set = self.sanctum.store().write(Lane::Control, |tx| {
             let (home, now) = (tx.home::<OpusTables>(), tx.now().0);
             let mut more = false;
-            for stage in Stage::ALL {
+            let all = Stage::ALL.into_iter();
+            for (stage, retries) in all.flat_map(|stage| [(stage, false), (stage, true)]) {
                 // How long each waits at the most, and until when it does now.
                 let (latest, due_at) = match stage {
-                    Stage::Over | Stage::Going => (now + NOT_IN_MS, AT_ONCE),
-                    // One that could not be done waits longer than one that was
-                    // told.
-                    Stage::Told => (now + NOT_IN_MS, now + LATELY_MS),
+                    _ if retries => (now + NOT_IN_MS, AT_ONCE),
+                    Stage::Over | Stage::Going => (now + UNREAD_MS, AT_ONCE),
+                    Stage::Told => (now + LATELY_MS, now + LATELY_MS),
                     Stage::Read => (now + KEPT_MS, now + KEPT_MS),
                 };
                 let ahead = [
                     ("state", Value::Text(stage.name())),
+                    ("retries", stored(u64::from(retries))),
                     ("latest", stored(latest)),
                     ("due_at", stored(due_at)),
                     ("kept_until", stored(now + KEPT_MS)),

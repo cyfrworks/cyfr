@@ -87,8 +87,11 @@ arca::statements! { OpusTables;
     // While its end is written down it is this opening's to hold, whoever
     // held it before.
     SETTLING = update opus_live set "settling = 1" where "run_id = :run_id AND ended IS NULL";
-    // The first end stands.
-    END_LIVE = update opus_live set "ended = :ended, refusal = :refusal, written = :written, kill_owed = :kill_owed, kept_until = :kept_until, settling = 0"
+    // The first end stands, and goes behind every other of its athanor.
+    END_LIVE = update opus_live set "ended = :ended, refusal = :refusal, written = :written, kill_owed = :kill_owed, kept_until = :kept_until, settling = 0,
+        ended_at = max(:now,
+            (SELECT coalesce(max(o.ended_at), 0) + 1 FROM opus_live o WHERE o.athanor_id = opus_live.athanor_id),
+            (SELECT coalesce(max(t.ended_at), 0) + 1 FROM opus_trees t WHERE t.athanor_id = opus_live.athanor_id))"
         where "run_id = :run_id AND ended IS NULL";
     CLOSE_LIVE = update opus_live set "closed_digest = :closed_digest, closed_answer = :closed_answer"
         where "run_id = :run_id";
@@ -116,6 +119,7 @@ arca::statements! { OpusTables;
     // The end of one run, where only the home's list says it.
     FIRST_END = query "SELECT l.run_id, l.ended, l.refusal FROM opus_live l
         WHERE l.run_id = :run_id AND l.ended IS NOT NULL AND l.written = 0";
+    ENDED_AT = query "SELECT l.ended_at AS n FROM opus_live l WHERE l.run_id = :run_id AND l.ended_at IS NOT NULL";
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open. Of
@@ -246,12 +250,14 @@ arca::statements! { OpusTables;
     TREE_ROW = query "SELECT t.said FROM opus_trees t WHERE t.root_id = :root_id";
     ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at, ended_at);
     // The first end stands, and how far the home is with it.
-    // When the last of an athanor's trees ended. None goes on after it.
-    LAST_END = query "SELECT coalesce(max(t.ended_at), 0) AS n FROM opus_trees t WHERE t.athanor_id = :athanor_id";
     TREE_ENDS = update opus_trees set "state = 'over', due_at = :due_at, ended_at = :ended_at"
         where "root_id = :root_id AND state = 'open'";
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
-    TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
+    TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at, retries = 0" where "root_id = :root_id";
+    // What could not be done of it is tried again then.
+    TREE_WAITS = update opus_trees set "due_at = :due_at, retries = 1" where "root_id = :root_id";
+    READ_FROM = query "SELECT t.read_from AS n FROM opus_trees t WHERE t.root_id = :root_id AND t.read_from IS NOT NULL";
+    TREE_READ = update opus_trees set "read_from = :read_from" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
     COUNTING = query "SELECT t.counted, t.at_run, t.at_seq FROM opus_trees t WHERE t.root_id = :root_id";
     COUNTS_ON = update opus_trees set "counted = :counted, at_run = :at_run, at_seq = :at_seq"
@@ -264,11 +270,11 @@ arca::statements! { OpusTables;
     // The next of those the home knows, whether or not anything of theirs is
     // due, and how far their history was looked at where that is due. None of
     // it waits past the latest there is by now but for a clock that was ahead.
-    TURNS = query "SELECT a.athanor_id, a.person_id, a.room_from,
+    TURNS = query "SELECT a.athanor_id, a.person_id,
             CASE WHEN a.history_at <= :now OR a.history_at > :latest THEN a.history END AS history
         FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
     // Nobody has its end to read from now on, and it is kept until then.
-    TREE_TOLD = update opus_trees set "state = 'told', due_at = :due_at, kept_until = :kept_until"
+    TREE_TOLD = update opus_trees set "state = 'told', due_at = :due_at, kept_until = :kept_until, retries = 0"
         where "root_id = :root_id";
     KEPT_UNTIL = query "SELECT coalesce(t.kept_until, 0) AS n FROM opus_trees t WHERE t.root_id = :root_id";
     DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
@@ -282,10 +288,9 @@ arca::statements! { OpusTables;
         ORDER BY t.ended_at, t.root_id LIMIT :most";
     // So many of the times that a clock which was ahead gave.
     TREES_AHEAD = update opus_trees set "due_at = :due_at, kept_until = min(kept_until, :kept_until)" where "rowid IN
-        (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
+        (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.retries = :retries AND t.due_at > :latest LIMIT :most)";
     HISTORY_STANDS = update opus_usage_athanors set "history = :history, history_at = 0" where "athanor_id = :athanor_id";
     HISTORY_WAITS = update opus_usage_athanors set "history_at = :history_at" where "athanor_id = :athanor_id";
-    ROOM_WAITS = update opus_usage_athanors set "room_from = :room_from" where "athanor_id = :athanor_id";
     TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
     TENDS = query "SELECT count(*) AS n FROM opus_usage_athanors a
         WHERE a.athanor_id = :athanor_id AND a.tended_as = :run_id";

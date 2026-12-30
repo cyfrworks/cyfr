@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 
 use arca::{
     AthanorTx, Change, Changed, Head, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead,
-    ScopedTx, StoreError, Value,
+    ScopedTx, StoreError, Value, WallTime,
 };
 use compendium::{Began, Entries, Runnable};
 use prima::digest::Digest;
@@ -119,6 +119,8 @@ pub(crate) trait HomeRows {
 
     /// Raises `head` once this commits.
     fn raise(&self, head: Head);
+
+    fn at(&self) -> WallTime;
 }
 
 impl HomeRows for HomeTx<'_, '_, OpusTables> {
@@ -149,6 +151,10 @@ impl HomeRows for HomeTx<'_, '_, OpusTables> {
     fn raise(&self, head: Head) {
         self.signal(head);
     }
+
+    fn at(&self) -> WallTime {
+        self.now()
+    }
 }
 
 impl HomeRows for AthanorTx<'_, '_> {
@@ -178,6 +184,10 @@ impl HomeRows for AthanorTx<'_, '_> {
 
     fn raise(&self, head: Head) {
         self.signal(head);
+    }
+
+    fn at(&self) -> WallTime {
+        self.now()
     }
 }
 
@@ -433,7 +443,8 @@ pub(crate) struct Leaves {
 }
 
 /// Ends the attempt of `run` in the home's own list, unless it has ended:
-/// the first end stands. True when this ended it.
+/// the first end stands, and is the last of its athanor's by then. True when
+/// this ended it.
 pub(crate) fn end_live(
     home: &impl HomeRows,
     run: RunId,
@@ -448,6 +459,7 @@ pub(crate) fn end_live(
         ("written", Value::Integer(i64::from(leaves.written))),
         ("kill_owed", Value::Integer(i64::from(leaves.kill))),
         ("kept_until", stored(leaves.kept_until)),
+        ("now", stored(home.at().0)),
         ("run_id", Value::Text(&run)),
     ];
     Ok(home.run(END_LIVE, ending)?.0 > 0)
