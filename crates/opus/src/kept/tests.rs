@@ -668,6 +668,11 @@ impl Full {
             kept.ends(*run).await;
             kept.clock.advance_ms(1);
         }
+        Self::of(kept, waits, runs).await
+    }
+
+    /// The same, of a person whose `runs` are over by now.
+    async fn of(kept: Kept, waits: Arc<WaitsFor>, runs: Vec<RunId>) -> Self {
         kept.heard().await;
         kept.settles().await;
         let each = kept.left(runs[0], &runs[..1]).1;
@@ -899,6 +904,91 @@ async fn a_run_whose_time_is_up_as_the_home_opens_stays_a_little_longer() {
     kept.clock.advance_ms(1);
     kept.looks().await;
     assert_eq!(kept.stage(root), None);
+}
+
+/// A home that is never open for ten minutes together never knows who read what
+/// before. Room is made for its person all the same, an hour after it was first
+/// to be: none of what goes on being read goes, and the next one does.
+#[tokio::test]
+async fn a_home_that_opens_again_and_again_makes_room() {
+    let minute = 60 * 1_000;
+    for (is_read, left) in [(false, ["gone", "read"]), (true, ["told", "gone"])] {
+        let mut full = Full::new([], 2).await;
+        for opened in 0..=6 {
+            full.kept = full.kept.off_for(minute, &[]).await;
+            full.may(2 * full.each - 1);
+            if is_read {
+                let now = full.kept.clock.now().0;
+                full.kept.home.opus.lately.reads(full.runs[0], now);
+            }
+            full.kept.looks().await;
+            if opened < 6 {
+                assert_eq!(full.stages(), ["read", "read"], "{opened}");
+                full.kept.clock.advance_ms(9 * minute);
+                full.kept.looks().await;
+                assert_eq!(full.stages(), ["read", "read"], "{opened}");
+            }
+        }
+        assert_eq!(full.stages(), left);
+    }
+}
+
+/// The hour is of one time that room is to be made: whoever stores no more than
+/// they may by then has theirs from the start the next time.
+#[tokio::test]
+async fn room_that_is_needed_no_more_is_waited_for_anew() {
+    let mut full = Full::new([], 2).await;
+    for (is_past, stays) in [(true, true), (false, true), (true, true), (true, false)] {
+        full.kept = full.kept.off_for(HELD_MS, &[]).await;
+        full.may(2 * full.each - u64::from(is_past));
+        full.kept.looks().await;
+        let first = if stays { "read" } else { "gone" };
+        assert_eq!(full.stages(), [first, "read"]);
+    }
+}
+
+/// Nor does one whose time is up stay for ever in such a home.
+#[tokio::test]
+async fn a_run_whose_time_is_up_goes_from_a_home_that_opens_again_and_again() {
+    let minute = 60 * 1_000;
+    let full = Full::new([], 1).await;
+    let (root, mut kept) = (full.runs[0], full.kept);
+    let up = kept.clock.now().0 - LATELY_MS + KEPT_MS;
+    kept = kept.off_for(KEPT_MS, &[]).await;
+    while kept.clock.now().0 < up + HELD_MS {
+        kept.looks().await;
+        assert!(kept.is_told(root).await);
+        kept.clock.advance_ms(9 * minute);
+        kept = kept.off_for(minute, &[]).await;
+    }
+    kept.looks().await;
+    assert_eq!(kept.stage(root), None);
+}
+
+/// Which ended first is in what order they did. One that ended while the clock
+/// was ahead goes before those that ended once it was set right.
+#[tokio::test]
+async fn a_run_that_ended_by_a_clock_that_was_ahead_goes_before_a_newer_one() {
+    let kept = Kept::open().await;
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let run = kept.begins().await;
+        by_hand(&kept.folder.0, &kept.events(run, 10, 1_000));
+        runs.push(run);
+    }
+    kept.clock.advance_ms(DAY_MS);
+    kept.ends(runs[0]).await;
+    kept.clock.set_back_ms(DAY_MS);
+    // At the same time, and not in the order they began in.
+    kept.ends(runs[2]).await;
+    kept.ends(runs[1]).await;
+    let mut full = Full::of(kept, Arc::default(), runs).await;
+    for left in [["gone", "read", "read"], ["gone", "read", "gone"]] {
+        let gone = left.iter().filter(|it| **it == "gone").count() as u64;
+        full.may((3 - gone) * full.each);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), left);
+    }
 }
 
 /// One that waited long enough for whoever was told of it goes before a newer

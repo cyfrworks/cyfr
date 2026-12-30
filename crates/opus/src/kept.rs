@@ -16,7 +16,8 @@
 //!
 //! Where its person stores more than they may, the trees that ended first go
 //! before their time is up, as many as bring them back under it, and before
-//! anything else of theirs is looked at. What can go so takes no room from their
+//! anything else of theirs is looked at. Which ended first is in what order they
+//! did, whatever a clock said. What can go so takes no room from their
 //! files (`yields_bytes`), and what it was charged for goes once they need it.
 //! None goes that somebody read of late (`Lately`). A person with no such limit
 //! is touched by none of it.
@@ -49,8 +50,8 @@ use crate::tables::{
     ADD_KEPT, ADD_TREE, COUNTING, COUNTS_ON, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS,
     DROP_ITS_OCCURRENCES, DROP_KEPT, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_RUN,
     DUE_TREE, EVENT_BYTES, FORGOTTEN, GIVES_WAY, HISTORY, HISTORY_STANDS, HISTORY_WAITS, KEPT,
-    KEPT_UNTIL, KEPT_YIELDS, OpusTables, RUN_BYTES, TENDED, TENDS, TREE_ENDS, TREE_ROW, TREE_SAID,
-    TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
+    KEPT_UNTIL, KEPT_YIELDS, LAST_END, OpusTables, ROOM_WAITS, RUN_BYTES, TENDED, TENDS, TREE_ENDS,
+    TREE_ROW, TREE_SAID, TREE_STANDS, TREE_TOLD, TREES_AHEAD, TURNS,
 };
 
 /// How long a tree is kept once nobody has its end to read any more: no
@@ -82,7 +83,8 @@ const UNREAD_MS: u64 = 60 * 1_000;
 /// they may be about to read on, or to say that they wait for it.
 const LATELY_MS: u64 = 10 * 60 * 1_000;
 /// How long readings hold a tree at the most, from the first of them, and how
-/// long nobody has to have read it before the next is a first again.
+/// long nobody has to have read it before the next is a first again. A home that
+/// opens again and again holds one no longer for those it does not know of.
 const HELD_MS: u64 = 60 * 60 * 1_000;
 const TROUBLE_MS: u64 = 60 * 1_000;
 const NOT_IN_MS: u64 = 60 * 60 * 1_000;
@@ -149,6 +151,8 @@ struct Turn {
     athanor: AthanorId,
     person: PersonId,
     history: Option<String>,
+    /// Since when they wait for room, as the home did not know who read what.
+    room_from: Option<u64>,
 }
 
 impl Record for Turn {
@@ -157,6 +161,7 @@ impl Record for Turn {
             athanor: AthanorId::parse(row.text("athanor_id")?).map_err(|_| CORRUPT)?,
             person: PersonId::parse(row.text("person_id")?).map_err(|_| CORRUPT)?,
             history: optional(row, "history")?,
+            room_from: rows::number(row, "room_from")?,
         })
     }
 }
@@ -374,11 +379,15 @@ pub(crate) fn begins(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreE
     add(rows, (&root, rows.scope()), None)
 }
 
-/// The tree under `root` is over. One that was is as it was: how far the home
-/// is with it, and what of it gives way, is not begun anew.
+/// The tree under `root` is over, after every other of its athanor that is. One
+/// that was is as it was: how far the home is with it, and what of it gives way,
+/// is not begun anew.
 pub(crate) fn ended(rows: &AthanorTx<'_, '_>, root: RunId) -> Result<(), StoreError> {
     let id = root.to_string();
-    let ended_at = rows.now().0;
+    let athanor = rows.scope().to_string();
+    let last: Option<Count> =
+        HomeRows::one(rows, LAST_END, [("athanor_id", Value::Text(&athanor))])?;
+    let ended_at = rows.now().0.max(last.map_or(0, |last| last.0 + 1));
     if has(rows, &id)?.is_none() {
         return add(rows, (&id, rows.scope()), Some(ended_at));
     }
@@ -676,12 +685,18 @@ impl Opus {
             }
             Stage::Read => {
                 // Its whole time begins anew once they have. Whoever reads it
-                // has it stay for that, and its time is up as it was.
+                // has it stay for that, and its time is up as it was. For
+                // whoever read it before the home opened it stays so long after
+                // that time at the most, however often the home opens.
                 let again = if unread()? {
                     Some((Stage::Over, now + UNREAD_MS))
                 } else {
-                    let read = self.lately.until(root, now);
-                    let until = read.max(self.lately.is_new_until(now));
+                    let up: Option<Count> =
+                        home.one(KEPT_UNTIL, [("root_id", Value::Text(&id))])?;
+                    let up = up.ok_or(CORRUPT)?.0;
+                    let is_up = (up..up.saturating_add(HELD_MS)).contains(&now);
+                    let unknown = self.lately.is_new_until(now).filter(|_| is_up);
+                    let until = self.lately.until(root, now).max(unknown);
                     until.map(|until| (Stage::Told, until))
                 };
                 if let Some((stage, due_at)) = again {
@@ -828,17 +843,13 @@ impl Opus {
         let turns = turns.await?;
         let behind = turns.last().filter(|_| turns.len() as u64 == TURNS_AT_ONCE);
         let behind = behind.map(|(last, ..)| last.athanor);
-        for (
-            Turn {
+        for (turn, gives_way, due) in turns {
+            let Turn {
                 athanor, person, ..
-            },
-            gives_way,
-            due,
-        ) in turns
-        {
+            } = turn;
             *last = Some(athanor);
             if gives_way && !within.contains(&athanor) {
-                if self.makes_room(athanor, person).await? {
+                if self.makes_room(&turn).await? {
                     return Ok(Looked::Did);
                 }
                 within.insert(athanor);
@@ -857,16 +868,15 @@ impl Opus {
         Ok(behind.map_or(Looked::Around, |_| Looked::Idle))
     }
 
-    /// Has some of the trees of `person` go, where they store more than they
-    /// may, and says whether it did. What each stores is added up by itself: of
-    /// somebody of whom it cannot be told in time nothing goes, and it is asked
+    /// Has some of the trees of whose `turn` it is go, where they store more than
+    /// they may, and says whether it did. What each stores is added up by itself:
+    /// of somebody of whom it cannot be told in time nothing goes, and it is asked
     /// again in the next round. Nothing goes either while the home was not open
-    /// for so long that it knows who read what of late.
-    async fn makes_room(&self, athanor: AthanorId, person: PersonId) -> Result<bool, Refusal> {
+    /// for so long that it knows who read what of late, for so long at the most
+    /// from when room was first to be made, however often it opens meanwhile.
+    async fn makes_room(&self, turn: &Turn) -> Result<bool, Refusal> {
         let store = self.sanctum.store();
-        if self.lately.is_new_until(store.now().0).is_some() {
-            return Ok(false);
-        }
+        let (athanor, person) = (turn.athanor, turn.person);
         let Ok(allowance) = self.blobs.allowance(athanor).await else {
             return Ok(false);
         };
@@ -874,7 +884,32 @@ impl Opus {
             let is_past = allowance.past(tx)? > 0;
             Ok::<_, Refusal>(is_past.then_some(allowance))
         });
-        let Ok(Some(allowance)) = past.await else {
+        let Ok(past) = past.await else {
+            return Ok(false);
+        };
+        let now = store.now().0;
+        let is_unknown = past.is_some() && self.lately.is_new_until(now).is_some();
+        // None by a clock that was ahead.
+        let from = turn.room_from.filter(|from| *from <= now);
+        let room_from = is_unknown.then(|| from.unwrap_or(now));
+        if room_from != turn.room_from {
+            let waits = store.write(Lane::Control, move |tx| {
+                let athanor = athanor.to_string();
+                let waits = [
+                    ("room_from", room_from.map_or(Value::Null, stored)),
+                    ("athanor_id", Value::Text(&athanor)),
+                ];
+                let home = tx.home::<OpusTables>();
+                Ok::<_, Refusal>(home.run(ROOM_WAITS, waits).map(drop)?)
+            });
+            match waits.await {
+                Ok(()) => {}
+                Err(why) if why.class == Class::NotOwner => return Err(why),
+                Err(_) => return Ok(false),
+            }
+        }
+        let is_held = room_from.is_some_and(|from| now < from + HELD_MS);
+        let Some(allowance) = past.filter(|_| !is_held) else {
             return Ok(false);
         };
         let opus = self.clone();

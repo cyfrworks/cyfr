@@ -246,6 +246,8 @@ arca::statements! { OpusTables;
     TREE_ROW = query "SELECT t.said FROM opus_trees t WHERE t.root_id = :root_id";
     ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at, ended_at);
     // The first end stands, and how far the home is with it.
+    // When the last of an athanor's trees ended. None goes on after it.
+    LAST_END = query "SELECT coalesce(max(t.ended_at), 0) AS n FROM opus_trees t WHERE t.athanor_id = :athanor_id";
     TREE_ENDS = update opus_trees set "state = 'over', due_at = :due_at, ended_at = :ended_at"
         where "root_id = :root_id AND state = 'open'";
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
@@ -262,7 +264,7 @@ arca::statements! { OpusTables;
     // The next of those the home knows, whether or not anything of theirs is
     // due, and how far their history was looked at where that is due. None of
     // it waits past the latest there is by now but for a clock that was ahead.
-    TURNS = query "SELECT a.athanor_id, a.person_id,
+    TURNS = query "SELECT a.athanor_id, a.person_id, a.room_from,
             CASE WHEN a.history_at <= :now OR a.history_at > :latest THEN a.history END AS history
         FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
     // Nobody has its end to read from now on, and it is kept until then.
@@ -283,6 +285,7 @@ arca::statements! { OpusTables;
         (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
     HISTORY_STANDS = update opus_usage_athanors set "history = :history, history_at = 0" where "athanor_id = :athanor_id";
     HISTORY_WAITS = update opus_usage_athanors set "history_at = :history_at" where "athanor_id = :athanor_id";
+    ROOM_WAITS = update opus_usage_athanors set "room_from = :room_from" where "athanor_id = :athanor_id";
     TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
     TENDS = query "SELECT count(*) AS n FROM opus_usage_athanors a
         WHERE a.athanor_id = :athanor_id AND a.tended_as = :run_id";
