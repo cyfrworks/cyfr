@@ -247,6 +247,7 @@ mod tests {
         BrainRequest {
             transcript: Transcript(messages),
             tools: ToolList(vec!["run.start".to_owned()]),
+            history: 0,
         }
     }
 

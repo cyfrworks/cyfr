@@ -102,6 +102,8 @@ async fn a_schedule_that_fires_ends_no_turn_that_waits_and_is_answered_after_it(
 
 #[tokio::test]
 async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
+    use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
+
     let script = Scripted::default()
         .then(keeps_a_note())
         .then(ended(&says("Kept.")))
@@ -110,9 +112,27 @@ async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
     let home = home(script);
     testing::resident(&home.sanctum, me()).await;
     let (thread, _) = waits_at(&home, card(5)).await;
-    let note = format!("Scheduled pending: {}", "花".repeat(3_980));
-    let schedule = schedule(&home, thread, &note).await;
+    let schedule = schedule(&home, thread, "A scheduled note").await;
+    let text = "花".repeat(3_974);
     for n in 1..=22 {
+        let note = format!("Scheduled pending {n:02}: {text}");
+        let settings = json!({
+            "schedule": schedule,
+            "title": "Say it",
+            "when": { "at": 4_102_444_800_000_u64 },
+            "starts": { "thread": { "thread": thread, "note": note } },
+        });
+        let call = super::assistant::admitted::<ScheduleSet>(
+            &home,
+            me(),
+            &format!("pending-{n}"),
+            &settings,
+        )
+        .await;
+        assert!(matches!(
+            home.opus.set(call).await.unwrap(),
+            ScheduleSetAnswer::Set { schedule: current, .. } if current == schedule
+        ));
         fires(&home, schedule, thread, n).await;
     }
     assert!(home.begun().is_none());
@@ -122,14 +142,16 @@ async fn pending_schedule_notes_over_the_model_limit_are_answered_in_order() {
 
     let requests = home.asked_for(prima::model::CHAT);
     assert_eq!(requests.len(), 4);
-    assert_eq!(
-        requests[2]
-            .to_string()
-            .matches("Scheduled pending:")
-            .count(),
-        21
-    );
-    assert!(requests[3].to_string().contains("Scheduled pending:"));
+    let first = requests[2].to_string();
+    let rest = requests[3].to_string();
+    let marker = |n: usize| format!("Scheduled pending {n:02}:");
+    let count = (1..=22).take_while(|n| first.contains(&marker(*n))).count();
+    assert!((1..22).contains(&count));
+    let first_order = (1..=count).map(|n| first.find(&marker(n)).unwrap());
+    assert!(first_order.is_sorted());
+    assert!((count + 1..=22).all(|n| !first.contains(&marker(n))));
+    let rest_order = (count + 1..=22).map(|n| rest.find(&marker(n)).unwrap());
+    assert!(rest_order.is_sorted());
 }
 
 #[tokio::test]

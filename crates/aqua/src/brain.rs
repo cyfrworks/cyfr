@@ -7,7 +7,7 @@
 
 use aqua_core::{
     BrainEnd, BrainRequest, CallId, Delta, Message, Picture, Seen, Sight, ToolCall, ToolList,
-    ToolOutcome, TurnBudget, TurnEvent,
+    ToolOutcome, Transcript, TurnBudget, TurnEvent,
 };
 use opus::ops::RunStartArgs;
 use opus::{
@@ -81,40 +81,85 @@ const UNWRITABLE: Refusal = Refusal::new(
     "Something went wrong.",
 );
 
-/// The run that answers `request` by `model`, told `who` it is and shown
-/// what is `seen` of the newest picture. What was said longest ago is left
-/// out as far as it must be for the rest to fit. Where it does not fit with
-/// all of that left out, the picture is, and what was said is told as far as
-/// it fits without it.
+fn model_input(
+    request: &BrainRequest,
+    model: &Model,
+    who: &Crewed,
+    tools: &[Tool],
+    seen: Seen<'_>,
+) -> Result<String, Refusal> {
+    let input = ChatArgs {
+        request: aqua_core::asked(request, &model.model, &who.text, tools, seen),
+    };
+    serde_json::to_string(&input).map_err(|_| UNWRITABLE)
+}
+
+/// How many pending messages fit together without completed history.
+/// An individually oversized message still gets its own turn and refusal.
+pub(crate) fn pending_count(
+    messages: &[Message],
+    context: Option<&Message>,
+    offered: &ToolList,
+    model: &Model,
+    who: &Crewed,
+    tools: &[Tool],
+) -> Result<usize, Refusal> {
+    let (mut first, mut last) = (1, messages.len());
+    while first < last {
+        let count = (first + last).div_ceil(2);
+        let mut transcript = messages[..count].to_vec();
+        if let Some(context) = context {
+            transcript.insert(count - 1, context.clone());
+        }
+        let request = BrainRequest {
+            transcript: Transcript(transcript),
+            tools: offered.clone(),
+            history: 0,
+        };
+        if model_input(&request, model, who, tools, Err(Sight::Older))?.len() <= MAX_INPUT_BYTES {
+            first = count;
+        } else {
+            last = count - 1;
+        }
+    }
+    Ok(first)
+}
+
+/// The run that answers `request`, and whether its input omits a person's
+/// message. Drops completed history first, then retries without the picture
+/// if the current exchange still does not fit.
 pub(crate) fn run(
     request: &BrainRequest,
     model: &Model,
     who: &Crewed,
     tools: &[Tool],
     seen: Seen<'_>,
-) -> Result<RunStartArgs, Refusal> {
-    let fits = |seen: Seen<'_>| -> Result<Option<String>, Refusal> {
-        let mut left = Some(request.clone());
-        while let Some(request) = left {
-            let asked = ChatArgs {
-                request: aqua_core::asked(&request, &model.model, &who.text, tools, seen),
-            };
-            let input = serde_json::to_string(&asked).map_err(|_| UNWRITABLE)?;
+) -> Result<(RunStartArgs, bool), Refusal> {
+    let fits = |seen: Seen<'_>| -> Result<Option<(String, usize)>, Refusal> {
+        let mut kept = request.clone();
+        let mut dropped = 0;
+        loop {
+            let input = model_input(&kept, model, who, tools, seen)?;
             if input.len() <= MAX_INPUT_BYTES {
-                return Ok(Some(input));
+                return Ok(Some((input, dropped)));
             }
-            left = request.transcript.shorter().map(|transcript| BrainRequest {
-                transcript,
-                tools: request.tools,
-            });
+            let Some(cut) = kept.transcript.history_cut(kept.history) else {
+                return Ok(None);
+            };
+            kept.transcript.0.drain(..cut);
+            kept.history -= cut;
+            dropped += cut;
         }
-        Ok(None)
     };
-    let input = match fits(seen)? {
+    let chosen = match fits(seen)? {
         None if seen.is_ok() => fits(Err(Sight::NoRoom))?,
         input => input,
     };
-    starts(model, CHAT, &input.ok_or(TOO_LONG)?)
+    let (input, dropped) = chosen.ok_or(TOO_LONG)?;
+    let omitted_person = request.transcript.0[..dropped]
+        .iter()
+        .any(|message| matches!(message, Message::Person { .. }));
+    Ok((starts(model, CHAT, &input)?, omitted_person))
 }
 
 /// A run of `function` of the reagent `model` is asked through.
@@ -656,6 +701,7 @@ mod tests {
         BrainRequest {
             transcript: Transcript(bodies.iter().map(|body| person(body)).collect()),
             tools,
+            history: bodies.len().saturating_sub(1),
         }
     }
 
@@ -725,7 +771,7 @@ mod tests {
         let offered = offered(&catalog, &who.tools, false);
         let tools = told(&catalog, &offered, false);
         let nothing = Err(Sight::Older);
-        let run = run(
+        let (run, omitted_person) = run(
             &request(&["Hi".to_owned()], offered),
             &model,
             &who,
@@ -733,6 +779,7 @@ mod tests {
             nothing,
         )
         .unwrap();
+        assert!(!omitted_person);
         assert!(run.check().is_ok());
         let asked = run.input.value().get("request").unwrap();
         let tool = &asked.get("tools").unwrap().as_list().unwrap()[0];
@@ -745,7 +792,8 @@ mod tests {
     fn what_was_said_longest_ago_is_left_out_of_a_question_too_long() {
         let ((who, model), long) = (aqua(), |of: &str| of.repeat(100_000));
         let asked = request(&[long("a"), long("b"), long("c")], ToolList::default());
-        let run_of = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        let (run_of, omitted_person) = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(omitted_person);
         assert!(run_of.check().is_ok());
         let asked = run_of.input.value().get("request").unwrap();
         let told = asked.get("messages").unwrap().as_list().unwrap();
@@ -772,10 +820,12 @@ mod tests {
             body: "Current webhook trigger".to_owned(),
         });
         let asked = looks(BrainRequest {
+            history: history.len() - 1,
             transcript: Transcript(history),
             tools: ToolList::default(),
         });
-        let run = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        let (run, omitted_person) = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(!omitted_person);
         assert!(run.check().is_ok());
         let input = json::write(run.input.value());
         assert!(!input.contains("Scheduled trigger 1"));
@@ -800,7 +850,9 @@ mod tests {
             calls: Vec::new(),
         });
         asked.transcript.0.splice(..0, replies);
-        let run = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        asked.history = 39;
+        let (run, omitted_person) = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(!omitted_person);
         let input = json::write(run.input.value());
         assert!(input.contains("New question"));
         assert!(!input.contains(&"a".repeat(30_000)));
@@ -843,12 +895,13 @@ mod tests {
         let says = |of: &str, long: usize| of.repeat(long);
         let told = |said: &[String]| {
             let asked = looks(request(said, ToolList::default()));
-            let run = run(&asked, &model, &who, &[], Ok(&largest)).unwrap();
+            let (run, omitted_person) = run(&asked, &model, &who, &[], Ok(&largest)).unwrap();
             assert!(run.check().is_ok());
             let text = json::write(run.input.value());
             assert!(text.len() <= MAX_INPUT_BYTES, "{}", text.len());
             let is_told = said.iter().map(|it| text.contains(it.as_str()));
             let is_told: Vec<_> = is_told.collect();
+            assert_eq!(omitted_person, is_told.contains(&false));
             let is_shown = text.contains(r#""image":{"#);
             assert_eq!(text.contains("there is no room for it"), !is_shown);
             assert_eq!(text.contains("shown the picture itself"), is_shown);
@@ -946,6 +999,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         // Its turn has told it what it began with.
         let told = telling(&asked, None);
@@ -981,6 +1035,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         // It was told the first, and said the second itself.
         let told = telling(&asked, Some(2));
@@ -1006,6 +1061,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         let told = telling(&asked, Some(0));
         let whole = before(&told, Past::Whole);
@@ -1033,6 +1089,7 @@ mod tests {
         let asked = BrainRequest {
             transcript: Transcript(said),
             tools: ToolList::default(),
+            history: 0,
         };
         let since = before(&telling(&asked, Some(1)), Past::Unheard);
         let unheard = ["Your person said:\nAnd tidy up", "You said:\nWatered."];

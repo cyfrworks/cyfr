@@ -163,21 +163,25 @@ pub struct TurnBudget {
 pub struct Transcript(pub Vec<Message>);
 
 impl Transcript {
-    /// The same without its oldest exchange, or none when only one is left.
-    /// Context beside the next trigger goes with that trigger.
-    pub fn shorter(&self) -> Option<Self> {
-        let mut starts = self
-            .0
+    /// The first complete exchange after the leading history fragment or
+    /// oldest exchange. Everything from `history` onward is current work.
+    pub fn history_cut(&self, history: usize) -> Option<usize> {
+        let before = self.0.get(..history)?;
+        let start = |at| {
+            let context = before[..at]
+                .iter()
+                .rev()
+                .take_while(|message| matches!(message, Message::Context { .. }))
+                .count();
+            at - context
+        };
+        before
             .iter()
             .enumerate()
-            .filter_map(|(at, message)| message.starts_exchange().then_some(at));
-        let next = starts.nth(1)?;
-        let context = self.0[..next]
-            .iter()
-            .rev()
-            .take_while(|message| matches!(message, Message::Context { .. }))
-            .count();
-        Some(Self(self.0[next - context..].to_vec()))
+            .filter_map(|(at, message)| message.starts_exchange().then_some(at))
+            .map(start)
+            .chain(std::iter::once(history))
+            .find(|at| *at > 0)
     }
 
     /// The picture that was looked at last, the call that did, and the place
@@ -308,6 +312,9 @@ pub struct TurnState {
     pub pending: Vec<PendingCall>,
     pub held: Option<HeldWrite>,
     pub budget: TurnBudget,
+    /// The transcript prefix from before the messages this turn answers.
+    #[serde(default)]
+    pub history: usize,
     pub transcript: Transcript,
     /// What the brain has said so far of the answer it is giving.
     pub saying: Delta,
@@ -448,6 +455,7 @@ pub enum TurnEvent {
 pub struct BrainRequest {
     pub transcript: Transcript,
     pub tools: ToolList,
+    pub history: usize,
 }
 
 /// What a turn waits for.
@@ -685,6 +693,7 @@ impl TurnState {
         Decision::CallBrain(BrainRequest {
             transcript: self.transcript.clone(),
             tools: self.offered.clone(),
+            history: self.history,
         })
     }
 

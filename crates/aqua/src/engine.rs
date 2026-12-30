@@ -574,8 +574,25 @@ impl Engine {
                             }
                         };
                         let seen = seen.as_deref().map_err(|sight| *sight);
-                        let run = brain::run(request, model, &who, &tools, seen);
-                        (Ok(RunStart::NAME), run.and_then(|run| RawCall::of(&run)))
+                        let run = match brain::run(request, model, &who, &tools, seen) {
+                            Ok((run, omitted_person)) => {
+                                if omitted_person
+                                    && self
+                                        .turn_notice(
+                                            turn,
+                                            "history",
+                                            "I left out some of your earlier messages to fit this request.",
+                                        )
+                                        .await?
+                                        .is_none()
+                                {
+                                    return Ok(None);
+                                }
+                                RawCall::of(&run)
+                            }
+                            Err(why) => Err(why),
+                        };
+                        (Ok(RunStart::NAME), run)
                     }
                 }
             }
@@ -899,7 +916,7 @@ impl Engine {
         }
         loop {
             if let Some(body) = at.notice {
-                if self.program_notice(turn, body).await?.is_none() {
+                if self.turn_notice(turn, "prompt", body).await?.is_none() {
                     return Ok(None);
                 }
                 at.notice = None;
@@ -963,7 +980,7 @@ impl Engine {
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
         if why.reason == PROGRAM_PERMISSION_DENIED.reason
             && self
-                .program_notice(turn, brain::UNANSWERABLE_PROMPT)
+                .turn_notice(turn, "prompt", brain::UNANSWERABLE_PROMPT)
                 .await?
                 .is_none()
         {
@@ -972,13 +989,14 @@ impl Engine {
         Ok(Some(brain_failed(why)))
     }
 
-    async fn program_notice(
+    async fn turn_notice(
         &self,
         turn: &Arc<Carrying>,
+        kind: &'static str,
         body: &'static str,
     ) -> Result<Option<()>, Refusal> {
         let id = turn.turn;
-        self.write(turn, move |_, _, turns| turns.program_notice(id, body))
+        self.write(turn, move |_, _, turns| turns.notice(id, kind, body))
             .await
     }
 

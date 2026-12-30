@@ -406,18 +406,14 @@ impl Turns<'_, '_, '_> {
         let first = asks.first().map(from);
         let elsewhere = asks.iter().position(|it| Some(from(it)) != first);
         asks.truncate(elsewhere.unwrap_or(asks.len()));
-        let mut before = said(ANSWERED, HISTORY - asks.len() as u64)?;
-        before.reverse();
-        let Some(question) = asks.pop() else {
+        let Some(last_ask) = asks.last() else {
             return Ok(None);
         };
+        let beside = last_ask.beside;
         let place = Threads::get(self.rows, thread)?;
         // One who was retired since is answered for by the person's Aqua.
         let (who, crew) = Crew::now(self.rows, place.member.as_deref())
             .or_else(|_| Crew::now(self.rows, None))?;
-        let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
-        // What it answers was written from something too.
-        read_scopes.absorb(&question.source_scopes);
         // Only a program keeps a session. A turn a model thinks for has
         // none, and a program that thinks after it begins one anew, which
         // is told all that was said.
@@ -427,20 +423,13 @@ impl Turns<'_, '_, '_> {
             .map_or((None, Vec::new(), Seq(0)), |turn| {
                 (turn.brain_session, turn.posts, turn.heard)
             });
-        before.append(&mut asks);
-        let unheard = self.unheard(&before, session.as_deref(), heard)?;
-        let before = before.into_iter().map(|message| {
-            read_scopes.absorb(&message.source_scopes);
-            told(message, question.beside)
-        });
-        let transcript = Transcript(before.collect());
         let catalog = self.sanctum.gate().catalog();
         let mut turn = TurnRow {
             id: TurnId::mint(self.rows.now().0, threads::random()?),
             thread,
-            person: question.person,
+            person: last_ask.person,
             seq: threads::next(self.rows, ThreadRef::Own(thread))?,
-            asked: question.seq,
+            asked: last_ask.seq,
             fence: Generation::FIRST,
             live: true,
             shown: shown(&Phase::Idle).to_owned(),
@@ -452,23 +441,24 @@ impl Turns<'_, '_, '_> {
                     ThreadKind::Workspace => OwnThreadKind::Workspace,
                     ThreadKind::Crew => OwnThreadKind::Crew,
                 },
-                beside: question.beside,
-                watched: !matches!(question.surface.as_str(), "schedule" | "webhook"),
-                offered: brain::offered(catalog, &who.tools, question.beside.is_some()),
-                read_scopes,
+                beside,
+                watched: !matches!(last_ask.surface.as_str(), "schedule" | "webhook"),
+                offered: brain::offered(catalog, &who.tools, beside.is_some()),
+                read_scopes: ScopeSet::from_iter([self.rows.scope()]),
                 pending: Vec::new(),
                 held: None,
                 budget: brain::BUDGET,
-                transcript,
+                transcript: Transcript::default(),
+                history: 0,
                 saying: Delta::default(),
                 answering: false,
             },
-            member: who.name,
-            standing: question.standing,
+            member: who.name.clone(),
+            standing: last_ask.standing,
             brain_session: session,
             posts,
             heard,
-            unheard,
+            unheard: 0,
             crew,
             settled: None,
             stopped_at: None,
@@ -476,14 +466,38 @@ impl Turns<'_, '_, '_> {
             since: self.rows.now().0,
         };
         self.add(&turn)?;
-        if let Some(beside) = question.beside
-            && let Some(why) = self.hears(&mut turn, beside)?
+        let context = match beside {
+            Some(beside) => match self.hears(&mut turn, beside)? {
+                Ok(context) => Some(context),
+                // Nobody answers beside a thread its asker no longer reads.
+                Err(why) => return self.ends(turn, why),
+            },
+            None => None,
+        };
+        if let Thinks::Model(model) = &who.brain
+            && asks.len() > 1
         {
-            // Nothing is asked beside a thread its asker does not read, or by
-            // a chat that acts no more: it ends unanswered, and what was said
-            // after it is next. What was done before it stands.
-            return self.ends(turn, why);
+            let pending: Vec<_> = asks.iter().map(|message| told(message, beside)).collect();
+            let offered = &turn.state.offered;
+            let tools = brain::told(catalog, offered, beside.is_some());
+            let count =
+                brain::pending_count(&pending, context.as_ref(), offered, model, &who, &tools)?;
+            asks.truncate(count);
         }
+        let mut before = said(ANSWERED, HISTORY - asks.len() as u64)?;
+        before.reverse();
+        turn.state.history = before.len();
+        let question = asks.pop().ok_or(NOT_DECIDED)?;
+        turn.asked = question.seq;
+        turn.state.watched = !matches!(question.surface.as_str(), "schedule" | "webhook");
+        turn.state.read_scopes.absorb(&question.source_scopes);
+        before.append(&mut asks);
+        turn.unheard = self.unheard(&before, turn.brain_session.as_deref(), heard)?;
+        for message in before {
+            turn.state.read_scopes.absorb(&message.source_scopes);
+            turn.state.transcript.0.push(told(&message, beside));
+        }
+        turn.state.transcript.0.extend(context);
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
         self.take(turn, None, vec![asked(question)])?;
@@ -543,7 +557,7 @@ impl Turns<'_, '_, '_> {
         &self,
         turn: &mut TurnRow,
         beside: SharedThreadId,
-    ) -> Result<Option<StopReason>, Refusal> {
+    ) -> Result<Result<Message, StopReason>, Refusal> {
         let claim = Execution::Turn {
             turn: turn.id,
             fence: turn.fence,
@@ -555,8 +569,8 @@ impl Turns<'_, '_, '_> {
             Ok(seat) => seat,
             Err(why) => {
                 return match why.class {
-                    Class::NotFound => Ok(Some(StopReason::SeatLost)),
-                    Class::Unauthenticated => Ok(Some(StopReason::StandingEnded)),
+                    Class::NotFound => Ok(Err(StopReason::SeatLost)),
+                    Class::Unauthenticated => Ok(Err(StopReason::StandingEnded)),
                     _ => Err(why),
                 };
             }
@@ -585,11 +599,7 @@ impl Turns<'_, '_, '_> {
             note.push('\n');
             note.push_str(&line.to_string());
         }
-        turn.state
-            .transcript
-            .0
-            .push(Message::Context { body: note });
-        Ok(None)
+        Ok(Ok(Message::Context { body: note }))
     }
 
     /// Carries on the turn that ended at a card its person has settled
@@ -694,10 +704,10 @@ impl Turns<'_, '_, '_> {
         }
     }
 
-    /// Records each kind of program prompt denial once in the turn's own thread.
-    pub(crate) fn program_notice(&self, id: TurnId, body: &str) -> Result<(), Refusal> {
+    /// Records a notice once in the turn's own thread.
+    pub(crate) fn notice(&self, id: TurnId, kind: &str, body: &str) -> Result<(), Refusal> {
         let turn = self.turn(id)?;
-        let key = format!("{id}:prompt:{}", Digest::of(body.as_bytes()));
+        let key = format!("{id}:{kind}:{}", Digest::of(body.as_bytes()));
         let by = By::Aqua {
             person: turn.person,
             turn: turn.id,
@@ -1352,6 +1362,7 @@ impl Turns<'_, '_, '_> {
         let row = [
             ("turn", Value::Text(&id)),
             ("seq", integer(turn.seq.0)),
+            ("asked", integer(turn.asked.0)),
             ("fence", integer(turn.fence.get())),
             ("live", integer(turn.live.into())),
             ("shown", Value::Text(&turn.shown)),
@@ -1405,16 +1416,16 @@ fn looked(event: &TurnEvent) -> Option<&Picture> {
 /// A stored message as the brain of a turn asked beside `beside` is told it.
 /// What its person points at is on the canvas of the thread they named: one
 /// said aside may have been said beside another than the turn is.
-fn told(message: MessageRow, beside: Option<SharedThreadId>) -> Message {
+fn told(message: &MessageRow, beside: Option<SharedThreadId>) -> Message {
     match message.author {
         Author::Aqua => Message::Aqua {
-            body: message.body,
+            body: message.body.clone(),
             calls: Vec::new(),
         },
         Author::Person => Message::Person {
             id: message.id,
-            body: message.body,
-            points: message.pointing.map(|at| Pointed {
+            body: message.body.clone(),
+            points: message.pointing.clone().map(|at| Pointed {
                 at,
                 on: match message.beside {
                     None => Board::Own,
@@ -1423,7 +1434,9 @@ fn told(message: MessageRow, beside: Option<SharedThreadId>) -> Message {
                 },
             }),
         },
-        Author::Home => Message::Note { body: message.body },
+        Author::Home => Message::Note {
+            body: message.body.clone(),
+        },
     }
 }
 
@@ -1438,7 +1451,7 @@ fn asked(question: MessageRow) -> TurnEvent {
         }),
         _ => {
             let beside = question.beside;
-            TurnEvent::UserMessage(told(question, beside))
+            TurnEvent::UserMessage(told(&question, beside))
         }
     }
 }
