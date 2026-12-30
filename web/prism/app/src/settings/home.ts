@@ -6,6 +6,8 @@
 import { el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
 import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+import type { Me } from "../people.ts";
+import { type Drawn, viewed } from "./viewer.ts";
 
 /** What came of a call, as its person is told it. */
 const CAME_TO = {
@@ -49,19 +51,18 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
   return part("Limits", caps, over);
 }
 
-/** How this page's person stands by now, and what they may see by that: whoever administered this CYFR may do so no more, or somebody may have come to. */
-async function standing(ground: Ground, page: Page, known: Promise<void>, on: HTMLElement): Promise<void> {
+/** How `me` stands here, and an administrator what everybody is held to. */
+function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
-  await page.does(() => known, "How you stand here could not be read.");
-  const { me } = people;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
-  if (me) on.append(part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state })), ...(me.administrator ? [limits(ground, page)] : []));
+  const yours = part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state }));
+  return { parts: [yours, me.administrator && limits(ground, page)] };
 }
 
-export function home(ground: Ground, page: Page, known: Promise<void>): void {
+export function home(ground: Ground, page: Page, known: Promise<Me>): void {
   const { kernel } = ground;
-  const stands = el("div", { class: "setting-panels" });
+  const stands = viewed(ground, page, known, (me) => standing(ground, page, me));
   const decisions = page.list(
     async (before) => {
       const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
@@ -70,6 +71,5 @@ export function home(ground: Ground, page: Page, known: Promise<void>): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(stands, part("Decisions", decisions.element));
-  void standing(ground, page, known, stands);
+  page.add(stands.element, part("Decisions", decisions.element));
 }

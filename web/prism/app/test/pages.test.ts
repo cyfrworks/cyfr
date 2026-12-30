@@ -364,6 +364,47 @@ test("nobody is told that there is nothing here on a page that has something, wh
   assert.deepEqual(await shows(), administers);
 });
 
+test("what is an administrator's is shown on the home's own word alone, and goes where it does not say or refuses", async () => {
+  type Says = "administers" | "stands" | "nothing" | "refuses";
+  let says: Says = "administers";
+  const nowhere = refusal("not_found", "There is nothing here.", "not_found");
+  const { ground: on, kernel } = await ground({
+    "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says !== "stands")),
+    "settings.get": () => (says === "administers" ? reads("settings.get", {}) : nowhere),
+  });
+  const parts = (made: Page) => [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)];
+  const again = async (made: Page) => {
+    made.button("Try again").click();
+    for (let turn = 0; turn < 4; turn++) await settle();
+    return parts(made);
+  };
+  const [administers, stands] = [[["Your standing", "Limits", "Decisions"], false, []], [["Your standing", "Decisions"], true, []]];
+  // Its person administered this CYFR as Prism opened. The home does not say now.
+  says = "nothing";
+  const made = await shown(settings(on, "home"));
+  assert.deepEqual(parts(made), [["Decisions"], true, ["Try again in a moment."]]);
+  assert.equal(kernel.calls.some(([op]) => op === "settings.get"), false);
+  says = "stands";
+  assert.deepEqual(await again(made), stands);
+  // It says that they do, and refuses all the same: it is asked once more, and then only as they ask.
+  says = "refuses";
+  kernel.calls.length = 0;
+  const refused = await shown(settings(on, "home"));
+  assert.deepEqual(parts(refused), [["Decisions"], false, ["Your CYFR did not say what you may see here."]]);
+  assert.deepEqual(kernel.calls.filter(([op]) => op !== "decision.list").map(([op]) => op), ["athanor.get", "settings.get", "athanor.get", "settings.get"]);
+  says = "administers";
+  assert.deepEqual(await again(refused), administers);
+});
+
+test("the registries everybody uses are changed by whoever the home says administers it, and by nobody it does not say that of", async () => {
+  let says: (() => unknown) = () => athanor(true);
+  const { ground: on } = await ground({ "athanor.get": () => says() });
+  const offers = async () => (await shown(settings(on, "registries"))).tagged("summary").some(({ textContent }) => textContent === words("registry.offer").title);
+  assert.equal(await offers(), true);
+  says = () => refusal("busy", "Try again in a moment.");
+  assert.equal(await offers(), false);
+});
+
 test("limits that cannot be read say so where they stand, and not over the page", async () => {
   const { ground: on } = await ground({ "settings.get": refusal("busy", "Try again in a moment.") });
   const made = await shown(settings(on, "home"));
