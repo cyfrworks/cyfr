@@ -69,8 +69,11 @@ const HANDOFF = "cyfr.handoff";
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 /** Why what was signed is not used: its call was made in another session, is no longer kept, and is never made. */
 const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
+/** Why the home takes no answer for a card that is over, however it ended: its words say how. */
+export const OVER = "card_settled";
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */
-export const ELSEWHERE_DONE = () => refused("conflict", "done_elsewhere", "This was done in another window.");
+export const DONE_ELSEWHERE = "done_elsewhere";
+export const ELSEWHERE_DONE = () => refused("conflict", DONE_ELSEWHERE, "This was done in another window.");
 
 
 const held = <Value>(store: Store, key: string) => (parsed(() => store.getItem(key) ?? "") ?? undefined) as Value | undefined;
@@ -333,7 +336,9 @@ export class Confirmations {
    * not hold is not settled here: it stays open for the tab that does. Nor
    * is one whose call was made in another session. Whether it is late is
    * the home's to say. Resolves to the call, what its card was called and
-   * what it was answered, or to why the card was not settled.
+   * what it was answered, or to why the card was not settled. A card that
+   * was over before this signature came is one of those: it ran out, was
+   * taken back, or was answered in another window, which makes its call.
    */
   async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; title?: string; outcome: Outcome }> {
     if (this.#dropped.has(card)) return { outcome: { refusal: SESSION_CHANGED() } };
@@ -341,16 +346,13 @@ export class Confirmations {
     if (!kept) return { outcome: { refusal: elsewhere() } };
     const { session_id: _, deadline: __, title, ...asked } = kept;
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
-    if ("refusal" in settled && settled.refusal.reason !== "card_settled") {
-      // A card there is none of is signed no more: its call is kept no longer. One that only changed, or that the home could not answer for now, may be signed yet.
-      if (settled.refusal.class === "not_found") this.forget(card);
+    if ("refusal" in settled) {
+      // A card there is none of, or that is over, is signed no more: its call is kept no longer, and is not made again, since the home would ask anew for one whose card ended unsigned. One that only changed, or that the home could not answer for now, may be signed yet.
+      if (settled.refusal.class === "not_found" || settled.refusal.reason === OVER) this.forget(card);
       return { outcome: settled };
     }
-    // A card that was answered already may have been signed in another window, which makes the call or has made it. The home says which, as the call is made.
     const outcome = await this.#again(card, asked);
     this.forget(card);
-    // It was over unsigned, as one that ran out or was taken back: what the home said of the card says why.
-    if ("refusal" in settled && "refusal" in outcome && outcome.refusal.reason === "confirmation_not_signed") return { outcome: settled };
     return { asked, ...(title === undefined ? {} : { title }), outcome };
   }
 

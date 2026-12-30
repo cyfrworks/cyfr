@@ -1022,16 +1022,14 @@ test("the home alone says what is late: whatever the browser's clock says, a sig
     page.hearing();
     // What nobody came back for is thrown away once its card's deadline is past, by the only clock there is here. What they came back for is not.
     assert.deepEqual(Object.keys(kept()).sort(), clock < 0 ? [CARD, ...Object.keys(others)].sort() : [CARD, "card_01a09fee-045b-770b-b745-a62792bb8702"].sort(), String(clock));
-    void page.signed(CARD, 3, "c2lnbmVk");
+    const signing = page.signed(CARD, 3, "c2lnbmVk");
     const settled = later.sent.at(-1) as Json;
     assert.deepEqual([settled.op, settled.args.card], ["system.settle", CARD], String(clock));
-    // The home says what became of it. What it could not answer for now is kept. A card that ran out is said so in the home's words, its call is confirmed by nobody, and it is kept no longer.
+    // The home says what became of it. What it could not answer for now is kept. A card that ran out was never signed: it is said so in the home's words, its call is not made again, since the home would raise a new card for it, and it is kept no longer.
     const expired = { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" };
     later.say({ t: "ret", id: settled.id, refusal: clock < 0 ? { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } : expired });
-    await settle();
-    if (clock >= 0) later.say({ t: "ret", id: later.sent.at(-1)?.id, refusal: { class: "conflict", reason: "confirmation_not_signed", message: "This was not confirmed.", stage: "fresh" } });
-    await settle();
-    assert.deepEqual([keeps(store, CARD), later.sent.filter(({ t }) => t === "call").length], clock < 0 ? [true, 1] : [false, 2], String(clock));
+    assert.deepEqual((await signing).outcome, { refusal: clock < 0 ? { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } : expired }, String(clock));
+    assert.deepEqual([keeps(store, CARD), later.sent.filter(({ t }) => t === "call").map(({ op }) => op)], [clock < 0, ["system.settle"]], String(clock));
   }
 });
 
@@ -1078,16 +1076,13 @@ test("two windows wait for one card: whichever makes the call makes it once, and
     assert.deepEqual([a.calls().length, b.calls().length, a.store.getItem("cyfr.waiting"), b.store.getItem("cyfr.waiting")], [3, 2, "{}", "{}"], first);
   }
 
-  // Both went to sign. The second to come back finds its card answered already, and its call carried out.
+  // Both went to sign. The second to come back finds its card answered already. The window that answered it makes the call: this one makes none, says what the home said of the card, and keeps nothing.
   const [a, b] = [await window_("k1"), await window_("k2")];
   const late = b.page.signed(CARD, 3, "c2lnbmVk");
   await settle();
   b.home.say({ t: "ret", id: b.last().id, refusal: answered });
-  await settle();
-  assert.deepEqual(b.calls().slice(-1), [["program.update", "k2", CARD]]);
-  b.home.say({ t: "ret", id: b.last().id, refusal: used });
   const { outcome } = await late;
-  assert.deepEqual(["refusal" in outcome && outcome.refusal.reason, b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], ["done_elsewhere", "{}", true]);
+  assert.deepEqual([outcome, b.calls().slice(-1), b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], [{ refusal: answered }, [["system.settle", b.calls().at(-1)?.[1], undefined]], "{}", true]);
 });
 
 test("once every card that waits was heard of, a call kept for a card that is not among them is kept no longer", async () => {

@@ -19,8 +19,10 @@ use prima::json::{self, Document, Float, MAX_SAFE_INTEGER, Value};
 use prima::locus::host_api::CallFields;
 use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
+use prima::mac::Field;
 use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
+use prima::seal::{self, IV_BYTES, Unsealable};
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, MacScheme,
@@ -1452,5 +1454,34 @@ proptest! {
         let read = secret::from_wire(&mut wire);
         prop_assert!(wire.iter().all(|byte| *byte == 0));
         prop_assert!(read.eq_ct(&prima::Secret::new(a)));
+    }
+}
+
+proptest! {
+    /// A sealed value opens under its own key, label and fields, and under no
+    /// others.
+    #[test]
+    fn a_value_opens_only_as_what_it_was_sealed_for(
+        [key, other] in any::<[[u8; 32]; 2]>(),
+        iv in any::<[u8; IV_BYTES]>(),
+        plain in bytes(),
+        generation in 0..=MAX_SAFE_INTEGER,
+    ) {
+        prop_assume!(key != other);
+        let [key, other] = [key, other].map(secret::Secret::new);
+        let fields = [Field::Text("a"), Field::Integer(generation)];
+        let sealed = seal::seal(&key, "label", &fields, &plain, &iv).unwrap();
+        prop_assert_eq!(sealed.len(), seal::sealed_len(plain.len()));
+        let opens = |key: &secret::Secret<[u8; 32]>, label: &str, fields: &[Field<'_>]| {
+            seal::open(key, label, fields, &sealed).map(|opened| opened.to_vec())
+        };
+        prop_assert_eq!(opens(&key, "label", &fields), Ok(plain));
+        prop_assert_eq!(opens(&other, "label", &fields), Err(Unsealable));
+        prop_assert_eq!(opens(&key, "other", &fields), Err(Unsealable));
+        prop_assert_eq!(opens(&key, "label", &fields[..1]), Err(Unsealable));
+        let cut = seal::open(&key, "label", &fields, &sealed[..sealed.len() - 4]);
+        prop_assert_eq!(cut, Err(Unsealable));
+        let unwritten = seal::seal(&key, "label", &[Field::Text("a b")], b"", &iv);
+        prop_assert!(unwritten.is_err());
     }
 }

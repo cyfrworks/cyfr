@@ -415,20 +415,20 @@ test("one ledger counts what is on the graphics card, and what would pass it rel
   assert.deepEqual([DESK.ledger_bytes, HAND.ledger_bytes], [512 * MiB, 192 * MiB]);
   const ledger = new Ledger(HAND.ledger_bytes);
   const released: string[] = [];
-  const release = (scene: string) => void released.push(scene);
-  assert.ok(ledger.reserve("yard", 80 * MiB, release) && ledger.reserve("hall", 60 * MiB, release) && ledger.reserve("lab", 40 * MiB, release));
+  const release = (scene: string) => () => void released.push(scene);
+  assert.ok(ledger.reserve("yard", 80 * MiB, release("yard")) && ledger.reserve("hall", 60 * MiB, release("hall")) && ledger.reserve("lab", 40 * MiB, release("lab")));
   ledger.viewed("yard");
   // The hall was looked at longest ago: it goes first, and that is enough.
-  assert.equal(ledger.reserve("lab", 30 * MiB, release), true);
+  assert.equal(ledger.reserve("lab", 30 * MiB, release("lab")), true);
   assert.deepEqual([released, ledger.total, ledger.of("lab"), ledger.of("hall")], [["hall"], 150 * MiB, 70 * MiB, 0]);
   // What would not fit even alone is not made, and nothing is released for it.
-  assert.equal(ledger.reserve("yard", 193 * MiB, release), false);
+  assert.equal(ledger.reserve("yard", 193 * MiB, release("yard")), false);
   assert.deepEqual([released, ledger.total], [["hall"], 150 * MiB]);
   // What fits only once every other scene is gone releases them all, and never the scene that asks.
-  assert.equal(ledger.reserve("lab", 100 * MiB, release), true);
+  assert.equal(ledger.reserve("lab", 100 * MiB, release("lab")), true);
   assert.deepEqual([released, ledger.total, ledger.of("lab")], [["hall", "yard"], 170 * MiB, 170 * MiB]);
-  assert.equal(ledger.reserve("lab", 23 * MiB, release), false);
-  assert.equal(ledger.reserve("lab", Number.NaN, release), false);
+  assert.equal(ledger.reserve("lab", 23 * MiB, release("lab")), false);
+  assert.equal(ledger.reserve("lab", Number.NaN, release("lab")), false);
   ledger.release("lab");
   assert.equal(ledger.total, 0);
 });
@@ -570,12 +570,41 @@ test("the ledger gives back what was taken for something that was never made, an
   const ledger = new Ledger(DESK.ledger_bytes);
   const released: string[] = [];
   const MiB = 1024 * 1024;
-  assert.ok(ledger.reserve("yard", 200 * MiB, () => {}) && ledger.reserve("hall", 150 * MiB, () => {}) && ledger.reserve("lab", 100 * MiB, () => {}));
+  const release = (scene: string) => () => void released.push(scene);
+  assert.ok(ledger.reserve("yard", 200 * MiB, release("yard")) && ledger.reserve("hall", 150 * MiB, release("hall")) && ledger.reserve("lab", 100 * MiB, release("lab")));
   ledger.free("lab", 40 * MiB);
   ledger.free("lab", 999 * MiB);
   assert.deepEqual([ledger.of("lab"), ledger.total], [0, 350 * MiB]);
   ledger.viewed("yard");
   // In a hand it holds 192 MiB: the scene looked at longest ago goes, and then the next, until what is left fits.
-  ledger.shrink(HAND.ledger_bytes, (scene) => void released.push(scene));
+  ledger.shrink(HAND.ledger_bytes);
   assert.deepEqual([ledger.limit, released, ledger.total], [192 * MiB, ["hall", "lab", "yard"], 0]);
+});
+
+test("the ledger lets go of what is not on the screen before what is, of nothing that is still being made, and of nothing at all where that would not be enough", () => {
+  const ledger = new Ledger(100);
+  const released: unknown[] = [];
+  const release = (holder: unknown) => () => void released.push(holder);
+  const [made, making, near] = [{}, {}, {}];
+  assert.ok(ledger.reserve(made, 30, release("made"), "unseen") && ledger.reserve(near, 30, release("near"), "none") && ledger.reserve(making, 30, undefined, "unseen"));
+  // What is only near the screen takes free room alone, and what is on it only the room of what is not.
+  assert.deepEqual([ledger.reserve({}, 11, undefined, "none"), ledger.reserve({}, 41, undefined, "unseen"), ledger.reserve("yard", 71)], [false, false, false]);
+  assert.deepEqual([released, ledger.total], [[], 90]);
+  const other = {};
+  assert.deepEqual([ledger.reserve(other, 40, undefined, "unseen"), released, ledger.total], [true, ["near"], 100]);
+  // It is let go of once it is made and somebody needs its room, and hears of room that comes.
+  let eased = 0;
+  ledger.eased = () => void eased++;
+  ledger.settles(making, release("making"));
+  ledger.unseen(making);
+  ledger.unseen(making);
+  assert.deepEqual([eased, ledger.reserve({}, 30, undefined, "unseen"), released], [2, true, ["near", "making"]]);
+  // Only its owner gives back what was taken for it, and once.
+  ledger.release(other);
+  ledger.release(other);
+  ledger.release(near);
+  assert.equal(ledger.total, 60);
+  // A smaller screen lets go of all it may, and what is still being made goes on.
+  ledger.shrink(10);
+  assert.deepEqual([released.at(-1), ledger.total], ["made", 30]);
 });

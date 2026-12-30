@@ -104,6 +104,18 @@ export class FakeStore {
 /** Whether the tab keeps a call for `card`, to make again once the card is signed. */
 export const keeps = (store: FakeStore, card: string): boolean => Object.hasOwn(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), card);
 
+/** Sends the form open in `dialog` as its person does: by a press of its key. */
+export function send(dialog: FakeElement): void {
+  const key = dialog.querySelectorAll("button").find((made) => made.getAttribute("type") === "submit");
+  if (key && !key.disabled) key.click();
+}
+
+/** A guard for where no guard is tried: time passes by more than its wait whenever it looks. */
+export const unguarded = () => {
+  let now = 0;
+  return () => (now += 1000);
+};
+
 /** Lets every promise that is ready run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -245,6 +257,12 @@ export class FakeElement {
 
   click(): void {
     if (!this.disabled) this.dispatch("click");
+  }
+
+  /** Whether every field under this form that has to be filled in is. */
+  reportValidity(): boolean {
+    const asked = (field: FakeElement) => (field as unknown as { required?: boolean }).required ?? field.attributes.has("required");
+    return this.querySelectorAll("input, select").every((field) => field.disabled || !asked(field) || field.value !== "");
   }
 
   focus(): void {

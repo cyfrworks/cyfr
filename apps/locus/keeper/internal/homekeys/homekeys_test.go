@@ -103,7 +103,7 @@ func TestAHomeIsWhatTheKeeperSaysItIs(t *testing.T) {
 	keys, c := keysOf(k)
 	c.advances(7 * time.Second)
 	for what, a := range map[string]answer{
-		"known": says(keyHex), "unknown": refuses(protocol.CodeUnknownHome), "a file nobody could read": refuses(protocol.CodeUnavailable),
+		"known": says(keyHex), "unknown": refuses(protocol.CodeUnknownHome), "a file not as it should be": refuses(protocol.CodeUnreadHome), "a file nobody could read": refuses(protocol.CodeUnavailable),
 		"a channel lost": {err: keeperclient.ErrChannelLost}, "another reply": {reply: protocol.NewAssigned("")}, "no key": says("0a"), "nothing": {},
 	} {
 		type got struct {
@@ -132,7 +132,11 @@ func TestAHomeIsWhatTheKeeperSaysItIs(t *testing.T) {
 				t.Errorf("%s: %v, said at %v, %v", what, g.known.Key, g.known.Said, g.err)
 			}
 		case "unknown":
-			if !errors.Is(g.err, ErrUnknown) || !g.known.Key.Zero() {
+			if !errors.Is(g.err, ErrUnknown) || errors.Is(g.err, ErrUnread) || !g.known.Key.Zero() {
+				t.Errorf("%s: %v, %v", what, g.known.Key, g.err)
+			}
+		case "a file not as it should be":
+			if !errors.Is(g.err, ErrUnknown) || !errors.Is(g.err, ErrUnread) || !g.known.Key.Zero() {
 				t.Errorf("%s: %v, %v", what, g.known.Key, g.err)
 			}
 		default:
@@ -226,7 +230,7 @@ func TestAHomeIsKnownUntilTheKeeperSaysOtherwise(t *testing.T) {
 	for what, c := range map[string]struct {
 		last answer
 		why  string
-	}{"its file gone": {refuses(protocol.CodeUnknownHome), Gone}, "another key": {says(anotherHex), Another}} {
+	}{"its file gone": {refuses(protocol.CodeUnknownHome), Gone}, "its file not as it should be": {refuses(protocol.CodeUnreadHome), Unread}, "another key": {says(anotherHex), Another}} {
 		t.Run(what, func(t *testing.T) {
 			k := keeper{make(chan asked)}
 			keys, now := keysOf(k)
