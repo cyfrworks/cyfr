@@ -5737,6 +5737,70 @@ test("what was changed elsewhere meanwhile is said, and what was filled in is st
   assert.equal(kernel.asked("registry.inspect").length, 1);
 });
 
+test("a version of one's own is published by a second press at its button, to the digest the first press read, and signed outside CYFR first where its namespace is held to a key", async () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const at = "https://registry.cyfr.run";
+  let toSign = false;
+  let refuses: Json | undefined;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry: named }: Json) => ({ entry: { entry: named.split(":").slice(0, 2).join(":"), active: "1.0.0", versions: [{ version: "1.0.0", digest, origin: "built", stored_at: 1 }, { version: "0.9.0", digest, origin: "pulled", stored_at: 1 }] } }),
+    "entry.publish": (args: Json) => (args.public ? (refuses ?? { published: { entry: args.entry, registry: at, digest } }) : { unpublished: { entry: args.entry, registry: at, digest, notice: "Anyone can get this.", to_sign: toSign } }),
+  });
+  // What is called local is offered no publishing, and says how it comes to be publishable.
+  const local = await shown(entry(on, "r:local.weather"));
+  assert.deepEqual([local.tagged("button").filter(({ textContent }) => textContent === "Publish this").length, local.textContent.includes("What is called local never leaves this CYFR.")], [0, true]);
+
+  // Of one's own under a namespace, only what was built or made here is: not what came from a registry.
+  const made = await shown(entry(on, "r:alice.weather"));
+  const buttons = () => made.tagged("button").filter((one) => (one as Json).says?.startsWith("Publish this") || one.textContent === "Publish this" || one.textContent.startsWith("Make it public"));
+  assert.equal(buttons().length, 1);
+  const publish = buttons()[0] as Page;
+  const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");
+  const press = async () => (publish.click(), settle());
+  // The first press sends nothing: it reads where the release would go, and says that and what cannot be taken back at the button.
+  await press();
+  assert.deepEqual(kernel.asked("entry.publish"), [{ entry: "r:alice.weather:1.0.0" }]);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at}. Anyone can get it from the registry, and what they got cannot be taken back.`);
+  await press();
+  assert.deepEqual(kernel.asked("entry.publish").at(-1), { entry: "r:alice.weather:1.0.0", registry: at, public: true, digest });
+  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at}.`));
+
+  // Held to a key here: the first press says how its digest is signed, and takes the signature for the next.
+  toSign = true;
+  const before = kernel.asked("entry.publish").length;
+  await press();
+  assert.deepEqual([kernel.asked("entry.publish").length, note()], [before + 1, ""]);
+  const lines = made.tagged("pre").map(({ textContent }) => textContent).find((text) => text.includes("cosign attest-blob")) ?? "";
+  assert.ok(lines.includes(`{"sha256":"${"a".repeat(64)}"}`) && lines.includes("--statement release.json --bundle release.sigstore.json --new-bundle-format") && !lines.includes("sha256:"), lines);
+  const field = made.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Signature") as Page;
+  // Pressed with nothing pasted, it asks for it again and sends nothing as public.
+  await press();
+  assert.equal(kernel.asked("entry.publish").filter(({ public: is }: Json) => is).length, 1);
+  const pasted = made.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Signature") as Page;
+  assert.notEqual(field, undefined);
+  pasted.value = ' {"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"} ';
+  await press();
+  assert.match(note(), /^Make it public: press againVersion 1\.0\.0 goes to https:\/\/registry\.cyfr\.run, with your signature beside it\. /);
+  // What the home refuses of a signature is said in a publisher's words, and the signature stays to be mended.
+  refuses = refusal("signature_refused", "This is not signed by the key its namespace is held to.", "forbidden");
+  await press();
+  assert.ok(made.textContent.includes("This signature is not by the key the namespace is held to, or not of this digest."));
+  assert.equal((made.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Signature") as Page).value.includes("sigstore"), true);
+  refuses = undefined;
+  await press();
+  await press();
+  assert.deepEqual(kernel.asked("entry.publish").at(-1), { entry: "r:alice.weather:1.0.0", registry: at, public: true, digest, signature: '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}' });
+  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at}, signed.`));
+  // A key that is not sent to publish, and no key at all, are said as what to store and choose.
+  toSign = false;
+  for (const [reason, says] of [["destination_mismatch", "is not sent to publish"], ["registry_credential_missing", "Publishing needs a publishing key."], ["signature_not_published", "its signature is not beside it yet. Publish it again to finish."]] as const) {
+    refuses = refusal(reason, "The home's own words.");
+    await press();
+    await press();
+    assert.ok(made.textContent.includes(says), reason);
+  }
+});
+
 test("every reason a registry is refused for is told with what to do, and in the home's words where no catalog file has it", async () => {
   for (const [reason, says] of Object.entries(REFUSED)) {
     // What happened, and then what to do.

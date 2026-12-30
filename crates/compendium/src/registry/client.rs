@@ -159,9 +159,20 @@ pub(super) fn bearer() -> Placement {
     Placement::declared("authorization: Bearer {}")
 }
 
-/// What of these the person of a pull can do something about.
+/// What of these the person of a pull or of a publication can do something
+/// about.
 #[cfg(test)]
 pub(super) const MET: &[Refusal] = &[
+    NOT_YOURS,
+    TAKEN,
+    NOT_AS_SHOWN,
+    BUILD_VERSION,
+    BUNDLE_VERSION,
+    KEEPS_NO_SIGNATURES,
+    NOT_LET,
+    NOT_TAKEN,
+    SIGNATURES_FULL,
+    SIGNATURE_NOT_PUBLISHED,
     NEVER_LOCAL,
     NO_ADDRESS,
     ADDRESS_REFUSED,

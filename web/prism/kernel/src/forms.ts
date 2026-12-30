@@ -46,6 +46,8 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
       return "CYFR compares signatures with it and sends it nowhere. Nobody can read it back.";
     case "oauth":
       return "You sign in at the provider. What it allows is used at the addresses you name. The card shows where its tokens come from.";
+    case "registry":
+      return "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.";
     case "oauth_client":
       return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${location.origin}/auth/oauth/callback`;
     default:
@@ -177,6 +179,10 @@ export class Forms {
     const place = el("p", { role: "status" });
     const provider = line({ maxlength: "80", placeholder: "openai.com" });
     const seen = el("input", { type: "checkbox" });
+    /** Whether a registry's is a publishing key: it is sent to put something there, and not to read alone. */
+    const publishes = el("input", { type: "checkbox" });
+    const reads = KINDS.registry[1] ?? "";
+    const puts = `${reads}, POST, PUT`;
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
     const scopes = line();
     const at = choice([]);
@@ -216,7 +222,7 @@ export class Forms {
       const of = chosen();
       // What is asked for no more is kept nowhere.
       for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
-      [bundled, seen.checked, methods.value, isTheirs] = [[], false, KINDS[of][1] ?? "", false];
+      [bundled, seen.checked, publishes.checked, methods.value, isTheirs] = [[], false, false, KINDS[of][1] ?? "", false];
       offer();
       provider.required = of === "oauth_client";
       this.status.textContent = "";
@@ -226,7 +232,7 @@ export class Forms {
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
-        registry: () => [field("Secret", secret), ...goes()],
+        registry: () => [field("Secret", secret), ...goes(), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
         oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes, with a space between)", scopes)],
         oauth_client: () => [field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)],
       };
@@ -234,7 +240,7 @@ export class Forms {
       if (of === "bundle") another();
       if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
     };
-    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods)]);
+    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value, publishes.checked] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods), ["POST", "PUT"].every((method) => (to.methods as string[]).includes(method))]);
     /** Has the form say what is so of a credential that is there: all of it but what it holds. */
     const opens = ({ destination, placement: there, client, ...its }: Held) => {
       [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
@@ -247,6 +253,7 @@ export class Forms {
       says();
     };
     seen.addEventListener("change", says);
+    publishes.addEventListener("change", () => void (methods.value = publishes.checked ? puts : reads));
     kind.addEventListener("change", asks);
     hosts.addEventListener("input", offer);
     placement.addEventListener("input", () => {

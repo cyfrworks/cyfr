@@ -262,6 +262,31 @@ operations:
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
+    refuses:
+      - credentials_unavailable
+      - local_stays_home
+      - not_yours_to_publish
+      - publishing_refused
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_keeps_no_signatures
+      - registry_missing
+      - registry_not_chosen
+      - registry_unavailable
+      - registry_unreachable
+      - release_changed
+      - release_not_taken
+      - signature_missing
+      - signature_not_published
+      - signature_refused
+      - signature_version_refused
+      - signatures_full
+      - version_not_published
+      - version_published
     args:
       type: object
       additionalProperties: false

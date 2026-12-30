@@ -754,7 +754,9 @@ test("each kind of credential is asked for what it is made of, and stored as tha
     ["api_key", ["Secret", ...goes, ...shown], (form) => (secret(form), (form.field("Provider").value = " openai.com "), void ((form.field("Code") as Json).checked = true)), { value: SECRET }, { provider: "openai.com", disclosable: true }],
     ["chat", ["Secret", ...goes], (form) => (secret(form), void (form.field("Sent as").value = "/bot{}")), { value: SECRET }, { placement: "/bot{}" }],
     ["signing", ["Secret"], secret, { value: SECRET }, nowhere],
-    ["registry", ["Secret", ...goes], secret, { value: SECRET }, { destination: { ...typed.destination, methods: ["GET", "HEAD"], paths: [] } }],
+    ["registry", ["Secret", ...goes, "It is a publishing key"], secret, { value: SECRET }, { destination: { ...typed.destination, methods: ["GET", "HEAD"], paths: [] } }],
+    // A publishing key is sent to put something there too.
+    ["registry", ["Secret", ...goes, "It is a publishing key"], (form) => (secret(form), ((form.field("It is a publishing key") as Json).checked = true), void form.field("It is a publishing key").dispatch("change")), { value: SECRET }, { destination: { ...typed.destination, methods: ["GET", "HEAD", "POST", "PUT"], paths: [] } }],
     [
       "bundle",
       ["Name of this secret", "Secret", "Provider (optional)"],
@@ -967,7 +969,9 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   seen.checked = true;
   field("Code").dispatch("change");
   assert.equal(says(), "CYFR sends it to the addresses you name. Code that you allow on a card sees it, and can send it anywhere it may reach.");
-  for (const kind of ["chat", "registry"]) assert.equal((choose(kind), says()), kept, kind);
+  assert.equal((choose("chat"), says()), kept);
+  // A registry's says which key gets entries and which publishes them.
+  assert.equal((choose("registry"), says()), "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.");
   for (const [kind, said] of [
     ["bundle", "Code that you allow on a card can send it anywhere it may reach. CYFR sends it nowhere itself."],
     ["signing", "sends it nowhere"],
