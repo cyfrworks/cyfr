@@ -92,24 +92,26 @@ func (c *headConn) Read(p []byte) (int, error) {
 	if len(c.next) == 0 && c.over {
 		return c.Conn.Read(p)
 	}
-	from := c.next
-	if len(from) == 0 {
-		b := make([]byte, headReadBytes)
-		n, err := c.Conn.Read(b)
-		if n == 0 {
+	n := copy(p, c.next)
+	c.next = c.next[n:]
+	if n == 0 {
+		// Into what it is asked with: one that waits holds nothing for it.
+		var err error
+		if n, err = c.Conn.Read(p[:min(len(p), headReadBytes)]); n == 0 {
 			return 0, err
 		}
-		from = b[:n]
 	}
-	n := min(len(p), len(from))
 	if !c.over {
-		n = c.takes(from[:n])
+		whole := c.takes(p[:n])
 		if c.held > fetchHeadBytes {
 			return 0, errLongHead
 		}
+		if whole < n {
+			c.next = append(append([]byte(nil), p[whole:n]...), c.next...)
+			n = whole
+		}
 	}
-	copy(p, from[:n])
-	if c.next = from[n:]; len(c.next) == 0 {
+	if len(c.next) == 0 {
 		c.next = nil
 	}
 	return n, nil
@@ -172,7 +174,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 			heads = &headConn{Conn: conn}
 			return heads, nil
 		}
-		t := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+		t := secures(conn, host, req.buffer)
 		hctx, cancel := context.WithTimeout(ctx, connectTimeout)
 		defer cancel()
 		if err := t.HandshakeContext(hctx); err != nil {
@@ -183,6 +185,10 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		heads = &headConn{Conn: t}
 		return heads, nil
 	}
+	above := req.buffer
+	if pin.Scheme == "https" {
+		above = headReadBytes
+	}
 	transport := &http.Transport{
 		Proxy:                  nil,
 		DialContext:            func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
@@ -191,7 +197,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		DisableCompression:     true,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxResponseHeaderBytes: fetchHeadBytes,
-		ReadBufferSize:         req.buffer,
+		ReadBufferSize:         above,
 		WriteBufferSize:        headReadBytes,
 	}
 	defer transport.CloseIdleConnections()

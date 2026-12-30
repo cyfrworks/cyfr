@@ -176,6 +176,12 @@ func (s *relayState) fetchFrame(f runnerwire.Frame, room *request) (error, bool)
 		if far {
 			defer func() { <-s.p.Shared.far }()
 		}
+		// One of too much waits until others of its runner's are over.
+		place, ok := s.places.Ask(ctx, request.places())
+		if !ok {
+			return "timeout"
+		}
+		defer place.Return()
 		return s.pinnedFetch(ctx, ft.re, b, request)
 	})
 	return nil, false
@@ -810,6 +816,20 @@ func names(pin pinned.Pin, uri network.URI) bool {
 		return false
 	}
 	return network.Downcase(unbracket(pin.Host)) == network.Downcase(unbracket(*uri.Host))
+}
+
+// securedPlaces is how many of its runner's places a fetch over https has, of which
+// there are runnerwire.MaxFetches: TLS holds as much of one as all the rest does
+// (tlsHolds), less what an attached fetch holds, which has no connection of its own here
+// and no place, and waits for none. So the most that a runner's fetches hold, whatever
+// they are, is that many over http.
+const securedPlaces = 2
+
+func (r *pinnedRequest) places() int64 {
+	if r.pin.Scheme == "https" {
+		return securedPlaces
+	}
+	return 1
 }
 
 const (

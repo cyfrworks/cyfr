@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
@@ -230,6 +231,8 @@ type relayState struct {
 	fetches  map[uint64]*fetch
 	far      int // how many of its fetches are far
 	workers  sync.WaitGroup
+	// places are those of the fetches that have a connection (pinnedRequest.places).
+	places *count.Count
 	// turn is whose turn it is to hand the runner a piece (inTurn).
 	turn chan struct{}
 	// unread is what came with what the relay is at.
@@ -247,7 +250,7 @@ func startRelay(p RelayParams) *relay {
 	r := &relay{in: newMailbox[relayIn](), done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &relayState{r: r, p: p, ctx: ctx, attempts: map[string]*bound{}, calls: map[*poster]bool{},
-		fetches: map[uint64]*fetch{}, turn: make(chan struct{}, 1),
+		fetches: map[uint64]*fetch{}, places: count.New(runnerwire.MaxFetches), turn: make(chan struct{}, 1),
 		out: newMailbox[outgoing](), flushed: make(chan struct{})}
 	writing, stop := context.WithCancel(context.Background())
 	go s.writes(writing)

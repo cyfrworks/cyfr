@@ -347,6 +347,10 @@ SERVICE_SLACK = 15 * 1024 * 1024
 # sends, and its connection, 22,583 bytes measured; and its goroutines' stacks, 27,136 measured.
 FETCH_BYTES = MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"] + 23 * 1024
 FETCH_STACKS = 28 * 1024
+# What TLS holds of a fetch over https beside that at the most (secured.go, tlsHolds), and
+# what an attached fetch holds, which has no connection here, 14 kB measured.
+TLS_BYTES = 72 * 1024
+ATTACHED_BYTES = 15 * 1024
 # What the piece a runner is handed holds: its bytes, their base64 in its frame, and
 # the frame as the keeper's client writes it.
 PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
@@ -424,11 +428,13 @@ def service_allowance(fetches, runners, relays):
 def at_the_fullest(idle):
     """All that Go holds of the role's process with every runner there can be at every call and fetch it may have, each
     at its most and none of it taken, `idle` being what a role that served nobody yet has."""
-    fetches = RUNNERS * MAX_FETCHES
+    # A fetch over https has two of its runner's places (fetch.go, securedPlaces), and an attached one none.
+    every = FETCH_BYTES + FETCH_STACKS
+    fetches = max(MAX_FETCHES * every, MAX_FETCHES // 2 * (every + TLS_BYTES + ATTACHED_BYTES))
     return {
         "the pieces its runners are handed": RUNNERS * PIECE_HELD,
         "their calls": RUNNERS * MAX_CALLS * (CALL_BYTES + CALL_STACK),
-        "their fetches": fetches * (FETCH_BYTES + FETCH_STACKS) + FAR_AT_ONCE * FAR_READS,
+        "their fetches": RUNNERS * fetches + FAR_AT_ONCE * FAR_READS,
         "what they ask, on its way": MEMORY["bodies"],
         "their homes' streams, unread": RUNNERS * UNREAD_BYTES,
         "what comes of them, and their lines that have not ended": RUNNERS * (CONNECTION_BYTES + LINE_BYTES),
