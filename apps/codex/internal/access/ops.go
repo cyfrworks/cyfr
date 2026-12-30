@@ -13,7 +13,7 @@ import (
 )
 
 func (e *Engine) doStart(ctx context.Context, cause string, health time.Duration) (Receipt, error) {
-	if err := e.requireLock(); err != nil {
+	if err := e.take(ctx, true); err != nil {
 		return Receipt{}, err
 	}
 	// The start a hold owes is this one: the hold closes once it has
@@ -95,7 +95,7 @@ func (e *Engine) unfinished() (Receipt, bool, error) {
 const holdOp = "hold"
 
 func (e *Engine) hold(cause string) error {
-	if err := e.requireLock(); err != nil {
+	if err := e.take(context.Background(), true); err != nil {
 		return err
 	}
 	j, err := e.readJournal()
@@ -145,7 +145,7 @@ func (e *Engine) forgetFailedHolds() {
 }
 
 func (e *Engine) doStop(ctx context.Context, cause string, all bool) (Receipt, error) {
-	if err := e.requireLock(); err != nil {
+	if err := e.take(ctx, true); err != nil {
 		return Receipt{}, err
 	}
 	ctx = context.WithoutCancel(ctx)

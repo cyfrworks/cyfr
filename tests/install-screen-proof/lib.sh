@@ -806,8 +806,10 @@ home_answers() { guest_ssh "curl -sf --max-time 5 $HOME_AT/ | grep -q '/_k/[0-9a
 # GUEST_DIR/RECORD (runs.txt): the teller ends and starts again when it has had
 # nothing to do.
 home_runs() {
-  guest_root_out "for n in \$(seq 1 30); do
-      runs=\$(docker ps --filter label=com.docker.compose.project=cyfr --format '{{.Label \"com.docker.compose.service\"}}' | sort | paste -sd ' ')
+  guest_root_out "project=\$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' /home/proof/cyfr/.env 2>/dev/null || true)
+    project=\${project:-cyfr}
+    for n in \$(seq 1 30); do
+      runs=\$(docker ps --filter \"label=com.docker.compose.project=\$project\" --format '{{.Label \"com.docker.compose.service\"}}' | sort | paste -sd ' ')
       [ \"\$runs\" != 'cyfrd locus locus-guard teller' ] || exit 0
       sleep 2
     done
@@ -842,7 +844,9 @@ token_in_no_file() {
 left_as_it_is() {
   guest_root_out '
     set -eu
-    for of in /home/proof/cyfr $(docker volume ls -q --filter label=com.docker.compose.project=cyfr | sort | xargs -r docker volume inspect -f "{{.Mountpoint}}"); do
+    project=$(sed -n "s/^COMPOSE_PROJECT_NAME=//p" /home/proof/cyfr/.env 2>/dev/null || true)
+    project=${project:-cyfr}
+    for of in /home/proof/cyfr $(docker volume ls -q --filter "label=com.docker.compose.project=$project" | sort | xargs -r docker volume inspect -f "{{.Mountpoint}}"); do
       echo "$of:"
       cd "$of"
       find . -printf "%p %y %s %m %U:%G %l\n" | LC_ALL=C sort

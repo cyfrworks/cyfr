@@ -244,6 +244,8 @@ A version of a tincture holds its pages, not all that a build tool made them fro
 
 An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. An order whose person was let in no more ends as `abandoned` as soon as they are let in again. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk or its person's storage has no room for ends as `storage_depleted` or `storage_quota_reached`, also where the room goes as it is stored, and is not built again for that.
 
+An order keeps the place of what ordered it among the home's outbox records (`compendium_orders.record`). One whose person's account was closed after that ends as `abandoned` and stores nothing, whether it waits or runs as that happens, and whether the account is closed still or served again as somebody comes to it. It takes no place of one that is ordered anew (`ExecutionFences::asked_by`, [Sanctum](sanctum.md) §4.7).
+
 ### 4.9 Seed loading
 
 The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.1.0), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.

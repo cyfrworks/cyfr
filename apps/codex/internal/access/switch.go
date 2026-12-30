@@ -358,7 +358,7 @@ func switchDigest(r SwitchRequest) string {
 }
 
 func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error) {
-	if err := e.requireLock(); err != nil {
+	if err := e.take(ctx, true); err != nil {
 		return Receipt{}, err
 	}
 	if _, err := e.readEnv(); err != nil {

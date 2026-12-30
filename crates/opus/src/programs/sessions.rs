@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, AthanorTx, Head, Lane, OutboxRecord, RecordKind, ScopedTx, WriteTx};
+use arca::{AthanorGrant, AthanorTx, Head, Lane, OutboxRecord, RecordKind, ScopedTx, Tx, WriteTx};
 use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, RunId, StandingId};
 use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
@@ -106,6 +106,15 @@ where
     F: for<'x> Fn(&WriteTx<'x>) -> Result<AthanorGrant<'x>, Refusal> + Send + Sync + 'static,
 {
     Arc::new(enter)
+}
+
+/// Whose the session is, and what it goes on as.
+fn claimed(live: &Live) -> (PersonId, Execution) {
+    let claim = Execution::Run {
+        run: live.id,
+        attempt: live.generation(),
+    };
+    (live.person, claim)
 }
 
 /// A session somebody asks for.
@@ -241,9 +250,10 @@ pub(super) fn settle_anywhere(
         run: id,
         attempt: of.generation,
     };
-    // What it was started by may act no more, and that is no reason to
-    // leave it open: ending it takes away and gives nothing.
-    match opus.sanctum.enter_execution(tx, of.person, claim, None) {
+    // What it was started by may act no more, or its person's account was
+    // closed since, and that is no reason to leave it open: ending it takes
+    // away and gives nothing.
+    match opus.sanctum.looks_after(tx, of.person, claim) {
         Ok(grant) => settle(&opus.held, tx, &tx.athanor(&grant), id, over),
         Err(why) if undecided(&why) => Err(why),
         Err(_) => {
@@ -324,12 +334,16 @@ impl Opus {
             let rows = tx.athanor(&owner);
             written_down(&rows)?;
             let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
-            // What was let go of, and whose end nobody wrote down yet, does
-            // not count.
+            // What was let go of, or may go on no more, and whose end nobody
+            // wrote down yet, does not count.
             for live in opus.held.all() {
-                if live.server == program.server
-                    && let Some(ended) = live.over()
-                {
+                if live.server != program.server {
+                    continue;
+                }
+                if live.over().is_none() && !opus.still_stands(tx, &live)? {
+                    live.finds(Over::RIGHT_ENDED);
+                }
+                if let Some(ended) = live.over() {
                     settle(&opus.held, tx, &rows, live.id, ended)?;
                 }
             }
@@ -414,6 +428,7 @@ impl Opus {
                 Ok(packs) => {
                     let nonce = nonce()?;
                     *lock(&live.packs) = packs;
+                    self.may_start(live).await?;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
                     let open = Open {
@@ -506,14 +521,41 @@ impl Opus {
         }
     }
 
+    /// Whether what the session goes on by stands still, whoever uses it now:
+    /// one from before its person's account was closed is not theirs to go on
+    /// with once they are back.
+    fn still_stands<'x>(&self, tx: &impl Tx<'x>, live: &Live) -> Result<bool, Refusal> {
+        let (person, claim) = claimed(live);
+        match self.sanctum.enter_execution(tx, person, claim, None) {
+            Ok(_) => Ok(!live.right.is_cancelled()),
+            Err(why) if undecided(&why) => Err(why),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Asks that once more before anything is started for it, since making it
+    /// ready takes its time, and ends it where it may go on no more.
+    async fn may_start(&self, live: &Live) -> Result<(), Refusal> {
+        let (sanctum, (person, claim)) = (self.sanctum.clone(), claimed(live));
+        let entered = self.sanctum.store().read(move |tx| {
+            let entered = sanctum.enter_execution(tx, person, claim, None);
+            entered.map(drop)
+        });
+        match entered.await {
+            Ok(()) if !live.right.is_cancelled() => Ok(()),
+            Err(why) if undecided(&why) => Err(why),
+            _ => {
+                self.ends(live, Over::RIGHT_ENDED).await;
+                Err(over(live.over()))
+            }
+        }
+    }
+
     /// Enters the rows of whoever answers for the session, for as long as it
     /// goes on and they are let in.
     pub(super) fn as_session(&self, live: &Live) -> Enter {
-        let (sanctum, person, run) = (self.sanctum.clone(), live.person, live.id);
-        let attempt = live.generation();
-        entering(move |tx| {
-            sanctum.enter_execution(tx, person, Execution::Run { run, attempt }, None)
-        })
+        let (sanctum, (person, claim)) = (self.sanctum.clone(), claimed(live));
+        entering(move |tx| sanctum.enter_execution(tx, person, claim, None))
     }
 
     /// Has the rows say that the session ended so, unless it was found to
@@ -565,13 +607,23 @@ impl Opus {
         let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
             let owner = enter(tx)?;
             let program = stands(&tx.athanor(&owner), id, by, of)?;
-            if let Some(live) = held.filter(|live| live.is_shared()) {
+            let Some(live) = held else {
+                return Ok(Some(tx.now().0));
+            };
+            if !opus.still_stands(tx, &live)? {
+                return Ok(None);
+            }
+            if live.is_shared() {
                 opus.may_still_have(tx, &owner, &program, &live, false)?;
             }
-            Ok::<_, Refusal>(tx.now().0)
+            Ok::<_, Refusal>(Some(tx.now().0))
         });
         let now = admitted.await?;
         let live = self.held.live(id).ok_or(SESSION_OVER)?;
+        let Some(now) = now else {
+            self.ends(&live, Over::RIGHT_ENDED).await;
+            return Err(over(live.over()));
+        };
         live.uses(now);
         Ok(live)
     }
@@ -595,6 +647,9 @@ impl Opus {
             let owner = enter(tx)?;
             let rows = tx.athanor(&owner);
             let program = stands(&rows, taken.id, Some(by), |_, _| true)?;
+            if !opus.still_stands(tx, &taken)? {
+                return Err(over(Some(&Over::RIGHT_ENDED)));
+            }
             if !opus.may_still_have(tx, &owner, &program, &taken, is_busy)? {
                 return Err(over(Some(&Over::RENEWED)));
             }
