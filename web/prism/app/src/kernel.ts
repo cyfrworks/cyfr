@@ -158,6 +158,11 @@ export class Kernel {
     return this.#ask({ t: "host", act }) as Promise<Filled>;
   }
 
+  /** Asks the kernel for its form for what the credential `entry` holds instead. */
+  replace(entry: string): Promise<Filled> {
+    return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;
+  }
+
   /** Asks to open a web page in a tab of its own, which its person allows in the kernel's bar. Resolves to whether they did. */
   async openLink(url: string): Promise<boolean> {
     return "opened" in ((await this.#ask({ t: "host", act: "open_link", arg: url })) as object);

@@ -52,6 +52,7 @@ const NOTES: DomainSpec = DomainSpec {
         table("note_tags", TableScope::Either),
         table("note_marks", TableScope::Either),
         table("note_offers", TableScope::Shared),
+        table("note_asks", TableScope::Shared),
         table("note_cursors", TableScope::Home),
         table("note_parked", TableScope::Home),
     ],
@@ -528,7 +529,7 @@ fn a_batch_is_found_by_the_key_of_its_rows() {
     let (db, plans) = (&engine.db, &engine.plans);
     let purges = plans.purges.values().flatten();
     let mut batches: Vec<_> = purges.map(|it| (it.table.name, it.sql.as_str())).collect();
-    assert_eq!(batches.len(), 6);
+    assert_eq!(batches.len(), 7);
     let [_, unrefer, reconcile] = plans.blobs.all();
     batches.push(("blobs", unrefer));
     for (table, sql) in batches {

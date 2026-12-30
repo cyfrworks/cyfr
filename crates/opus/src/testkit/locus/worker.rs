@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::locus::envelope::{self, Answer};
-use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
+use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half, admission_parts};
 use prima::locus::recipient::{Disclosed, runner_context, runner_statement};
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Root, Token, open_attempt_keys};
 use prima::{Generation, Secret};
@@ -261,7 +261,8 @@ impl Runner {
     }
 
     /// The runner of the child that `answer`, to an `admit_child` of this
-    /// one's, hands over: its attempt's keys open under this one's alone.
+    /// one's, hands over, what admits it and what is beside that as one: its
+    /// attempt's keys open under this one's alone.
     pub fn child(&self, answer: &Value) -> (Assignment, Self) {
         let text = |name: &str| answer.get(name).unwrap().as_text().unwrap().to_owned();
         let assignment = Assignment::read(&Token::from_wire(text("assignment"))).unwrap();
@@ -269,6 +270,7 @@ impl Runner {
         let (attempt, keys) = open_attempt_keys(&self.keys.seal, &sealed)
             .expect("the keys are sealed for the attempt that asked");
         assert_eq!(attempt, assignment.attempt);
+        assert_eq!(text("attempt"), attempt.attempt);
         let input = text("input");
         assert_eq!(assignment.input_digest, Digest::of(input.as_bytes()));
         let child = Self {
@@ -377,11 +379,30 @@ impl Runner {
             return Reply::Frames(read);
         }
         let text = String::from_utf8(body).unwrap();
-        let Ok(plain) = fields.open(&self.keys.seal, Half::Answer, &text) else {
+        let open = |half, sealed: &str| fields.open(&self.keys.seal, half, sealed);
+        let (admits, answer) = match admission_parts(&text) {
+            Some((admits, answer)) => (Some(admits), answer),
+            None => (None, text.as_str()),
+        };
+        let Ok(plain) = open(Half::Answer, answer) else {
             return Reply::Plain(status, text);
         };
         assert_eq!(status, 200);
+        assert!(admits.is_none() || callback == Callback::AdmitChild);
+        let mut beside = admits.map_or_else(Members::new, |admits| {
+            let plain = open(Half::Admits, admits).expect("sealed for the call");
+            let Answer::Ok(Value::Object(members)) = envelope::read_answer(&plain) else {
+                panic!("what admits a child is no answer")
+            };
+            members
+        });
         match envelope::read_answer(&plain) {
+            Answer::Ok(Value::Object(members)) if admits.is_some() => {
+                for (name, value) in members.iter() {
+                    beside.insert(name.to_owned(), value.clone());
+                }
+                Reply::Ok(Value::Object(beside))
+            }
             Answer::Ok(value) => Reply::Ok(value),
             Answer::Refused { error, fields } => Reply::Refused(error, fields),
             Answer::Lost => panic!("an answer of no wire"),

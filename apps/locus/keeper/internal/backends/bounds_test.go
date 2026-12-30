@@ -248,7 +248,7 @@ func TestAReaderThatWaitsForRoomHoldsNothing(t *testing.T) {
 	if got := r.c.Session(t, o, "recv", map[string]any{"session": id, "after": 2, "max_wait_ms": 0}); got.Body["dropped"] != 0.0 {
 		t.Fatalf("a reader past the second line answered %s", got.Raw)
 	}
-	r.setRoom(int64(locusroles.Backends.Memory.Answering))
+	r.setRoom(int64(*locusroles.Backends.Memory.Answering))
 	if got := answerWithin(t, read, "the reader that waited"); !strings.Contains(got.Raw, `"dropped":2,"lines":[{"seq":3,"text":"three"}]`) {
 		t.Fatalf("the reader that waited answered %s", got.Raw)
 	}

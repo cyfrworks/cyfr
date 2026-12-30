@@ -606,6 +606,12 @@ pub mod thread {
     pub struct TurnChange {
         pub id: ::prima::TurnId,
         pub state: TurnChangeState,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub why: Option<Unanswered>,
     }
     ::prima::object_only!(TurnChange);
     impl ::std::fmt::Debug for TurnChange {
@@ -619,6 +625,71 @@ pub mod thread {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Unanswered {
+        #[serde(rename = "key_missing")]
+        KeyMissing,
+        #[serde(rename = "key_elsewhere")]
+        KeyElsewhere,
+        #[serde(rename = "key_refused")]
+        KeyRefused,
+        #[serde(rename = "model_unknown")]
+        ModelUnknown,
+        #[serde(rename = "not_taken")]
+        NotTaken,
+        #[serde(rename = "too_much")]
+        TooMuch,
+        #[serde(rename = "model_unsure")]
+        ModelUnsure,
+        #[serde(rename = "told_to_wait")]
+        ToldToWait,
+        #[serde(rename = "provider_silent")]
+        ProviderSilent,
+        #[serde(rename = "nothing_said")]
+        NothingSaid,
+        #[serde(rename = "reagent_missing")]
+        ReagentMissing,
+        #[serde(rename = "reagent_off")]
+        ReagentOff,
+        #[serde(rename = "program_missing")]
+        ProgramMissing,
+        #[serde(rename = "program_not_ready")]
+        ProgramNotReady,
+        #[serde(rename = "program_signed_out")]
+        ProgramSignedOut,
+        #[serde(rename = "program_denied")]
+        ProgramDenied,
+        #[serde(rename = "folder_full")]
+        FolderFull,
+        #[serde(rename = "program_failed")]
+        ProgramFailed,
+        #[serde(rename = "program_unsure")]
+        ProgramUnsure,
+        #[serde(rename = "nobody_allowed")]
+        NobodyAllowed,
+        #[serde(rename = "run_stopped")]
+        RunStopped,
+        #[serde(rename = "no_room")]
+        NoRoom,
+        #[serde(rename = "nothing_runs")]
+        NothingRuns,
+        #[serde(rename = "spent")]
+        Spent,
+        #[serde(rename = "too_long")]
+        TooLong,
+        #[serde(rename = "fault")]
+        Fault,
+    }
+    ::prima::name_only!(Unanswered);
     /// What answers for `thread`. `cyfrd` binds each method to its name.
     pub trait ThreadHandlers: Send + Sync + 'static {
         /// Begin a thread of your own, for some work or with one of your crew.

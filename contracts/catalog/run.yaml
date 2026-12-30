@@ -109,6 +109,8 @@ operations:
         required: [run, uncertain]
         properties:
           run: { $ref: "#/$defs/Run" }
+          # What you had changed of the reagent's defaults as it began.
+          changes: { x-document: { maxBytes: 65536 } }
           # The beginning of what its function was called with, by name, as
           # JSON: one that ends in … went on. Its person alone is told, and no
           # turn. Nothing is kept of what a run of a turn was called with.

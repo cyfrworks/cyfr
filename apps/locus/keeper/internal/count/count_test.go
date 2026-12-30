@@ -74,67 +74,11 @@ func TestAnAskPastTheBoundOrItsContextIsRefusedAndHoldsNothing(t *testing.T) {
 	none.Return()
 }
 
-// An ask that leaves room is granted only while that much stays free
-// beside it, behind every ask that leaves none, and one past the bound with
-// what it leaves is refused at once.
-func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
-	c := New(100)
-	if _, ok := c.AskLeaving(context.Background(), 10, 91); ok {
-		t.Fatal("an ask past the bound with what it leaves was granted")
-	}
-	held, _ := c.Ask(context.Background(), 50)
-	leaving := make(chan *Grant)
-	go func() { g, _ := c.AskLeaving(context.Background(), 30, 30); leaving <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.leaving.Len() == 1 })
-	// A plain ask that fits is granted ahead of it.
-	ctx, cancel := context.WithTimeout(context.Background(), bounded)
-	defer cancel()
-	plain, ok := c.Ask(ctx, 20)
-	if !ok || c.Held() != 70 {
-		t.Fatalf("a plain ask beside a waiting leaving one: %v, holding %d", ok, c.Held())
-	}
-	plain.Return()
-	select {
-	case <-leaving:
-		t.Fatal("an ask was granted without the room it leaves free beside it")
-	default:
-	}
-	// A plain ask that waits holds back every leaving one, even one that
-	// fits.
-	big := make(chan *Grant)
-	go func() { g, _ := c.Ask(context.Background(), 60); big <- g }()
-	waitFor(t, func() bool { return waits(c) == 1 })
-	small := make(chan *Grant)
-	go func() { g, _ := c.AskLeaving(context.Background(), 1, 1); small <- g }()
-	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.leaving.Len() == 2 })
-	held.Return()
-	g60 := granted(t, big)
-	select {
-	case <-small:
-		t.Fatal("a leaving ask was granted while a plain one waited")
-	case <-leaving:
-		t.Fatal("a leaving ask was granted while a plain one waited")
-	default:
-	}
-	g60.Return()
-	g30, g1 := granted(t, leaving), granted(t, small)
-	if c.Held() != 31 {
-		t.Fatalf("the leaving asks hold %d", c.Held())
-	}
-	g30.Return()
-	g1.Return()
-	ended, end := context.WithCancel(context.Background())
-	end()
-	if g, ok := c.AskLeaving(ended, 10, 10); !ok || g == nil {
-		t.Fatal("an ask asked without waiting that fits at once was refused")
-	}
-}
-
-// waits is how many plain asks wait, of every home and of none.
+// waits is how many asks wait, of every home and of none.
 func waits(c *Count) (n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, asks := range c.plain {
+	for _, asks := range c.asks {
 		n += asks.Len()
 	}
 	return n
@@ -233,8 +177,8 @@ func TestAHomeThatHasHadLeastHasTheNextTurn(t *testing.T) {
 	for _, it := range backlog {
 		granted(t, it.grants).Return()
 	}
-	if c.Held() != 0 || len(c.homes) != 0 || len(c.plain) != 0 {
-		t.Fatalf("every grant given back leaves %d, of %v, with %d homes waiting", c.Held(), c.homes, len(c.plain))
+	if c.Held() != 0 || len(c.homes) != 0 || len(c.asks) != 0 {
+		t.Fatalf("every grant given back leaves %d, of %v, with %d homes waiting", c.Held(), c.homes, len(c.asks))
 	}
 }
 
