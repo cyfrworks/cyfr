@@ -45,7 +45,7 @@ func TestNobodysWordCountsForAHomeThatHasARowHere(t *testing.T) {
 			t.Errorf("%s: it is %+v, and was %+v", state, is, before)
 		}
 		// It is had known elsewhere only while it is this node's to have.
-		if _, err := s.Draw(other, node("two").ID, "here", 0); (err == nil) != (state == Closed || state == Open) {
+		if _, _, err := s.Draw(other, node("two").ID, "here", nil); (err == nil) != (state == Closed || state == Open) {
 			t.Errorf("%s: it is had known elsewhere: %v", state, err)
 		}
 		must(t, s.Forgot(other, node("two").ID, "here"))
@@ -123,7 +123,7 @@ func TestAHomeIsKnownByTheWordOfWhomItWasSignedOverTo(t *testing.T) {
 		}
 		must(t, s.Untrust(n.d.ID()))
 		before, shown := boundAt(t, s, other), one.shown(n)
-		says := Credential{Home: other, Node: "here", By: n.c.ID(), Epoch: 20, Live: true, Opening: 30}
+		says := Credential{Home: other, Node: "here", By: n.c.ID(), Term: 1, Epoch: 20, Live: true, Opening: 30}
 		whose, err := s.Whose(other, "here", n.c.ID(), true, shown), s.Heed(says, n.c.Public(), true, shown)
 		if (whose == nil) != one.is || (err == nil) != one.is {
 			t.Errorf("%s: %v, and %v", what, whose, err)
@@ -170,8 +170,8 @@ func TestTheWordOfANodeThatIsTrustedNoMoreHoldsBackWhatIsKeptAlone(t *testing.T)
 			t.Errorf("with something kept: %v", err)
 		}
 	}
-	must(t, s.Heed(Credential{Home: other, Node: "here", By: b.ID(), Epoch: 4, Live: true}, b.Public(), false, nil))
-	if err := s.Heed(Credential{Home: other, Node: "here", By: b.ID(), Epoch: 4}, b.Public(), false, nil); !errors.As(err, new(*Behind)) {
+	must(t, s.Heed(Credential{Home: other, Node: "here", By: b.ID(), Term: 1, Epoch: 4, Live: true}, b.Public(), false, nil))
+	if err := s.Heed(Credential{Home: other, Node: "here", By: b.ID(), Term: 1, Epoch: 4}, b.Public(), false, nil); !errors.As(err, new(*Behind)) {
 		t.Errorf("no later epoch than before: %v", err)
 	}
 }
@@ -188,20 +188,20 @@ func TestAHomeComesToWhatIsHereByItsOwnNodesWordAlone(t *testing.T) {
 		live, kept bool
 		signs      bool
 		comes      bool
-		// epoch is that of what is written down once it is here, or 0 where nothing is.
-		epoch int64
+		// passes is whether it is written down once it is here that its word is what counts.
+		passes bool
 	}{
-		"nothing is here":                     {"", false, false, false, true, 0},
-		"nobody says whose it is":             {"", false, true, false, false, 0},
-		"its own node's":                      {"from", false, true, false, true, 5},
-		"its own node's, and it is known":     {"from", true, true, false, true, 5},
-		"another's":                           {"third", false, true, false, false, 5},
-		"another's that has signed it over":   {"third", false, true, true, true, 6},
-		"another has it known, with no disk":  {"third", true, false, false, false, 5},
-		"another had it known, with no disk":  {"third", false, false, false, false, 5},
-		"another had it, and signed it over":  {"third", false, false, true, true, 6},
-		"one that nobody trusts had it known": {"lost", false, false, false, true, 5},
-		"one that nobody trusts keeps it":     {"lost", false, true, true, false, 5},
+		"nothing is here":                     {"", false, false, false, true, false},
+		"nobody says whose it is":             {"", false, true, false, false, false},
+		"its own node's":                      {"from", false, true, false, true, false},
+		"its own node's, and it is known":     {"from", true, true, false, true, false},
+		"another's":                           {"third", false, true, false, false, false},
+		"another's that has signed it over":   {"third", false, true, true, true, true},
+		"another has it known, with no disk":  {"third", true, false, false, false, false},
+		"another had it known, with no disk":  {"third", false, false, false, false, false},
+		"another had it, and signed it over":  {"third", false, false, true, true, true},
+		"one that nobody trusts had it known": {"lost", false, false, false, true, false},
+		"one that nobody trusts keeps it":     {"lost", false, true, true, false, false},
 	} {
 		for _, way := range []string{"transfer", "standby"} {
 			s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
@@ -261,8 +261,8 @@ func TestAHomeComesToWhatIsHereByItsOwnNodesWordAlone(t *testing.T) {
 				continue
 			}
 			must(t, err)
-			if one.epoch == 6 {
-				if len(got) != 1 || got[0] != (Credential{Home: other, Node: "here", By: from.ID(), Epoch: 6, Opening: 4}) {
+			if one.passes {
+				if len(got) != 1 || got[0] != (Credential{Home: other, Node: "here", By: from.ID(), Term: 1, Silent: true}) {
 					t.Errorf("%s, by a %s: it holds %+v", what, way, got)
 				}
 			} else if !reflect.DeepEqual(got, before) {
@@ -288,7 +288,7 @@ func TestAHomeThatWentIsKnownHereByTheNextNodesWord(t *testing.T) {
 	must(t, errors.Join(s.Move(other, Removed), s.Remove(other), s.Heed(Credential{Home: other, Node: "here", By: from.ID(), Epoch: 3, Live: true}, from.Public(), false, nil), s.Add(row)))
 	for range 2 {
 		must(t, s.Follows(other, "here", to.ID(), 7))
-		if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: to.ID(), Epoch: 4, Opening: 7}) {
+		if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: to.ID(), Term: 1, Opening: 7}) {
 			t.Errorf("it is %+v", is)
 		}
 	}
@@ -340,6 +340,9 @@ func TestWhatWasHeededIsDoneWhileItCounts(t *testing.T) {
 		of.Epoch = epoch
 		while("of another epoch", of, new(*Behind))
 	}
+	of := was
+	of.Term = 1
+	while("of another term", of, new(*Behind))
 	must(t, s.Ended(other, "here"))
 	while("once it has ended", was, new(*Behind))
 	while("its end", withdrawn, nil)
@@ -351,7 +354,7 @@ func TestWhatWasHeededIsDoneWhileItCounts(t *testing.T) {
 	while("before all of it is gone", withdrawn, ErrOwn)
 	must(t, errors.Join(s.Follows(other, "here", one, 7), s.Remove(other)))
 	while("once it went back", withdrawn, new(*Behind))
-	if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: one, Epoch: 4, Opening: 7}) {
+	if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: one, Term: 1, Opening: 7}) {
 		t.Errorf("it is %+v", is)
 	}
 }

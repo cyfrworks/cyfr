@@ -52,7 +52,7 @@ func TestAnEpochIsHeededOnceAndNoEarlierOneAfterIt(t *testing.T) {
 	s = open(t, path)
 	behind(heeds(s, of, "one", 5, true), 6)
 	behind(heeds(s, of, "one", 6, true), 6)
-	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("one").ID, 6, false, 0}}) {
+	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("one").ID, 0, 6, false, 0, false}}) {
 		t.Errorf("it holds %+v", got)
 	}
 	// No other node that is trusted here says anything of it, by whichever epoch: not
@@ -74,7 +74,7 @@ func TestAnEpochIsHeededOnceAndNoEarlierOneAfterIt(t *testing.T) {
 	other("once it has ended")
 	must(t, heeds(s, of, "one", 7, true))
 	other("while it is live")
-	if is, there, err := s.Known(of, "here"); err != nil || !there || is != (Credential{of, "here", node("one").ID, 7, true, 0}) {
+	if is, there, err := s.Known(of, "here"); err != nil || !there || is != (Credential{of, "here", node("one").ID, 0, 7, true, 0, false}) {
 		t.Errorf("it is %+v, %v, %v", is, there, err)
 	}
 	if _, there, err := s.Known("ponmlkjihgfedcba", "here"); err != nil || there {
@@ -83,12 +83,12 @@ func TestAnEpochIsHeededOnceAndNoEarlierOneAfterIt(t *testing.T) {
 	if err := heeds(s, of, "three", 100, true); !errors.Is(err, ErrUntrusted) {
 		t.Errorf("a node that nobody trusts is heeded: %v", err)
 	}
-	if err := s.Heed(Credential{of, "here", node("one").ID, 100, true, 0}, public("two"), true, nil); !errors.Is(err, ErrUntrusted) {
+	if err := s.Heed(Credential{of, "here", node("one").ID, 0, 100, true, 0, false}, public("two"), true, nil); !errors.Is(err, ErrUntrusted) {
 		t.Errorf("a node by another's key is heeded: %v", err)
 	}
 	// A node that is trusted no more has nothing live, and whose the home was stays.
 	must(t, s.Untrust(node("one").ID))
-	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("one").ID, 7, false, 0}}) {
+	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{of, "here", node("one").ID, 0, 7, false, 0, false}}) {
 		t.Errorf("it holds %+v", got)
 	}
 	other("once its node is trusted no more")
@@ -130,37 +130,45 @@ func TestWhatIsSaidOfACredentialHasALaterEpochEachTime(t *testing.T) {
 	s := open(t, path)
 	trusts(t, s, "one")
 	own, at := home(1), node("one").ID
-	if _, err := s.Draw(own.ID, at, "here", 0); !errors.Is(err, ErrRemoved) {
+	if _, _, err := s.Draw(own.ID, at, "here", nil); !errors.Is(err, ErrRemoved) {
 		t.Errorf("of a home that is not here: %v", err)
 	}
 	must(t, s.Add(own))
-	if _, err := s.Draw(own.ID, node("two").ID, "here", 0); !errors.Is(err, ErrUntrusted) {
+	if _, _, err := s.Draw(own.ID, node("two").ID, "here", nil); !errors.Is(err, ErrUntrusted) {
 		t.Errorf("for a node that nobody trusts: %v", err)
 	}
-	draws := func(after, want int64) {
+	draws := func(heard *Behind, want Behind) {
 		t.Helper()
-		if epoch, err := s.Draw(own.ID, at, "here", after); err != nil || epoch != want {
-			t.Errorf("after %d it is %d, %v, and not %d", after, epoch, err, want)
+		if term, epoch, err := s.Draw(own.ID, at, "here", heard); err != nil || (Behind{term, epoch}) != want {
+			t.Errorf("after %v it is %d of term %d, %v, and not %v", heard, epoch, term, err, want)
 		}
 	}
-	draws(0, 1)
-	draws(0, 2)
-	draws(40, 41)
-	draws(7, 42)
-	if epoch, err := s.Withdraw(own.ID, at, 0); err != nil || epoch != 43 {
-		t.Errorf("its end is of %d, %v", epoch, err)
+	draws(nil, Behind{0, 1})
+	draws(nil, Behind{0, 2})
+	draws(&Behind{0, 40}, Behind{0, 41})
+	draws(&Behind{0, 7}, Behind{0, 42})
+	// The node counts in another term by now, or does again since its hostd.db was put back.
+	draws(&Behind{3, 0}, Behind{3, 1})
+	draws(nil, Behind{3, 2})
+	draws(&Behind{2, 9}, Behind{2, 10})
+	// There is no later one: it is told how far the node counts, or in which term.
+	draws(&Behind{2, MostEpoch - 2}, Behind{2, MostEpoch - 1})
+	draws(nil, Behind{2, 1})
+	draws(&Behind{0, 42}, Behind{0, 43})
+	if term, epoch, err := s.Withdraw(own.ID, at, nil); err != nil || (Behind{term, epoch}) != (Behind{0, 44}) {
+		t.Errorf("its end is of %d of term %d, %v", epoch, term, err)
 	}
-	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{own.ID, at, "here", 43, true, 0}}) {
+	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{own.ID, at, "here", 0, 44, true, 0, false}}) {
 		t.Errorf("before it is known to have ended it holds %+v", got)
 	}
 	must(t, s.Ended(own.ID, at))
 	must(t, s.Close())
 	s = open(t, path)
-	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{own.ID, at, "here", 43, false, 0}}) {
+	if got := credentials(t, s); !reflect.DeepEqual(got, []Credential{{own.ID, at, "here", 0, 44, false, 0, false}}) {
 		t.Errorf("it holds %+v", got)
 	}
-	draws(0, 44)
-	if _, err := s.Withdraw(own.ID, node("two").ID, 0); err == nil {
+	draws(nil, Behind{0, 45})
+	if _, _, err := s.Withdraw(own.ID, node("two").ID, nil); err == nil {
 		t.Error("one that never was is withdrawn")
 	}
 }
@@ -222,19 +230,23 @@ func TestAnOperatorSaysWhoseAHomeIsHere(t *testing.T) {
 		if was, err := s.Unbind(of, "here", two); err != nil || was.By != node("one").ID {
 			t.Errorf("it was %+v, %v", was, err)
 		}
-		if is := boundAt(t, s, of); is != (Credential{of, "here", node("one").ID, 5, false, 0}) {
+		if is := boundAt(t, s, of); is != (Credential{of, "here", node("one").ID, 0, 5, false, 0, false}) {
 			t.Errorf("it is %+v", is)
 		}
 	}
 	must(t, s.Rebind(of, "here", two))
-	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 1, false, 0}) {
+	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 1, 0, false, 0, true}) {
 		t.Errorf("it is counted on from what the node before said: %+v", is)
 	}
-	must(t, heeds(s, of, "two", 7, true))
+	behind := new(Behind)
+	if err := heeds(s, of, "two", 7, true); !errors.As(err, &behind) || *behind != (Behind{Term: 1}) {
+		t.Errorf("it is heeded in the term before: %v", err)
+	}
+	must(t, s.Heed(Credential{Home: of, Node: "here", By: two, Term: 1, Epoch: 7, Live: true}, public("two"), true, nil))
 	// It is that one's by now, and neither changes anything.
 	_, err := s.Unbind(of, "here", two)
 	must(t, errors.Join(err, s.Rebind(of, "here", two)))
-	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 7, true, 0}) {
+	if is := boundAt(t, s, of); is != (Credential{of, "here", two, 1, 7, true, 0, false}) {
 		t.Errorf("it is %+v", is)
 	}
 	own := home(1)
@@ -249,19 +261,25 @@ func TestAnOperatorSaysWhoseAHomeIsHere(t *testing.T) {
 	}
 }
 
-// A node says of its own home the greatest epoch there is. That is no more than its own matter:
-// whoever's the home is after it, by what was signed, by coming here or by the operator, is
-// counted anew, and heeded. So is that very node, once the operator says so.
-func TestAnEpochThatLeavesNoLaterOneIsNobodyElsesMatter(t *testing.T) {
-	const of, most = "abcdefghijklmnop", MostEpoch - 1
+// Whatever a node says while its word counts, by whichever epoch and opening, is no more than its
+// own matter: whoever's the home is after it, by what was signed, by coming here or by the
+// operator, begins the next term, counts from the start, and may say as much as it likes. What
+// was said before is not heeded again by that, not even of the same node once the home is its
+// own again. So the operator helps that very node too.
+func TestWhatANodeSaysIsNoMatterOfTheNextOnes(t *testing.T) {
+	const of = "abcdefghijklmnop"
 	for what, next := range map[string]func(t *testing.T, s *Store, one, two *identity.Key) (by *identity.Key, shown [][]byte){
 		"it is signed over": func(t *testing.T, _ *Store, one, two *identity.Key) (*identity.Key, [][]byte) {
-			return two, [][]byte{signed(t, one, of, two.ID(), 4)}
+			return two, [][]byte{signed(t, one, of, two.ID(), 1<<50)}
+		},
+		"nothing is kept, and it is trusted no more": func(t *testing.T, s *Store, one, two *identity.Key) (*identity.Key, [][]byte) {
+			must(t, s.Untrust(one.ID()))
+			return two, nil
 		},
 		"it comes here from the next": func(t *testing.T, s *Store, one, two *identity.Key) (*identity.Key, [][]byte) {
 			row, by := home(1), transfer("t1", of)
 			row.ID, row.State, row.Replicated, by.From, by.To = of, Moving, true, two.ID(), "here"
-			must(t, s.Expect(row, true, [][]byte{signed(t, one, of, two.ID(), 4)}, by, two.Public()))
+			must(t, s.Expect(row, true, [][]byte{signed(t, one, of, two.ID(), 1<<50)}, by, two.Public()))
 			return two, nil
 		},
 		"it was here, and went": func(t *testing.T, s *Store, _, two *identity.Key) (*identity.Key, [][]byte) {
@@ -275,57 +293,137 @@ func TestAnEpochThatLeavesNoLaterOneIsNobodyElsesMatter(t *testing.T) {
 			must(t, errors.Join(err, s.Rebind(of, "here", two.ID())))
 			return two, nil
 		},
-		"the operator says that it is that node's still": func(t *testing.T, s *Store, one, _ *identity.Key) (*identity.Key, [][]byte) {
-			_, err := s.Unbind(of, "here", one.ID())
-			must(t, errors.Join(err, s.Rebind(of, "here", one.ID())))
-			return one, nil
-		},
 	} {
-		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-		keys := signers(t, s, 2)
-		one, two := keys[0], keys[1]
-		says := func(by *identity.Key, epoch int64, live bool, shown [][]byte) error {
-			return s.Heed(Credential{Home: of, Node: "here", By: by.ID(), Epoch: epoch, Live: live, Opening: 3}, by.Public(), true, shown)
-		}
-		must(t, s.Heed(Credential{Home: of, Node: "here", By: one.ID(), Epoch: 1, Live: true}, one.Public(), false, nil))
-		must(t, says(one, most, false, nil))
-		if err := says(one, most, true, nil); !errors.As(err, new(*Behind)) {
-			t.Errorf("%s: its own node says so again: %v", what, err)
-		}
-		by, shown := next(t, s, one, two)
-		if err := says(by, 5, true, shown); err != nil {
-			t.Errorf("%s: whoever has it is not heeded: %v, where it is %+v", what, err, boundAt(t, s, of))
-		}
-		if is := boundAt(t, s, of); is.By != by.ID() || is.Epoch != 5 {
-			t.Errorf("%s: it is %+v", what, is)
+		for _, short := range []int64{1, 2, 3, 4} {
+			path := filepath.Join(t.TempDir(), "hostd.db")
+			s := open(t, path)
+			keys := signers(t, s, 3)
+			one, two, three := keys[0], keys[1], keys[2]
+			kept := what != "nothing is kept, and it is trusted no more"
+			says := func(by *identity.Key, term, epoch int64, live bool, shown [][]byte) error {
+				return s.Heed(Credential{Home: of, Node: "here", By: by.ID(), Term: term, Epoch: epoch, Live: live, Opening: 11}, by.Public(), kept, shown)
+			}
+			must(t, s.Heed(Credential{Home: of, Node: "here", By: one.ID(), Epoch: 1, Live: true, Opening: 1 << 50}, one.Public(), false, nil))
+			must(t, says(one, 0, MostEpoch-short, false, nil))
+			by, shown := next(t, s, one, two)
+			// It begins as any does that has yet to hear which term it is.
+			behind := new(Behind)
+			if err := says(by, 0, 1, true, shown); !errors.As(err, &behind) || *behind != (Behind{Term: 1}) {
+				t.Errorf("%s, %d before the end: it is not told where to begin: %v", what, short, err)
+			}
+			must(t, s.Close())
+			s = open(t, path)
+			for epoch := int64(1); epoch < 9; epoch++ {
+				if err := says(by, 1, epoch, epoch%2 > 0, shown); err != nil {
+					t.Errorf("%s, %d before the end: epoch %d of whoever has it is not heeded: %v, where it is %+v", what, short, epoch, err, boundAt(t, s, of))
+				}
+			}
+			// What it said in another term is not heeded, and nor is the one before.
+			for _, epoch := range []int64{1, 99, MostEpoch - 1} {
+				for _, term := range []int64{0, 2} {
+					if err := says(by, term, epoch, true, shown); !errors.As(err, new(*Behind)) {
+						t.Errorf("%s: epoch %d of term %d is heeded: %v", what, epoch, term, err)
+					}
+				}
+				if err := says(one, 0, epoch, true, shown); err == nil {
+					t.Errorf("%s: the one before is heeded", what)
+				}
+			}
+			if is := boundAt(t, s, of); is != (Credential{of, "here", by.ID(), 1, 8, false, 11, false}) {
+				t.Errorf("%s: it is %+v", what, is)
+			}
+			// A home that was to come here does not after all.
+			for _, row := range transfers(t, s) {
+				row.State = TransferAbandoned
+				must(t, errors.Join(s.MoveTransfer(row), s.Move(of, Removed), s.Remove(of)))
+			}
+			// It signs the home over after its own opening, and the next begins the next term.
+			on := [][]byte{signed(t, by, of, three.ID(), 11)}
+			if err := says(three, 0, 1, true, on); !errors.As(err, &behind) || *behind != (Behind{Term: 2}) {
+				t.Errorf("%s: whom the next one signed it over to: %v", what, err)
+			}
+			must(t, says(three, 2, 1, true, on))
 		}
 	}
 }
 
-// A node said that its home was open by an opening that there never was, and is lost. The next
-// is the operator's to name, and is counted by its own openings once it has said one: what it
-// signs then counts. What it signed before it said any does not.
-func TestAnOpeningThatNeverWasIsTheNextNodesNoMore(t *testing.T) {
+// A node has no later epoch left for its own home. Its operator is not helped by saying whose
+// the home is before that, and is then: the node begins the next term, and what it said is of
+// the one before. It is known by the same as it was meanwhile.
+func TestTheOperatorHasANodeCountAnew(t *testing.T) {
 	const of = "abcdefghijklmnop"
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-	keys := signers(t, s, 3)
-	one, two, three := keys[0], keys[1], keys[2]
-	must(t, s.Heed(Credential{Home: of, Node: "here", By: one.ID(), Epoch: 1, Live: false, Opening: 1 << 50}, one.Public(), false, nil))
-	must(t, s.Rebind(of, "here", two.ID()))
-	third := func(opening int64) error {
-		return s.Heed(Credential{Home: of, Node: "here", By: three.ID(), Epoch: 9, Live: true, Opening: opening}, three.Public(), true, [][]byte{signed(t, two, of, three.ID(), opening)})
+	one := signers(t, s, 1)[0]
+	says := func(term, epoch int64) error {
+		return s.Heed(Credential{Home: of, Node: "here", By: one.ID(), Term: term, Epoch: epoch, Live: true, Opening: 7}, one.Public(), true, nil)
 	}
-	if err := third(7); !errors.As(err, new(*Elses)) {
-		t.Errorf("what the second signed long ago counts: %v", err)
+	rebinds := func(want Credential) {
+		t.Helper()
+		_, err := s.Unbind(of, "here", one.ID())
+		must(t, errors.Join(err, s.Rebind(of, "here", one.ID())))
+		if is := boundAt(t, s, of); is != want {
+			t.Errorf("it is %+v", is)
+		}
 	}
-	must(t, s.Heed(Credential{Home: of, Node: "here", By: two.ID(), Epoch: 2, Live: false, Opening: 8}, two.Public(), true, nil))
-	if is := boundAt(t, s, of); is.Opening != 8 {
-		t.Errorf("it is of opening %d", is.Opening)
+	must(t, s.Heed(Credential{Home: of, Node: "here", By: one.ID(), Epoch: 1}, one.Public(), false, nil))
+	must(t, says(0, MostEpoch-2))
+	rebinds(Credential{of, "here", one.ID(), 0, MostEpoch - 2, true, 7, false})
+	must(t, says(0, MostEpoch-1))
+	rebinds(Credential{of, "here", one.ID(), 1, 0, true, 7, false})
+	if err := says(0, MostEpoch-1); !errors.As(err, new(*Behind)) {
+		t.Errorf("it is heeded in the term before: %v", err)
 	}
-	if err := third(7); !errors.As(err, new(*Elses)) {
-		t.Errorf("what the second signed before counts: %v", err)
+	must(t, says(1, 1))
+}
+
+// The operator says whose a home is that is known here, or of which something is kept here and
+// nothing says whose. Until that node says itself of which opening the home is there, no handover
+// that it signed counts, whatever opening the node before had said, and whatever is shown: a
+// node that it had handed the home to once has no say here. After it did, one that is from
+// before does not count, and what it signs since does.
+func TestWhomTheOperatorNamesIsHeardBeforeWhatItSigned(t *testing.T) {
+	const of, own = "abcdefghijklmnop", 8
+	for before, opening := range map[string]int64{"nothing": -1, "none": 0, "an earlier one": 3, "the same": 7, "a later one": 20, "one that there never was": 1 << 50} {
+		path := filepath.Join(t.TempDir(), "hostd.db")
+		s := open(t, path)
+		keys := signers(t, s, 3)
+		one, two, three := keys[0], keys[1], keys[2]
+		term := int64(0)
+		if opening < 0 {
+			must(t, s.Bind(of, "here", two.ID()))
+		} else {
+			must(t, s.Heed(Credential{Home: of, Node: "here", By: one.ID(), Epoch: 1, Opening: opening}, one.Public(), false, nil))
+			must(t, s.Rebind(of, "here", two.ID()))
+			term = 1
+		}
+		third := func(when string, after int64, counts bool) {
+			t.Helper()
+			shown := [][]byte{signed(t, two, of, three.ID(), after)}
+			whose := s.Whose(of, "here", three.ID(), true, shown)
+			err := s.Heed(Credential{Home: of, Node: "here", By: three.ID(), Term: term + 1, Epoch: 1, Live: true, Opening: after + 1}, three.Public(), true, shown)
+			if counts && errors.Join(whose, err) != nil || !counts && (!errors.As(whose, new(*Elses)) || !errors.As(err, new(*Elses))) {
+				t.Errorf("after %s, %s: what the named one signed after opening %d: %v, and %v", before, when, after, whose, err)
+			}
+		}
+		for range 2 {
+			if is := boundAt(t, s, of); is != (Credential{of, "here", two.ID(), term, 0, false, 0, true}) {
+				t.Errorf("after %s it is %+v", before, is)
+			}
+			for _, after := range []int64{1, 3, 7, own, 21, 1<<50 + 1} {
+				third("before it is heard", after, false)
+			}
+			// It is so on the disk, and said again the operator's word changes nothing in it.
+			must(t, s.Close())
+			s = open(t, path)
+			must(t, s.Rebind(of, "here", two.ID()))
+		}
+		must(t, s.Heed(Credential{Home: of, Node: "here", By: two.ID(), Term: term, Epoch: 1, Opening: own}, two.Public(), true, nil))
+		if is := boundAt(t, s, of); is != (Credential{of, "here", two.ID(), term, 1, false, own, false}) {
+			t.Errorf("after %s, once it is heard, it is %+v", before, is)
+		}
+		third("once it is heard", own-1, false)
+		third("once it is heard", own, true)
 	}
-	must(t, third(8))
 }
 
 // A home that came here may keep something where it did, and may be known there still by what
@@ -342,7 +440,7 @@ func TestWhereAHomeKeepsSomethingComesWithIt(t *testing.T) {
 	}
 	// It is at the third still, and has let go of the fourth, since it was here before.
 	must(t, s.Inherit(h.ID, "here", []string{ids["three"], ids["four"]}))
-	epoch, err := s.Draw(h.ID, ids["three"], "here", 40)
+	_, epoch, err := s.Draw(h.ID, ids["three"], "here", &Behind{Epoch: 40})
 	must(t, errors.Join(err, s.Ended(h.ID, ids["four"])))
 	must(t, heeds(s, "ponmlkjihgfedcba", "one", 2, false))
 	for range 2 {
@@ -354,7 +452,7 @@ func TestWhereAHomeKeepsSomethingComesWithIt(t *testing.T) {
 			}
 		}
 		want := map[string]Credential{}
-		for _, c := range []Credential{{h.ID, ids["one"], "here", 1, true, 0}, {h.ID, ids["two"], "here", 1, true, 0}, {h.ID, ids["three"], "here", epoch, true, 0}, {h.ID, ids["nobody"], "here", 1, false, 0}} {
+		for _, c := range []Credential{{h.ID, ids["one"], "here", 0, 0, true, 0, false}, {h.ID, ids["two"], "here", 0, 0, true, 0, false}, {h.ID, ids["three"], "here", 0, epoch, true, 0, false}, {h.ID, ids["nobody"], "here", 0, 0, false, 0, false}} {
 			want[c.Node] = c
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -487,7 +585,7 @@ func TestAHomeIsAnothersUntilItIsHandedToThisNode(t *testing.T) {
 				t.Errorf("%s: it is a third's by its operator's word: %v", what, err)
 			}
 		}
-		if _, err := s.Draw(other, node("two").ID, "here", 0); (err == nil) != (one.state != Removed && one.state != Moving && one.state != Standby) {
+		if _, _, err := s.Draw(other, node("two").ID, "here", nil); (err == nil) != (one.state != Removed && one.state != Moving && one.state != Standby) {
 			t.Errorf("%s: this node has it be known elsewhere: %v", what, err)
 		}
 	}

@@ -680,12 +680,12 @@ func TestAHomeThatWentToAnotherNodeKeepsItsDisks(t *testing.T) {
 	asks := b.opened(home)
 	asks.is("where its disk is", asks.place(question{node: k.self}), placed, k)
 	now := k.credential(home, k)
-	if now.By != b.self || now.Epoch <= before.Epoch || !now.Live || now.Opening != b.lastOf(home) || !k.isKept(home) {
+	if now.By != b.self || now.Term <= before.Term || !now.Live || now.Opening != b.lastOf(home) || !k.isKept(home) {
 		t.Errorf("it is written down as %+v, after %+v, and kept: %v", now, before, k.isKept(home))
 	}
 	// Nothing that the node it left says is heeded any more, of any epoch.
 	for _, kind := range []string{asksRevoke, asksForget, asksProvision} {
-		text, err := a.says(k.self, kind, home, ask{Once: "x", Epoch: now.Epoch + 5, Handovers: [][]byte{signs(t, a, home, b.self, 3)}, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+		text, err := a.says(k.self, kind, home, ask{Once: "x", Term: now.Term, Epoch: now.Epoch + 5, Handovers: [][]byte{signs(t, a, home, b.self, 3)}, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
 		must(t, err)
 		if is, err := a.sent(k, text); err != nil || is.Is != others || k.credential(home, k) != now || k.knows(home) == "" {
 			t.Errorf("%s: it is answered %+v, %v", kind, is, err)
@@ -757,7 +757,7 @@ func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	}
 	for _, one := range []*node{b, c} {
 		for _, kind := range []string{asksForget, asksRevoke, asksProvision} {
-			text, err := one.says(k.self, kind, home, ask{Once: "x", Epoch: 99, Opening: 99, Handovers: old, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+			text, err := one.says(k.self, kind, home, ask{Once: "x", Term: is.Term, Epoch: 99, Opening: 99, Handovers: old, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
 			must(t, err)
 			if got, err := one.sent(k, text); err != nil || got.Is != others || k.credential(home, k) != is || !k.isKept(home) {
 				t.Errorf("%s by %s, with what was signed before it came back: %+v, %v", kind, one.name, got, err)
@@ -792,7 +792,7 @@ func TestANodeThatWasAwayGoesByWhatItHeardLast(t *testing.T) {
 			}
 			before := k.credential(home, k)
 			says := func() (reply, error) {
-				text, err := b.says(k.self, asksRevoke, home, ask{Once: "x", Epoch: 50, Opening: 4, Handovers: old})
+				text, err := b.says(k.self, asksRevoke, home, ask{Once: "x", Term: 1, Epoch: 50, Opening: 4, Handovers: old})
 				must(t, err)
 				return b.sent(k, text)
 			}
@@ -1046,7 +1046,7 @@ func TestAsManyHandoversAsThereAreFitAQuestion(t *testing.T) {
 	for range identity.MostHandovers {
 		shown = append(shown, signs(t, a, home, strings.Repeat("f", 32), 1<<53-1))
 	}
-	text, err := a.says(k.self, asksProvision, home, ask{Once: strings.Repeat("0", 32), Epoch: 1 << 52, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: 1 << 52, Processors: 1 << 10, Opening: 1 << 52, Handovers: shown})
+	text, err := a.says(k.self, asksProvision, home, ask{Once: strings.Repeat("0", 32), Term: 1 << 52, Epoch: 1 << 52, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: 1 << 52, Processors: 1 << 10, Opening: 1 << 52, Handovers: shown})
 	if must(t, err); len(text) > mostSaid {
 		t.Errorf("it takes %d bytes, and %d is the most", len(text), mostSaid)
 	}
@@ -1121,7 +1121,7 @@ func TestAnOperatorSaysWhoseAHomeIsWhereNoNodeCan(t *testing.T) {
 	if took := time.Since(began); took < locusdir.GoneWithin-100*time.Millisecond {
 		t.Errorf("it took %s, and its Locus has longer to end what it had", took)
 	}
-	if is := k.credential(home, k); is.By != b.self || is.Live || is.Epoch != 1 || k.knows(home) != "" || !k.isKept(home) {
+	if is := k.credential(home, k); is != (store.Credential{Home: home, Node: k.self, By: b.self, Term: 1, Silent: true}) || k.knows(home) != "" || !k.isKept(home) {
 		t.Errorf("it is written down as %+v, and known by %q", is, k.knows(home))
 	}
 	if all, _, _ := k.runs.reserved(""); all != 0 {
@@ -1163,52 +1163,119 @@ func TestAHomeIsRemovedThatWasAtANodeWhichIsGoneForGood(t *testing.T) {
 	must(t, a.Forget(t.Context(), home))
 }
 
-// A node says of its home an epoch that there is none of, in whatever it says: nothing is
-// written down of it, and nothing done. It says the greatest there is, and is lost: the home is
-// another's by the word of this node's operator, who has it placed here and what it keeps
-// deleted. No other node has a say in that by what it said before.
-func TestNoNodeHasASayInWhoseAHomeIsAfterIt(t *testing.T) {
+// A node says of its home an epoch or a term that there is none of, in whatever it says: nothing
+// is written down of it, and nothing done.
+func TestWhatIsOfNoEpochIsNotHeeded(t *testing.T) {
 	t.Parallel()
 	a, k := remote(t)
 	was := k.credential(home, k)
-	says := func(kind string, epoch int64) string {
-		t.Helper()
-		text, err := a.says(k.self, kind, home, ask{Once: "x", Epoch: epoch, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
-		must(t, err)
-		is, err := a.sent(k, text)
-		must(t, err)
-		return is.Is
-	}
 	for _, kind := range []string{asksProvision, asksReserve, asksRevoke, asksForget} {
-		for _, epoch := range []int64{-1 << 63, -1, 0, store.MostEpoch, 1<<53 - 1, 1<<63 - 1} {
-			if is := says(kind, epoch); is != failed || k.credential(home, k) != was || k.knows(home) != "" || !k.isKept(home) {
-				t.Errorf("%s of epoch %d is answered %s, and it is %+v", kind, epoch, is, k.credential(home, k))
+		for _, q := range []ask{{Epoch: -1 << 63}, {Epoch: -1}, {}, {Epoch: store.MostEpoch}, {Epoch: 1<<53 - 1}, {Epoch: 1<<63 - 1}, {Term: -1, Epoch: 9}, {Term: store.MostEpoch, Epoch: 9}, {Term: 1<<63 - 1, Epoch: 9}} {
+			q.Once, q.Secret, q.Memory, q.Processors = "x", control.Secret(strings.Repeat("0a", 32)), gib, 1
+			text, err := a.says(k.self, kind, home, q)
+			must(t, err)
+			if is, err := a.sent(k, text); err != nil || is.Is != failed || k.credential(home, k) != was || k.knows(home) != "" || !k.isKept(home) {
+				t.Errorf("%s of epoch %d of term %d is answered %+v, %v, and it is %+v", kind, q.Epoch, q.Term, is, err, k.credential(home, k))
 			}
 		}
 	}
-	if is := says(asksRevoke, store.MostEpoch-1); is != done {
-		t.Errorf("the greatest there is: %s", is)
+}
+
+// again is the home opened at the node of another, closed, and opened once more, after each of
+// the two was started again too, and then removed.
+func (n *node) again(t *testing.T, home string, k *node) {
+	t.Helper()
+	for _, when := range []string{"at first", "and again", "started again", "and once more"} {
+		if when == "started again" {
+			n.ends()
+			k.ends()
+			n.opens()
+			k.opens()
+		}
+		n.sees()
+		asks := n.opened(home)
+		asks.is(when, asks.place(question{node: k.self}), placed, k)
+		n.over(asks.opening)
+		n.settle(t.Context())
+		if k.knows(home) != "" || n.credential(home, k).Live {
+			t.Errorf("%s: it is over, and is known there still: %+v, and here %+v", when, k.credential(home, k), n.credential(home, k))
+		}
 	}
-	// The node itself says nothing later, and is told what does.
-	a.sees()
-	asks := a.opened(home)
-	asks.is("its own node", asks.place(question{node: k.self}), unavailable, nil)
-	a.over(asks.opening)
-	if err := a.erases(t.Context(), seat{home, k.self}); err == nil || !strings.Contains(err.Error(), "`cyfr-hostd node rebind "+home+" "+a.self+"`") {
-		t.Errorf("why it is not deleted: %v", err)
-	}
-	b := begins(t, "b", 0)
-	b.has(home)
-	trust(t, b, k)
-	must(t, k.Rebind(t.Context(), home, b.self))
-	b.sees()
-	asks = b.opened(home)
-	asks.is("the one that the operator names", asks.place(question{node: k.self}), placed, k)
-	b.over(asks.opening)
-	b.settle(t.Context())
 	defer k.passes()()
-	must(t, b.Forget(t.Context(), home))
-	if k.isKept(home) {
-		t.Error("what it keeps is there still")
+	if err := n.Forget(t.Context(), home); err != nil || k.isKept(home) {
+		t.Errorf("what it keeps is not deleted: %v", err)
+	}
+}
+
+// A node says of its home an epoch a few short of the last there is, or that very one, and an
+// opening that there never was. Whoever has the home next is not told of it: it is counted from
+// the start, at both ends, and has the home placed and removed there as often as it likes.
+func TestTheNextNodeCountsFromTheStart(t *testing.T) {
+	t.Parallel()
+	for what, comes := range map[string]func(t *testing.T, a, b, k *node){
+		"it is signed over": func(t *testing.T, a, b, _ *node) { goes(t, home, a, b) },
+		"the operator says so": func(t *testing.T, a, b, k *node) {
+			b.has(home)
+			must(t, k.Rebind(t.Context(), home, b.self))
+		},
+		"it is signed over, and the operator says so too": func(t *testing.T, a, b, k *node) {
+			goes(t, home, a, b)
+			b.settle(t.Context())
+			must(t, k.Rebind(t.Context(), home, b.self))
+		},
+	} {
+		for _, short := range []int64{1, 2, 3, 4} {
+			t.Run(fmt.Sprintf("%s, %d before the end", what, short), func(t *testing.T) {
+				t.Parallel()
+				a, k := remote(t)
+				b := begins(t, "b", 0)
+				trust(t, b, k)
+				text, err := a.says(k.self, asksRevoke, home, ask{Once: "x", Epoch: store.MostEpoch - short, Opening: a.lastOf(home)})
+				must(t, err)
+				if is, err := a.sent(k, text); err != nil || is.Is != done {
+					t.Fatalf("it is answered %+v, %v", is, err)
+				}
+				comes(t, a, b, k)
+				b.again(t, home, k)
+				if is := k.credential(home, k); is.By != b.self || is.Term != 1 || is.Epoch > 99 {
+					t.Errorf("it is counted by %+v", is)
+				}
+			})
+		}
+	}
+}
+
+// Both nodes are at the end of what they count by, whatever had them be: the one that keeps the
+// home there says who may help. Once its operator has, both begin anew.
+func TestBothNodesCountAnewByTheOperatorsWord(t *testing.T) {
+	t.Parallel()
+	for _, short := range []int64{0, 1, 2, 3} {
+		t.Run(fmt.Sprintf("%d before the end", short), func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			at := store.Behind{Epoch: store.MostEpoch - 1 - short}
+			must(t, k.rows.Heed(store.Credential{Home: home, Node: k.self, By: a.self, Epoch: at.Epoch}, a.key.Public(), true, nil))
+			a.sees()
+			for short := short; ; short-- {
+				asks := a.opened(home)
+				got := asks.place(question{node: k.self})
+				a.over(asks.opening)
+				if got.Is != placed {
+					break
+				}
+				if short <= 0 {
+					t.Fatal("it is given a place by an epoch after the last")
+				}
+				a.settle(t.Context())
+			}
+			if err := a.erases(t.Context(), seat{home, k.self}); err == nil || !strings.Contains(err.Error(), "`cyfr-hostd node rebind "+home+" "+a.self+"`") {
+				t.Errorf("why it is not deleted: %v", err)
+			}
+			must(t, k.Rebind(t.Context(), home, a.self))
+			a.again(t, home, k)
+			if is := k.credential(home, k); is.By != a.self || is.Term != 1 || is.Epoch > 99 {
+				t.Errorf("it is counted by %+v", is)
+			}
+		})
 	}
 }

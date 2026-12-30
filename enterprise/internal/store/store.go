@@ -90,7 +90,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 9
+const layout = 10
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -179,9 +179,11 @@ CREATE TABLE credentials (
 	home_id TEXT NOT NULL CHECK (length(home_id) = 16),
 	node_id TEXT NOT NULL CHECK (node_id <> ''),
 	by_node TEXT NOT NULL CHECK (by_node NOT IN ('', node_id)),
-	epoch INTEGER NOT NULL CHECK (epoch > 0),
+	term INTEGER NOT NULL CHECK (term >= 0),
+	epoch INTEGER NOT NULL CHECK (epoch >= 0),
 	live INTEGER NOT NULL CHECK (live IN (0, 1)),
-	opening INTEGER NOT NULL DEFAULT 0 CHECK (opening >= 0),
+	opening INTEGER NOT NULL CHECK (opening >= 0),
+	silent INTEGER NOT NULL CHECK (silent IN (0, 1) AND NOT (silent AND opening > 0)),
 	PRIMARY KEY (home_id, node_id)
 ) STRICT;
 CREATE TABLE pool (
@@ -195,7 +197,7 @@ CREATE TABLE run (
 	number TEXT NOT NULL
 ) STRICT;
 INSERT INTO run VALUES (1, '');
-PRAGMA user_version = 9;`
+PRAGMA user_version = 10;`
 
 // theirs is Home.Theirs of a row of homes. One of which something is left, as it was to
 // be taken away, is whose it was until then.

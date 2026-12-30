@@ -118,7 +118,7 @@ func (p *Pool) erases(ctx context.Context, of seat) error {
 	if is {
 		return errors.New("the home is open")
 	}
-	came, _, err := p.tells(ctx, of.home, of.node, asksForget, ask{}, func(after int64) (int64, error) { return p.Rows.Withdraw(of.home, of.node, after) })
+	came, _, err := p.tells(ctx, of.home, of.node, asksForget, ask{}, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
 	switch {
 	case err != nil:
 		return err
@@ -196,7 +196,7 @@ func (r *runs) counts(c store.Credential, err error, wrong func(error) reply) re
 	var last *store.Behind
 	switch {
 	case errors.As(err, &last):
-		return reply{Is: behind, Epoch: last.Epoch}
+		return reply{Is: behind, Term: last.Term, Epoch: last.Epoch}
 	case errors.As(err, new(*store.Elses)):
 		return r.isAnothers(c)
 	case errors.Is(err, store.ErrOwn):
@@ -238,7 +238,7 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 	case err != nil:
 		return err
 	case was.By == to:
-		return rows.Rebind(home, self, to) // What is counted may begin anew.
+		return rows.Rebind(home, self, to) // It may have no later epoch left.
 	}
 	was.Live = false
 	err = rows.While(was, func() error { return locus.Take(home) })

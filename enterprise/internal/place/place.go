@@ -75,8 +75,8 @@ type Rows interface {
 	Emptying
 	Report(store.Node) (written bool, err error)
 	Credentials() ([]store.Credential, error)
-	Draw(home, node, by string, after int64) (epoch int64, err error)
-	Withdraw(home, node string, after int64) (epoch int64, err error)
+	Draw(home, node, by string, heard *store.Behind) (term, epoch int64, err error)
+	Withdraw(home, node string, heard *store.Behind) (term, epoch int64, err error)
 	Ended(home, node string) error
 	Heed(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
 	While(c store.Credential, do func() error) error
@@ -152,11 +152,12 @@ type seat struct{ home, node string }
 type seated struct {
 	// turn is whoever says something of it to the node, one at a time.
 	turn chan struct{}
-	// by is the opening of the home that it is known there for, secret what by, and epoch
-	// that of the word it is known by. They are of mu.
+	// by is the opening of the home that it is known there for, and secret what by. All of these
+	// are of mu.
 	by     *opening
 	secret control.Secret
-	epoch  int64
+	// term and epoch are those by which the node was told so.
+	term, epoch int64
 }
 
 // opening is a home from when it may ask until it has ended.
@@ -388,7 +389,7 @@ func (p *Pool) over(o *opening) {
 	delete(p.saidOnce, "Loci of "+o.home)
 	for _, one := range p.seats {
 		if one.by == o {
-			one.by, one.secret, one.epoch = nil, "", 0
+			one.by, one.secret, one.term, one.epoch = nil, "", 0, 0
 		}
 	}
 	p.mu.Unlock()
@@ -523,13 +524,13 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 	}
 	defer left()
 	p.mu.Lock()
-	had, secret, epoch := one.by == o, one.secret, one.epoch
+	had, secret, term, epoch := one.by == o, one.secret, one.term, one.epoch
 	p.mu.Unlock()
 	is := reply{Is: unknown}
 	if had {
 		// Whoever of it is there next has what the first has: another credential would
 		// end what that one does. So there is nothing to write, there or here.
-		q.Epoch = epoch
+		q.Term, q.Epoch = term, epoch
 		is, err = p.asks(ctx, node, asksReserve, o.home, q)
 	}
 	if err == nil && is.Is == unknown {
@@ -541,7 +542,8 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 		p.forgets(o, node, one)
 		q.Secret = secret
 		if err = p.lists(ctx, o.home, node); err == nil {
-			is, epoch, err = p.tells(ctx, o.home, node, asksProvision, q, func(after int64) (int64, error) { return p.Rows.Draw(o.home, node, p.self, after) })
+			is, q, err = p.tells(ctx, o.home, node, asksProvision, q, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Draw(o.home, node, p.self, heard) })
+			term, epoch = q.Term, q.Epoch
 		}
 	}
 	if err == nil && is.Is == done && (!locusdir.IsHost(is.Host) || !locusdir.IsIdentities(is.Identities)) {
@@ -569,7 +571,7 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 	p.mu.Lock()
 	still := p.seats[of] == one
 	if still {
-		one.by, one.secret, one.epoch = o, secret, epoch
+		one.by, one.secret, one.term, one.epoch = o, secret, term, epoch
 	}
 	p.mu.Unlock()
 	if !still {
@@ -613,42 +615,44 @@ func (p *Pool) lists(ctx context.Context, home, node string) error {
 	return nil
 }
 
-// tells says one thing of the home's credential at the node, by the epoch that is drawn
-// for it, and is what comes of it and which epoch that was. Where the node heard a later
-// one than this one knows of, as from this one before its hostd.db was put back, it is
-// said once more by one later than that. Where it knows the home by another's word it is
+// tells says one thing of the home's credential at the node, by the term and the epoch that are
+// drawn for it, and is what comes of it and what was said. Where the node is in another term, as
+// once the home has come to this one, or heard a later epoch than this one knows of, as from this
+// one before its hostd.db was put back, it is said once more by what is next there. Where it knows the home by another's word it is
 // shown, once, what those have signed that had the home before.
-func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(after int64) (int64, error)) (is reply, epoch int64, err error) {
+func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(heard *store.Behind) (term, epoch int64, err error)) (is reply, says ask, err error) {
 	row, err := p.row(home)
 	if err != nil && !errors.Is(err, store.ErrRemoved) {
-		return is, 0, err
+		return is, q, err
 	}
 	q.Opening = row.Generation
+	var heard *store.Behind
 	for behinds, shows := 0, p.Book != nil; ; {
-		if q.Epoch, err = draws(is.Epoch); err != nil {
-			return is, 0, err
+		if q.Term, q.Epoch, err = draws(heard); err != nil {
+			return is, q, err
 		}
 		if is, err = p.asks(ctx, node, kind, home, q); err != nil {
-			return is, 0, unanswered{err}
+			return is, q, unanswered{err}
 		}
 		switch {
 		case is.Is == others && shows:
 			shows = false
 			if q.Handovers, err = p.Book.Handovers(ctx, home); err != nil {
-				return is, 0, fmt.Errorf("the home is known there by another node's word, and what that one signed is not to be had: %w", err)
+				return is, q, fmt.Errorf("the home is known there by another node's word, and what that one signed is not to be had: %w", err)
 			}
 			if len(q.Handovers) > 0 {
 				continue
 			}
 		case is.Is == behind:
-			if is.Epoch <= 0 || is.Epoch >= store.MostEpoch-1 {
-				return is, 0, fmt.Errorf("it says that it heard epoch %d, after which there is none: `cyfr-hostd node rebind %s %s`, typed there, has it count anew", is.Epoch, home, p.self)
+			if is.Epoch < 0 || is.Epoch >= store.MostEpoch-1 || is.Term < 0 || is.Term >= store.MostEpoch {
+				return is, q, fmt.Errorf("it says that it heard epoch %d of term %d, after which there is none: `cyfr-hostd node rebind %s %s`, typed there, has it count anew", is.Epoch, is.Term, home, p.self)
 			}
+			heard = &store.Behind{Term: is.Term, Epoch: is.Epoch}
 			if behinds++; behinds < 2 {
 				continue
 			}
 		}
-		return is, q.Epoch, nil
+		return is, q, nil
 	}
 }
 
@@ -717,7 +721,7 @@ func (p *Pool) forgets(o *opening, node string, one *seated) {
 	p.mu.Lock()
 	is := one != nil && one.by == o
 	if is {
-		one.by, one.secret, one.epoch = nil, "", 0
+		one.by, one.secret, one.term, one.epoch = nil, "", 0, 0
 	}
 	p.mu.Unlock()
 	if is {
@@ -824,7 +828,7 @@ func (p *Pool) takesBack(ctx context.Context, of seat) error {
 	if is {
 		return nil
 	}
-	came, _, err := p.tells(ctx, of.home, of.node, asksRevoke, ask{}, func(after int64) (int64, error) { return p.Rows.Withdraw(of.home, of.node, after) })
+	came, _, err := p.tells(ctx, of.home, of.node, asksRevoke, ask{}, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
 	if err != nil {
 		return err
 	}

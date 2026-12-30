@@ -69,8 +69,9 @@ func answers(kind string) string { return kind + ".answer" }
 type ask struct {
 	// Once is drawn for the question, so that no answer to another is one to it.
 	Once string `json:"once"`
-	// Epoch counts what is said of the home's credential at the node, or is that of the
-	// one it has there.
+	// Term and Epoch count what is said of the home's credential at the node (store.Credential),
+	// or are those of the one it has there.
+	Term  int64 `json:"term,omitempty"`
 	Epoch int64 `json:"epoch,omitempty"`
 	// Secret is the credential.
 	Secret control.Secret `json:"secret,omitempty"`
@@ -90,7 +91,8 @@ type ask struct {
 // What an answer says that became of it.
 const (
 	done = "done"
-	// behind is that something later was said by the node that asks: Epoch.
+	// behind is that something later was said by the node that asks, or that what counts by
+	// now is what is said in another term: Term and Epoch.
 	behind = "behind"
 	// noRoom is that the node has not as much, and draining that nothing new comes to
 	// it.
@@ -98,7 +100,7 @@ const (
 	draining = "draining"
 	// own is that the node has the home itself, and others that it is known there by the
 	// word of another node than the one that asks. unknown is that it is not known there
-	// by the credential of that epoch.
+	// by the credential of that term and epoch.
 	own     = "own"
 	others  = "others"
 	unknown = "unknown"
@@ -115,6 +117,7 @@ type reply struct {
 	Asked string `json:"asked"`
 	Is    string `json:"is"`
 	Why   string `json:"why,omitempty"`
+	Term  int64  `json:"term,omitempty"`
 	Epoch int64  `json:"epoch,omitempty"`
 	// Host is where the homes of other nodes dial the node's Locus, and Identities who
 	// that is.
