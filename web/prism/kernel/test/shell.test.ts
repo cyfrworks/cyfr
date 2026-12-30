@@ -314,7 +314,7 @@ async function comesBack(kept: Json, session = SESSION) {
   const store = new FakeStore();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION, title: "Remove this device", ...kept } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
-  const kernel = await document_({ store, fragment: "c2lnbmVk" });
+  const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   kernel.home.greet("app1", "act_1", session);
   await settle();
   const said = () => kernel.form.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2);
