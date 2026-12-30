@@ -203,6 +203,9 @@ $defs:
       day: { type: integer, minimum: 0, maximum: 4294967295 }
       # Of one with one of the crew: who.
       member: { $ref: "#/$defs/Name" }
+      # There where that one is retired, or gone: their person's Aqua answers
+      # what is said there from now on.
+      retired: { type: boolean }
       archived: { type: boolean }
       at: { $ref: "#/$defs/Time" }
   ThreadEvent:
@@ -325,6 +328,9 @@ $defs:
     properties:
       id: { $ref: "#/$defs/TurnId" }
       state: { type: string, enum: [working, waiting, answered, stopped, failed] }
+      # Which one of the crew answers this turn. Their person's Aqua itself
+      # does where this is left out. Who answers the next is not said by it.
+      member: { $ref: "#/$defs/Name" }
       # Of one that failed, and of no other.
       why: { $ref: "#/$defs/Unanswered" }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through

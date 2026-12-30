@@ -141,29 +141,35 @@ test("a form closed while it looks at what is there sends nothing", async () => 
 // ── a member of the crew ─────────────────────────────────────
 
 const member = (revision: number, text: string, name = "Ada") => ({ name, brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+const whole = (revision: number, text: string, name = "Ada") => ({ name, revision, text, brain: { program: { name: "claude" } }, tools: ["file.read"], retired: false, offered: false, release: { brain: { program: { name: "claude" } }, tools: [] } });
 
-/** The crew's page, whose list answers `after` once it was read the first time, and whose home says that everyone is at revision 4. */
+/** The crew's page, opened on Ada, of whom its home answers `after` from then on, and says that everyone is at revision 4. */
 async function crewed(after: () => unknown) {
   let isFirst = true;
   const { kernel, ground } = setup({
-    "crew.list": () => (isFirst ? ((isFirst = false), { crew: { members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } }) : after()),
-    "crew.set": ({ seen, name, text }: Json) => (seen === 4 ? { set: { member: member(5, text, name) } } : { changed: { revision: 4 } }),
+    "crew.list": { crew: { members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } },
+    "crew.inspect": ({ name }: Json) => {
+      if (name !== "Ada") return { crew: { crew: whole(3, "Bo's.", name) } };
+      return isFirst ? ((isFirst = false), { crew: { crew: whole(3, "Before.") } }) : after();
+    },
+    "crew.set": ({ seen }: Json) => (seen === 4 ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
   const view = app.element as unknown as Page;
   await rest();
-  const changes = (name: string) => {
+  const changes = async (name: string) => {
     view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name)?.button("Change").click();
+    await rest();
     return form(view, `Change ${name}`);
   };
-  const open = changes("Ada");
+  const open = await changes("Ada");
   (open.tagged("textarea")[0] as Page).value = "My draft.";
   open.button("Change Ada").click();
   await rest();
   return { kernel, view, open, changes };
 }
-const now = () => ({ crew: { members: [member(4, "Elsewhere.")] } });
+const now = () => ({ crew: { crew: whole(4, "Elsewhere.") } });
 
 test("a conflict whose details come after Cancel does not arm the form that is opened next", async () => {
   const fresh = later();
@@ -206,9 +212,9 @@ test("a form that another took the place of leaves the other as it is, and the p
   const { view, open, changes, kernel } = await crewed(now);
   kernel.answers["crew.set"] = () => set.promise;
   open.button("Save mine over it").click();
-  const other = changes("Bo");
+  const other = await changes("Bo");
   (other.tagged("textarea")[0] as Page).value = "Bo's draft.";
-  set.resolve({ set: { member: member(5, "My draft.") } });
+  set.resolve({ set: { revision: 5 } });
   await rest();
   assert.equal(form(view, "Change Bo").tagged("textarea")[0]?.value, "Bo's draft.");
   assert.equal(view.classed("feedback")[0]?.textContent, "Change Ada: It is done.");
@@ -217,7 +223,7 @@ test("a form that another took the place of leaves the other as it is, and the p
 test("what is there now, read too late for a form that another took the place of, arms neither", async () => {
   const fresh = later();
   const { view, open, changes } = await crewed(() => fresh.promise);
-  const other = changes("Bo");
+  const other = await changes("Bo");
   (other.tagged("textarea")[0] as Page).value = "Bo's draft.";
   fresh.resolve(now());
   await rest();
@@ -227,8 +233,8 @@ test("what is there now, read too late for a form that another took the place of
 
 test("someone new takes nobody's place: whoever has the name already is shown first", async () => {
   const { kernel, ground } = setup({
-    "crew.list": now,
-    "crew.set": ({ seen, text }: Json) => (seen === 4 ? { set: { member: member(5, text) } } : { changed: { revision: 4 } }),
+    "crew.inspect": now,
+    "crew.set": ({ seen }: Json) => (seen === 4 ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
@@ -481,8 +487,8 @@ test("how a file of one's own was written is said of that file, and not of anoth
 });
 
 test("what is kept of what ended unread is how, and of the last ones alone", async () => {
-  const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { member: member(1, "", name) } }) });
-  const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
+  const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { revision: name.length } }) });
+  const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, seen: 0, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
   for (let nth = 0; nth < 60; nth++) {
     const made = makes(`n${nth}`);
     made.open = true;

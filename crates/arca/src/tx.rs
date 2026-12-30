@@ -453,7 +453,48 @@ impl<'x> WriteTx<'x> {
         self.told.borrow_mut().push(Box::new(tell));
     }
 
-    /// Whether it changed any row so far.
+    /// Does `work` as a part of this that stands or falls by itself: where it
+    /// fails, what it wrote, owed, claimed and asked for is undone, and all that was
+    /// done before stays to be committed. One may be done inside another. What
+    /// it holds in memory is its own to let go of.
+    ///
+    /// Nothing is saved of a transaction that has ended meanwhile, as for its
+    /// time: this says why it did, whatever `work` said, and it does not commit,
+    /// whatever its caller makes of that. A refusal for the room there is ends
+    /// the part alone, whose rows were all that was too much.
+    ///
+    /// Nothing that lets anybody in, a grant or a seat, is taken out of a part
+    /// that failed: what it stood on may be undone.
+    pub fn apart<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let had = [
+            self.told.borrow().len(),
+            self.raised.borrow().len(),
+            self.lasts.borrow().len(),
+            self.claimed.borrow().len(),
+        ];
+        let reduced = self.reduced.get();
+        let part = self.engine.part()?;
+        let done = work();
+        // One that made nothing of a refusal for its room is refused all the same.
+        let done = done.and_then(|done| self.engine.keeps().map(|()| done).map_err(E::from));
+        if done.is_ok() {
+            return done;
+        }
+        // Where the transaction has ended, that is what there is to say.
+        self.engine.undoes(&part)?;
+        let [told, raised, lasts, claimed] = had;
+        self.told.borrow_mut().truncate(told);
+        self.raised.borrow_mut().truncate(raised);
+        self.lasts.borrow_mut().truncate(lasts);
+        self.claimed.borrow_mut().truncate(claimed);
+        self.reduced.set(reduced);
+        done
+    }
+
+    /// Whether it changed any row so far that is not undone (`apart`).
     pub fn has_changed(&self) -> bool {
         self.engine.has_changed()
     }

@@ -19,6 +19,7 @@ import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/t
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
+import type { Answers } from "./threads.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import { UNANSWERED } from "./unanswered.ts";
 import { titled as asTitled } from "../../shared/src/names.ts";
@@ -32,20 +33,26 @@ const NEWS = { waiting: "Your Aqua is waiting for an answer", working: "Your Aqu
 /** Whether the messages have a place of their own beside the canvas, or lie over it: as chosen in one thread, the next one opens. */
 let pinned = true;
 
-/** What the threads' list says of the one that is shown, and hears of it. */
-export interface Kept {
+/** What the threads' list knows of one: each a thing of its own. */
+export interface Known {
   /** Today's has none until something is said in it. */
   listed?: Listed;
-  /** This page opened the thread just made by its own create call. */
-  fresh?: true;
   /** What whoever sits in a shared one titled it, where this page knows and anyone did. */
   title?: string;
   /** Of a thread of two people: who the other one is. */
   with?: string;
   /** Of a shared one, where this page knows: whether it is two people's or a group's. */
   kind?: "group" | "pair";
+}
+
+/** What the threads' list says of the one that is shown, and hears of it. */
+export interface Kept extends Known {
+  /** This page opened the thread just made by its own create call. */
+  fresh?: true;
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
+  /** What the list says of it is of before, or could not be read: it is to be read again. */
+  stale?(): void;
   /** It was renamed, put away or left, or who sits in it is another: the list says it as it is now. */
   changed(change: { title?: string; gone?: true }): void;
 }
@@ -59,6 +66,8 @@ export interface ThreadView extends View {
   reach(live: boolean, restarted: boolean): void;
   restoreDraft(draft: string): void;
   rename(title: string): void;
+  /** What the list of threads says of this one was read again, or is being read: nothing is sent until it is known who answers. */
+  relist(known: Known, answers: Answers): void;
 }
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
@@ -72,10 +81,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let empty = kept.fresh === true;
   const flask = brew();
   const turnWords = el("span");
+  let answers: Answers = "known";
+  /** The turn for which its row was read again. */
+  let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Why nothing can be sent just now, though it can be written. */
+  const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
   const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
@@ -207,7 +221,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   const thread = new Thread(kernel, draw, named, people.me?.person, live, drafts);
   function updateSend(sending = thread.state.sending): void {
-    send.disabled = sending || !hasMessage(body.value, attached);
+    send.disabled = sending || answers !== "known" || !hasMessage(body.value, attached);
   }
 
   function audience(): void {
@@ -321,9 +335,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     showHistory(state);
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
-    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
+    // Who answers this one. Who answers next is as the one it is with stands now.
+    const who = state.turn?.member ?? "Your Aqua";
+    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
-    const notice = [state.elsewhere, does].filter(Boolean).join(" ");
+    // The list was read before the one it is with was retired, or brought back.
+    const { turn: last } = state;
+    if (kept.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (kept.listed.retired === true)) {
+      relisted = last.id;
+      kept.stale?.();
+    }
+    const instead = answers === "known" && kept.listed?.retired === true && `${kept.listed.member} is retired: your Aqua answers what you say here.`;
+    const notice = [state.elsewhere, instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
@@ -411,7 +434,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   async function say(): Promise<void> {
     const text = body.value;
     const carried = attached;
-    if (thread.state.sending || !hasMessage(text, carried)) return;
+    // What is written stays, and is sent when its person sends it again, knowing to whom.
+    if (answers !== "known" || thread.state.sending || !hasMessage(text, carried)) return;
     const draft = composing;
     body.value = "";
     attach([]);
@@ -444,7 +468,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      void say();
+      // A key that is held says nothing more: it was pressed before what is shown by now.
+      if (!event.repeat) void say();
     }
   });
 
@@ -470,42 +495,70 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   const shared = isShared(named);
-  const isToday = named === undefined || kept.listed?.kind === "daily";
   // What someone titled it, which is never what the other of a pair is called.
-  let titled = isToday ? undefined : (kept.listed?.title ?? kept.title);
+  let titled = kept.listed?.title ?? kept.title;
   const heading = el("h1", {});
-  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
-  const isPair = kept.with !== undefined || kept.kind === "pair";
-  const kind = !isPair && kept.kind !== "group" ? undefined : el("p", { class: isPair ? "quiet with pair" : "quiet with" });
+  const kind = el("p", {});
+  const crew = el("p", { class: "quiet" });
+  /** Holds a shared one's title, and under it which it is. */
+  const both = el("div", { class: "thread-called" });
+  const isToday = () => named === undefined || kept.listed?.kind === "daily";
+  /** Says what it is called and which it is, by what is known of it by now: one that was opened by its address says it once it is read. */
   function head(): void {
     const other = kept.with === undefined ? undefined : people.name(kept.with);
-    const called = isToday ? "Today" : (titled ?? other ?? "Shared thread");
+    const called = isToday() ? "Today" : (titled ?? other ?? (shared ? "Shared thread" : "Thread"));
     heading.textContent = called;
-    if (!isToday) heading.setAttribute("title", called);
-    if (!kind) return;
+    if (isToday()) heading.removeAttribute("title");
+    else heading.setAttribute("title", called);
+    // With whom of the crew it is, whether or not that one is there still.
+    crew.textContent = kept.listed?.member ?? "";
+    crew.hidden = crew.textContent === "";
+    // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
+    const isPair = kept.with !== undefined || kept.kind === "pair";
+    if (!isPair && kept.kind !== "group") return;
+    kind.setAttribute("class", isPair ? "quiet with pair" : "quiet with");
     kind.textContent = isPair ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
     kind.setAttribute("title", kind.textContent);
+    if (heading.parentElement === both) return;
+    heading.replaceWith(both);
+    both.append(heading, kind);
   }
   people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
-  const tools = isToday || named === undefined ? undefined : manage(ground, kept, named, titled ?? "", presence, live);
-  const crew = kept.listed?.kind === "crew" ? kept.listed.member : undefined;
+  const tools = isToday() || named === undefined ? undefined : manage(ground, kept, named, titled ?? "", presence, live);
   const element = el(
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      kind ? el("div", { class: "thread-called" }, heading, kind) : heading, crew && el("p", { class: "quiet" }, crew), presence,
+      heading.parentElement ?? heading, crew, presence,
       tools?.element, panel,
     ),
     tabs,
     panes,
   );
+  function rename(title: string): void {
+    titled = asTitled(title);
+    head();
+  }
+
+  /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
+  function wait(now: Answers): void {
+    answers = now;
+    waits.hidden = now === "known";
+    if (now === "known") waits.replaceChildren();
+    else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
+    else waits.replaceChildren(el("span", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
+      body.focus();
+      kept.stale?.();
+    }));
+  }
+
   talk.append(
     el("div", { class: "message-log" }, said, blank, history),
     turn,
     trouble,
     el("div", { class: "composer" },
-      points, chosen, body,
+      points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),
@@ -519,6 +572,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   keepMessages(true);
   shows("talk");
   showHistory(thread.state);
+  if (kept.listed?.retired) draw(thread.state);
   updateSend();
   if (known) draws(known);
   addEventListener("resize", looked);
@@ -527,10 +581,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   return {
     element,
     adopt: (of) => thread.adopt(of),
-    rename(title) {
-      titled = asTitled(title);
+    relist({ listed, title, with: other, kind: which }, now) {
+      // One that was opened by its address is called by its title once it is read.
+      if (listed && !kept.listed) titled = listed.title;
+      if (listed) kept.listed = listed;
+      if (which !== undefined) {
+        titled = title;
+        Object.assign(kept, { with: other, kind: which });
+      }
       head();
+      tools?.found(isToday() ? undefined : (titled ?? ""));
+      wait(now);
+      draw(thread.state);
     },
+    rename,
     reach(reached, restarted) {
       if (restarted) empty = false;
       live = reached;
@@ -577,12 +641,15 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   const name = el("input", { "aria-label": "Title", maxlength: "120", value: title, placeholder: "No title" });
   const update = (change: { title?: string; archived?: boolean; aqua_listens?: boolean }) => (shared ? kernel.call("shared_thread.update", { thread, ...change }) : kernel.call("thread.update", { thread, ...change }));
   const rename = button("Rename", () => name.value.trim() !== "" && does(() => update({ title: name.value.trim() }), () => kept.changed({ title: name.value.trim() })));
-  const archived = kept.listed?.archived === true;
+  let archived = kept.listed?.archived === true;
   const putAway = button(archived ? "Bring back" : "Put away", () => does(() => update({ archived: !archived }), () => kept.changed({ gone: true })));
   const seats = el("div", { class: "rows" });
   let seated: string[] = [];
   /** Says who sits here, by what each is called now. */
-  const whoSits = () => presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
+  function whoSits(): void {
+    presence.replaceChildren(symbol(kept.with !== undefined || kept.kind === "pair" ? "person" : "shared"), el("span", {}, `${seated.length} here`));
+    presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
+  }
   people.says(presence, whoSits);
   let reading = 0;
   /** The last reading of who sits here, and whether it came to its end. */
@@ -606,7 +673,6 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
         more = page.more && page.people.length > 0;
       }
       seated = here;
-      presence.replaceChildren(symbol(isPair ? "person" : "shared"), el("span", {}, `${seated.length} here`));
       presence.hidden = false;
       seats.replaceChildren(
         ...seated.map((person) => {
@@ -674,6 +740,15 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   }
   return {
     element: folded,
+    /** The list was read: it is titled so, or is a day's, of which nothing is kept. What was typed stays. */
+    found(titled: string | undefined): void {
+      folded.hidden = titled === undefined;
+      if (name.value === title) name.value = titled ?? "";
+      title = titled ?? "";
+      archived = kept.listed?.archived === true;
+      putAway.textContent = archived ? "Bring back" : "Put away";
+      whoSits();
+    },
     reach(reached: boolean, restarted: boolean): void {
       if (!shared || (live === reached && !restarted)) return;
       live = reached;
