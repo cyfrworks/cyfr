@@ -212,20 +212,16 @@ impl Document {
         self.kind != CredentialKind::OauthClient || self.field(CODE_VERIFIER).is_none()
     }
 
-    /// The text a request is given: the one a kind has, or the field of a
-    /// bundle that `name` is.
-    pub(crate) fn attached(&self, name: Option<&str>) -> Option<&str> {
-        match (self.kind, name) {
-            (CredentialKind::Bundle, Some(name)) => self.field(name),
-            (CredentialKind::Oauth, None) => self.field(ACCESS_TOKEN),
-            (
-                CredentialKind::ApiKey
-                | CredentialKind::Registry
-                | CredentialKind::Chat
-                | CredentialKind::Signing,
-                None,
-            ) => self.field(VALUE),
-            _ => None,
+    /// The one text that a request is given or checked with. A bundle has
+    /// none: nothing it is sealed for says which of its fields that is.
+    pub(crate) fn attached(&self) -> Option<&str> {
+        match self.kind {
+            CredentialKind::Oauth => self.field(ACCESS_TOKEN),
+            CredentialKind::ApiKey
+            | CredentialKind::Registry
+            | CredentialKind::Chat
+            | CredentialKind::Signing => self.field(VALUE),
+            CredentialKind::Bundle | CredentialKind::OauthClient => None,
         }
     }
 
@@ -420,18 +416,17 @@ mod tests {
             r#"{"access_token":"ya29.a","refresh_token":"1//0g"}"#,
         )
         .unwrap();
-        assert_eq!(account.attached(None), Some("ya29.a"));
+        assert_eq!(account.attached(), Some("ya29.a"));
         assert_eq!(account.disclosed("access_token"), Some("ya29.a"));
         assert_eq!(account.disclosed("refresh_token"), None);
         let masked = disclosed_forms(&[account]).whole(b"ya29.a 1//0g");
         assert_eq!(masked, b"[REDACTED] 1//0g");
         let bundle = read(CredentialKind::Bundle, r#"{"id":"AKIA","key":"s3"}"#).unwrap();
-        assert_eq!(bundle.attached(Some("key")), Some("s3"));
-        assert_eq!(bundle.attached(Some("no")).or(bundle.attached(None)), None);
+        assert_eq!(bundle.attached(), None);
         assert_eq!(bundle.disclosed("id"), Some("AKIA"));
         let bot = read(CredentialKind::Chat, r#"{"value":"1:a"}"#).unwrap();
         assert_eq!(
-            (bot.attached(None), bot.disclosed("value")),
+            (bot.attached(), bot.disclosed("value")),
             (Some("1:a"), None)
         );
     }

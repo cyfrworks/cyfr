@@ -37,29 +37,30 @@ const IS_MASKED: u8 = 0x80;
 const IN_TWO: u8 = 126;
 const IN_EIGHT: u8 = 127;
 
-/// Whether what stands between `before` and `after` is the whole of the one
-/// place a socket's token goes in, `token` in the message's `d`: whoever says
-/// the message chooses no other, which a platform might show. It is asked
-/// with a word in that place that nobody could have spelled beside it.
-fn is_the_token(before: &str, after: &str) -> bool {
+/// Whether what stands between `before` and `after` is the whole of the text
+/// that `member` points to in the message they are: whoever says the message
+/// chooses no other, which a platform might show. It is asked with a word in
+/// that place that nobody could have spelled beside it.
+fn is_whole_of(member: &str, (before, after): (&str, &str)) -> bool {
     let word = format!("cyfr{}", prima::b64::encode_url(random::<16>().as_slice()));
     let message = json::read([before, &word, after].concat().as_bytes());
-    let token = |message: &Value| {
-        let token = message.get("d")?.get("token")?.as_text()?;
-        Some(token == word)
-    };
-    message.is_ok_and(|message| token(&message) == Some(true))
+    message.is_ok_and(|message| {
+        let mut names = member.split('/').skip(1);
+        let found = names.try_fold(&message, |value: &Value, name| value.get(name));
+        found.and_then(Value::as_text) == Some(&*word)
+    })
 }
 
-/// `template` with `token` in it, as the text frame a client sends: masked,
-/// under a key drawn for it. The token's characters are ones no JSON
+/// `template` with `token` as its `member`, as the text frame a client sends:
+/// masked, under a key drawn for it. The token's characters are ones no JSON
 /// escapes.
 pub(crate) fn message(
     template: &Template,
+    member: &str,
     token: &str,
 ) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
     let (before, after) = template.halves();
-    if is_the_token(before, after) {
+    if is_whole_of(member, (before, after)) {
         let length = before.len() + token.len() + after.len();
         if length > MAX_MESSAGE_BYTES {
             return Err(TellerRefusal::TooLarge);
@@ -276,6 +277,7 @@ mod tests {
     use super::*;
 
     const TOKEN: &str = "MTk4.Cl2FMQ.token";
+    const MEMBER: &str = "/d/token";
 
     fn template(text: &str) -> Template {
         Template::parse(text).unwrap()
@@ -307,7 +309,7 @@ mod tests {
                 r#"{{"op":2,"d":{{"token":"{{}}","x":"{}"}}}}"#,
                 "a".repeat(padding)
             );
-            let frame = message(&template(&text), TOKEN).unwrap();
+            let frame = message(&template(&text), MEMBER, TOKEN).unwrap();
             assert_eq!(unframed(&frame), (text.replace("{}", TOKEN), 0));
             assert!(
                 !frame
@@ -318,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn the_token_goes_where_a_message_has_its_token_and_nowhere_else() {
+    fn the_token_goes_where_it_is_sealed_to_be_in_a_message_and_nowhere_else() {
         for text in [
             "{}",
             "token {}",
@@ -339,17 +341,26 @@ mod tests {
             r#"{"d":{"token":"\u00{}"}}"#,
         ] {
             assert_eq!(
-                message(&template(text), TOKEN).err(),
+                message(&template(text), MEMBER, TOKEN).err(),
                 Some(TellerRefusal::TemplateRefused),
                 "{text}"
             );
         }
+        // Another place is another member, however deep.
+        for (member, text) in [
+            ("/token", r#"{"token":"{}"}"#),
+            ("/a/b-c/d_1", r#"{"a":{"b-c":{"d_1":"{}"}}}"#),
+        ] {
+            assert!(message(&template(text), member, TOKEN).is_ok(), "{text}");
+            let elsewhere = message(&template(text), MEMBER, TOKEN);
+            assert_eq!(elsewhere.err(), Some(TellerRefusal::TemplateRefused));
+        }
         let long =
             |bytes: usize| format!(r#"{{"d":{{"token":"{{}}"}},"x":"{}"}}"#, "a".repeat(bytes));
         let most = MAX_MESSAGE_BYTES - (long(0).len() - 2) - TOKEN.len();
-        assert!(message(&template(&long(most)), TOKEN).is_ok());
+        assert!(message(&template(&long(most)), MEMBER, TOKEN).is_ok());
         assert_eq!(
-            message(&template(&long(most + 1)), TOKEN).err(),
+            message(&template(&long(most + 1)), MEMBER, TOKEN).err(),
             Some(TellerRefusal::TooLarge)
         );
     }

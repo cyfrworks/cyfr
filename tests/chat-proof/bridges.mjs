@@ -172,7 +172,7 @@ function whatsapp({ hosts, key, second, record }) {
 const apps = new Map([
   ["telegram", [telegram, destination(["api.telegram.org"]), "/bot{}"]],
   ["slack", [slack, destination(["slack.com"]), "authorization: Bearer {}"]],
-  ["discord", [discord, destination(["discord.com", "*.discord.gg"], ["GET", "POST"]), "authorization: Bot {}"]],
+  ["discord", [discord, destination(["discord.com", "*.discord.gg"], ["GET", "POST"]), "socket /d/token + authorization: Bot {}"]],
   ["whatsapp", [whatsapp, destination(["graph.facebook.com"]), "authorization: Bearer {}"]],
 ]);
 export const channels = async (who) => (await who.call("channel.list", {})).channels.channels;

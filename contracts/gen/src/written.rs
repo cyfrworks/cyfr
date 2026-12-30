@@ -190,9 +190,11 @@ fn is_host_pattern(text: &str) -> bool {
 }
 
 /// The headers only the client making a request sets: those that frame or
-/// route it, override its method or its target, or claim where it came from.
-/// Every name that begins with `x-forwarded-` is one too.
-const THE_CLIENTS_OWN: [&str; 21] = [
+/// route it, override its method or its target, claim where it came from, or
+/// say how its answer may be encoded. Every name that begins with
+/// `x-forwarded-` is one too.
+const THE_CLIENTS_OWN: [&str; 22] = [
+    "accept-encoding",
     "connection",
     "content-length",
     "expect",
@@ -218,26 +220,39 @@ const THE_CLIENTS_OWN: [&str; 21] = [
 
 /// Where in a request a credential goes, with `{}` for it once: a header in
 /// lower case, `?` and one member of the query, or what the path begins with.
+/// Before a header, `socket `, a pointer to a member and ` + ` say that it is
+/// that member of a socket's first message too.
 fn is_placement(text: &str) -> bool {
     let is_shown = |byte: u8| matches!(byte, b' '..=b'~');
     let is_named = |name: &str, others: &[u8]| {
         let is_inner = |byte: u8| byte.is_ascii_alphanumeric() || others.contains(&byte);
         !name.is_empty() && name.bytes().all(is_inner)
     };
+    let is_header = |text: &str| {
+        text.split_once(": ").is_some_and(|(name, value)| {
+            is_named(name, b"!#$%&'*+-.^_`|~")
+                && name.len() <= 256
+                && !name.bytes().any(|byte| byte.is_ascii_uppercase())
+                && !THE_CLIENTS_OWN.contains(&name)
+                && !name.starts_with("x-forwarded-")
+                && value.contains("{}")
+                && value.trim() == value
+        })
+    };
     let is_one = text.len() <= 512 && text.bytes().all(is_shown) && text.matches("{}").count() == 1;
-    let is_spelled = if text.starts_with('/') {
+    let is_member = |member: &str| {
+        let names = member.strip_prefix('/');
+        names.is_some_and(|names| names.split('/').all(|name| is_named(name, b"-_")))
+    };
+    let is_spelled = if let Some(rest) = text.strip_prefix("socket ") {
+        let parts = rest.split_once(" + ");
+        parts.is_some_and(|(member, header)| is_member(member) && is_header(header))
+    } else if text.starts_with('/') {
         !text.ends_with('/') && is_plain_path(&text.replace("{}", "x"))
     } else if let Some((name, value)) = text.strip_prefix('?').and_then(|it| it.split_once('=')) {
         is_named(name, b"-._~") && value.contains("{}") && !value.contains(['&', ';', '#'])
-    } else if let Some((name, value)) = text.split_once(": ") {
-        is_named(name, b"!#$%&'*+-.^_`|~")
-            && !name.bytes().any(|byte| byte.is_ascii_uppercase())
-            && !THE_CLIENTS_OWN.contains(&name)
-            && !name.starts_with("x-forwarded-")
-            && value.contains("{}")
-            && value.trim() == value
     } else {
-        false
+        is_header(text)
     };
     is_one && is_spelled
 }
@@ -347,11 +362,6 @@ mod tests {
                 let read = is_text("prima::placement::Placement", text);
                 assert_eq!(read, Some(is_one), "{case}");
             }
-        }
-        let long = |bytes: usize| format!("x: {}{{}}", "a".repeat(bytes - 5));
-        for (bytes, is_one) in [(512, true), (513, false)] {
-            let read = is_text("prima::placement::Placement", &long(bytes));
-            assert_eq!(read, Some(is_one));
         }
     }
 

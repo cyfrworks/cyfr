@@ -1931,7 +1931,6 @@ fn to_example() -> Attach {
             headers: Vec::new(),
         },
         address: "203.0.113.7:443".parse().unwrap(),
-        field: None,
         limits: SendLimits {
             request_bytes: 1_024,
             response_bytes: 1_024,

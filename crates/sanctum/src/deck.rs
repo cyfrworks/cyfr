@@ -1996,7 +1996,11 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         // What a card asked about is no more, or none ever was.
         let why = match &line.kind {
             LineKind::Credential { placement, .. } => Refusal {
-                message: format!("No credential here may be sent there as {placement}.").into(),
+                message: format!(
+                    "No credential here may be sent there as {placement}. \
+                     Add one, or add yours again, sent so."
+                )
+                .into(),
                 ..NO_CREDENTIAL
             },
             LineKind::Secret { .. } => NO_CREDENTIAL,
@@ -2297,19 +2301,21 @@ fn goes_in(entry: &EntryRow, placement: &Placement) -> bool {
     entry.placement.as_ref() == Some(placement)
 }
 
-/// The same, or why it is not given to what reads it in `placement`: its
-/// person chose it, and is told what it lacks.
+/// The same, or why it is not given to what reads it in `placement`. Where it
+/// goes is as it was sealed: its person has to give it again. Nothing is said
+/// of the credential itself, since code may be what is told.
 fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     if goes_in(entry, placement) {
         return Ok(());
     }
-    let own = match &entry.placement {
-        Some(own) => format!("is sent as {own}"),
-        None => "is sent in no request".to_owned(),
+    let again = if entry.kind == CredentialKind::Oauth {
+        "Connect that account again"
+    } else {
+        "Add that credential again"
     };
     let message = format!(
-        "This needs a credential that is sent as {placement}, and {} {own}. Add it again, sent so.",
-        entry.name
+        "This needs a credential that is sent as {placement}, and the one it has is not. \
+         {again}, sent so, and use it here."
     );
     Err(Refusal {
         message: message.into(),
@@ -2547,12 +2553,14 @@ pub(crate) fn define(
 /// The credential that `caller` was given for `line`, if everything that
 /// stood on stands in `rows`: its person is let in, they have not taken it
 /// back, and the credential is as it was when they signed and `may` be used.
+/// One that is read in a `placement` and goes elsewhere is refused for that
+/// first: to confirm anything again would not mend it.
 fn given(
     core: &Core,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     (caller, line): (&Digest, &str),
-    entry: EntryId,
+    (entry, placement): (EntryId, Option<&Placement>),
     may: impl Fn(&EntryRow) -> bool,
 ) -> Result<EntryRow, Refusal> {
     let person = rows.athanor(athanor)?.ok_or(NOT_CONFIRMED)?.person;
@@ -2560,6 +2568,9 @@ fn given(
     let answer = rows.answer(athanor, Some(caller), line)?;
     let entry = own_entry(rows, athanor, entry, may)?;
     let (answer, entry) = answer.zip(entry).ok_or(NOT_CONFIRMED)?;
+    if let Some(placement) = placement {
+        placed(&entry, placement)?;
+    }
     if answer.allow && answer.bound == Some(bound(&entry)?) {
         Ok(entry)
     } else {
@@ -2579,10 +2590,9 @@ pub(crate) fn tool_server(
 ) -> Result<Allowed, Refusal> {
     let caller = Defined::ToolServer(&server.name).caller(&server.definition);
     let asked = (&caller, &*attached_line(server.entry, &server.url));
-    let may = |entry: &EntryRow| {
-        goes_in(entry, &server.placement) && attaches(entry, &server.url, method)
-    };
-    let entry = given(core, rows, athanor, asked, server.entry, may)?;
+    let may = |entry: &EntryRow| attaches(entry, &server.url, method);
+    let its = (server.entry, Some(&server.placement));
+    let entry = given(core, rows, athanor, asked, its, may)?;
     attaching(core, rows, line, &entry)
 }
 
@@ -2600,7 +2610,8 @@ fn environment<'p>(
         .iter()
         .map(|EntryField { entry, field }| {
             let line = secret_line(*entry, field);
-            let entry = given(core, rows, athanor, (&caller, &line), *entry, read)?;
+            let its = (*entry, None);
+            let entry = given(core, rows, athanor, (&caller, &line), its, read)?;
             Ok((line, entry, field.as_str()))
         });
     each.collect()
@@ -2618,7 +2629,7 @@ pub(crate) fn program_key(
     if !program.keys.contains(key) || !is_below(url, &key.url) {
         return Err(NOT_CONFIRMED);
     }
-    let may = |entry: &EntryRow| goes_in(entry, &key.placement) && attaches(entry, url, method);
+    let may = |entry: &EntryRow| attaches(entry, url, method);
     let entry = given_key(core, rows, athanor, program, key, may)?;
     attaching(core, rows, line, &entry)
 }
@@ -2634,7 +2645,8 @@ fn given_key(
 ) -> Result<EntryRow, Refusal> {
     let caller = Defined::Program(&program.server).caller(&program.definition);
     let asked = (&caller, &*attached_line(key.entry, &key.url));
-    given(core, rows, athanor, asked, key.entry, may)
+    let its = (key.entry, Some(&key.placement));
+    given(core, rows, athanor, asked, its, may)
 }
 
 /// What the environment of `program` holds, if all of it may be shown now and
@@ -2646,7 +2658,7 @@ pub(crate) fn program_may(
     program: &Program,
 ) -> Result<Vec<VaultEntry>, Refusal> {
     for key in &program.keys {
-        let may = |entry: &EntryRow| goes_in(entry, &key.placement) && reaches(entry, &key.url);
+        let may = |entry: &EntryRow| reaches(entry, &key.url);
         given_key(core, rows, athanor, program, key, may)?;
     }
     let each = environment(core, rows, athanor, program)?.into_iter();
@@ -2717,12 +2729,12 @@ pub(crate) fn withdraw(
     Ok(())
 }
 
-/// What a chat's own pairing allows: the token `credential` says, attached to
-/// one request to its platform.
+/// What a chat's own pairing allows: the token `with`, attached to one
+/// request to its platform.
 pub(crate) fn channel(
     core: &Core,
     rows: &Rows<'_, '_>,
-    (standing, credential): (StandingId, Credential),
+    (standing, with): (StandingId, Credential),
     now: u64,
 ) -> Result<Allowed, Refusal> {
     const ENDED: Refusal = Refusal::new(
@@ -2731,16 +2743,7 @@ pub(crate) fn channel(
         "This chat is not paired.",
     );
     let carried = channels::carried(rows, standing, now)?.ok_or(ENDED)?;
-    let token = match credential {
-        Credential::Bot => Some(carried.bridged.bot),
-        Credential::Opener => carried.bridged.opener,
-    };
-    let token = channels::credential(
-        rows,
-        carried.athanor,
-        token.ok_or(ENDED)?,
-        CredentialKind::Chat,
-    )?;
+    let token = channels::token(&core.chats, rows, &carried, with)?;
     let line = Digest::of(standing.to_string().as_bytes());
     attaching(core, rows, line, &token.ok_or(ENDED)?)
 }

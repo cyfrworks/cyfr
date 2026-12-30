@@ -25,7 +25,6 @@ pub(crate) struct Send {
     pub(crate) held: Held,
     pub(crate) head: RequestHead,
     pub(crate) address: SocketAddr,
-    pub(crate) field: Option<String>,
     pub(crate) limits: SendLimits,
 }
 
@@ -42,8 +41,7 @@ impl Teller {
         let placement = binding.placement.as_ref();
         let placement = placement.filter(|placement| placement.takes(binding.kind));
         let placement = placement.ok_or(TellerRefusal::KindRefused)?;
-        let text = credential.attached(job.field.as_deref());
-        let text = text.ok_or(TellerRefusal::FieldAbsent)?;
+        let text = credential.attached().ok_or(TellerRefusal::KindRefused)?;
         let ready = request::ready(
             binding,
             &self.policy,

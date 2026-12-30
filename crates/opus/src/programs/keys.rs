@@ -514,7 +514,6 @@ impl Relay {
         let attach = Attach {
             line,
             address,
-            field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
                 response_bytes: MAX_ANSWER_BYTES,

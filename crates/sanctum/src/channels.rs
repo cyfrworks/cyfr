@@ -337,17 +337,44 @@ impl Through {
                 continue;
             };
             let found = credential(rows, athanor, entry, kind)?.ok_or(none)?;
-            let mut needs = needs.iter().filter(|need| Some(need.with) == goes);
-            let goes_so = |need: &Need| {
-                let is_placed = found.placement.as_ref() == Some(&need.placement);
-                is_placed && need.to.is_within(&found.destination)
-            };
-            if let Some(need) = needs.find(|need| !goes_so(need)) {
+            if let Some(need) = goes.and_then(|with| unmet(needs, with, &found)) {
                 return Err(goes_elsewhere(self.platform, need, &found.destination));
             }
         }
         Ok(())
     }
+}
+
+/// The first of `needs` of a token `with` that `token` does not meet: it may
+/// not go everywhere the bridge sends it, or goes elsewhere in a request than
+/// the platform reads it.
+fn unmet<'n>(needs: &'n [Need], with: Credential, token: &EntryRow) -> Option<&'n Need> {
+    let goes_so = |need: &Need| {
+        token.placement.as_ref() == Some(&need.placement) && need.to.is_within(&token.destination)
+    };
+    let mut needs = needs.iter().filter(|need| need.with == with);
+    needs.find(|need| !goes_so(need))
+}
+
+/// The token `with` that `carried` goes by, if it is one its bridge can use
+/// as it is now. Its person may have stored another in its place since they
+/// paired the chat.
+pub(crate) fn token(
+    chats: &Chats,
+    rows: &Rows<'_, '_>,
+    carried: &OnItsWay,
+    with: Credential,
+) -> Result<Option<EntryRow>, Refusal> {
+    let bridged = &carried.bridged;
+    let named = match with {
+        Credential::Bot => Some(bridged.bot),
+        Credential::Opener => bridged.opener,
+    };
+    let (Some(needs), Some(named)) = (chats.get(&bridged.platform), named) else {
+        return Ok(None);
+    };
+    let token = credential(rows, carried.athanor, named, CredentialKind::Chat)?;
+    Ok(token.filter(|token| unmet(needs, with, token).is_none()))
 }
 
 /// The credential `entry` of `athanor`'s own vault, if it is in use and of

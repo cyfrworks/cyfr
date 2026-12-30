@@ -353,6 +353,17 @@ pub async fn makes(
     made.await;
 }
 
+/// Has a stored credential go in `placement` of a request, or in none as one
+/// does that was stored before it said where.
+pub async fn places(sanctum: &Sanctum, entry: EntryId, placement: Option<Placement>) {
+    let placed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.placement = placement;
+        rows.set_entry(&row)
+    });
+    placed.await;
+}
+
 /// Has a stored credential go to its next revision with nobody asked, as an
 /// account's does when its tokens are renewed.
 pub async fn renews(sanctum: &Sanctum, entry: EntryId) {

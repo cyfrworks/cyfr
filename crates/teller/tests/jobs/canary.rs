@@ -241,22 +241,18 @@ fn no_secret_leaves_by_any_job() {
             placed.push(rig.hold(&binding, &document).await);
             secrets.push(secret);
         }
-        let everywhere = [key, bundle, account, registry, bot].into_iter();
+        let everywhere = [key, account, registry, bot].into_iter();
         for held in everywhere.chain(&placed) {
-            let field = (held.binding.kind == CredentialKind::Bundle).then_some("key");
-            let mut job = with(send_job(&format!("https://{HOST}/"), &[]), |job| {
+            let job = with(send_job(&format!("https://{HOST}/"), &[]), |job| {
                 *job.binding = (*held.binding).clone();
                 job.envelope = held.envelope.clone();
             });
-            if let Job::Send { field: named, .. } = &mut job {
-                *named = field.map(str::to_owned);
-            }
             let reply = rig.send(job, b"body").await;
             let body = String::from_utf8(reply.body).unwrap();
             assert!(body.contains("[REDACTED]"), "{body}");
         }
         // And refused everywhere a kind has no place.
-        for held in [client, signing] {
+        for held in [client, signing, bundle] {
             let job = with(send_job(&format!("https://{HOST}/"), &[]), |job| {
                 *job.binding = (*held.binding).clone();
                 job.envelope = held.envelope.clone();
@@ -390,12 +386,20 @@ fn no_secret_leaves_by_any_job() {
         jobs.insert("verify");
 
         // Said over a socket, and said back.
+        let mut binding = (*bot.binding).clone();
+        binding.placement = Some(Placement::declared(
+            "socket /d/token + authorization: Bot {}",
+        ));
+        let secret = drawn();
+        let opens = document(binding.kind, &secret, "");
+        let opens = rig.hold(&binding, &opens).await;
+        secrets.push(secret);
         let mut socket = rig.connect();
         socket
             .say(Job::Socket {
                 generation: opening(1),
-                binding: bot.binding.clone(),
-                envelope: bot.envelope.clone(),
+                binding: opens.binding,
+                envelope: opens.envelope,
                 head: RequestHead {
                     method: Method::Get,
                     url: format!("https://{HOST}/"),

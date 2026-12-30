@@ -72,7 +72,8 @@ const fn state_said(state: EntryState) -> Option<State> {
     }
 }
 
-/// A credential as a list says it, with its hosts alone of where it goes.
+/// A credential as a list says it, with its hosts and its place in a request
+/// of where it goes.
 fn listed(row: EntryRow) -> Option<Listed> {
     let state = state_said(row.state)?;
     let hosts = row.destination.hosts.iter();
@@ -83,6 +84,7 @@ fn listed(row: EntryRow) -> Option<Listed> {
         kind: kind_said(row.kind),
         provider: row.provider,
         hosts: hosts.map(ToString::to_string).collect(),
+        placement: row.placement,
         disclosable: row.disclosable,
         default: row.preferred,
         state,

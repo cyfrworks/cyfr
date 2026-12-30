@@ -462,9 +462,6 @@ pub enum Job {
         head: RequestHead,
         /// The address the caller pinned. The teller resolves no name.
         address: SocketAddr,
-        /// Which field of a bundle is placed. Any other kind has the one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        field: Option<String>,
         limits: SendLimits,
     },
     /// Seals a stored secret for no more than it was sealed for: under the
@@ -508,8 +505,9 @@ pub enum Job {
         signature: String,
     },
     /// Opens a WebSocket and passes its bytes both ways. The token goes in
-    /// `message` and nowhere in the request: a JSON text whose `/d/token` is
-    /// `{}`, written as a text frame when `inject` asks.
+    /// `message` and nowhere in the request: a JSON text with `{}` as the
+    /// member that the binding's place names, written as a text frame when
+    /// `inject` asks.
     Socket {
         generation: Generation,
         binding: Box<Binding>,
@@ -660,8 +658,8 @@ pub enum TellerRefusal {
     /// credential's.
     BindingWidened,
     /// The kind of credential does not do this job, or it goes in no place of
-    /// a request, or in none its kind may, or what was sealed is none of its
-    /// kind.
+    /// a request, or in none its kind may, or opens no socket, or what was
+    /// sealed is none of its kind.
     KindRefused,
     /// The credential is never disclosed: its binding or its kind says so.
     NotDisclosable,
@@ -670,7 +668,8 @@ pub enum TellerRefusal {
     /// The recipient is none a value is sealed to, or another athanor's, or
     /// has a key that no Locus of the home's vouches for as its own.
     RecipientRefused,
-    /// The message does not have `{}` as its token, or has it anywhere else.
+    /// The message does not have `{}` as the member the token is sealed to be,
+    /// or has it anywhere else.
     TemplateRefused,
     /// The request goes outside the credential's destination, or a token
     /// endpoint is not asked over TLS.
@@ -1286,7 +1285,6 @@ mod tests {
                 headers: vec![],
             },
             address: "104.18.6.192:443".parse().unwrap(),
-            field: None,
             limits: SendLimits {
                 request_bytes: 1,
                 response_bytes: 2,

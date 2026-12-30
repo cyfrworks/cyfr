@@ -725,7 +725,6 @@ impl dyn Courier {
             envelope: held.envelope,
             head: request.head,
             address: request.address,
-            field: request.field,
             limits: SendLimits {
                 request_bytes: length,
                 ..request.limits
@@ -991,9 +990,6 @@ pub struct Attach {
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
     pub address: SocketAddr,
-    /// Which field of a bundle is placed. A credential of any other kind
-    /// has the one, and names none.
-    pub field: Option<String>,
     pub limits: SendLimits,
     pub body: Vec<u8>,
 }

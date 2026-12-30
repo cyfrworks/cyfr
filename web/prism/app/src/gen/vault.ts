@@ -59,6 +59,7 @@ export interface Listed {
   hosts: Array<string>;
   kind: EntryKind;
   name: string;
+  placement?: Placement;
   provider?: Provider;
   revision: number;
   state: EntryState;

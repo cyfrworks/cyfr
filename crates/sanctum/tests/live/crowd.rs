@@ -128,7 +128,6 @@ async fn sends(rig: &Rig, held: &Held, address: SocketAddr, bytes: u64) -> Heedl
         envelope: held.envelope.clone(),
         head,
         address,
-        field: None,
         limits: SendLimits {
             request_bytes: bytes,
             response_bytes: 1 << 30,

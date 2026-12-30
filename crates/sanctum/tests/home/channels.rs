@@ -60,7 +60,7 @@ fn going_to(host: &str, method: &str, path: &str) -> Value {
 fn read_at(platform: Platform) -> Placement {
     Placement::declared(match platform {
         Platform::Telegram => "/bot{}",
-        Platform::Discord => "authorization: Bot {}",
+        Platform::Discord => "socket /d/token + authorization: Bot {}",
         Platform::Slack | Platform::WhatsApp => "authorization: Bearer {}",
     })
 }
@@ -713,6 +713,47 @@ async fn a_chat_is_connected_with_its_own_opener() {
         cards.opener(slack.channel).await,
     ] {
         assert_eq!(asked.map(drop).map_err(refused), Err(ended.clone()));
+    }
+}
+
+/// Its person may store another token in the place of one a chat is paired
+/// with, and an older one says no place at all. Neither goes out by a chat
+/// whose bridge has it go elsewhere, to open it or to write in it. One that
+/// goes the same way does.
+#[tokio::test]
+async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
+    for platform in [
+        Platform::Telegram,
+        Platform::Slack,
+        Platform::Discord,
+        Platform::WhatsApp,
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let paired = home.asks_to_pair(&me, platform).await.channel;
+        let cards = home.sanctum.cards();
+        for (entry, is_opener) in [(BOT, false), (OPENER, true)] {
+            if is_opener && platform != Platform::Slack {
+                continue;
+            }
+            for (placement, goes) in [
+                (None, false),
+                (Some(Placement::declared("x-note: {}")), false),
+                (Some(read_at(platform)), true),
+            ] {
+                let on = format!("{platform:?} {entry} {placement:?}");
+                let entry = EntryId::parse(entry).unwrap();
+                testing::places(&home.sanctum, entry, placement).await;
+                let asked = if is_opener {
+                    cards.opener(paired).await
+                } else {
+                    cards.channel(paired).await
+                };
+                let ended = Err((Class::Forbidden, "channel_ended".to_owned()));
+                let expected = if goes { Ok(()) } else { ended };
+                assert_eq!(asked.map(drop).map_err(refused), expected, "{on}");
+            }
+        }
     }
 }
 

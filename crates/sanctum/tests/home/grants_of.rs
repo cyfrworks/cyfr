@@ -768,7 +768,7 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
 
 /// A tool server and a program's provider are each given only a credential
 /// that is bound to go where they read it in a request, and its person is
-/// told where theirs goes.
+/// told where that is.
 #[tokio::test]
 async fn a_definition_is_given_no_credential_that_goes_elsewhere_in_a_request() {
     let two = Two::new().await;
@@ -787,11 +787,59 @@ async fn a_definition_is_given_no_credential_that_goes_elsewhere_in_a_request() 
     for definition in [&server, &provider] {
         let refused = two.defines(definition).await.unwrap_err();
         assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
-        for said in ["sent as x-api-key: {}", "sent as authorization: Bearer {}"] {
-            assert!(refused.message.contains(said), "{}", refused.message);
-        }
+        let said = "sent as x-api-key: {}";
+        assert!(refused.message.contains(said), "{}", refused.message);
     }
     assert!(two.answers().await.is_empty());
+}
+
+/// What was given a credential that says no place in a request any more, as
+/// one does that was stored before it said one, is told what mends that. To
+/// confirm the definition again would not. Nothing is said of the credential.
+#[tokio::test]
+async fn a_definition_says_how_its_credential_is_to_be_given_again() {
+    const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let post = (Method::Post, PROVIDER);
+    for (kind, again) in [
+        (CredentialKind::ApiKey, "Add that credential again"),
+        (CredentialKind::Oauth, "Connect that account again"),
+    ] {
+        let two = Two::new().await;
+        two.keeps_a(kind, WORK, "Work", false).await;
+        let (server, program) = (
+            ToolServer {
+                entry: id(WORK),
+                ..docs()
+            },
+            Program {
+                keys: vec![key(WORK, PROVIDER)],
+                ..thinker()
+            },
+        );
+        for definition in [
+            Definition::ToolServer(server.clone()),
+            Definition::Program(program.clone()),
+        ] {
+            assert_eq!(two.defines(&definition).await, Ok(()));
+        }
+        testing::places(&two.home.sanctum, id(WORK), None).await;
+        let him = two.him();
+        let its = program.clone();
+        let opens = two.within(him, move |tx, cards, me| cards.program_may(tx, me, &its));
+        for refused in [
+            two.attaches(him, &server, Method::Post).await.map(drop),
+            two.asks(him, (&program, &program.keys[0]), post)
+                .await
+                .map(drop),
+            opens.await.map(drop),
+        ] {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
+            let said = &refused.message;
+            let is_told = said.contains("sent as authorization: Bearer {}") && said.contains(again);
+            assert!(is_told && !said.contains("Work"), "{said}");
+        }
+    }
 }
 
 /// Nothing is given that its person was not shown as they signed, by another

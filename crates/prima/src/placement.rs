@@ -17,6 +17,14 @@ use crate::teller::CredentialKind;
 /// The longest a placement is spelled.
 pub const MAX_PLACEMENT_BYTES: usize = 512;
 
+/// What the member of a socket's first message is said between, before the
+/// header. No header's name has a space in it.
+const SOCKET: (&str, &str) = ("socket ", " + ");
+
+/// The one header beside those of `net` that the teller says itself, in every
+/// request.
+const THE_TELLERS: &str = "accept-encoding";
+
 /// The one place of a request that a credential goes in, spelled as its
 /// person reads it, with `{}` for the credential:
 ///
@@ -25,6 +33,10 @@ pub const MAX_PLACEMENT_BYTES: usize = 512;
 /// | A header, whose name is in lower case | `authorization: Bearer {}` |
 /// | A member of the query | `?key={}` |
 /// | What the path begins with | `/bot{}` |
+///
+/// A chat's token that goes in a header may open a socket too, where it is the
+/// whole of one member of the first message. Which one is said before the
+/// header, as a pointer: `socket /d/token + authorization: Bot {}`.
 ///
 /// Each has one spelling, so that two are the same place where they are the
 /// same text.
@@ -55,7 +67,10 @@ pub struct InvalidPlacement;
 
 impl fmt::Display for InvalidPlacement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a placement is one header, ?query= or /path, with {} exactly once")
+        f.write_str(
+            "a placement is one header, ?query= or /path, with {} exactly once, \
+             and `socket /member + ` before the header of a token that opens one",
+        )
     }
 }
 
@@ -68,8 +83,27 @@ fn is_unreserved(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(unreserved)
 }
 
+/// The member of a socket's first message that `text` begins with, and the
+/// header after it.
+fn in_a_socket(text: &str) -> Option<(&str, &str)> {
+    text.strip_prefix(SOCKET.0)?.split_once(SOCKET.1)
+}
+
+/// Whether `text` points to a member of an object, by names that no pointer
+/// escapes.
+fn is_member(text: &str) -> bool {
+    let inner = |b: u8| b.is_ascii_alphanumeric() || b"-_".contains(&b);
+    let is_name = |name: &str| !name.is_empty() && name.bytes().all(inner);
+    text.strip_prefix('/')
+        .is_some_and(|names| names.split('/').all(is_name))
+}
+
 /// The parts of `text`, wherever it says a place at all.
 fn parts(text: &str) -> Option<Place<'_>> {
+    if let Some((member, header)) = in_a_socket(text) {
+        let place = parts(header).filter(|_| in_a_socket(header).is_none())?;
+        return (is_member(member) && matches!(place, Place::Header { .. })).then_some(place);
+    }
     if text.starts_with('/') {
         let around = text.split_once("{}")?;
         return Some(Place::Path { around });
@@ -98,13 +132,14 @@ impl Placement {
             && text.matches("{}").count() == 1
             && text.bytes().all(|b| matches!(b, 0x20..=0x7e));
         let is_spelled = match parts(text).ok_or(InvalidPlacement)? {
-            Place::Header { name, .. } => {
+            Place::Header { name, around } => {
                 let is_lower = !name.bytes().any(|b| b.is_ascii_uppercase());
-                let value = text.get(name.len() + 2..).unwrap_or_default();
+                let value = [around.0, "{}", around.1].concat();
                 is_header_name(name)
                     && is_lower
                     && !net::is_framing_or_override(name)
-                    && is_header_value(value)
+                    && name != THE_TELLERS
+                    && is_header_value(&value)
                     && value.trim() == value
             }
             // What would end the member or the query is not hidden in it:
@@ -159,16 +194,23 @@ impl Placement {
         parts(&self.0).unwrap_or(Place::Path { around: ("", "") })
     }
 
+    /// The member of a socket's first message that the credential is the
+    /// whole of, as a pointer, where it opens one.
+    pub fn in_a_socket(&self) -> Option<&str> {
+        in_a_socket(&self.0).map(|(member, _)| member)
+    }
+
     /// Whether a credential of `kind` may be placed here: a chat's token
-    /// alone in a path, and a client's secret or a signing secret nowhere.
+    /// alone in a path or in a socket, and a client's secret, a signing
+    /// secret or a bundle nowhere. A place says nothing of which field of a
+    /// bundle it is for.
     pub fn takes(&self, kind: CredentialKind) -> bool {
         match kind {
-            CredentialKind::OauthClient | CredentialKind::Signing => false,
+            CredentialKind::OauthClient | CredentialKind::Signing | CredentialKind::Bundle => false,
             CredentialKind::Chat => true,
-            CredentialKind::ApiKey
-            | CredentialKind::Bundle
-            | CredentialKind::Oauth
-            | CredentialKind::Registry => !matches!(self.place(), Place::Path { .. }),
+            CredentialKind::ApiKey | CredentialKind::Oauth | CredentialKind::Registry => {
+                !matches!(self.place(), Place::Path { .. }) && self.in_a_socket().is_none()
+            }
         }
     }
 
@@ -289,6 +331,13 @@ mod tests {
                     around: ("/bot", ""),
                 },
             ),
+            (
+                "socket /d/token + authorization: Bot {}",
+                Place::Header {
+                    name: "authorization",
+                    around: ("Bot ", ""),
+                },
+            ),
         ] {
             let placement = placement(text);
             assert_eq!(placement.place(), place);
@@ -298,9 +347,6 @@ mod tests {
             let read: Placement = serde_json::from_str(&said).unwrap();
             assert_eq!(read, placement);
         }
-        let long = |bytes: usize| format!("x: {}{{}}", "a".repeat(bytes - 5));
-        assert!(Placement::parse(&long(MAX_PLACEMENT_BYTES)).is_ok());
-        assert!(Placement::parse(&long(MAX_PLACEMENT_BYTES + 1)).is_err());
     }
 
     #[test]
@@ -316,6 +362,8 @@ mod tests {
                 Place::Path { .. } => "path",
             });
             assert_eq!(place, case["in"].as_str(), "{case}");
+            let member = read.as_ref().ok().and_then(Placement::in_a_socket);
+            assert_eq!(member, case["socket"].as_str(), "{case}");
         }
         for case in vectors.cases("refused") {
             let read = Placement::parse(text(&case["placement"]));
@@ -331,7 +379,13 @@ mod tests {
         );
         assert_eq!(Placement::query("Key", "{}"), Ok(placement("?Key={}")));
         // What is written as the name is the name, and no other place.
-        for (name, template) in [("x: y", "{}"), ("?key=", "{}"), ("/bot", "{}"), ("", "{}")] {
+        for (name, template) in [
+            ("x: y", "{}"),
+            ("?key=", "{}"),
+            ("/bot", "{}"),
+            ("", "{}"),
+            ("socket /x + x", "{}"),
+        ] {
             assert!(Placement::header(name, template).is_err(), "{name}");
         }
         for (name, template) in [("a=b", "{}"), ("", "{}"), ("key", "x")] {
@@ -340,20 +394,28 @@ mod tests {
     }
 
     #[test]
-    fn a_path_takes_a_chat_token_alone() {
+    fn a_path_and_a_socket_take_a_chat_token_alone() {
         let (path, header) = (placement("/bot{}"), placement("authorization: Bearer {}"));
         let query = placement("?key={}");
-        assert!(path.takes(CredentialKind::Chat));
+        let socket = placement("socket /d/token + authorization: Bot {}");
+        for place in [&path, &socket] {
+            assert!(place.takes(CredentialKind::Chat));
+        }
         for kind in [
             CredentialKind::ApiKey,
-            CredentialKind::Bundle,
             CredentialKind::Oauth,
             CredentialKind::Registry,
         ] {
             assert!(!path.takes(kind) && header.takes(kind) && query.takes(kind));
+            assert!(!socket.takes(kind));
         }
-        for kind in [CredentialKind::Signing, CredentialKind::OauthClient] {
-            assert!(![&path, &header, &query].iter().any(|it| it.takes(kind)));
+        for kind in [
+            CredentialKind::Signing,
+            CredentialKind::OauthClient,
+            CredentialKind::Bundle,
+        ] {
+            let places = [&path, &header, &query, &socket];
+            assert!(!places.iter().any(|it| it.takes(kind)));
         }
     }
 

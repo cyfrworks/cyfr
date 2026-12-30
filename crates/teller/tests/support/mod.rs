@@ -109,9 +109,8 @@ pub fn bot() -> Binding {
 /// A binding of another kind than an API key's, to `host`.
 pub fn binding_of(kind: CredentialKind, host: &str, disclosable: bool) -> Binding {
     let is_of_an_account = matches!(kind, CredentialKind::Oauth | CredentialKind::OauthClient);
-    let is_placed = !matches!(kind, CredentialKind::OauthClient | CredentialKind::Signing);
     let mut binding = binding();
-    binding.placement = binding.placement.filter(|_| is_placed);
+    binding.placement = binding.placement.filter(|it| it.takes(kind));
     binding.kind = kind;
     binding.disclosable = disclosable;
     binding.destination.hosts = vec![HostPattern::parse(host).unwrap()];
@@ -138,7 +137,6 @@ pub fn send_job(url: &str, headers: &[(&str, &str)]) -> Job {
                 .collect(),
         },
         address: "104.18.6.192:443".parse().unwrap(),
-        field: None,
         limits: SendLimits {
             request_bytes: 0,
             response_bytes: 8 * 1024 * 1024,

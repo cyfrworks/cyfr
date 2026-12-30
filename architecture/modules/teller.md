@@ -77,7 +77,7 @@ The wire protocol defines nine job kinds:
 | `hello` | `home`, and an `opening` (`activation`, `generation`, `authority_rev`), or none: a probe | `floor` (`generation`, `authority_rev`) before this call, current intake key (`kid`, public key), and wire version; raises the floor unless it is a probe |
 | `seal` | `binding`, a trusted host's HPKE message (`kid`, `enc`, `ciphertext`) | Envelope sealed under the current master key |
 | `rewrap` | Envelope, current `binding`, narrower or equal `binding` | New envelope under the updated binding |
-| `send` | Envelope and `binding`, request head, pinned IP address, optional `field` (for a `bundle`), limits; then body as data frames. It says nothing of where the credential goes: the binding does | Masked response head, masked response body as data frames, then `end` |
+| `send` | Envelope and `binding`, request head, pinned IP address, limits; then body as data frames. It says nothing of where the credential goes: the binding does | Masked response head, masked response body as data frames, then `end` |
 | `exchange` | Grant step (`begin`, `code`, or `refresh`), client and account envelopes with bindings, pinned IP address | New envelopes, expiry, and granted scopes—never a plaintext token |
 | `disclose` | List of envelopes, `binding`s, and field names (`1` for a `runner`, list for a `session`), plus the recipient: its facts, its public key, and its Locus's signature for that | HPKE's `enc` and `ciphertext`: the values sealed together for the recipient |
 | `mask` | Envelopes disclosed to one attempt or session | Bidirectional stream: raw data in, masked data out |
@@ -90,12 +90,12 @@ The wire protocol defines nine job kinds:
 |---|---|
 | `seal` | Message names a `kid` that is not an intake key Teller holds; message fails to open under this binding (`binding_mismatch`); or it opens to what is not the kind's own document (`kind_refused`, §4.3) |
 | `rewrap` | New binding widens any field—a host, method, path, or turning `disclosable` on (`binding_widened`)—lowers `revision` (raising `revision` is allowed), or changes `home`, `athanor`, `entry`, `kind`, or `placement` |
-| `send` | The binding has no `placement`; kind is `oauth_client` or `signing` (neither attaches to HTTP requests); the placement is in the path and kind is not `chat` (`kind_refused`); `field` is missing on a `bundle` or set on another kind (`field_absent`); or any rule in §4.4 fails |
+| `send` | The binding has no `placement`; kind is `oauth_client`, `signing`, or `bundle` (none attaches to HTTP requests); the placement is in the path or a socket and kind is not `chat` (`kind_refused`); or any rule in §4.4 fails |
 | `exchange` | Kind is not `oauth` paired with an `oauth_client`, the client's destination does not cover the token endpoint, or the endpoint or client ID does not match the binding (`client` and `account` may belong to two athanors of the same home; Sanctum enforces client access) |
 | `disclose` | The recipient is another home's or athanor's, or of another opening than the job's, or no Locus that `--locus-identities` names signed for its key (`recipient_refused`, before any envelope opens); **`disclosable` is false**; kind is `oauth_client`, `registry`, `chat`, or `signing` (never disclosed); the field is a refresh token (never disclosed regardless of `disclosable`); or the requested field is absent from the envelope |
 | `mask` | Any named envelope is not disclosable (undisclosed secrets never need masking, so naming one indicates a bug or attack), or 256 `mask`/`socket` sessions are already open (`busy`) |
 | `verify` | Kind is not `signing` (a webhook's or chat platform's shared secret) |
-| `socket` | Kind is not `chat`; any rule in §4.4 fails; the template's `/d/token` is not `{}`, or it has `{}` anywhere else (`template_refused`); or 256 `mask`/`socket` sessions are already open (`busy`) |
+| `socket` | Kind is not `chat`, or its placement names no member of a socket's message (`kind_refused`); any rule in §4.4 fails; that member of the template is not `{}`, or it has `{}` anywhere else (`template_refused`); or 256 `mask`/`socket` sessions are already open (`busy`) |
 
 Every refusal names only the violated rule and the entry ID—never what the envelope contains. All envelope jobs authenticate against the shared `Binding` structure from `prima::teller`:
 
@@ -190,7 +190,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 1. `generation` is not below the persisted floor.
 2. The envelope opens cleanly under the supplied binding.
-3. The binding has a placement its kind may have (the path is for kind `chat` alone), and `field` matches the kind—verified before any secret text is substituted or compared.
+3. The binding has a placement its kind may have (the path and a socket are for kind `chat` alone, and a `bundle` has none: nothing in it says which field would go there)—verified before any secret text is substituted or compared.
 4. The request's scheme, host, port, method, and path match `binding.destination` under Prima's destination grammar. A token placed in the path is what the path begins with, and the URL's own path comes after it: what is matched is the path as it is sent.
 5. The scheme is `https`, unless the binding itself allows `http`.
 6. The pinned IP address passes Prima's address policy: metadata, link-local, loopback, multicast, and unspecified addresses are always refused; private addresses are permitted only when `policy.json` lists the host.
@@ -251,7 +251,7 @@ When a run or program session requires direct access to a disclosable credential
 Discord requires sending its bot token inside an initial WebSocket *identify* message rather than in HTTP upgrade headers. Because the home must not hold that token, Teller sends that single frame and relays the rest of the connection:
 
 - The HTTP upgrade passes all checks in §4.4 with no credential placement in headers, query, or path.
-- **One frame, once:** The caller supplies a JSON text template before opening the connection. Its `{}` is the whole of the message's `/d/token`, where Discord reads the token of an *identify* and of a *resume*, and is nowhere else: whoever writes the message cannot have the token said as something others are shown. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection.
+- **One frame, once:** The caller supplies a JSON text template before opening the connection. Its `{}` is the whole of the member that the credential's placement names, and is nowhere else: whoever writes the message cannot have the token said as something others are shown. For Discord that is `/d/token`, of an *identify* and of a *resume* alike, and its bots' tokens are sealed for `socket /d/token + authorization: Bot {}`. One that is sealed for no socket opens none. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection.
 - **Greeting passthrough:** Because the platform speaks first, `cyfrd` reads the greeting from the relayed bytes and tells Teller when to inject; Teller parses none of the platform's protocol messages.
 - **Byte relay:** Everything else flows as raw bytes in both directions. Reconnecting requires a new `socket` job.
 - **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately.

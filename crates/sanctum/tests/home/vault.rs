@@ -195,6 +195,7 @@ async fn a_credential_says_where_it_goes_unless_it_goes_nowhere() {
     let me = home.alice().await;
     let header = Some("authorization: Bearer {}");
     let (path, query) = (Some("/bot{}"), Some("?key={}"));
+    let socket = Some("socket /d/token + authorization: Bot {}");
     let wrongly = Some("placement_refused");
     let nowhere = Some("placement_unsaid");
     for (kind, placement, disclosable, refused) in [
@@ -203,13 +204,16 @@ async fn a_credential_says_where_it_goes_unless_it_goes_nowhere() {
         ("api_key", path, false, wrongly),
         ("api_key", None, false, nowhere),
         ("api_key", None, true, None),
-        ("bundle", None, false, nowhere),
+        ("bundle", None, false, Some("bundle_not_disclosable")),
         ("bundle", None, true, None),
+        ("bundle", header, true, wrongly),
         ("registry", None, false, nowhere),
         ("registry", None, true, nowhere),
         ("registry", path, false, wrongly),
         ("chat", None, false, nowhere),
         ("chat", path, false, None),
+        ("chat", socket, false, None),
+        ("api_key", socket, false, wrongly),
         ("signing", None, false, None),
         ("signing", header, false, wrongly),
     ] {

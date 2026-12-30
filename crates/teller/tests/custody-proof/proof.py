@@ -96,7 +96,7 @@ PAIR_BINDING = other_binding(1, "bundle", HOSTS[0], disclosable=True)
 CLIENT_BINDING = other_binding(2, "oauth_client", HOSTS[0], ["/token"], oauth=OAUTH)
 ACCOUNT_BINDING = other_binding(3, "oauth", HOSTS[0], oauth=OAUTH)
 SIGNING_BINDING = other_binding(4, "signing", HOSTS[0])
-CHAT_BINDING = {**BOT_BINDING, "entry": "ent_01a09fee-045b-770b-b745-a62792bb8805", "destination": {**BOT_BINDING["destination"], "methods": ["GET"]}}
+CHAT_BINDING = {**BOT_BINDING, "entry": "ent_01a09fee-045b-770b-b745-a62792bb8805", "destination": {**BOT_BINDING["destination"], "methods": ["GET"]}, "placement": "socket /d/token + authorization: Bot {}"}
 
 
 def run(*args, check=True, **options):

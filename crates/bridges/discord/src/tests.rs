@@ -535,7 +535,10 @@ fn it_needs_a_token_that_may_go_wherever_a_session_is_come_back_to() {
     let needs = bridge().needs();
     for need in &needs {
         assert_eq!(need.with, Credential::Bot);
-        assert_eq!(need.placement.as_str(), "authorization: Bot {}");
+        assert_eq!(
+            need.placement.as_str(),
+            "socket /d/token + authorization: Bot {}"
+        );
     }
     let [says, opens] = [0, 1].map(|nth| serde_json::to_value(&needs[nth].to).unwrap());
     assert_eq!(

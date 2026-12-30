@@ -268,7 +268,6 @@ impl Outward {
             line,
             head,
             address,
-            field: None,
             limits: post.limits(),
             body: post.body,
         };

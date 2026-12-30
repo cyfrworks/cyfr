@@ -385,7 +385,6 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         envelope,
         mut head,
         address,
-        field,
         limits,
     } = job
     else {
@@ -407,7 +406,6 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         envelope: parts.envelope,
         head,
         address: parts.address,
-        field,
         limits: parts.limits,
     }
 }
@@ -791,7 +789,7 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
             );
         }
         // A field's name is a bundle's own to choose.
-        let bundle = binding_of(CredentialKind::Bundle, "api.example.com", false);
+        let bundle = binding_of(CredentialKind::Bundle, "api.example.com", true);
         let sealed = seal_as_a_browser(&intake, &bundle, b"{\"code_verifier\":\"sample\"}");
         let answer = rig.seal(&bundle, sealed).await;
         assert!(matches!(answer, Answer::Sealed { .. }), "{answer:?}");

@@ -248,6 +248,7 @@ async fn a_credential_that_names_no_method_is_not_shared() {
 #[tokio::test]
 async fn a_credential_that_goes_with_no_runs_request_is_not_shared() {
     for kind in [
+        CredentialKind::Bundle,
         CredentialKind::OauthClient,
         CredentialKind::Signing,
         CredentialKind::Registry,
@@ -288,14 +289,6 @@ async fn only_what_its_owner_has_is_shared() {
     for subject in [KEY, REAGENT] {
         answer(rows.share(rows.owner, everyone(subject)).await);
     }
-    let bundle = VaultEntry {
-        entry: EntryId::mint(1, [2; 10]),
-        name: "Cloud".to_owned(),
-        ..lendable()
-    };
-    let named = bundle.entry.to_string();
-    testing::store(&rows.sanctum, rows.owner, CredentialKind::Bundle, bundle).await;
-    answer(rows.share(rows.owner, everyone(&named)).await);
 }
 
 /// One's own self, someone who never was here and someone who is here no more

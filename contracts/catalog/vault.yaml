@@ -63,8 +63,9 @@ operations:
         # provider are authorized with it.
         client: { $ref: "#/$defs/Client" }
         destination: { $ref: "#/$defs/Destination" }
-        # A client and a signing secret go in no request. A key or a bundle
-        # that code may see can do without.
+        # The teller alone sends a client's secret, to its provider, and a
+        # signing secret and a bundle go in no request. A key that code may
+        # see can do without.
         placement: { $ref: "#/$defs/Placement" }
         disclosable: { type: boolean }
         sealed: { $ref: "#/$defs/Sealed" }
@@ -290,7 +291,7 @@ $defs:
     { type: string, enum: [api_key, bundle, oauth, oauth_client, registry, chat, signing] }
   # A restore suspends every entry until its person gives it back.
   EntryState: { type: string, enum: [live, suspended, revoked] }
-  # An entry in a list: where it goes by its hosts alone.
+  # An entry in a list: where it goes by its hosts and its place in a request.
   Listed:
     type: object
     additionalProperties: false
@@ -306,6 +307,7 @@ $defs:
         minItems: 1
         maxItems: 16
         items: { type: string, minLength: 1, maxLength: 255 }
+      placement: { $ref: "#/$defs/Placement" }
       disclosable: { type: boolean }
       default: { type: boolean }
       state: { $ref: "#/$defs/EntryState" }
@@ -347,10 +349,12 @@ $defs:
         maxItems: 16
         items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
   # The one place of a request it goes in, with `{}` for the secret: a header,
-  # a member of the query, or what the path begins with.
+  # a member of the query, or what the path begins with. A bot's token that
+  # opens a socket too says before the header which member of the first message
+  # it is: `socket /d/token + authorization: Bot {}`.
   Placement:
     type: string
-    minLength: 4
+    minLength: 3
     maxLength: 512
     x-rust: prima::placement::Placement
     examples: ["authorization: Bearer {}", "?key={}"]

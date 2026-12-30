@@ -107,10 +107,10 @@ test("an element is never given what could run or load something", () => {
 });
 
 test("a credential is shown by its name and where it goes; a new one is the kernel's to ask for, and the page learns how that ended", async () => {
-  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], placement: "authorization: Bearer {}", default: true, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["api.openai.com", "b.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
   const { ground: on, kernel } = await ground({
-    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination, placement: "authorization: Bearer {}" } } } : { entries: { entries: [listed], more: false } }),
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
     "vault.update": { updated: { entry: "ent_1", revision: 2 } },
     "vault.revoke": { revoked: { entry: "ent_1" } },
   });
@@ -133,6 +133,27 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   made.button("End this credential: press again").click();
   await settle();
   assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: "ent_1" }]);
+});
+
+test("a credential that says no place in a request is not said to be sent, and its person is led to give it again", async () => {
+  const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("seen", "api_key", { disclosable: true }), of("parts", "bundle", { disclosable: true }), of("signs", "signing"), of("client", "oauth_client")];
+  const destination = { hosts: ["api.example"], scheme: "https", port: 443, methods: ["POST"], paths: [] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed.find((it) => it.entry === entry), destination } } } : { entries: { entries: listed, more: false } }),
+  });
+  const made = await shown(settings(on, "credentials"));
+  const rows = made.classed("row").slice(0, listed.length);
+  const said = rows.map((row) => [row.textContent.includes("sent in no request"), row.textContent.includes("Add it again")]);
+  assert.deepEqual(said, [[true, true], [true, false], [true, false], [true, false], [true, false], [false, false]]);
+  made.button("Add it again").click();
+  await settle();
+  assert.deepEqual(kernel.hosted, [["secret_form"]]);
+  for (const [nth, says] of ["To have it sent, add it again.", "To have it sent, connect the account again.", "To have it sent, add it again.", "Code you let see it reads it.", "is sent to nobody.", "Sent to its provider alone"].entries()) {
+    rows[nth]!.tagged("button").find((it) => it.textContent === "Change")!.click();
+    await settle();
+    assert.ok(made.textContent.includes(says), listed[nth]!.entry);
+  }
 });
 
 test("what waits for a signature says so, and what is refused says why", async () => {

@@ -9,7 +9,7 @@ import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
-import { type Credential, destinationOf, newEntry, placementOf, readIntake, sealedPut } from "../src/intake.ts";
+import { type Credential, destinationOf, isPlacement, newEntry, placementOf, readIntake, sealedPut } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
@@ -108,12 +108,16 @@ test("a destination is held in the home's one form of it before it is shown, sea
   await assert.rejects(opened(key, { ...args, destination: { ...args.destination, paths: ["/v1/"] } }));
 });
 
-test("where in a request a secret goes is held in the home's one form of it", () => {
-  const { comment: _, cases, refused: _refused, typed, ...more } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/placements.json", import.meta.url), "utf8")) as Record<"comment" | "cases" | "refused" | "typed", Json[]>;
+test("where in a request a secret goes is held in the home's one form of it, and read before it is sealed", () => {
+  const { comment: _, cases, refused: others, typed, ...more } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/placements.json", import.meta.url), "utf8")) as Record<"comment" | "cases" | "refused" | "typed", Json[]>;
   assert.deepEqual(more, {});
   for (const { typed: said, held } of typed) assert.equal(placementOf(said), held);
   // One that is held already is typed as it is.
-  for (const { placement } of cases) assert.equal(placementOf(placement), placement);
+  for (const { placement } of cases) assert.deepEqual([placementOf(placement), isPlacement(placement, "chat")], [placement, true]);
+  for (const { placement, in: where, socket } of cases) assert.equal(isPlacement(placement, "api_key"), where !== "path" && !socket, placement);
+  // Which headers the home sets itself, it says itself.
+  const itsOwn = others.filter(({ placement }) => isPlacement(placement, "chat")).map(({ placement }) => placement.split(":")[0]);
+  assert.deepEqual(itsOwn.sort(), ["accept-encoding", "content-length", "host", "x-forwarded-host", "x-http-method-override"]);
 });
 
 test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {
@@ -198,6 +202,36 @@ test("a signing secret is asked for no place in a request, and is sealed for non
   await until(() => home.sent.at(-1)?.op === "vault.put");
   const { args } = home.sent.at(-1) as Json;
   assert.deepEqual([args.kind, "placement" in args], ["signing", false]);
+  assert.deepEqual(await opened(key, args), { value: SECRET });
+});
+
+test("a bot's token is asked for the place its chat app reads it in, and what is no place is said before anything is sealed", async () => {
+  const { key, intake } = await teller();
+  const { forms, dialog, home, submit } = forms_();
+  void forms.secret();
+  const [name, secret, hosts, , , placement] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [kind] = dialog.querySelectorAll("select") as [FakeElement];
+  const readers = () => dialog.querySelectorAll("p").at(-2)?.textContent ?? "";
+  assert.match(readers(), /x-api-key: \{\} for Anthropic/);
+  kind.value = "chat";
+  kind.dispatch("change");
+  assert.equal(placement.value, "");
+  assert.equal(readers(), "/bot{} for Telegram · authorization: Bearer {} for Slack, WhatsApp · socket /d/token + authorization: Bot {} for Discord");
+  [name.value, secret.value, hosts.value] = ["Bot", SECRET, "discord.com, *.discord.gg"];
+  const before = home.sent.length;
+  for (const wrong of ["", "Bearer {}", "authorization: Bot"]) {
+    placement.value = wrong;
+    submit();
+    await settle();
+    assert.match(forms.status.textContent ?? "", /^Say one place for the secret/, wrong);
+    assert.deepEqual([secret.value, home.sent.length], [SECRET, before], wrong);
+  }
+  placement.value = "Socket /d/token + Authorization: Bot {}";
+  submit();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake } });
+  await until(() => home.sent.at(-1)?.op === "vault.put");
+  const { args } = home.sent.at(-1) as Json;
+  assert.deepEqual([args.kind, args.placement, secret.value], ["chat", "socket /d/token + authorization: Bot {}", ""]);
   assert.deepEqual(await opened(key, args), { value: SECRET });
 });
 

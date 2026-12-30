@@ -433,7 +433,6 @@ impl Teller {
                 envelope,
                 head,
                 address,
-                field,
                 limits,
             } => {
                 let job = Send {
@@ -441,7 +440,6 @@ impl Teller {
                     held: Held { binding, envelope },
                     head,
                     address,
-                    field,
                     limits,
                 };
                 within(limits.timeout_ms, self.send(home, job, entry, sent)).await

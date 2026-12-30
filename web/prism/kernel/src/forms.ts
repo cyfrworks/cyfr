@@ -10,7 +10,7 @@
 import type { Guard } from "./cards.ts";
 import type { Asked, Confirmations } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, destinationOf, placementOf, readIntake, sealedPut } from "./intake.ts";
+import { type Credential, destinationOf, isPlacement, placementOf, readIntake, sealedPut } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
@@ -23,8 +23,13 @@ export const CHATS: Record<string, [name: string, beside?: [arg: string, label: 
   whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
 };
 
-/** Where in a request services read a secret, as its person may pick it. */
-const PLACEMENTS = ["authorization: Bearer {}", "x-api-key: {}", "?key={}", "/bot{}", "authorization: Bot {}"];
+/** Where a secret goes in a request, and who reads it there. The first is filled in, but for a bot's token: each chat app reads that elsewhere. */
+const PLACES: Record<Credential["kind"], [placement: string, readers: string][]> = {
+  api_key: [["authorization: Bearer {}", "most services"], ["x-api-key: {}", "Anthropic"], ["x-goog-api-key: {}", "Google"], ["?key={}", "a key in the address"]],
+  chat: [["/bot{}", "Telegram"], ["authorization: Bearer {}", "Slack, WhatsApp"], ["socket /d/token + authorization: Bot {}", "Discord"]],
+  // What signs goes in no request.
+  signing: [],
+};
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -60,18 +65,30 @@ export class Forms {
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
     const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
     const methods = el("input", { required: "", autocomplete: "off", value: "POST" });
-    const placement = el("input", { required: "", autocomplete: "off", list: "placements", pattern: "[^\\{\\}]*\\{\\}[^\\{\\}]*", title: "{} stands for the secret", value: PLACEMENTS[0]! });
-    const places = el("datalist", { id: "placements" }, ...PLACEMENTS.map((value) => el("option", { value })));
-    // What signs goes in no request.
-    const goes = () => kind.value !== "signing";
-    const placed = [field("Sent as, with {} for the secret", placement), places];
-    const also = el("div", {}, ...placed);
-    kind.addEventListener("change", () => also.replaceChildren(...(goes() ? placed : [])));
+    const placement = el("input", { required: "", autocomplete: "off", list: "placements" });
+    const places = el("datalist", { id: "placements" });
+    const readers = el("p", { class: "quiet" });
+    const also = el("div", {});
+    const placed = [field("Sent as, with {} for the secret", placement), places, readers];
+    const typedKind = () => kind.value as Credential["kind"];
+    const goes = () => PLACES[typedKind()].length > 0;
+    const offer = () => {
+      const offered = PLACES[typedKind()];
+      placement.value = typedKind() === "chat" ? "" : (offered[0]?.[0] ?? "");
+      places.replaceChildren(...offered.map(([value, label]) => el("option", { value, label })));
+      readers.textContent = offered.map(([value, label]) => `${value} for ${label}`).join(" · ");
+      also.replaceChildren(...(goes() ? placed : []));
+    };
+    kind.addEventListener("change", offer);
+    offer();
     return this.ask(
       "Add a credential",
       "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
       [field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods), also],
       async (live) => {
+        // Read before anything is sealed: what is typed is in no field after that.
+        placement.value = placementOf(placement.value);
+        if (goes() && !isPlacement(placement.value, typedKind())) return { refusal: refused("invalid_argument", "placement_unread", "Say one place for the secret under “Sent as”, as in one of the examples there. Nothing was sent.") };
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
@@ -81,8 +98,7 @@ export class Forms {
         hosts.value = destination.hosts.join(", ");
         paths.value = destination.paths.join(", ");
         methods.value = destination.methods.join(", ");
-        placement.value = placementOf(placement.value);
-        const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination, ...(goes() ? { placement: placement.value } : {}) };
+        const typed: Credential = { name: name.value.trim(), kind: typedKind(), destination, ...(goes() ? { placement: placement.value } : {}) };
         const args = await sealedPut(intake, typed, secret.value);
         secret.value = "";
         // Cancelled while it was sealed: nothing of it is sent.

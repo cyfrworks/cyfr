@@ -686,7 +686,6 @@ fn request() -> Attach {
             headers: Vec::new(),
         },
         address: "1.1.1.1:443".parse().unwrap(),
-        field: None,
         limits: SendLimits {
             request_bytes: body().len() as u64,
             response_bytes: 64,

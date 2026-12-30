@@ -10,7 +10,11 @@
     {"placement": "?tavilyApiKey={}", "in": "query"},
     {"placement": "/bot{}", "in": "path"},
     {"placement": "/{}", "in": "path"},
-    {"placement": "/v1/{}/x", "in": "path"}
+    {"placement": "/v1/{}/x", "in": "path"},
+    {"placement": "socket /d/token + authorization: Bot {}", "in": "header", "socket": "/d/token"},
+    {"placement": "socket /a_1/b-c + x-token: {} + b", "in": "header", "socket": "/a_1/b-c"},
+    {"placement": "x: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{}", "in": "header"},
+    {"placement": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: {}", "in": "header"}
   ],
   "refused": [
     {"placement": "", "why": "nothing"},
@@ -45,7 +49,23 @@
     {"placement": "/bot{}/../x", "why": "a path that climbs"},
     {"placement": "/bot{}//x", "why": "an empty step"},
     {"placement": "/bot{}?a", "why": "a query after a path"},
-    {"placement": "/{}%2f", "why": "an escape"}
+    {"placement": "/{}%2f", "why": "an escape"},
+    {"placement": "accept-encoding: {}", "why": "a header that the teller says itself"},
+    {"placement": "socket + authorization: Bot {}", "why": "no member of the message"},
+    {"placement": "socket / + authorization: Bot {}", "why": "a member with no name"},
+    {"placement": "socket /d//token + authorization: Bot {}", "why": "a member with no name"},
+    {"placement": "socket d/token + authorization: Bot {}", "why": "a member that no pointer says"},
+    {"placement": "socket /d~1token + authorization: Bot {}", "why": "a member whose name is escaped"},
+    {"placement": "socket /d/token", "why": "the credential is not in it"},
+    {"placement": "socket /d/{} + authorization: Bot", "why": "the credential is in the member's name"},
+    {"placement": "socket /d/token +authorization: Bot {}", "why": "one space is on either side"},
+    {"placement": "Socket /d/token + authorization: Bot {}", "why": "it is said in lower case"},
+    {"placement": "socket /d/token + Authorization: Bot {}", "why": "a header's name is in lower case"},
+    {"placement": "socket /d/token + socket /d/token + authorization: Bot {}", "why": "two sockets"},
+    {"placement": "socket /d/token + /bot{}", "why": "no header beside the socket"},
+    {"placement": "socket /d/token + ?key={}", "why": "no header beside the socket"},
+    {"placement": "x: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{}", "why": "513 bytes"},
+    {"placement": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: {}", "why": "a header's name of 257 bytes"}
   ],
   "typed": [
     {"typed": " Authorization:Bearer {} ", "held": "authorization: Bearer {}"},
@@ -54,6 +74,7 @@
     {"typed": " ?key={} ", "held": "?key={}"},
     {"typed": "?auth=user:{}", "held": "?auth=user:{}"},
     {"typed": "/bot{}", "held": "/bot{}"},
+    {"typed": " Socket  /d/token  +  Authorization:Bot {} ", "held": "socket /d/token + authorization: Bot {}"},
     {"typed": "{}", "held": "{}"}
   ]
 }

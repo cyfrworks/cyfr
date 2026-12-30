@@ -519,7 +519,6 @@ impl Opus {
                     headers: request.headers,
                 },
                 address: SocketAddr::new(address, url.port),
-                field: None,
                 limits: SendLimits {
                     request_bytes: limits.max_request_size,
                     response_bytes: limits.max_response_size,

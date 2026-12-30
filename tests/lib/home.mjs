@@ -248,7 +248,7 @@ export class Session {
   async stores({ name, kind = "api_key", fields, destination, placement = "authorization: Bearer {}", disclosable = false, provider }) {
     const { intake } = await this.call("vault.intake", {});
     const entry = `ent_${uuidv7()}`;
-    const goes = kind !== "signing" && kind !== "oauth_client";
+    const goes = !["bundle", "signing", "oauth_client"].includes(kind);
     const bound = { entry, revision: 1, kind, destination, ...(goes ? { placement } : {}), disclosable };
     const binding = { home: intake.home, athanor: intake.athanor, ...bound };
     const secret = await sealed(intake, canonical(binding), canonical(fields));

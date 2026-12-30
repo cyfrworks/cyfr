@@ -105,7 +105,10 @@ fn binding(kind: CredentialKind, port: u16) -> Binding {
             methods: vec![Method::Get, Method::Post],
             paths: Vec::new(),
         },
-        placement: Some(Placement::declared("authorization: Bearer {}")),
+        placement: Some(Placement::declared(match kind {
+            CredentialKind::Chat => "socket /d/token + authorization: Bot {}",
+            _ => "authorization: Bearer {}",
+        })),
         disclosable: false,
         oauth: None,
     }
@@ -460,7 +463,6 @@ fn request(scheme: &str, port: u16, address: SocketAddr, body: &str) -> Attach {
             headers: Vec::new(),
         },
         address,
-        field: None,
         limits: SendLimits {
             request_bytes: 1024,
             response_bytes: 1024,

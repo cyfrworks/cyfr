@@ -254,7 +254,6 @@ impl<O: Operation<Args: Sync>> Client<O> {
                 headers: headers.into_iter().flatten().collect(),
             },
             address: self.pinned,
-            field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
                 response_bytes: request.most.max(MAX_LIST_BYTES) as u64,

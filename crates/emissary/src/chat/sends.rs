@@ -109,7 +109,6 @@ impl Attached {
                 headers,
             },
             address,
-            field: None,
             limits: LIMITS,
             body,
         };

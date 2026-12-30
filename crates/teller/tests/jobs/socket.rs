@@ -3,8 +3,10 @@
 
 //! A chat platform's WebSocket, whose first message has the bot's token.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use prima::placement::Placement;
 use prima::teller::{
     Answer, Control, CredentialKind, Flow, Frame, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
     RequestHead, TellerRefusal, Template,
@@ -22,12 +24,20 @@ const OPENED: &str = "HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\
 fn gateway() -> prima::teller::Binding {
     let mut gateway = binding_of(CredentialKind::Chat, GATEWAY, false);
     gateway.destination.methods = vec![prima::dest::Method::Get];
+    gateway.placement = Some(Placement::declared(
+        "socket /d/token + authorization: Bot {}",
+    ));
     gateway
 }
 
 async fn job(rig: &Rig) -> Job {
+    job_of(rig, &gateway()).await
+}
+
+/// The same, by a token that is bound so.
+async fn job_of(rig: &Rig, binding: &prima::teller::Binding) -> Job {
     let held = rig
-        .hold(&gateway(), &format!("{{\"value\":\"{TOKEN}\"}}"))
+        .hold(binding, &format!("{{\"value\":\"{TOKEN}\"}}"))
         .await;
     let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     Job::Socket {
@@ -167,6 +177,32 @@ fn a_token_goes_out_in_the_one_message_that_asks_for_it() {
         assert!(!head.contains(TOKEN), "in no part of the request");
         let identify = format!(r#"{{"op":2,"d":{{"token":"{TOKEN}"}}}}"#);
         assert_eq!(said, ["one", &identify, "two"]);
+    });
+}
+
+/// A token opens a socket where its person was shown that it does: not one
+/// that goes in a header alone or in a path, and not one that goes in no
+/// request. The platform hears of none.
+#[test]
+fn a_token_that_is_not_bound_to_open_a_socket_opens_none() {
+    run(async {
+        let authority = Authority::new();
+        let server = platform(&authority, |_| async {}).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        for placement in [Some("authorization: Bot {}"), Some("/bot{}"), None] {
+            let binding = prima::teller::Binding {
+                placement: placement.map(Placement::declared),
+                ..gateway()
+            };
+            let mut client = rig.connect();
+            client.say(job_of(&rig, &binding).await).await;
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::KindRefused, false),
+                "{placement:?}"
+            );
+        }
+        assert_eq!(server.connected.load(Ordering::Relaxed), 0);
     });
 }
 
