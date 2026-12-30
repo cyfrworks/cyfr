@@ -28,8 +28,8 @@ fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
     (listed, more)
 }
 
-/// The people the home knows, after `after`: who each is, whether they
-/// administer it, how their athanor stands and how much it keeps. Nothing
+/// The people the home knows, after `after`: who each is, whether it lets them
+/// in, whether they administer it, how their athanor stands and how much it keeps. Nothing
 /// says what that is.
 fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
     let (known, more) = page(rows.people_after(after)?);
@@ -50,6 +50,7 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
         people.push(Member {
             account: person.account,
             administrator: person.administrator,
+            admitted: person.admitted,
             bytes,
             person: person.id,
             state,

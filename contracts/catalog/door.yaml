@@ -201,10 +201,13 @@ $defs:
   Member:
     type: object
     additionalProperties: false
-    required: [person, account, administrator, state, bytes]
+    required: [person, account, admitted, administrator, state, bytes]
     properties:
       person: { $ref: "#/$defs/PersonId" }
       account: { $ref: "#/$defs/Account" }
+      # Whether this CYFR lets them in, whatever became of what they kept: who
+      # is let in again has nothing here until they sign in.
+      admitted: { type: boolean }
       administrator: { type: boolean }
       # Of their athanor. Erased says that it is gone, and all they kept here
       # with it.

@@ -420,6 +420,7 @@ pub mod door {
     pub struct Member {
         pub account: String,
         pub administrator: bool,
+        pub admitted: bool,
         pub bytes: u64,
         pub person: ::prima::PersonId,
         pub state: MemberState,

@@ -187,9 +187,10 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.throws(() => made.button("People"));
 });
 
-test("what someone left is offered to be erased while it is there, and is said to be erased once it is", async () => {
-  const person = (account: string, state: string) => ({ account, administrator: false, bytes: state === "erased" ? 0 : 5, person: OTHER_PERSON, state });
-  const people = ["live", "archived", "purging", "erased"].map((state) => person(`${state}@example.com`, state));
+test("whoever is let in may be made an administrator or removed, and what someone left is erased while it is there", async () => {
+  // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
+  const known = [["live", true], ["archived", false], ["purging", false], ["erased", false], ["erased", true]] as const;
+  const people = known.map(([state, admitted]) => ({ account: `${state}-${admitted}@example.com`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: OTHER_PERSON, state }));
   const { ground: on } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
   const made = await shown(settings(on, "people"));
   const offered = people.map(({ account }) => {
@@ -197,7 +198,7 @@ test("what someone left is offered to be erased while it is there, and is said t
     return [row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)];
   });
   const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
-  assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [promote, erase]], [["Purging"], [promote]], [["Erased"], [promote]]]);
+  assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [erase]], [["Purging"], []], [["Erased"], []], [["Erased"], [promote, deny]]]);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
