@@ -22,8 +22,8 @@ use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{
-    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PageAnswer, PasskeyAnswer, Purpose, Request,
-    fragment, parse_fragment,
+    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
+    parse_fragment,
 };
 use prima::identity::{Change, Entry, State, Verifier};
 use prima::json::{self, Value};
@@ -158,11 +158,6 @@ const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
-);
-const NOT_ON_ACCOUNT: Refusal = Refusal::new(
-    Class::SetupRequired,
-    Reason::new("passkey_not_on_account"),
-    "This passkey is not on your account yet. Approve it on a device of yours.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -1397,10 +1392,7 @@ impl People {
         core.count(tries.collect()).await?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
-        let given = match PageAnswer::read(&signed).map_err(|_| REFUSED)? {
-            PageAnswer::Passkey(given) => given,
-            PageAnswer::New(_) => return Err(NOT_ON_ACCOUNT),
-        };
+        let given = PasskeyAnswer::read(&signed).map_err(|_| REFUSED)?;
         let now = core.store.now().0;
         let request = core.waiting.take(&given.challenge, now).ok_or(REFUSED)?;
         let identifier = given.identifier.to_string();

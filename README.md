@@ -75,7 +75,7 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing
 http://localhost:4000/setup#<64 letters and digits>
 ```
 
-Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
+Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
 The link is told once and kept nowhere. If you lost it, make a new one:
 
