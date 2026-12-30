@@ -12,6 +12,7 @@ use prima::canvas::NodeId;
 
 use crate::ops::canvas::{Kind, OutlinedKind, SolidForm};
 use crate::scene::doc::{Asset, Doc, Node, Weight};
+use crate::scene::kinds;
 use crate::scene::refusals as no;
 use crate::scene::view;
 use crate::scene::voxels::{self, Standing};
@@ -202,7 +203,7 @@ pub(crate) fn hold(doc: &Doc, brought: &BTreeSet<String>) -> Result<(), Refusal>
         }
     }
     within(scenes.len() <= MAX_SCENES, no::SCENES)?;
-    scenes.values().try_for_each(Scene::holds)?;
+    scenes.values().try_for_each(|it| it.holds(doc))?;
     let assets = named.iter().filter_map(|it| doc.assets.get(*it));
     let size: u64 = assets.map(|it| it.size).sum();
     within(named.len() <= MAX_ASSETS, no::ASSETS)?;
@@ -219,15 +220,20 @@ struct Scene<'d> {
     memory: u64,
     /// Each file once, however often it is shown.
     files: BTreeMap<[u8; 32], &'d Asset>,
+    /// Those of its nodes that name one.
+    showing: Vec<&'d Node>,
 }
 
 impl<'d> Scene<'d> {
-    fn adds(&mut self, doc: &'d Doc, node: &Node) {
+    fn adds(&mut self, doc: &'d Doc, node: &'d Node) {
         self.nodes += 1;
         self.lights += usize::from(node.kind == OutlinedKind::Light);
         self.copies += node.weight.copies;
         self.drawn += node.weight.triangles * 2;
         self.memory += node.weight.memory;
+        if !node.assets.is_empty() {
+            self.showing.push(node);
+        }
         for asset in node.assets.iter().filter_map(|it| doc.assets.get(it)) {
             // Every use of a model is drawn.
             self.drawn += asset.model.as_ref().map_or(0, |it| it.drawn);
@@ -235,18 +241,42 @@ impl<'d> Scene<'d> {
         }
     }
 
-    fn holds(&self) -> Result<(), Refusal> {
+    fn holds(&self, doc: &Doc) -> Result<(), Refusal> {
         within(self.nodes <= MAX_SCENE_NODES, no::SCENE_NODES)?;
         within(self.lights <= MAX_LIGHTS, no::LIGHTS)?;
         within(self.copies <= MAX_SCENE_COPIES, no::SCENE_COPIES)?;
         within(self.drawn <= MAX_SCENE_DRAWN, no::SCENE_DRAWN)?;
-        let textures: u64 = self.files.values().map(|it| it.texture_bytes).sum();
-        within(textures <= MAX_SCENE_TEXTURES, no::SCENE_TEXTURES)?;
+        within(self.fits_textures(doc), no::SCENE_TEXTURES)?;
         let geometry = self.files.values().filter_map(|it| it.model.as_ref());
         let geometry: u64 = geometry.map(|it| it.geometry_bytes).sum();
         within(
             geometry + self.memory <= MAX_SCENE_GEOMETRY,
             no::SCENE_GEOMETRY,
         )
+    }
+
+    /// Whether what a desk holds of its pictures is no more than one takes: a
+    /// model's as its file has them, and that of a material once for each way
+    /// it is read, blocky and smooth.
+    fn fits_textures(&self, doc: &Doc) -> bool {
+        let (models, pictures): (Vec<&Asset>, Vec<&Asset>) =
+            self.files.values().partition(|it| it.model.is_some());
+        let sum = |all: Vec<&Asset>| all.iter().map(|it| it.texture_bytes).sum::<u64>();
+        let (models, pictures) = (sum(models), sum(pictures));
+        // Most fit however they are read, and no node of theirs is.
+        if models + 2 * pictures <= MAX_SCENE_TEXTURES {
+            return true;
+        }
+        let named = self
+            .showing
+            .iter()
+            .flat_map(|node| kinds::values(node.props()));
+        let read = named.filter_map(|(what, value)| {
+            let (asset, is_blocky) = kinds::pictured(what, value)?;
+            let asset = doc.assets.get(asset)?;
+            Some(((asset.blob.as_bytes(), is_blocky), asset.texture_bytes))
+        });
+        let ways: BTreeMap<_, u64> = read.collect();
+        models + ways.values().sum::<u64>() <= MAX_SCENE_TEXTURES
     }
 }
