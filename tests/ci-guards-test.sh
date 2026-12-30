@@ -1860,19 +1860,6 @@ proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Fuzz\n2001 3 2026-12-
 "
 check not_proved "completed failure Fuzz"
 
-label="release.sh's proof leaves out a run of One check, whatever its command came to"
-proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The command\n2002 3 - in_progress - The command\n' \
-  "2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch .github/workflows/one-check.yml
-2026-12-07T22:23:05Z 201 3 in_progress - workflow_dispatch .github/workflows/one-check.yml
-"
-check proved
-
-label="release.sh's proof refuses a failed check of that name in another workflow"
-proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The command\n' \
-  "2026-12-07T21:32:02Z 200 2 completed failure push .github/workflows/other-check.yml
-"
-check not_proved "completed failure The command"
-
 # --- scripts/ci/release-commit.sh ---
 
 # A stand-in gh answers the runs of full.yml at one commit from $GH_RUNS

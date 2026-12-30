@@ -73,13 +73,6 @@ answers() {
   [ "$(hosted_keeps_to_tls)" = "$HOSTED_KEEPS_TO_TLS" ] ||
     fail "$4: its Strict-Transport-Security is '$(hosted_keeps_to_tls)', not '$HOSTED_KEEPS_TO_TLS' once"
 }
-# traces CELL: whatever the daemon's machine has by the home's id: folders,
-# groups and processes.
-traces() {
-  hosted_beside 'read -r id
-    find "/proc/1/root$0" /proc/1/root/sys/fs/cgroup -name "*$id*"
-    grep -l "$id" /proc/[0-9]*/cgroup 2>/dev/null || true' "$HOSTED_ROOT" <"$1/id"
-}
 
 hosted_build
 step "cyfr-hostd, which closes a home that nobody asked for within five seconds"
@@ -141,13 +134,13 @@ hosted home open "$(cat "$ALPHA/id")" || fail "the operator could not open alpha
 if hosted home remove "$(cat "$ALPHA/id")" >"$WORK/unmeant" 2>&1; then fail "a home was removed by a command that did not say it is meant"; fi
 grep -qF -- '--yes' "$WORK/unmeant" || fail "a removal that is refused does not name --yes: $(cat "$WORK/unmeant")"
 answers "$ALPHA" "$alice" 200 "alpha.test, whose removal was refused, is asked for by its person"
-for kind in "/proc/1/root$HOSTED_ROOT/homes/" /proc/1/root/sys/fs/cgroup/ /cgroup; do
-  [[ "$(traces "$ALPHA")" == *"$kind"* ]] || fail "an open home has nothing below $kind, so that nothing is told of one that is gone"
-done
+there="$(hosted_traces "$ALPHA")" || fail "what an open home has could not be looked for"
+unseen="$(hosted_untraced "$there")"
+[ -z "$unseen" ] || fail "an open home is seen to have no $(paste -sd ' ' - <<<"$unseen"), so that nothing is told of one that is gone"
 # It is closed for that by the command itself, which names what it removed.
 removed="$(hosted home remove alpha.test --yes)" || fail "the operator could not remove alpha.test"
 [ "$removed" = "removed $(cat "$ALPHA/id") alpha.test" ] || fail "the removal of alpha.test printed '$removed'"
-left="$(traces "$ALPHA")"
+left="$(hosted_traces "$ALPHA")" || fail "what is left of alpha.test could not be looked for"
 [ -z "$left" ] || fail "alpha.test is removed, and this is left of it: $(paste -sd ' ' - <<<"$left")"
 [ -z "$(hosted_listed "$ALPHA")" ] || fail "alpha.test is removed, and is listed"
 status="$(hosted_status alpha.test /)"

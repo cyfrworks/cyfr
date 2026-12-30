@@ -1627,8 +1627,8 @@ jobs:
     steps:
       - *checkout
 
+      # A release's home is in its hosting image already.
       - *home-image-here
-      - *home-candidate
       - *hosting-image-here
       - *hosting-candidate
 

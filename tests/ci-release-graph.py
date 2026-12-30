@@ -534,7 +534,7 @@ RUNS = {
                      "chat", "card", "consent", "real-programs"], {HOME}),
     **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
     **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
-    **dict.fromkeys(["hosting", "homes"], {HOME, HOSTS})}
+    "hosting": {HOME, HOSTS}, "homes": {HOSTS}}
 # The proofs of the hosting daemon, and where each runs. One that is not given a
 # hosting machine's image makes a daemon of its own (tests/multi-home-smoke/hosted.sh).
 HOSTING_PROOFS = {
@@ -583,6 +583,9 @@ def check_candidate(suites, action):
                     return f"suites.yml's {name} sets out an image, and RUNS has none for it: {step}"
                 tag = next((tag for tag, there in IN_ITS_PLACE.items() if step == there), None)
                 if tag is not None and steps[i + 1 : i + 2] == [SET_OUT[tag]] or step in SET_OUT.values():
+                    continue
+                # The home's is there for the hosting machine's to be made on.
+                if tag == HOME and HOME not in RUNS[name] and steps[i + 1 : i + 2] == [IN_ITS_PLACE[HOSTS]]:
                     continue
                 if name == "update" and str((step.get("with") or {}).get("tag", "")).split(":")[-1].startswith("old-"):
                     continue
@@ -1990,7 +1993,7 @@ def helper_failure(script):
         tagged = helper_git(repo, "rev-parse", f"{version}^{{commit}}")
         if status != 0 or tagged != head or helper_state(repo) != ("1", version, "?? notes.txt"):
             return f"release.sh of {version!r} exits {status}, tagging {tagged!r} and leaving {helper_state(repo)}: {output.strip()[-300:]}"
-        if helper_git(helper_origin(repo), "tag", "-l") or f"git push origin refs/tags/{version}:refs/tags/{version}" not in output:
+        if helper_git(helper_origin(repo), "tag", "-l") or f"git push --no-follow-tags origin refs/tags/{version}:refs/tags/{version}" not in output:
             return f"release.sh of {version!r} without --push pushed the tag, or does not say how to: {output.strip()[-300:]}"
         return tag_note_failure(repo, version)
 
@@ -2048,18 +2051,23 @@ def helper_failure(script):
         if status == 0 or helper_state(repo) != before or "the advisories could not be read, or name a crate" not in output:
             return f"release.sh went on over an advisory of {manifest}'s (exit {status}): {output.strip()[-300:]}"
     # Main may be ahead of the commit, and HEAD may move once it is proved:
-    # the tag names what was proved, and --push pushes it alone.
+    # the tag names what was proved, and --push pushes it alone: not main, and
+    # not the tag of a release before it that nobody pushed, which git takes
+    # along where it is told to follow tags.
     repo = helper_repo({RELEASE_SH: script}, at)
+    helper_git(repo, "config", "push.followTags", "true")
+    helper_git(repo, "tag", "-a", "0.5.0", "-m", "Release 0.5.0")
+    helper_git(repo, "commit", "-q", "--allow-empty", "-m", "the release")
     head = helper_git(repo, "rev-parse", "HEAD")
     helper_git(repo, "commit", "-q", "--allow-empty", "-m", "merged after")
-    helper_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    helper_git(repo, "push", "-q", "--no-follow-tags", "origin", "HEAD:refs/heads/main")
     main = helper_git(repo, "rev-parse", "HEAD")
     helper_git(repo, "checkout", "-q", "--detach", head)
     status, output = run_helper(repo, at, args=["--push"], extra_env={"MEANWHILE": MOVES_HEAD})
     origin = helper_origin(repo)
-    pushed = helper_git(origin, "rev-parse", f"{at}^{{commit}}"), helper_git(origin, "rev-parse", "main")
-    if status != 0 or "Pushed: " not in output or pushed != (head, main):
-        return f"release.sh --push of a commit behind main exits {status}, its tag and main on origin {pushed}, not {(head, main)}: {output.strip()[-300:]}"
+    pushed = helper_git(origin, "rev-parse", f"{at}^{{commit}}"), helper_git(origin, "rev-parse", "main"), helper_git(origin, "tag", "-l")
+    if status != 0 or "Pushed: " not in output or pushed != (head, main, at):
+        return f"release.sh --push of a commit behind main exits {status}, its tag, main and every tag on origin {pushed}, not {(head, main, at)}: {output.strip()[-300:]}"
     repo = helper_repo({RELEASE_SH: script}, at)
     write(os.path.join(helper_origin(repo), "hooks", "update"), "#!/bin/sh\nexit 1\n", 0o755)
     status, output = run_helper(repo, at, args=["--push"])
@@ -2079,7 +2087,10 @@ RELEASE_SH_MUTANTS = [
     ("the native client's advisories unread",
      lambda t: t.replace("  ! cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories; then", "  false; then", 1)),
     ("the tag on what HEAD is by then", lambda t: t.replace('"$VERSION" "$HEAD_SHA" -F', '"$VERSION" HEAD -F', 1)),
-    ("main pushed beside the tag", lambda t: t.replace("PUBLISH=(git push origin ", 'PUBLISH=(git push --force origin "$HEAD_SHA:refs/heads/main" ', 1)),
+    ("main pushed beside the tag",
+     lambda t: t.replace("PUBLISH=(git push --no-follow-tags origin ", 'PUBLISH=(git push --no-follow-tags --force origin "$HEAD_SHA:refs/heads/main" ', 1)),
+    ("another release's tag taken along", lambda t: t.replace("PUBLISH=(git push --no-follow-tags ", "PUBLISH=(git push ", 1)
+     .replace('To publish it: ${PUBLISH[*]}', 'To publish it: git push --no-follow-tags ${PUBLISH[*]:2}', 1)),
     ("a failed push that passes", lambda t: t.replace("  echo \"  ${PUBLISH[*]}\"\n  exit 1\n", "  echo \"  ${PUBLISH[*]}\"\n", 1)),
     ("an empty note let through", lambda t: t.replace(""" || ! grep -q '[^[:space:]]' <<<"$NOTE"; then""", "; then", 1)),
     ("the tag without the note", lambda t: t.replace('-F "$TAG_MESSAGE"', '-m "Release $VERSION"')),
@@ -2823,6 +2834,8 @@ CANDIDATE_MUTANTS = [
     ("a job of sources that builds an image", add("codex", {"uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}, 0)),
     *[(f"{proof} on a daemon of its own", swap(name, lambda s, proof=proof: proof in str(s.get("run")), {
         "name": "Test", "run": proof, "env": {"RELEASE_BOOT_IMAGE": HOME}})) for proof, name in HOSTING_PROOFS.items()],
+    ("the home's image pulled where the hosting machine's has it", add("homes", SET_OUT[HOME], 1)),
+    ("the home's image as this run built it, for no other to be made on", drop("homes", lambda s: s.get("run") == IN_ITS_PLACE[HOSTS]["run"])),
     ("the homes' browsers on no proof", drop("homes", lambda s: "multi-home-smoke" in str(s.get("run")))),
     ("the hosting machine's image made again for a release", add("homes", {"run": IN_ITS_PLACE[HOSTS]["run"]}, -1)),
     ("the hosting machine's image made for a release, in its place", swap("hosting", lambda s: "hosting-image.sh" in str(s.get("run")), {"run": IN_ITS_PLACE[HOSTS]["run"]})),
