@@ -631,12 +631,9 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	}
 	// Only cyfr update first gives the Locus services the devices, saying
 	// what that removes; the run says so where this machine could run them
-	// and .env does not pass them, and warns whenever Locus runs without KVM.
-	if values, err := access.ReadEnvValues(".env"); err == nil {
-		if passes(machineDevices()) && !passes(values) {
-			fmt.Fprintln(out, devicesUpdateGives)
-		}
-		warnNoVM(out, values)
+	// and .env does not pass them.
+	if values, err := access.ReadEnvValues(".env"); err == nil && passes(machineDevices()) && !passes(values) {
+		fmt.Fprintln(out, devicesUpdateGives)
 	}
 
 	if !releaseBuild {
@@ -1071,9 +1068,6 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	if err := layGitignore(); err != nil {
 		return err
 	}
-	if values, err := access.ReadEnvValues(".env"); err == nil {
-		warnNoVM(out, values)
-	}
 	return runUp(ctx, out, !o.noPull)
 }
 
@@ -1174,10 +1168,14 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	default:
 	}
 	if startErr != nil {
+		if local := (startedLocally{}); errors.As(startErr, &local) {
+			warnLocusWall(context.WithoutCancel(ctx), e, out)
+		}
 		sayUnusedSetup(out, words, startErr)
 		return startErr
 	}
 	fmt.Fprintln(out, "CYFR is running.")
+	warnLocusWall(context.WithoutCancel(ctx), e, out)
 	// The link, where it is on, read under the lock from the stack this
 	// started: one that is not ready in its time is said, never a failed
 	// start, and an interrupt ends the wait at once, the stack left as started.

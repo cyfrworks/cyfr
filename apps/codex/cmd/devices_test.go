@@ -593,3 +593,191 @@ func TestTheUpdateWritesTheDevicesItShowed(t *testing.T) {
 		})
 	}
 }
+
+// cyfr up warns after a confirmed start whenever Locus's keeper runs each
+// person's programs in Linux namespaces on the shared kernel rather than
+// per-person VMs—following the keeper's actual wall decision (WallNoRoom and
+// WallLacking even when .env passes both VM devices, silent on WallGiven),
+// distinguishing programs from the reagent runner's own namespace, and saying
+// nothing about running workloads before or on a refused start.
+func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
+	const (
+		wallGivenLog   = "[cyfr-locus] info: each person's work runs in a separate small computer on this machine: a VM of their own, booted at their first session\n"
+		wallNoRoomWhy  = "a first session in a VM, 1 GiB, does not fit the work pool's 512 MiB beside the floor"
+		wallNoRoomLog  = "[cyfr-locus] info: each person's work runs in its own space on this machine: " + wallNoRoomWhy + "\n"
+		wallLackingWhy = "the image carries no guest (/usr/local/bin/firecracker)"
+		wallLackingLog = "[cyfr-locus] info: each person's work runs in its own space on this machine: " + wallLackingWhy + "\n"
+		wallNoKVMWhy   = "the container was given no /dev/kvm"
+		wallNoKVMLog   = "[cyfr-locus] info: each person's work runs in its own space on this machine: " + wallNoKVMWhy + "\n"
+		wantExploit    = "a namespace sandbox cannot defend against Linux kernel exploits"
+		wantReagents   = "Reagents always run in the runner's own namespace."
+	)
+	locusRunning := []access.Container{{Service: readerService, Name: "p-locus-1", State: "running"}}
+
+	t.Run("both devices passed and WallGiven does not warn", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallGivenLog)
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("cyfr up with WallGiven unexpectedly warned:\n%s", out.String())
+		}
+	})
+
+	t.Run("both devices passed and WallNoRoom warns with keeper reason", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallNoRoomLog)
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		got := out.String()
+		if !strings.Contains(got, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+			!strings.Contains(got, wallNoRoomWhy) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+			t.Errorf("cyfr up with WallNoRoom printed:\n%s", got)
+		}
+	})
+
+	t.Run("both devices passed and WallLacking warns with keeper reason", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallLackingLog)
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		got := out.String()
+		if !strings.Contains(got, wallLackingWhy) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+			t.Errorf("cyfr up with WallLacking printed:\n%s", got)
+		}
+	})
+
+	t.Run("latest wall line wins after keeper restart", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallGivenLog+wallNoRoomLog)
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), wallNoRoomWhy) {
+			t.Errorf("cyfr up did not use latest keeper wall line:\n%s", out.String())
+		}
+	})
+
+	t.Run("devices absent falls back when keeper log unavailable", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.startReceipt = okReceipt("start")
+		var out bytes.Buffer
+		if err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("upSetUp failed: %v\n%s", err, out.String())
+		}
+		got := out.String()
+		if !strings.Contains(got, "CYFR is running.\nWarning: .env does not pass /dev/kvm and /dev/net/tun to Locus") ||
+			!strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
+			t.Errorf("cyfr up without devices or keeper log printed:\n%s", got)
+		}
+	})
+
+	t.Run("startedLocally with WallNoRoom still warns", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.edit(".env", scenarioEnv+deviceLines("/dev/kvm", "/dev/net/tun"))
+		s.engine.startReceipt = startedLocalReceipt("start")
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallNoRoomLog)
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil || ExitStatus(err) != exitStartedLocally {
+			t.Fatalf("upSetUp answered %v (exit %d), want startedLocally", err, ExitStatus(err))
+		}
+		if !strings.Contains(out.String(), wallNoRoomWhy) || !strings.Contains(out.String(), wantExploit) {
+			t.Errorf("startedLocally with WallNoRoom did not warn:\n%s", out.String())
+		}
+	})
+
+	t.Run("first run confirms start before warning", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newFirstRunScenario(t)
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallNoKVMLog)
+		out, err := firstUp(t, false)
+		if err != nil {
+			t.Fatalf("first run failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+			!strings.Contains(out, wallNoKVMWhy) || !strings.Contains(out, wantExploit) || !strings.Contains(out, wantReagents) {
+			t.Errorf("first run without KVM printed:\n%s", out)
+		}
+	})
+
+	t.Run("first run with WallGiven does not warn", func(t *testing.T) {
+		devicesHere(t, true)
+		s := newFirstRunScenario(t)
+		s.engine.status = access.Status{Containers: locusRunning}
+		s.answer("container-logs.out", wallGivenLog)
+		out, err := firstUp(t, false)
+		if err != nil {
+			t.Fatalf("first run failed: %v\n%s", err, out)
+		}
+		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
+			t.Errorf("first run with WallGiven unexpectedly warned:\n%s", out)
+		}
+	})
+
+	t.Run("first run without compose file does not claim anything is running", func(t *testing.T) {
+		devicesHere(t, false)
+		newInitProject(t)
+		useFakeEngine(t)
+		initDocker(t, "", 0)
+		out := runInitHere(t)
+		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
+			t.Errorf("initProject without start unexpectedly warned:\n%s", out)
+		}
+	})
+
+	t.Run("refused start with lock held does not warn", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.holder = "update"
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil {
+			t.Fatal("expected upSetUp to fail when lock is held")
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("refused start unexpectedly warned:\n%s", out.String())
+		}
+	})
+
+	t.Run("failed start does not warn", func(t *testing.T) {
+		devicesHere(t, false)
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.startErr = errors.New("start refused")
+		var out bytes.Buffer
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		if err == nil {
+			t.Fatal("expected upSetUp to fail when Start errors")
+		}
+		if strings.Contains(out.String(), wantExploit) || strings.Contains(out.String(), "Warning:") {
+			t.Errorf("failed start unexpectedly warned:\n%s", out.String())
+		}
+	})
+}
