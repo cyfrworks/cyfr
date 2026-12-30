@@ -15,6 +15,9 @@
 #                             would time each other, not the runner
 #   scripts/runner.sh build   the release binary and its stamp beside it,
 #                             the pair; prints the binary's path
+#   scripts/runner.sh take IMAGE  the same pair, of the binary that a Locus image
+#                             made of this checkout has, which nobody builds
+#                             here again; prints the binary's path
 #   scripts/runner.sh shipped its tests of what the release binary imports, and
 #                             of what it leaves in memory, on the pair
 #   scripts/runner.sh stamp   prints the stamp of the checkout's sources
@@ -50,8 +53,8 @@
 # clippy or (for check and single) taskset, or (for stamp and pair) sha256sum.
 set -uo pipefail
 
-usage() { echo "usage: $0 check|lint|test|single|build|shipped|stamp|pair" >&2; exit 64; }
-[ "$#" -eq 1 ] || usage
+usage() { echo "usage: $0 check|lint|test|single|build|take IMAGE|shipped|stamp|pair" >&2; exit 64; }
+case "$#:${1:-}" in 1:take) usage ;; 1:* | 2:take) ;; *) usage ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/_build/runner}
 release=$CARGO_TARGET_DIR/runner-release
@@ -104,6 +107,16 @@ case "$1" in
   build)
     built=$(stamp) || exit
     cargo build --locked --profile runner-release -p cyfr-runner || exit
+    printf '%s\n' "$built" > "$release/cyfr-runner.stamp" || exit
+    echo "$release/cyfr-runner"
+    ;;
+  take)
+    built=$(stamp) || exit
+    held=$(docker create "$2") || exit
+    mkdir -p "$release" && docker cp "$held:/usr/local/bin/cyfr-runner" "$release/cyfr-runner" >&2
+    took=$?
+    docker rm "$held" >/dev/null
+    [ "$took" -eq 0 ] || exit "$took"
     printf '%s\n' "$built" > "$release/cyfr-runner.stamp" || exit
     echo "$release/cyfr-runner"
     ;;

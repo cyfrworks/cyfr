@@ -219,6 +219,9 @@ $defs:
   # return a `result`: `err` is the reagent's own word that it did not do what
   # it was asked. A run that ended before this was kept has none.
   Answered: { type: string, enum: [ok, err] }
+  CallRefusal:
+    type: string
+    enum: [call_unknown_function, call_missing_argument, call_invalid_arguments, call_unsupported_type, call_arguments_too_large]
   Run:
     type: object
     additionalProperties: false
@@ -234,7 +237,9 @@ $defs:
       input: { type: string, maxLength: 200 }
       # The card it waits at.
       card: { $ref: "#/$defs/CardId" }
-      # Why it failed, for whoever reads it.
+      # The reason the call was refused before the reagent ran.
+      call_refusal: { $ref: "#/$defs/CallRefusal" }
+      # Why it failed when it ended without a call refusal.
       reason: { type: string, minLength: 1, maxLength: 1024 }
       # What it came of. It is for whoever looks back, and is no right.
       origin: { type: string, enum: [interactive, programmatic, schedule, webhook, feed] }

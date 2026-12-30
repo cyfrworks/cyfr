@@ -4,14 +4,26 @@
 // What ran for a person, and one run as it goes.
 
 import { type View, button, el } from "./dom.ts";
-import type { Run } from "./gen/run.ts";
+import type { CallRefusal, Run } from "./gen/run.ts";
 import { type Ground, type Listing, Page, facts, metadata, part, pill, row, statePill, when } from "./parts.ts";
 
 /** Whether what a run returned is its reagent's own word that it did not do what it was asked. */
-const erred = ({ answered }: { answered?: Run["answered"] | undefined }) => answered === "err";
+const erred = ({ answered }: Pick<Run, "answered">) => answered === "err";
 const ERRED = "returned an error";
 /** What a run came of, as its person reads it. */
-const cameOf = ({ origin, thread }: { origin: Run["origin"]; thread?: Run["thread"] | undefined }) => (thread === undefined ? origin : "your Aqua");
+const cameOf = ({ origin, thread }: Pick<Run, "origin" | "thread">) => (thread === undefined ? origin : "your Aqua");
+
+const CALL_REFUSAL_WORDS: Record<CallRefusal, string> = {
+  call_unknown_function: "The reagent has no function by that name. Choose one it exports.",
+  call_missing_argument: "The call is missing a required input. Supply all required inputs and try again.",
+  call_invalid_arguments: "The call does not match the function's JSON input. Check the input names and types, then try again.",
+  call_unsupported_type: "This function uses a type with no JSON form. Choose a function that takes and returns JSON.",
+  call_arguments_too_large: "The inputs exceed the runner's memory budget. Reduce their size and try again.",
+};
+
+function runReason({ call_refusal, reason }: Run): string | undefined {
+  return call_refusal === undefined ? reason : CALL_REFUSAL_WORDS[call_refusal];
+}
 
 /** The runs of a person, the last first. `afresh` is called whenever they are read from the last one on. */
 export function runs(ground: Ground, page: Page, afresh: () => unknown): Listing {
@@ -24,17 +36,21 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown): Listing
       const { runs } = await kernel.call("run.list", { ...(before ? { before } : {}), ...(entry.value.trim() ? { entry: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) });
       return { items: runs.runs, next: runs.next };
     },
-    ({ run, entry, function: called, state, answered, input, origin, thread, started_at, reason }) => row(
-      el("span", { class: "mono" }, `${entry} ${called}`),
-      metadata(
-        erred({ answered }) ? pill(ERRED, "bad") : statePill(state),
-        cameOf({ origin, thread }),
-        when(started_at),
-        input !== undefined && el("code", { class: "metadata-detail" }, input),
-        reason && el("span", { class: "metadata-detail" }, reason),
-      ),
-      button("Details", () => go({ page: "automation", run })),
-    ),
+    (item) => {
+      const { run, entry, function: called, state, input, started_at } = item;
+      const reason = runReason(item);
+      return row(
+        el("span", { class: "mono" }, `${entry} ${called}`),
+        metadata(
+          erred(item) ? pill(ERRED, "bad") : statePill(state),
+          cameOf(item),
+          when(started_at),
+          input !== undefined && el("code", { class: "metadata-detail" }, input),
+          reason && el("span", { class: "metadata-detail" }, reason),
+        ),
+        button("Details", () => go({ page: "automation", run })),
+      );
+    },
     "No runs match this view.",
   );
   entry.addEventListener("change", () => void list.again());
@@ -57,6 +73,7 @@ export function run(ground: Ground, named: string): View {
   given.hidden = true;
   const output = el("pre", { hidden: "" });
   const emptyOutput = el("p", { class: "quiet", hidden: "" }, "No output has been returned.");
+  const returned = part("Output", emptyOutput, output);
   const said = el("ol", { class: "events" });
   const emptyEvents = el("p", { class: "quiet" }, "No events shown yet.");
   let shown = false;
@@ -76,9 +93,10 @@ export function run(ground: Ground, named: string): View {
         output.replaceChildren();
         input.textContent = calledWith ?? "";
         given.hidden = calledWith === undefined;
-        const { entry, function: called, state, reason, thread, started_at, ended_at, parent } = run;
+        const { entry, function: called, state, thread, started_at, ended_at, parent } = run;
+        returned.hidden = run.call_refusal !== undefined;
         about.replaceChildren(
-          facts({ reagent: entry, function: called, state: erred(run) ? ERRED : state, why: reason, started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
+          facts({ reagent: entry, function: called, state: erred(run) ? ERRED : state, why: runReason(run), started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
           el(
             "div",
             { class: "acts" },
@@ -111,7 +129,7 @@ export function run(ground: Ground, named: string): View {
     end() {},
   });
   page.actions(button("All of it", () => go({ page: "automation" }), { class: "back-link" }));
-  page.add(about, given, part("Events", emptyEvents, said), part("Output", emptyOutput, output));
+  page.add(about, given, part("Events", emptyEvents, said), returned);
   void read();
   return { element: page.element, end() { reading++; end(); } };
 }

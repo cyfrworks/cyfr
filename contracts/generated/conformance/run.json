@@ -35,6 +35,7 @@
               },
               "run": {
                 "answered": "err",
+                "call_refusal": "call_arguments_too_large",
                 "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "ended_at": 9007199254740991,
                 "entry": "r:local.http",
@@ -213,6 +214,7 @@
                   [
                     {
                       "answered": "err",
+                      "call_refusal": "call_arguments_too_large",
                       "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "ended_at": 9007199254740991,
                       "entry": "r:local.http",

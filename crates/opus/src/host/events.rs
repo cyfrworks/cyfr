@@ -255,9 +255,7 @@ impl Opus {
                 error: text(error).await?,
                 abandoned,
             },
-            End::Refused { error } => End::Refused {
-                error: text(error).await?,
-            },
+            End::Refused { .. } => end,
         };
         Some((said, end))
     }

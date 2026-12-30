@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -256,8 +255,8 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"an address closed alone":        {map[string]string{HTTPPortVar: "127.0.0.1]:80"}, "CYFR_HTTP_PORT in .env is no port"},
 		"an address in two brackets":     {map[string]string{HTTPSPortVar: "[[::1]]:8443"}, "CYFR_HTTPS_PORT in .env is no port"},
 		"authorities by no path":         {map[string]string{RootsVar: "./a-key-on/the-wrong-line="}, "CYFR_CERTIFICATE_ROOTS names a file that does not read (" + notThere(t, "no-folder/of-this-name") + ")"},
-		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "CYFR believes the one proxy that calls it"},
-		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "CYFR believes the one proxy that calls it"},
+		"two proxies":                    {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), "access_setting_invalid key=CYFR_TRUSTED_PROXY_HOPS value=2"},
+		"proxies by their addresses":     {proxy(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.0/8"}), "access_setting_invalid key=CYFR_TRUSTED_PROXY_CIDRS"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -374,7 +373,7 @@ func TestNoOtherPublicationStands(t *testing.T) {
 	if err := yaml.Unmarshal([]byte("services:\n  cyfrd:\n    network_mode: host\n"), &c); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkPublished(c, Boot{Head: Head{Browser: BrowserNone, Port: 4000}}); err == nil || !strings.Contains(err.Error(), "network_mode: host") {
+	if err := checkPublished(c, Head{Browser: BrowserNone, Port: 4000}); err == nil || !strings.Contains(err.Error(), "network_mode: host") {
 		t.Errorf("a cyfrd in the host's network answered %v", err)
 	}
 }
@@ -831,8 +830,8 @@ func TestNoAddressTrustsNoProxy(t *testing.T) {
 	}
 }
 
-// A home's container says which home it was made for, and a published one is
-// told by it: every home of this machine's is at an address of the same form.
+// A home's container says which home it was made for: every home of this
+// machine's is at an address of the same form.
 func TestAContainerSaysWhichHomeItIsOf(t *testing.T) {
 	h := newHome(t)
 	if _, err := h.e.ComposeArgs(bg, h.head(), "ps"); err != nil {
@@ -848,19 +847,6 @@ func TestAContainerSaysWhichHomeItIsOf(t *testing.T) {
 	}
 	if got := c.Services["cyfrd"].Labels[homeLabel]; got != testInstance {
 		t.Errorf("cyfrd's container says it is of %v, want %s", got, testInstance)
-	}
-	if id, err := HomeNamed(map[string]string{InstanceVar: " " + testInstance + " "}); err != nil || id != testInstance {
-		t.Errorf(".env names the home %q, %v", id, err)
-	}
-	if _, err := HomeNamed(map[string]string{}); err == nil {
-		t.Error("an .env that names no home names one")
-	}
-	served := &answering{answers: map[string]string{"ps": "c1\n", "inspect": `{"id":"c1","running":true,"started":"t1","dir":` + strconv.Quote(h.dir) + `,"ports":{"4000/tcp":[{"HostIp":"127.0.0.1","HostPort":"4000"}]},"home":"` + testInstance + `"}`}}
-	if got, ok, err := PublishedBy(bg, served, h.dir, "cyfrd", 4000); err != nil || !ok || got.Home != testInstance {
-		t.Errorf("Docker's word is %+v, %v, %v", got, ok, err)
-	}
-	if !strings.Contains(strings.Join(served.calls[1], " "), `(index .Config.Labels "`+homeLabel+`")`) {
-		t.Errorf("Docker was not asked for it: %v", served.calls[1])
 	}
 }
 

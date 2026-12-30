@@ -97,7 +97,7 @@ server_stop
 for cell in "$CELL" "$OTHER"; do
   [ "$(cat "$cell/exit")" = 0 ] || fail "the home of ${cell##*/} closed with $(cat "$cell/exit"), not 0"
   for cookie in "${cookies[@]}"; do
-    ! grep -qF "$cookie" "$cell/boot.log" || fail "the log of ${cell##*/} has a session's cookie"
+    ! grep -qF "$cookie" "$cell"/{boot,teller}.log || fail "a log of ${cell##*/} has a session's cookie"
   done
 done
 step "people are signed in to homes on their account's pages, and every browser is let in by what a home set and by nothing else"

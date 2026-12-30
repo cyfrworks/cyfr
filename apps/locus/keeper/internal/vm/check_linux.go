@@ -4,6 +4,7 @@
 package vm
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -234,7 +235,7 @@ func check(argv []string, keptRoot string, beside bool, report *Report, console,
 	}
 	args := bootArgs(report.ReportFromOrder0, true)
 	held = nil
-	m, err := Start(Config{Device: device, VCPUs: checkVCPUs, MemoryMiB: checkMemoryMiB, Groups: groups, Start: proc.Own,
+	m, err := Start(context.Background(), Config{Device: device, VCPUs: checkVCPUs, MemoryMiB: checkMemoryMiB, Groups: groups, Start: proc.Own,
 		BootArgs: args, Console: console, KeptRoot: keptRoot})
 	if err != nil {
 		return err
@@ -295,7 +296,7 @@ func besideMachine(groups *cgroup.Manager, maker io.Writer, keptRoot string, ord
 	if err != nil {
 		return nil, err
 	}
-	m, err := Start(Config{Device: device, VCPUs: checkVCPUs, MemoryMiB: checkMemoryMiB, Groups: groups, Start: proc.Own,
+	m, err := Start(context.Background(), Config{Device: device, VCPUs: checkVCPUs, MemoryMiB: checkMemoryMiB, Groups: groups, Start: proc.Own,
 		BootArgs: bootArgs(order0, false), KeptRoot: keptRoot})
 	if err != nil {
 		return nil, fmt.Errorf("the machine beside: %w", err)
