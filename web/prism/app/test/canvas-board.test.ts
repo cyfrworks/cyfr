@@ -15,6 +15,7 @@ import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { HIDDEN_MS, LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
+import { Cards } from "../src/cards.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
@@ -144,6 +145,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   let loads = 0;
   const made = canvasView({
     port: home,
+    cards: new Cards(home, THREAD),
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => NAMES[person] ?? person,
@@ -184,6 +186,7 @@ async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], wor
   page();
   const made = canvasView({
     port: new FakeHome({ "canvas.read": paged(4, [view("room", { scene: {} }, at(100, 100, 300, 200))]), "canvas.tell": { told: {} } }),
+    cards: new Cards(new FakeHome(), THREAD),
     thread: THREAD,
     shared: false,
     name: (person) => person,
@@ -988,6 +991,39 @@ test("what a card holds is cut where it reaches past the card, and the strip bes
   assert.equal((low.classed("cv-content")[0] as Page).style.clipPath, "inset(0px 80px 50px 0px)");
 });
 
+test("a card that shows one of the thread's is read where it stands, says who put it, and is answered once it is opened whole", async () => {
+  const asks = { card: "tcd_1", by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const nodes = [view("ask", { card: { title: "Hosting", shows: "tcd_1" } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { card: { shows: "tcd_9" } }, at(400, 40, 320, 200))];
+  const refused = Object.assign(new Error("There is no such card."), { name: "Refused" });
+  const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === "tcd_1" ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: "tcd_1", revision: 2 }] } } } });
+  await settle();
+  const shown = node("ask").classed("thread-card")[0] as Page;
+  assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: "tcd_1" }, ["Hosting", "Where should it run?"]]);
+  // Ben drew the node, and Ana's Aqua put the card it shows: each is said.
+  assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);
+  // What a node leaves room for may be less than the card says: nothing is pressed there, and the way to all of it stands in the strip, which nothing cuts.
+  const strip = node("ask").classed("cv-strip")[0] as Page;
+  assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open card")), strip.classList.contains("cv-told")], [0, 0, false, true]);
+  strip.button("Open card").click();
+  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A card of this thread") as Page;
+  assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tc-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
+  (whole.tagged("input")[1] as Page).checked = true;
+  whole.button("Answer").click();
+  await settle(8);
+  assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: "tcd_1", question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
+  // What the home took is final in both drawings.
+  assert.deepEqual([shown.classed("pill").length, whole.tagged("input").length], [0, 0]);
+  whole.button("Close").click();
+  assert.deepEqual([whole.hidden, whole.children.length], [true, 0]);
+  // One that could not be read is a failure with the way to try again, and never a card that looks whole.
+  assert.equal(node("lost").classed("tc-head")[0]?.textContent, "This card could not be read.Try again");
+  // A canvas that is closed draws its cards no more: nothing of them is read again.
+  const read = home.asked("card.list").length;
+  made.end?.();
+  node("lost").button("Try again").click();
+  assert.equal(home.asked("card.list").length, read);
+});
+
 const picture = (width: number, height: number): Asset => ({ asset: "photo", blob: BLOB, media: "png", size: 33, texture_bytes: Math.ceil((width * height * 16) / 3), width, height });
 const photo = view("pic", { image: { asset: "photo", says: "The yard in spring" } }, at(40, 40, 640, 480));
 
@@ -1335,6 +1371,53 @@ test("a chart is drawn only while it is on the screen, and of one that reaches p
     assert.equal(made.viewports.ledger.total, 0);
   } finally {
     Reflect.deleteProperty(globalThis, "devicePixelRatio");
+  }
+});
+
+test("what a node holds is let go of once: as it is drawn anew, as it goes, and as the canvas ends", async () => {
+  const asks = { card: "tcd_1", by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  /** How often each drawing of a card was ended, in the order they were drawn. */
+  const cards: number[] = [];
+  const { draw } = Cards.prototype;
+  Cards.prototype.draw = function (card, hears) {
+    const [nth, end] = [cards.push(0) - 1, draw.call(this, card, hears)];
+    return () => {
+      cards[nth] = (cards[nth] as number) + 1;
+      end();
+    };
+  };
+  try {
+    const shows = (changed: number) => view("ask", { card: { shows: "tcd_1" } }, { ...at(40, 40, 320, 200), changed });
+    const chart = (id: string, changed: number) => ({ ...sales(id, 400, 40, 320, 200), changed });
+    const { root, made, home, frame } = await canvas([shows(1), chart("a", 1), chart("b", 1)], { answers: { "card.list": { cards: { cards: [asks] } } } });
+    const { ledger } = made.viewports;
+    /** How often the surface of each chart was let go of, in the order they were drawn. */
+    const surfaces: Page[] = [];
+    const released: unknown[] = [];
+    const release = ledger.release.bind(ledger);
+    ledger.release = (of) => (released.push(of), release(of));
+    const draws = () => {
+      for (const { plot, surface } of plotted(root)) {
+        plot.rect = { x: 400, y: 40, width: 320, height: 200 };
+        if (!surfaces.includes(surface)) surfaces.push(surface);
+      }
+      frame();
+    };
+    const ends = () => surfaces.map((surface) => released.filter((of) => of === surface).length);
+    draws();
+    root.button("Open card").click();
+    assert.deepEqual([cards, ends()], [[0, 0], [0, 0]]);
+    const each = ledger.total / 2;
+    home.says("canvas.changes", batch(5, [shows(5), chart("a", 5)]));
+    draws();
+    assert.deepEqual([cards, ends(), ledger.total], [[1, 0, 0], [1, 0, 0], 2 * each]);
+    home.says("canvas.changes", batch(6, [], [{ node: "b", at: 6 }]));
+    draws();
+    assert.deepEqual([cards, ends(), ledger.total], [[1, 0, 0], [1, 1, 0], each]);
+    made.end?.();
+    assert.deepEqual([cards, ends(), ledger.total], [[1, 1, 1], [1, 1, 1], 0]);
+  } finally {
+    Cards.prototype.draw = draw;
   }
 });
 
