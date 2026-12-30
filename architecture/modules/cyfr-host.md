@@ -304,7 +304,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 - **Certified.** A role that has no key of the Locus's is taken by a certificate that one of those keys signed, for that role's name and at that time, and by no other (`locus_homes.json`'s `certificates`). ALPN is `http/1.1`. `rustls` checks it as it does any server's, with the name and the key of each Locus as its trust anchors.
 - **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
 - **Placed.** `place.rs` implements `opus::ports::LocusPlaces` where the description has a `place`: it asks at that socket, a connection for each question, for a place and for its end ([enterprise.md](enterprise.md) §4.9). An answer is taken only for the handle and the node that were asked for. The Locus of a place is dialed in the same way, by the key that the answer names instead of the file's. What it is known by is dropped with the place, and `cyfrd` tells its Teller nothing of it: whose word a Teller takes is root's to say.
-- **Said once.** Why no Locus is reached, or a role of it, goes to standard error when it changes, not at every dial.
+- **Said once.** Why no Locus is reached, or a role of it and where it was looked for, goes to standard error when it changes, not at every dial. A role that does not take the connection within 4 seconds is said so, since a port that a firewall holds shut answers nothing.
 
 ## 5. Security rules
 

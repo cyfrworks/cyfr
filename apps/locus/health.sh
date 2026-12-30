@@ -18,7 +18,8 @@
 #   backends  the backends wire's health operation (Prima.LocusBackends)
 #
 # The backends wire refuses a health body at another version, so a step of its
-# version moves the body here (tests/imagesuite_test.py holds it to its wire). It names the first role that does not answer, and exits 1.
+# version moves the body here (tests/imagesuite_test.py holds it to its wire).
+# It names the first role that does not answer, and exits 1.
 set -eu
 
 # The first IPv4 address of this namespace's own on an island subnet: a

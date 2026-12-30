@@ -4,7 +4,6 @@
 //! Whom a home takes for its Locus, and whom it does not.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use prima::b64;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_ED25519, PublicKeyData as _};
@@ -392,16 +391,17 @@ fn a_role_is_taken_by_what_its_locus_certified_it_as_and_while_that_is_good() {
 
 /// What the keeper makes of the key `key` for `role`, by the Locus called `name`.
 fn certifies(name: &str, locus: &KeyPair, role: &str, key: &KeyPair) -> CertificateDer<'static> {
-    let mut its = CertificateParams::new(Vec::new()).unwrap();
-    its.distinguished_name = rcgen::DistinguishedName::new();
-    let called = rcgen::DnValue::Utf8String(name.to_owned());
-    its.distinguished_name
-        .push(rcgen::DnType::CommonName, called);
-    let params = CertificateParams::new(vec![role.to_owned()]).unwrap();
-    let made = params
-        .signed_by(key, &rcgen::Issuer::new(its, locus))
-        .unwrap();
-    made.der().clone()
+    let called = |name: &str, names: Vec<String>| {
+        let mut its = CertificateParams::new(names).unwrap();
+        its.distinguished_name = rcgen::DistinguishedName::new();
+        let name = rcgen::DnValue::Utf8String(name.to_owned());
+        its.distinguished_name.push(rcgen::DnType::CommonName, name);
+        its
+    };
+    let issuer = rcgen::Issuer::new(called(name, Vec::new()), locus);
+    let mut its = called(role, vec![role.to_owned()]);
+    its.is_ca = rcgen::IsCa::ExplicitNoCa;
+    its.signed_by(key, &issuer).unwrap().der().clone()
 }
 
 /// A home reaches a role of its Locus, and nothing it asks goes to anybody else:
@@ -446,5 +446,40 @@ async fn a_home_asks_a_role_of_its_locus_and_nobody_else() {
         let (refused, is_asked) = asks(tls).await;
         assert!(matches!(refused, Err(NoLocus::Unreached(_))), "{refused:?}");
         assert!(!is_asked);
+    }
+}
+
+/// A role that has a certificate makes one of another role with it, and shows both.
+/// It is none: only the Locus certifies.
+#[test]
+fn a_role_certifies_no_other() {
+    let (own, role, other) = (ed25519(), ed25519(), ed25519());
+    let its = certifies("loc_node", &own, "backends", &role);
+    let made = certifies("backends", &role, "builds", &other);
+    let takes = certified(&named("loc_node", &own)).unwrap();
+    let is_taken = |shown: &CertificateDer<'_>, beside: &[CertificateDer<'_>], role| {
+        let role = ServerName::try_from(role).unwrap();
+        takes.verify_server_cert(shown, beside, &role, &[], UnixTime::now())
+    };
+    assert!(is_taken(&its, &[], "backends").is_ok());
+    let refused = is_taken(&made, &[its], "builds").unwrap_err();
+    assert!(matches!(refused, Error::InvalidCertificate(_)), "{refused}");
+}
+
+/// A role that takes a connection and says nothing, or whose port nothing comes back
+/// from, is said not to be reached, with where it was looked for, and once.
+#[tokio::test(start_paused = true)]
+async fn a_role_that_does_not_answer_is_said_to_be_none() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap().to_string();
+    let dial = Dial::to("127.0.0.1:1".to_owned(), named("loc_node", &ed25519()));
+    for _ in 0..2 {
+        let reached = dial.reaches(LocusRole::Builds, &at).await;
+        let Err(NoLocus::Unreached(why)) = reached else {
+            panic!("it is reached");
+        };
+        assert!(why.contains("within 4 seconds"), "{why}");
+        let said = dial.said_of.lock().unwrap().clone();
+        assert_eq!(said, [(LocusRole::Builds, NoLocus::Unreached(why))].into());
     }
 }

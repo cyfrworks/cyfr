@@ -7,10 +7,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/big"
 	"net"
 	"slices"
 	"strings"
@@ -176,10 +179,10 @@ func TestACertificateIsRenewedByItselfOrSaysWhyNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	homes.Time = func() time.Time { return now }
-	first, say := o.certificate(), ""
+	first := o.certificate()
 	look := func(after time.Duration) {
 		now = began.Add(after)
-		say = o.looks(context.Background(), say)
+		o.looks(context.Background())
 	}
 	reaches := func() error { return connects(t, o.Config(), homes) }
 	look(11 * time.Hour)
@@ -187,16 +190,18 @@ func TestACertificateIsRenewedByItselfOrSaysWhyNot(t *testing.T) {
 		t.Fatalf("within its first half it is asked for %d times, %v", k.asked, reaches())
 	}
 	k.refuses = errors.New("planted")
-	for range 3 {
-		look(13 * time.Hour)
+	for minute := range 3 {
+		for second := range 60 {
+			look(13*time.Hour + time.Duration(60*minute+second)*time.Second)
+		}
 	}
 	if k.asked != 4 || reaches() != nil || len(said) != 1 || !strings.Contains(said[0], "is not renewed: planted") || !strings.HasPrefix(said[0], "error: ") {
 		t.Fatalf("it was asked for %d times, %v; the log is %q", k.asked, reaches(), said)
 	}
 	stands := standing(t, o.Config(), homes)
-	for range 2 {
-		look(25 * time.Hour)
-	}
+	// It slept until its day was over, and the first look is at once.
+	look(25 * time.Hour)
+	look(25*time.Hour + time.Minute)
 	if err := reaches(); err == nil {
 		t.Fatal("a home connects by a certificate that ran out")
 	}
@@ -207,7 +212,7 @@ func TestACertificateIsRenewedByItselfOrSaysWhyNot(t *testing.T) {
 		t.Fatalf("a connection that stood ended with it: %v", err)
 	}
 	k.refuses = nil
-	look(25 * time.Hour)
+	look(25*time.Hour + 2*time.Minute)
 	if o.certificate() == first || reaches() != nil || len(said) != 3 || said[2] != "info: the role's certificate is renewed" {
 		t.Fatalf("it is not another once the keeper certifies, %v; the log is %q", reaches(), said)
 	}
@@ -261,5 +266,88 @@ func TestTheRuntimesCertificateIsNoRoles(t *testing.T) {
 	var unverified *tls.CertificateVerificationError
 	if err := connects(t, own, homes); !errors.As(err, &unverified) {
 		t.Fatalf("it is taken for the builds role's: %v", err)
+	}
+}
+
+// A role that has a certificate makes one of another role with it, and shows both.
+// It is none: only the Locus certifies.
+func TestARoleCertifiesNoOther(t *testing.T) {
+	k, loci := made(t)
+	o, err := Draw(context.Background(), k, new(lines))
+	if err != nil {
+		t.Fatal(err)
+	}
+	its := o.certificate()
+	public, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	another, err := x509.CreateCertificate(nil, &x509.Certificate{
+		SerialNumber: big.NewInt(7), DNSNames: []string{"backends"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true,
+	}, its.Leaf, public, its.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes, err := Dials("backends", loci)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shows := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{another, its.Certificate[0]}, PrivateKey: key}}}
+	var unverified *tls.CertificateVerificationError
+	if err := connects(t, shows, homes); !errors.As(err, &unverified) {
+		t.Fatalf("it is taken: %v", err)
+	}
+}
+
+// Whoever knows two Loci takes the roles of both.
+func TestTheRolesOfEachLocusThatIsKnownAreTaken(t *testing.T) {
+	one, both := made(t)
+	other, second := made(t)
+	maps.Copy(both, second)
+	homes, err := Dials("builds", both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []*keeper{one, other} {
+		o, err := Draw(context.Background(), k, new(lines))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := connects(t, o.Config(), homes); err != nil {
+			t.Errorf("a role of %s is refused: %v", k.id, err)
+		}
+	}
+}
+
+// Whoever took the role's key on one day, and has the certificate that it shows to
+// anybody who connects, is no role once that day is over, however long the role goes on.
+func TestAKeyThatWasTakenOpensNothingOnceItsDayIsOver(t *testing.T) {
+	k, loci := made(t)
+	began := time.Now()
+	now := began
+	k.now = func() time.Time { return now }
+	o, err := draw(context.Background(), k, new(lines), k.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes, err := Dials("builds", loci)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes.Time = k.now
+	first := o.certificate()
+	for hour := range 30*24 + 1 {
+		now = began.Add(time.Duration(hour) * time.Hour)
+		o.looks(context.Background())
+	}
+	if err := connects(t, o.Config(), homes); err != nil || k.asked != 61 {
+		t.Fatalf("after 30 days and %d certificates the role is taken no more: %v", k.asked, err)
+	}
+	for why, shows := range map[string][]byte{"its own certificate": first.Certificate[0], "the one the role shows now": o.certificate().Certificate[0]} {
+		taken := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{shows}, PrivateKey: first.PrivateKey}}}
+		if err := connects(t, taken, homes); err == nil {
+			t.Errorf("whoever has the key of the first day is the role, by %s", why)
+		}
 	}
 }

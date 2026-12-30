@@ -17,9 +17,6 @@ use crate::ports::RoleBytes;
 /// The most bytes a request's or an answer's head spans.
 pub(crate) const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
-/// How long a connection takes at most to be made, where what is asked on
-/// it may take far longer to be answered.
-const CONNECT: Duration = Duration::from_secs(5);
 
 /// A connection that broke, or bytes that are no HTTP as these wires speak
 /// it. Nothing more is read from the connection it came on.
@@ -316,9 +313,7 @@ pub(crate) async fn open(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Result<Lines<BufReader<RoleBytes>>, Broken> {
-    let connected = tokio::time::timeout(CONNECT, connects);
-    let stream = connected.await.map_err(|_| Broken)??;
-    let mut stream = BufReader::new(stream);
+    let mut stream = BufReader::new(connects.await?);
     let (_, headers) = ask(&mut stream, (authority, path), headers, body).await?;
     Lines::new(stream, &headers)
 }

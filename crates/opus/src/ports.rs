@@ -88,7 +88,7 @@ pub trait LocusDial: Send + Sync {
     /// Makes one connection to its runtime, or says why there is none.
     fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>>;
     /// Makes one connection to its role `role`, which listens at the host and
-    /// port `at`, or says why there is none.
+    /// port `at`, or says why there is none, in a time of its own.
     fn reaches<'a>(
         &'a self,
         role: LocusRole,

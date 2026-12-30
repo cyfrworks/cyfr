@@ -47,11 +47,14 @@ import (
 	"fmt"
 	"io"
 	stdlog "log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/backends"
@@ -245,7 +248,7 @@ func Serve(ln net.Listener, handler http.Handler, log *Log) error {
 // fails its own request, its connection closed, recovered by net/http and
 // logged as one error line of log's.
 func server(handler http.Handler, log *Log) *listener.Server {
-	return listener.NewServer(handler, stdlog.New(errorLines{log}, "", 0))
+	return listener.NewServer(handler, stdlog.New(&errorLines{log: log, untaken: map[string]time.Time{}}, "", 0))
 }
 
 // runtimeService is the runtime role's service (package runtime): a boot of
@@ -311,10 +314,45 @@ func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) 
 	}).Handler(), log), nil
 }
 
-// errorLines writes net/http's lines to the role's log, each one line.
-type errorLines struct{ log *Log }
+// What the log is told of connections that TLS did not come about on. Anybody who
+// reaches the port can make one, again and again: each reason is told once in
+// untakenKept, and no more than maxUntaken of them.
+const (
+	untakenKept = time.Hour
+	maxUntaken  = 16
+)
 
-func (e errorLines) Write(p []byte) (int, error) {
-	e.log.Error("%s", strings.TrimSuffix(string(p), "\n"))
+// untakenLine is net/http's line of such a connection, and the reason in it.
+var untakenLine = regexp.MustCompile(`^http: TLS handshake error from \S+: (?:(?:read|write) tcp \S+: )?(.*)$`)
+
+// errorLines writes net/http's lines to the role's log, each one error line, but
+// for a stranger's connection, which is a warning.
+type errorLines struct {
+	log *Log
+
+	mu      sync.Mutex
+	untaken map[string]time.Time
+}
+
+func (e *errorLines) Write(p []byte) (int, error) {
+	line := strings.TrimSuffix(string(p), "\n")
+	switch untaken := untakenLine.FindStringSubmatch(line); {
+	case untaken == nil:
+		e.log.Error("%s", line)
+	case e.isNews(untaken[1], time.Now()):
+		e.log.Warn("a connection was not taken, and no other for the same reason is named here for %v: %s", untakenKept, untaken[1])
+	}
 	return len(p), nil
+}
+
+// isNews is whether the log is to be told of why now.
+func (e *errorLines) isNews(why string, now time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	maps.DeleteFunc(e.untaken, func(_ string, told time.Time) bool { return now.Sub(told) >= untakenKept })
+	if _, told := e.untaken[why]; told || len(e.untaken) >= maxUntaken {
+		return false
+	}
+	e.untaken[why] = now
+	return true
 }

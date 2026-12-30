@@ -17,6 +17,7 @@ use std::io::{self, Read as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use opus::ports::{DialedLocus, LocusDial, LocusRole, NoLocus, RoleBytes};
 use prima::locus::identity::{Identities, MAX_BYTES};
@@ -34,11 +35,16 @@ use rustls::{
     RootCertStore, SignatureScheme,
 };
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 /// What a Locus's key signs with, and nothing else does.
 const SIGNS: SignatureScheme = SignatureScheme::ED25519;
+/// How long a role has to take a connection and to prove that it is one: less than
+/// whoever asks it waits for all of its answer, so that why it is not reached is
+/// known by then.
+const TAKES_WITHIN: Duration = Duration::from_secs(4);
 /// What a role is spoken to by.
 const HTTP: &[u8] = b"http/1.1";
 /// What a name that is one common name begins with, its length after it (RFC
@@ -295,21 +301,21 @@ impl Dial {
         Ok(Box::new(stream))
     }
 
-    /// Says why `role` is not reached, once for as long as it is the same, and
-    /// that it is again.
-    fn tells_of(&self, role: LocusRole, told: Option<&NoLocus>) {
+    /// Says why `role` is not reached at `at`, once for as long as it is the same,
+    /// and that it is again.
+    fn tells_of(&self, role: LocusRole, at: &str, told: Option<&NoLocus>) {
         let mut said = self.said_of.lock().unwrap_or_else(PoisonError::into_inner);
         if said.get(&role) == told {
             return;
         }
         let name = role.name();
         match told {
-            None => eprintln!("cyfrd: its Locus is reached for {name} again"),
+            None => eprintln!("cyfrd: its Locus is reached for {name} at {at} again"),
             Some(NoLocus::Another(why)) => {
-                eprintln!("cyfrd: its Locus is not who answers for {name}: {why}");
+                eprintln!("cyfrd: its Locus is not who answers for {name} at {at}: {why}");
             }
             Some(NoLocus::Unreached(why)) => {
-                eprintln!("cyfrd: its Locus is not reached for {name}: {why}");
+                eprintln!("cyfrd: its Locus is not reached for {name} at {at}: {why}");
             }
             // A role is greeted by nobody.
             Some(NoLocus::Refused(_) | NoLocus::Silent) => {}
@@ -332,8 +338,15 @@ impl LocusDial for Dial {
         at: &'a str,
     ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
         Box::pin(async move {
-            let reached = self.dials_role(role, at).await;
-            self.tells_of(role, reached.as_ref().err());
+            let reached = timeout(TAKES_WITHIN, self.dials_role(role, at)).await;
+            let reached = reached.unwrap_or_else(|_| {
+                let within = TAKES_WITHIN.as_secs();
+                Err(NoLocus::Unreached(format!(
+                    "it did not answer within {within} seconds. A firewall between the two has to \
+                     let this machine reach that port"
+                )))
+            });
+            self.tells_of(role, at, reached.as_ref().err());
             reached
         })
     }

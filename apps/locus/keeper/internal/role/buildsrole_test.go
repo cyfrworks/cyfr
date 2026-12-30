@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -142,6 +143,43 @@ func TestTheBuildsRoleIsTakenForThatRoleOfItsLocusAlone(t *testing.T) {
 	}
 	if status, err := asks(&http.Client{}, "http"); err != nil || status != http.StatusBadRequest {
 		t.Errorf("in the clear it answers %d, %v", status, err)
+	}
+}
+
+// Whoever reaches the port and is no home of its has the role's log told of it once
+// for each reason, however often they come.
+func TestStrangersAreToldOfOnceForEachReason(t *testing.T) {
+	keeper, theirs, name := channelPair(t)
+	folder, another := locushomes.Folder(t.TempDir()), locushomes.Folder(t.TempDir())
+	playKeeper(t, "builds", keeper, 2, folder)
+	if _, err := another.Identity(); err != nil {
+		t.Fatal(err)
+	}
+	role := start(t, buildsEnv(t, name, nil), "builds", theirs)
+	address := strings.TrimPrefix(role.ready, "[Locus] builds ready on ")
+	for range 20 {
+		c, err := net.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = c.Write([]byte("hello, whoever is there\n"))
+		_, _ = io.Copy(io.Discard, c)
+		c.Close()
+	}
+	for range 20 {
+		if _, err := homesClient(t, "builds", another).Post("https://"+address+builderprotocol.HealthRoute, "application/json", strings.NewReader("{}")); err == nil {
+			t.Fatal("another Locus's home takes it for its own")
+		}
+	}
+	const last = "remote error: tls: bad certificate"
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(role.stderr.String(), last); {
+		if time.Now().After(end) {
+			t.Fatalf("the log does not say %q: %s", last, role.stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll for the role's log
+	}
+	if log := role.stderr.String(); strings.Count(log, "\n") != 2 || strings.Count(log, "[Locus] warning: a connection was not taken") != 2 {
+		t.Errorf("40 strangers are told of so: %s", log)
 	}
 }
 

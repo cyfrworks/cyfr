@@ -350,10 +350,15 @@ fn what_it_cannot_be_started_with_is_said_and_not_tried_again() {
 /// says once at the most, and once of each role.
 fn besides_its_locus(said: &str) -> String {
     let mut more: Vec<_> = said.lines().collect();
-    for whom in ["no Locus is reached", "its Locus is not reached for builds"] {
-        let none = format!("cyfrd: {whom}: nothing says who it is: ");
+    for whom in [
+        "no Locus is reached",
+        "its Locus is not reached for builds at",
+    ] {
+        let whom = format!("cyfrd: {whom}");
         let before = more.len();
-        more.retain(|line| !line.starts_with(&none));
+        more.retain(|line| {
+            !line.starts_with(&whom) || !line.contains(": nothing says who it is: ")
+        });
         assert!(before - more.len() <= 1, "{said}");
     }
     more.join("\n")

@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -206,6 +207,8 @@ func Anchor(name string, key ed25519.PublicKey) (*x509.Certificate, error) {
 		return nil, err
 	}
 	return &x509.Certificate{
+		// A pool of them tells one from another by this.
+		Raw:     append(slices.Clone(subject), key...),
 		Version: 3, RawSubject: subject, PublicKeyAlgorithm: x509.Ed25519, PublicKey: key,
 		BasicConstraintsValid: true, IsCA: true, NotBefore: time.Unix(0, 0), NotAfter: time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
 	}, nil

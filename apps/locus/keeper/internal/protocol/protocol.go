@@ -63,6 +63,7 @@
 //	{"v":20,"type":"identified","id":…,"name":…,"tls_seed":…}
 //	{"v":20,"type":"home_keyed","id":…,"key":…}
 //	{"v":20,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":20,"type":"certified","id":…,"certificate":…}
 //	{"v":20,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
@@ -893,7 +894,7 @@ type Request struct {
 	Service string `json:"service,omitempty"`
 	// Boot is a vouch's and an attest's: the start of the backends service that
 	// asks. PublicKey is a vouch's and a certify's: a key that the role that
-	// asks drew as it started, a vouch's of P-256 and a certify's of Ed25519.
+	// asks drew, a vouch's of P-256 and a certify's of Ed25519.
 	Boot      string `json:"boot,omitempty"`
 	PublicKey string `json:"public_key,omitempty"`
 	// Generation is the opening of the home that an attest is for, Nonce what
