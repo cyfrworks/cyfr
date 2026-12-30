@@ -107,7 +107,7 @@ operations:
     scope: athanor
     kernel_only: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: true
     recorded: true
     resource: { arg: thread, kind: thread }
     args:

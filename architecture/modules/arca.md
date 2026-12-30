@@ -350,7 +350,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `opus.webhook.received` | A webhook bound to a thread receives a delivery | `aqua.wake` posts the note and starts the turn |
 | `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
 | `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
-| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
 **Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.

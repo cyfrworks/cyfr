@@ -456,6 +456,7 @@ async fn what_was_asked_beside_and_waited_is_not_answered_once_she_sits_there_no
         delivers(&home.aqua, "aqua.seat").await.unwrap();
     }
     assert_eq!(carried.await, prima::task::Exit::Done);
+    super::assistant::hears(home, "aqua.next").await;
     // Neither is answered, and no brain was asked the second.
     assert!(home.begun().is_none());
     assert_eq!(home.runs.started().len(), 1);

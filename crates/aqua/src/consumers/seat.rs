@@ -59,9 +59,9 @@ impl Consumer for Seats {
                 Err(why) => return Err(why),
             };
             let rows = tx.athanor(&grant);
-            let turns = engine.turns(tx, &rows);
-            let next = turns.end_where(StopReason::SeatLost, |turn| turn.id == live.turn)?;
-            engine.starts_after(tx, next);
+            engine
+                .turns(tx, &rows)
+                .give_up(live.turn, StopReason::SeatLost)?;
         }
         Ok(Reaction::Done)
     }

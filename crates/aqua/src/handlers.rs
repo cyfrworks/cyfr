@@ -354,14 +354,10 @@ impl ThreadHandlers for Aqua {
                 let _stopping = stopping;
                 let rows = tx.athanor(&call.enter(tx)?);
                 Threads::get(&rows, thread)?;
-                let Some((turn, next)) = engine.turns(tx, &rows).stop(thread, call.standing())?
-                else {
-                    return Ok(ThreadStopAnswer::Idle {});
-                };
-                // A turn its person had said yes to, and that waited for the
-                // thread to be free, goes on.
-                engine.starts_after(tx, next.into_iter().collect());
-                Ok(ThreadStopAnswer::Stopped { turn })
+                let stopped = engine.turns(tx, &rows).stop(thread, call.standing())?;
+                Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
+                    ThreadStopAnswer::Stopped { turn }
+                }))
             });
             stopped.await
         })

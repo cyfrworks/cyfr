@@ -286,12 +286,9 @@ impl Engine {
         let id = turn.turn;
         let ended = self.end(turn, move |turns| turns.give_up(id, why));
         match ended.await {
-            Ok(Some(Some(next))) => self.start(next),
-            Ok(Some(None) | None) => {}
-            Err(why) if why.class == Class::Unauthenticated => {}
-            Err(why) => return Err(why),
+            Err(why) if why.class != Class::Unauthenticated => Err(why),
+            Ok(_) | Err(_) => Ok(()),
         }
-        Ok(())
     }
 
     /// Does each step of `turn` in turn, until it has none open, and says

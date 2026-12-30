@@ -181,13 +181,20 @@ async fn a_yes_to_an_older_card_waits_for_the_turn_that_waits_now() {
     assert!(!read.contains(&"Stopped".to_owned()), "{read:?}");
 }
 
+/// It goes on by itself once her stop has ended the other, and on a disk
+/// that is nearly full once there is room: the stop waits for none.
 #[tokio::test]
-async fn a_stop_lets_what_waited_for_the_thread_go_on() {
+async fn a_stop_lets_what_waited_for_the_thread_go_on_once_there_is_room() {
     let script = Scripted::default()
         .then(keeps_a_note())
         .then(Ok(RunState::Running))
         .then(ended(&says("Watered.")));
-    let home = home(script);
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
     testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
@@ -204,9 +211,20 @@ async fn a_stop_lets_what_waited_for_the_thread_go_on() {
     settles(&home, card(5), true).await;
     assert!(home.begun().is_none());
     keeps(&home);
+    let leaves_free = |free| {
+        clock.leave_free(free);
+        arca::testkit::look_at_disk(home.sanctum.store());
+    };
+    leaves_free(0);
     let stopped = home.stop(me(), thread).await.unwrap();
     assert!(matches!(stopped, ThreadStopAnswer::Stopped { turn } if turn != first));
     assert_eq!(carried.await, Exit::Done);
+    let next = aqua::testkit::delivers(&home.aqua, "aqua.next").await;
+    assert_eq!(next, Err(arca::StoreError::Depleted));
+    assert!(home.begun().is_none());
+    assert_eq!(home.fence(me(), first).await, None);
+    leaves_free(2 * arca::testkit::MARK);
+    hears(&home, "aqua.next").await;
     assert_eq!(home.fence(me(), first).await, Some(2));
     home.carry().await;
     let read = said(&home, thread).await;
@@ -401,6 +419,7 @@ async fn what_her_stop_held_back_stays_so_when_an_older_turn_she_said_yes_to_end
     keeps(&home);
     home.stop(me(), thread).await.unwrap();
     assert_eq!(carried.await, Exit::Done);
+    hears(&home, "aqua.next").await;
     assert_eq!(home.fence(me(), first).await, Some(2));
     home.carry().await;
     // The older one has ended, and nothing else began.

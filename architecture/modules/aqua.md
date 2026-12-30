@@ -32,7 +32,7 @@ Aqua sits at the top of L2 as three independent, fast-iterating Rust crates link
 | Crate | Owns | May depend on | Must not depend on |
 |---|---|---|---|
 | `crates/aqua-core` | Pure decision core: `Scope`, `OwnThreadKind`, `TurnState`, `TurnEvent`, `Decision`, `step`, total `BrainToolCall` parser, capture value types (`CapturedMessage`, `CapturedTurn`) | **`prima` only** | `arca`, `sanctum`, `compendium`, `opus`, `canvas`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any I/O, clock, async, or SQLite crate |
-| `crates/aqua` | Execution shell and thread/crew persistence: `aqua::engine`, `Threads`, `Messages`, `Turns`, `Crew`, `Notes`, `Cards`, `Aloud`, `aqua::ports::{Threads, Fences, Capture}`, seed loader (`crates/aqua/src/seed.rs`), `crates/aqua/migrations/`, catalog families `thread`, `message`, `crew`, `note`, `card`, consumers `aqua.fill`, `aqua.wake`, `aqua.work`, `aqua.card`, `aqua.standing`, `aqua.seat`, `aqua.purge` | `aqua-core`, `canvas`, `opus`, `compendium`, `sanctum`, `arca`, `prima` | **`aqua-memory`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
+| `crates/aqua` | Execution shell and thread/crew persistence: `aqua::engine`, `Threads`, `Messages`, `Turns`, `Crew`, `Notes`, `Cards`, `Aloud`, `aqua::ports::{Threads, Fences, Capture}`, seed loader (`crates/aqua/src/seed.rs`), `crates/aqua/migrations/`, catalog families `thread`, `message`, `crew`, `note`, `card`, consumers `aqua.fill`, `aqua.wake`, `aqua.work`, `aqua.card`, `aqua.standing`, `aqua.seat`, `aqua.next`, `aqua.purge` | `aqua-core`, `canvas`, `opus`, `compendium`, `sanctum`, `arca`, `prima` | **`aqua-memory`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
 | `crates/aqua-memory` | Memory capture, publication, and recall: `Memory` facade, `aqua_memory::CaptureSource` port, `crates/aqua-memory/migrations/`, tables `aqua_memory_*`, catalog family `memory`, consumers `aqua.memory`, `aqua.memory.publish`, and `aqua.memory.purge` | `aqua-core`, `opus`, `sanctum`, `arca`, `prima` | **`aqua`**, **`canvas`**, **`compendium`**, `emissary`, `cyfrd`, `teller`, any HTTP or SQLite crate directly |
 
 ```text
@@ -164,10 +164,10 @@ Only reactions that must execute reliably use outbox records with a named consum
 | Emits | Channel | Consumed by |
 |---|---|---|
 | `aqua.message.posted` | outbox | `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`) |
-| `aqua.turn.ended` | outbox | `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`); `sanctum.run` (to withdraw the turn's open cards) |
+| `aqua.turn.ended` | outbox | `aqua.next`; `aqua.memory` and `aqua.memory.publish` (`crates/aqua-memory`); `sanctum.run` (to withdraw the turn's open cards) |
 | `aqua.card.changed`, and each stream's head | `Signal` only | None: active stream subscribers re-read the row |
 
-Ten outbox consumers run across the two persistence crates—seven in `crates/aqua` and three in `crates/aqua-memory`:
+Eleven outbox consumers run across the two persistence crates—eight in `crates/aqua` and three in `crates/aqua-memory`:
 
 | Consumer | Crate | Reads | Reaction |
 |---|---|---|---|
@@ -177,6 +177,7 @@ Ten outbox consumers run across the two persistence crates—seven in `crates/aq
 | `aqua.card` | `crates/aqua` | `sanctum.card.settled` | Feeds `CardSettled` to the waiting turn, or starts a new turn for a card settled after its original turn ended |
 | `aqua.standing` | `crates/aqua` | `sanctum.standing.changed` | Stops turns started under a revoked or suspended standing |
 | `aqua.seat` | `crates/aqua` | `sanctum.seat.changed` | Ends that person's turns running beside the thread; recall requires no deletion (§4.10) |
+| `aqua.next` | `crates/aqua` | `aqua.turn.ended` | Begins the turn its thread holds next, if none goes on there (§4.4) |
 | `aqua.purge` | `crates/aqua` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every `AquaTables` row and blob reference for that scope under Arca's `PurgeCap<'x>`, then advances its cursor in `aqua_outbox_cursors`. Because the capability is deletion-only, bound to this transaction, reads no content, and needs no `SeatCheck`, a shared thread with no seated members is purged cleanly |
 | `aqua.memory` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Calls `sanctum::Reactions::enter(tx, record)` inside the capturing `WriteTx<'x>` for a transaction-branded witness (skipping cleanly when a shared thread has no seated members or the source row is already purged), reads committed content and `source_scopes` through `CaptureSource` for Aqua records or Opus's scoped facade for `opus.run.ended` (capturing failures/uncertain ordinary runs and bounded top-level schedule/webhook results while skipping completed ordinary/model runs, sub-runs, and feeds), writes raw rows into `aqua_memory_items`, and advances `aqua_memory_outbox_cursors` in one transaction |
 | `aqua.memory.publish` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Waits behind `aqua.memory`'s cursor (waking on capture commit or parked capture), embeds outside any transaction, and commits FTS5 and vector rows fenced by lease fence and base revision |
@@ -285,6 +286,8 @@ Terminal `Ended(_)` states are absorbing and accept no further transitions. An u
 - `AwaitBrain + BrainDone -> Ended(answered)`: any subsequent late `Stop` is an idempotent no-op preserving the committed reply with zero unexpected log.
 - In `crates/aqua`'s engine runner, if a `Stop` signal is already pending before a racing brain result commits its step transaction, the runner feeds `Stop` first (`Ended(stopped)` and settles the run cleanly); once `BrainDone` has committed, a late `Stop` observes `Ended(answered)` quietly.
 
+**Ending a turn begins nothing.** `thread.stop` only takes away (`reduces_authority: true`), so neither a spent allowance nor a depleted disk refuses it. It, `aqua.standing`, `aqua.seat`, and the engine giving a turn up all end a turn on Arca's `Control` lane and start none. `aqua.next` then begins what the thread holds next—a turn whose card was settled meanwhile, or what was said and is not answered—on the `Normal` lane, which waits while the disk is depleted. What was said before a person's stop begins no turn; it is told to the turn that answers what they say next. A step that lands an answer begins the next turn in its own commit.
+
 ### 4.5 Crash recovery
 
 When a home starts up, each own thread whose turn is non-terminal receives `Recovered(steps)`. Any `done` step is replayed into state without re-executing its side effect. Any replay-safe `pending` step—a read, a message post with its idempotency key, or a brain call—is executed again under the same key. Every other `pending` step, except a `canvas.apply` (below), is marked `uncertain`: the brain is told the outcome is unknown, and the action is never repeated silently.
@@ -323,7 +326,7 @@ This enforces Sanctum's contract ([sanctum.md](sanctum.md) §4.11); Aqua adds th
 
 ### 4.8 Crew, soul, and rules
 
-`aqua.fill` gives each athanor what the release tells of Aqua, read by `aqua::seed::Shipped` (`crates/aqua/src/seed.rs`): the soul from `seed/aqua/aqua.md`, without the settings before it, and the rules from `seed/aqua/rules.md`. Both are text in rows, so they cost nobody storage, and a person who is full is brought them all the same. Each records the digest it shipped with. **What nobody changed follows the release; what a person changed is kept, and the new one is offered beside it.** Each crew member points to an immutable revision, and every edit creates a new revision.
+`aqua.fill` gives each athanor what the release tells of Aqua, read by `aqua::seed::Shipped` (`crates/aqua/src/seed.rs`): the soul from `seed/aqua/aqua.md`, without the settings before it, and the rules from `seed/aqua/rules.md`. Both are text in rows, so they cost nobody storage, and a person who is full is brought them all the same. Each records the digest it shipped with. **What nobody changed follows the release; what a person changed is kept, and the new one is offered beside it.** Each crew member points to an immutable revision, and every edit that changes something creates a new revision. Tools and a brain nobody chose stay unchosen whatever else is edited, and are the release's.
 
 **A scroll is an entry, and none of the crew's.** The Compendium keeps the scrolls a person uses, and Opus mounts them for a program that thinks ([opus.md](opus.md) §4.10). A model alone is given none. Aqua finds, activates, and switches off entries by the `entry` family's operations, `entry.deactivate` among those a person's Aqua may use until they say otherwise. The scroll that ships, `s:local.cyfr`, holds `avatars`, `browser`, `builder`, `canvas`, `capability-acquisition`, `packs`, `planner`, `research`, and `web`: `canvas` teaches reading, drawing, and making 3D with the operations of [canvas.md](canvas.md), and `builder` teaches writing a reagent, with the reagent guide beside it. No text that ships names an entry the release does not seed ([compendium.md](compendium.md) §4.9).
 

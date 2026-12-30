@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::task::Poll;
 
-use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer};
+use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer, ThreadUpdate};
 use arca::testkit::opening_in;
 use arca::{Lane, LeaseKeeper};
 use opus::testkit::Scripted;
@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::aloud::drew_on;
+use super::assistant::hears;
 use super::turns::{
     Home, Meanwhile, ended, held_up, home_of, in_a_word, lines, reads_a_page, says, until_it_waits,
     waiting,
@@ -380,7 +381,9 @@ async fn a_chat_that_is_paused_or_revoked_ends_the_turn_it_asked_for_and_its_run
         assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
         let brain = home.runs.view(home.runs.started()[0].run).unwrap();
         assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
-        // What the chat did not ask is answered.
+        // What the chat did not ask is answered, by whoever hears of the end.
+        assert!(home.begun().is_none());
+        hears(&home, "aqua.next").await;
         home.carry().await;
         let expected = [
             (1, "person: Hi"),
@@ -447,6 +450,47 @@ async fn stop(home: &Home, me: &Caller, thread: ThreadId) -> Admitted<ThreadStop
     let args = raw(&json!({ "thread": thread }));
     let gate = home.sanctum.gate();
     gate.admit::<ThreadStop>(me, args).await.unwrap()
+}
+
+/// Whoever has their session may spend all they may ask for, and their home
+/// may be out of room: neither keeps them from stopping their own Aqua.
+#[tokio::test]
+async fn a_person_stops_their_aqua_with_nothing_left_to_ask_for_and_no_room_on_the_disk() {
+    let teller = FakeCustody::default();
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..parts(&teller)
+    };
+    let script = Scripted::default().then(Ok(RunState::Running));
+    let home = home_of(script, parts, |parts| LiveGate.sanctum(parts));
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+
+    let more = async || {
+        let sent = home.send(&me, "more", json!({ "body": "More" })).await;
+        sent.unwrap_err().refusal().reason.clone()
+    };
+    let gate = home.sanctum.gate();
+    let renames = json!({ "thread": thread, "archived": false });
+    let mut asked = 0;
+    while gate.admit::<ThreadUpdate>(&me, raw(&renames)).await.is_ok() {
+        asked += 1;
+        assert!(asked < 1_000, "they may ask for as much as they like");
+    }
+    assert_eq!(more().await.as_str(), "rate_limited");
+    clock.leave_free(0);
+    arca::testkit::look_at_disk(home.sanctum.store());
+    assert_eq!(more().await.as_str(), "storage_depleted");
+
+    let stopped = home.aqua.stop(stop(&home, &me, thread).await).await;
+    assert!(matches!(stopped, Ok(ThreadStopAnswer::Stopped { .. })));
+    assert_eq!(carried.await, Exit::Done);
+    let brain = home.runs.view(home.runs.started()[0].run).unwrap();
+    assert_eq!(brain.state, RunState::Ended(RunEnd::Stopped));
+    assert_eq!(read(&home, &me, thread).await, lines(STOPPED));
 }
 
 /// A home in a file, and the turn of a message its brain answers at once,

@@ -349,13 +349,14 @@ impl Turns<'_, '_, '_> {
         if !waits && self.hand.has(Doing::Carrying(turn.id)) {
             return Ok(None);
         }
-        self.ends(turn, StopReason::Abandoned)
+        self.ends(turn, StopReason::Abandoned)?;
+        self.begin(thread)
     }
 
-    /// Ends `turn`, and begins what its thread holds next.
-    fn ends(&self, turn: TurnRow, why: StopReason) -> Result<Option<Begun>, Refusal> {
-        let turn = self.take(turn, None, vec![TurnEvent::Stop(why)])?;
-        self.begin(turn.thread)
+    /// Ends `turn`. What its thread holds next is begun by whoever ended it
+    /// to that end, or by `aqua.next`, which hears of every end.
+    fn ends(&self, turn: TurnRow, why: StopReason) -> Result<TurnRow, Refusal> {
+        self.take(turn, None, vec![TurnEvent::Stop(why)])
     }
 
     /// Begins what `thread` holds to be done, unless a turn goes on there:
@@ -482,7 +483,8 @@ impl Turns<'_, '_, '_> {
             // Nothing is asked beside a thread its asker does not read, or by
             // a chat that acts no more: it ends unanswered, and what was said
             // after it is next. What was done before it stands.
-            return self.ends(turn, why);
+            self.ends(turn, why)?;
+            return self.begin(thread);
         }
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = self.carrying(&turn);
@@ -682,43 +684,40 @@ impl Turns<'_, '_, '_> {
     /// `by` where they said it in one, and says which turn it was: none when
     /// nothing goes on, or its answer landed
     /// first. What was said in the thread meanwhile is held back from there
-    /// on, and begins no turn. A turn they had said yes to, and that waited
-    /// for the thread to be free, goes on.
+    /// on, and begins no turn. A turn they had said yes to, and that waits
+    /// for the thread to be free, goes on after it (`aqua.next`).
     pub(crate) fn stop(
         &self,
         thread: ThreadId,
         by: Option<StandingId>,
-    ) -> Result<Option<(TurnId, Option<Begun>)>, Refusal> {
+    ) -> Result<Option<TurnId>, Refusal> {
         let Some(turn) = self.live(thread)? else {
             return Ok(None);
         };
-        let stop = TurnEvent::Stop(StopReason::Person);
-        let mut turn = self.take(turn, None, vec![stop])?;
+        let mut turn = self.ends(turn, StopReason::Person)?;
         // Where it is shown as stopped is after all that was said by then.
         (turn.stopped_at, turn.stopped_by) = (Some(turn.seq), by);
         self.save(&turn)?;
-        Ok(Some((turn.id, self.begin(thread)?)))
+        Ok(Some(turn.id))
     }
 
-    /// Ends the turn `id`, which these rows were entered by, and begins
-    /// what its thread holds next.
-    pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<Option<Begun>, Refusal> {
-        self.ends(self.turn(id)?, why)
+    /// Ends the turn `id`, which these rows were entered by.
+    pub(crate) fn give_up(&self, id: TurnId, why: StopReason) -> Result<(), Refusal> {
+        self.ends(self.turn(id)?, why)?;
+        Ok(())
     }
 
-    /// Ends every turn of these rows that goes on and that `which` names,
-    /// and begins what each one's thread holds next.
+    /// Ends every turn of these rows that goes on and that `which` names.
     pub(crate) fn end_where(
         &self,
         why: StopReason,
         which: impl Fn(&TurnRow) -> bool,
-    ) -> Result<Vec<Begun>, Refusal> {
+    ) -> Result<(), Refusal> {
         let going: Vec<TurnRow> = self.rows.many(LIVE_TURNS, ())?;
-        let mut next = Vec::new();
         for turn in going.into_iter().filter(which) {
-            next.extend(self.ends(turn, why)?);
+            self.ends(turn, why)?;
         }
-        Ok(next)
+        Ok(())
     }
 
     /// Tells the turn that waits at `card` how it was settled. One that

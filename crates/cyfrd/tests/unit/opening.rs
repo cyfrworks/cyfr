@@ -78,7 +78,12 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "aqua.turn.ended",
-        &["aqua.memory", "aqua.memory.publish", "sanctum.run"],
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "aqua.next",
+            "sanctum.run",
+        ],
     ),
 ];
 

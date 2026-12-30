@@ -18,7 +18,7 @@
 
 use prima::confirm::{Record, Reference};
 use prima::identity::sign_in::Purpose;
-use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
+use prima::op::{Lane as StreamLane, StreamDecl, StreamKind, TurnApproval};
 use prima::teller::CredentialKind;
 use prima::{RestoreId, ShareId, SharedThreadId, StreamName};
 use sanctum::Greeted;
@@ -487,20 +487,22 @@ fn args(name: &str, of: &Things) -> Value {
     }
 }
 
-/// An operation or a stream of another crate's, declared as its catalog file
-/// says: what a ceiling names and a plane offers that Sanctum owns none of.
+/// An operation of another crate's, declared as its catalog file says: what a
+/// ceiling names and a plane offers that Sanctum owns none of. Each says what
+/// it is that `declared` is not.
 macro_rules! elsewhere {
     ($($op:ident = $name:literal, $effect:ident, $scope:ident, $class:ident,
-        [$($plane:ident),+], $resource:expr;)+) => {$(
+        [$($plane:ident),+] $(, $member:ident: $is:expr)*;)+) => {$(
         struct $op;
 
         impl Operation for $op {
             const NAME: OpName = OpName::declared($name);
             const DECL: &'static OpDecl = &{
                 let planes = &[$(Plane::$plane),+];
-                let mut decl = declared(Self::NAME, Effect::$effect, planes, $resource);
+                let mut decl = declared(Self::NAME, Effect::$effect, planes, None);
                 decl.scope = ScopeClass::$scope;
                 decl.caller = CallerClass::$class;
+                $(decl.$member = $is;)*
                 decl
             };
             type Args = Somewhere;
@@ -513,16 +515,18 @@ macro_rules! elsewhere {
     )+};
 }
 elsewhere! {
-    Send = "message.send", Write, Thread, Any, [External], None;
-    Stop = "thread.stop", Write, Athanor, Any, [External], None;
-    Run = "run.start", Execute, Athanor, Person, [External, Turn], ENTRY;
-    Act = "canvas.act", Write, Thread, Person, [External], None;
+    Send = "message.send", Write, Thread, Any, [External];
+    Stop = "thread.stop", Write, Athanor, Any, [External],
+        replay: Replay::Safe, reduces_authority: Reduces::Yes, resource: of("thread");
+    Run = "run.start", Execute, Athanor, Person, [External, Turn],
+        turn_approval: Some(TurnApproval::None), resource: of("entry");
+    Act = "canvas.act", Write, Thread, Person, [External], resource: of("node");
 }
 
-const ENTRY: Option<Resource> = Some(Resource {
-    arg: "entry",
-    kind: "entry",
-});
+/// What a call names by the argument `kind`, as each of these does.
+const fn of(kind: &'static str) -> Option<Resource> {
+    Some(Resource { arg: kind, kind })
+}
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -637,25 +641,38 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
     let run = include_str!("../../../../contracts/catalog/run.yaml");
     let canvas = include_str!("../../../../contracts/catalog/canvas.yaml");
     let operation = |file, decl: &OpDecl| {
-        let filed = filed(file, decl.name.as_str());
-        let decl = Declared::operation(decl);
-        let planes = format!("[{}]", decl.planes.join(", "));
-        for (member, said) in [
-            ("effect", &decl.effect),
-            ("planes", &planes),
-            ("caller", &decl.class),
-            ("scope", &decl.scope),
-            ("replay", &"keyed".to_owned()),
-        ] {
-            // A stop may be asked for again as often as anyone likes.
-            let stop = decl.name == "thread.stop" && member == "replay";
-            let said = if stop { "safe" } else { said };
-            assert_eq!(filed.get(member), Some(&said), "{} {member}", decl.name);
-        }
-        let of = filed.get("resource") == Some(&"{ arg: entry, kind: entry }");
-        assert_eq!(of, decl.name == "run.start");
-        assert_eq!(filed.get("fresh"), None, "{}", decl.name);
-        assert_eq!(filed.get("recorded"), Some(&"true"), "{}", decl.name);
+        let mut filed = filed(file, decl.name.as_str());
+        filed.remove("summary");
+        let of = |it: Resource| format!("{{ arg: {}, kind: {} }}", it.arg, it.kind);
+        let planes: Vec<_> = decl.planes.iter().map(word_of).collect();
+        let said = [
+            ("effect", Some(word_of(decl.effect))),
+            ("planes", Some(format!("[{}]", planes.join(", ")))),
+            ("turn_approval", decl.turn_approval.map(word_of)),
+            ("caller", Some(word_of(decl.caller))),
+            ("scope", Some(word_of(decl.scope))),
+            ("kernel_only", Some(decl.kernel_only.to_string())),
+            (
+                "door",
+                (decl.door != Door::Sync).then(|| word_of(decl.door)),
+            ),
+            ("fresh", decl.fresh.map(word_of)),
+            ("replay", Some(word_of(decl.replay))),
+            (
+                "reduces_authority",
+                Some(match decl.reduces_authority {
+                    Reduces::Yes => "true".to_owned(),
+                    Reduces::No => "false".to_owned(),
+                    by => word_of(by),
+                }),
+            ),
+            ("recorded", Some(decl.recorded.to_string())),
+            ("resource", decl.resource.map(of)),
+        ];
+        let said = said.into_iter().filter_map(|(name, is)| Some((name, is?)));
+        let filed = filed.into_iter().map(|(name, is)| (name, is.to_owned()));
+        let (said, filed) = (BTreeMap::from_iter(said), BTreeMap::from_iter(filed));
+        assert_eq!(said, filed, "{}", decl.name);
     };
     operation(message, Send::DECL);
     operation(thread, Stop::DECL);
