@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { entry } from "../src/entries.ts";
+import { files } from "../src/files.ts";
 import { Page as AppPage, type Ground } from "../src/parts.ts";
 import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
@@ -444,6 +445,36 @@ test("a file has one write under way, by whichever way its entry was come to and
   writes[1]?.resolve({ written: { revision: 6 } });
   await rest();
   assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [false, ""]);
+});
+
+test("a source file that begins with a byte order mark has it still once it was saved", async () => {
+  const text = "\uFEFF<b>é</b>";
+  const { held, view } = await sourced({ "a.html": text });
+  view.button("Edit").click();
+  await rest();
+  form(view, "Edit a.html").button("Save").click();
+  await rest();
+  assert.equal(held.files["a.html"], text);
+});
+
+test("how a file of one's own was written is said of that file, and not of another name", async () => {
+  const written = later();
+  const { ground } = setup({ "file.list": { files: { files: [] } }, "file.write": () => written.promise });
+  const view = files(ground).element as unknown as Page;
+  await rest();
+  const open = form(view, "New text file");
+  const [path, content] = [open.tagged("input")[0], open.tagged("textarea")[0]] as [Page, Page];
+  open.open = true;
+  [path.value, content.value] = ["first.txt", "One"];
+  open.button("New text file").click();
+  open.button("Cancel").click();
+  open.open = true;
+  written.resolve({ written: { revision: 4, size: 3 } });
+  await rest();
+  assert.equal(late(open), "What was sent for this before: It is done.");
+  path.value = "second.txt";
+  path.dispatch("input");
+  assert.equal(late(open), "");
 });
 
 test("what is kept of what ended unread is how, and of the last ones alone", async () => {
