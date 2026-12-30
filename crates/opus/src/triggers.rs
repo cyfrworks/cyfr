@@ -31,7 +31,7 @@ use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
-use crate::rows::HomeRows;
+use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
 use crate::tables::{
@@ -681,7 +681,7 @@ impl<'t, 'x> Acts<'t, 'x> {
         function: &str,
         input: &json::Value,
     ) -> Result<Option<Begun>, Refusal> {
-        match self.begins_in_time(origin, entry, function, input)? {
+        match self.begins_in_time(origin, entry, function, input, &ScopeSet::new())? {
             Ok(begun) => Ok(Some(begun)),
             Err(why) if why.class == Class::NotFound => Ok(None),
             Err(why) => Err(why),
@@ -697,6 +697,7 @@ impl<'t, 'x> Acts<'t, 'x> {
         entry: &EntryRef,
         function: &str,
         input: &json::Value,
+        drew_on: &ScopeSet,
     ) -> Result<Result<Begun, Refusal>, Refusal> {
         // Read in the transaction that begins it: whoever pauses what starts
         // an entry hears of it later.
@@ -711,7 +712,7 @@ impl<'t, 'x> Acts<'t, 'x> {
                 entry,
                 function,
                 input,
-                drew_on: &ScopeSet::new(),
+                drew_on,
                 key: None,
             };
             self.opus.begin(&self.rows, new)
@@ -875,10 +876,10 @@ fn bring_forward(
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
     (id, by): (StandingId, Revision),
-    note: &Note,
+    (note, drew_on): (&Note, &ScopeSet),
     record: OutboxRecord,
 ) -> Result<(), Refusal> {
-    let source = record.source_id.clone();
+    let (source, sources) = (record.source_id.clone(), rows::write_scopes(drew_on)?);
     let owed = rows.emit(record)?;
     let (id, thread) = (id.to_string(), note.thread.to_string());
     let kept = [
@@ -888,6 +889,7 @@ pub(crate) fn says(
         ("owed", stored(owed.0)),
         ("thread_id", Value::Text(&thread)),
         ("note", Value::Text(&note.note)),
+        ("source_scopes", Value::Text(&sources)),
     ];
     Ok(ScopedTx::run(rows, ADD_NOTE, kept).map(drop)?)
 }
@@ -909,10 +911,11 @@ pub(crate) fn unsaid(
     Ok(ScopedTx::run(rows, DROP_NOTES_BEFORE, which)?.0 == FORGETS)
 }
 
-/// A note as it was kept, and what said it.
+/// A note as it was kept, what said it, and what it was written from.
 struct Noted {
     by: (StandingId, Revision),
     note: Note,
+    drew_on: ScopeSet,
 }
 
 impl Record for Noted {
@@ -924,29 +927,32 @@ impl Record for Noted {
                 thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
                 note: row.text("note")?.to_owned(),
             },
+            drew_on: rows::read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
 
 impl Opus {
     /// What a schedule or a webhook said as it fired, and where, as it was
-    /// set then: for whoever consumes `record`, a `SCHEDULE_FIRED` or a
-    /// `WEBHOOK_RECEIVED`, once and in the transaction that passes it. None
-    /// where its right to say it was gone since, though it was given back.
+    /// set then, with what it was written from: for whoever consumes `record`,
+    /// a `SCHEDULE_FIRED` or a `WEBHOOK_RECEIVED`, once and in the transaction
+    /// that passes it. None where its right to say it was gone since, though
+    /// it was given back.
     pub fn take_note(
         &self,
         tx: &WriteTx<'_>,
         rows: &AthanorTx<'_, '_>,
         record: &Delivered<'_>,
-    ) -> Result<Option<Note>, Refusal> {
+    ) -> Result<Option<(Note, ScopeSet)>, Refusal> {
         let of = [("source_id", Value::Text(record.source_id()))];
         let kept: Option<Noted> = ScopedRead::one(rows, NOTE, of)?;
         ScopedTx::run(rows, DROP_NOTE, of)?;
-        let Some(Noted { by: (id, by), note }) = kept else {
+        let Some(Noted { by, note, drew_on }) = kept else {
             return Ok(None);
         };
+        let (id, by) = by;
         let acting = self.sanctum.standings().acting(tx, id)?;
-        Ok((acting == Some(by)).then_some(note))
+        Ok((acting == Some(by)).then_some((note, drew_on)))
     }
 
     /// Gives `begun` out without having whoever claimed it wait for the

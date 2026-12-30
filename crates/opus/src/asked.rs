@@ -9,7 +9,7 @@ use arca::{Lane, ReserveState, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::op::TurnApproval;
 use prima::task::BoxFuture;
-use prima::{Catalog, RunId, StandingId, ThreadId};
+use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::{athanor_of, by_device};
@@ -490,6 +490,59 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
         .unwrap();
     let since = home.is_asked(&turn, "feed.set", counts("many", 1)).await;
     assert_ne!(since, card);
+}
+
+/// A turn writes a title, a note and what a reagent is given from all it had
+/// read, so whoever finds what it set has read that too. A person writes what
+/// they set themselves, and says nothing of what they leave as it was.
+#[tokio::test]
+async fn what_a_turn_sets_says_what_it_was_written_from() {
+    let home = shipped_home().await;
+    let me = by_device(home.sender);
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let [clean, told] = [vec![own], vec![own, studio]].map(ScopeSet::from_iter);
+    // Each time another turn, which has read nothing yet.
+    let finds = async |named: &str| {
+        let later = home.turn(home.sender);
+        home.outcome(&later, named, json!({})).await.unwrap().read
+    };
+    let schedule = json!({ "title": "Tuesday", "when": every_minute(), "starts": noting() });
+    let mut set = json!(null);
+    for (sets, lists, args) in [
+        ("schedule.set", "schedule.list", schedule.clone()),
+        ("feed.set", "feed.list", counts("many", 5)),
+    ] {
+        assert_eq!(finds(lists).await, clean, "{lists}");
+        let turn = home.turn(home.sender);
+        home.turn_reads(home.sender, &told);
+        let card = home.is_asked(&turn, sets, args.clone()).await;
+        home.says(card, Verdict::AllowOnce).await.unwrap();
+        let done = home.does(&turn, sets, args).await.unwrap();
+        assert_eq!(finds(lists).await, told, "{lists}");
+        if sets == "schedule.set" {
+            set = done["set"]["schedule"].clone();
+        }
+    }
+
+    let mut args = schedule;
+    args["schedule"] = set;
+    let note = json!({ "thread": ThreadId::mint(1, [2; 10]), "note": "Mine" });
+    let at_eight = json!({ "cron": { "expression": "0 8 * * *", "zone": 0 } });
+    for (what, now) in [
+        ("title", json!("Mine")),
+        ("starts", json!({ "thread": note })),
+        ("when", at_eight),
+    ] {
+        args[what] = now;
+        home.does(&me, "schedule.set", args.clone()).await.unwrap();
+        assert_eq!(finds("schedule.list").await, told, "{what}");
+    }
+    args["title"] = json!("All mine");
+    args["starts"] = noting();
+    args["when"] = every_minute();
+    home.does(&me, "schedule.set", args).await.unwrap();
+    assert_eq!(finds("schedule.list").await, clean);
 }
 
 /// A turn that asks for the same change again under its key is not told that

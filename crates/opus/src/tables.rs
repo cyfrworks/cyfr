@@ -256,21 +256,21 @@ arca::statements! { OpusTables;
     OPEN_OF = query "SELECT l.run_id FROM opus_live l
         WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
 
-    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
-    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, d.due_at
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
     // Every one there is: no person has more of them than they may
     // (`triggers::has_room`).
     STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run,
-            s.run_count, s.error_count, s.revision, d.due_at
+            s.run_count, s.error_count, s.revision, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         ORDER BY s.standing_id";
     ADD_SCHEDULE = insert opus_schedules (standing_id, title, due, starts, entry, call_key, last_at, last_run,
-        run_count, error_count, revision);
+        run_count, error_count, revision, source_scopes);
     SCHEDULE_MOVED = update opus_schedules set "revision = max(revision + 1, :now)"
         where "standing_id = :standing_id";
     // Of what a run of its own came to.
@@ -278,7 +278,8 @@ arca::statements! { OpusTables;
         set "error_count = error_count + 1, revision = max(revision + 1, :now)"
         where "standing_id = (SELECT r.standing_id FROM own_opus_runs r
             WHERE r.run_id = :run_id AND r.origin = 'schedule' AND r.parent_id IS NULL)";
-    SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry"
+    SET_SCHEDULE = update opus_schedules set "title = :title, due = :due, starts = :starts, entry = :entry,
+            source_scopes = :source_scopes"
         where "standing_id = :standing_id";
     SCHEDULE_CAME_DUE = update opus_schedules
         set "last_at = :last_at, last_run = :last_run, run_count = run_count + 1,
@@ -309,21 +310,22 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, d.due_at
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name = :name";
     // The last result of each, or of the one named, in the order they came.
     RESULTS = query "SELECT f.standing_id, f.binding, f.result, f.revision, f.result_at
         FROM own_opus_feeds f WHERE f.revision > :after AND (:name IS NULL OR f.name = :name)
         ORDER BY f.revision LIMIT :most";
-    ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at, last_at, last_run);
-    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
+    ADD_FEED = insert opus_feeds (standing_id, name, binding, entry, version, result, revision, result_at, last_at, last_run,
+        source_scopes);
+    SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
     KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
         where "standing_id = :standing_id";
@@ -365,8 +367,8 @@ arca::statements! { OpusTables;
     SET_ARMED = update opus_armed set "standing_rev = :standing_rev" where "standing_id = :standing_id";
     DROP_ARMED = delete opus_armed where "standing_id = :standing_id";
 
-    ADD_NOTE = insert opus_notes (source_id, standing_id, standing_rev, owed, thread_id, note);
-    NOTE = query "SELECT n.standing_id, n.standing_rev, n.thread_id, n.note FROM own_opus_notes n
+    ADD_NOTE = insert opus_notes (source_id, standing_id, standing_rev, owed, thread_id, note, source_scopes);
+    NOTE = query "SELECT n.standing_id, n.standing_rev, n.thread_id, n.note, n.source_scopes FROM own_opus_notes n
         WHERE n.source_id = :source_id";
     DROP_NOTE = delete opus_notes where "source_id = :source_id";
     // Some of those of one standing, or of all, whose record is before a place.

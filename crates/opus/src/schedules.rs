@@ -9,7 +9,7 @@ use arca::{
     WallTime,
 };
 use prima::json;
-use prima::{Class, Reason, Refusal, Revision, RunId, StandingId};
+use prima::{Class, Reason, Refusal, Revision, RunId, ScopeSet, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::cards::Fact;
@@ -18,11 +18,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::core::fire::{self, Due};
+use crate::files::has_read;
 use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, Starts, When};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
     ScheduleSetAnswer, ScheduleSetArgs,
 };
+use crate::rows::{read_scopes, write_scopes};
 use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
     ADD_OCCURRENCE, ADD_SCHEDULE, FIRST_DUE, OpusTables, PAST_OCCURRENCES, SCHEDULE,
@@ -79,6 +81,9 @@ pub(crate) struct Schedule {
     /// When it is next due. None for one that is paused or over.
     pub(crate) next: Option<u64>,
     last: Option<Last>,
+    /// What it was written from: every scope that a turn which set it had
+    /// read, for as long as anything of that stands.
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Record for Schedule {
@@ -92,6 +97,7 @@ impl Record for Schedule {
             starts: triggers::parsed(row, "starts")?,
             next: triggers::number(row, "due_at")?,
             last: triggers::last(row)?,
+            drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -111,6 +117,18 @@ impl Schedule {
             && self.when == args.when
             && self.starts == args.starts
             && self.next.is_none() == is_paused
+    }
+
+    /// What it was written from that stays once it is as `args` say, which is
+    /// all of it unless they say everything anew.
+    fn stays(&self, args: &ScheduleSetArgs) -> ScopeSet {
+        let is_another =
+            self.title != args.title && self.when != args.when && self.starts != args.starts;
+        if is_another {
+            ScopeSet::new()
+        } else {
+            self.drew_on.clone()
+        }
     }
 }
 
@@ -307,13 +325,13 @@ fn came_due(
     Ok(())
 }
 
-/// Has the schedule `id` say `note`, as it fires for `due_at` by the revision
-/// `by` of its standing.
+/// Has the schedule `id` say a note, which was written from what `drew_on`
+/// names, as it fires for `due_at` by the revision `by` of its standing.
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
     (id, by): (StandingId, Revision),
     due_at: u64,
-    note: &Note,
+    (note, drew_on): (&Note, &ScopeSet),
 ) -> Result<(), Refusal> {
     let fired = ScheduleFired {
         schedule: id,
@@ -325,7 +343,7 @@ pub(crate) fn says(
         source_revision: Revision(1),
         payload: json!(fired),
     };
-    triggers::says(rows, (id, by), note, record)
+    triggers::says(rows, (id, by), (note, drew_on), record)
 }
 
 /// Fires the schedule of `acts` for `due_at`, once. It fires each time it is
@@ -348,10 +366,12 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
                 &reagent.entry,
                 &reagent.function,
                 reagent.input.value(),
+                &schedule.drew_on,
             )?
             .map(Some),
         Starts::Thread(note) => {
-            says(rows, (id, acts.live.revision()), due_at, note)?;
+            let said = (note, &schedule.drew_on);
+            says(rows, (id, acts.live.revision()), due_at, said)?;
             Ok(None)
         }
     };
@@ -414,6 +434,9 @@ impl Schedules<'_> {
             ];
             let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
             let before = before.transpose()?;
+            if let Some(before) = &before {
+                has_read(&op, &before.drew_on);
+            }
             if let Some(before) = before.as_ref().filter(|it| it.is_so(args)) {
                 let (schedule, next) = (before.id, before.next);
                 return Ok(ScheduleSetAnswer::Set { schedule, next });
@@ -435,11 +458,17 @@ impl Schedules<'_> {
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
+            // A turn may have read on since it was admitted.
+            let mut drew_on = op.read_scopes(tx)?;
+            drew_on.absorb(&before.as_ref().map(|it| it.stays(args)).unwrap_or_default());
+            let sources = write_scopes(&drew_on)?;
+            let sources = ("source_scopes", Value::Text(&sources));
             let id = match before {
                 Some(before) => {
                     let id = before.id.to_string();
+                    let id = ("standing_id", Value::Text(&id));
                     let [title, due, starts, entry] = said;
-                    let now = [title, due, starts, entry, ("standing_id", Value::Text(&id))];
+                    let now = [title, due, starts, entry, sources, id];
                     ScopedTx::run(&rows, SET_SCHEDULE, now)?;
                     before.id
                 }
@@ -455,6 +484,7 @@ impl Schedules<'_> {
                         due,
                         starts,
                         entry,
+                        sources,
                         ("standing_id", Value::Text(&named)),
                         ("call_key", text(&key)),
                         ("last_at", Value::Null),
@@ -522,7 +552,8 @@ impl Schedules<'_> {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.map(|id| id.to_string());
             let found = triggers::after(&rows, SCHEDULES, &after.unwrap_or_default())?;
-            let (found, more) = triggers::page(found);
+            let (found, more): (Vec<Schedule>, _) = triggers::page(found);
+            found.iter().for_each(|it| has_read(&op, &it.drew_on));
             let now = rows.now().0;
             let shown = |it: Schedule| {
                 Ok(schedule::Schedule {
@@ -553,6 +584,7 @@ impl Schedules<'_> {
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, schedule) = (op.enter(tx)?, op.args().schedule);
             let found = find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
+            has_read(&op, &found.drew_on);
             let about = found.ending()?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleDeleteAnswer::Asked { card });

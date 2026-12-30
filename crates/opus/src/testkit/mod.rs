@@ -54,9 +54,10 @@ pub fn fires(
 ) -> Result<(), Refusal> {
     let live = sanctum.standings().hold(tx, schedule)?;
     let rows = tx.athanor(live.grant());
-    match schedules::find(&rows, schedule)?.map(|it| it.starts) {
-        Some(Starts::Thread(note)) => {
-            schedules::says(&rows, (schedule, live.revision()), due_at, &note)
+    match schedules::find(&rows, schedule)?.map(|it| (it.starts, it.drew_on)) {
+        Some((Starts::Thread(note), drew_on)) => {
+            let by = (schedule, live.revision());
+            schedules::says(&rows, by, due_at, (&note, &drew_on))
         }
         _ => panic!("{schedule} says nothing"),
     }

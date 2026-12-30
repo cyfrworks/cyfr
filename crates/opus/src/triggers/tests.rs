@@ -14,7 +14,9 @@ use arca::{
 };
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
-use prima::{AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ThreadId};
+use prima::{
+    AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ScopeSet, SharedThreadId, ThreadId,
+};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{AllowGate, NoQuota, Parts, Rights, athanor_of, people, person, resident};
 use sanctum::{
@@ -409,6 +411,17 @@ pub(crate) async fn places(
     kind: StandingKind,
     starts: serde_json::Value,
 ) -> StandingId {
+    places_from(sanctum, athanor, kind, (starts, ScopeSet::new())).await
+}
+
+/// The same, a schedule and a feed as a turn sets one that had read what
+/// `drew_on` names.
+async fn places_from(
+    sanctum: &Arc<Sanctum>,
+    athanor: AthanorId,
+    kind: StandingKind,
+    (starts, drew_on): (serde_json::Value, ScopeSet),
+) -> StandingId {
     let of = sanctum.clone();
     let placed = sanctum.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
@@ -416,6 +429,8 @@ pub(crate) async fn places(
         let id = of.standings().mint(tx, &grant, kind)?;
         let (named, starts) = (id.to_string(), starts.to_string());
         let (when, bound) = (every_minute().to_string(), bound().to_string());
+        let sources = rows::write_scopes(&drew_on)?;
+        let sources = ("source_scopes", Value::Text(&sources));
         let entry = if starts.contains(HTTP) {
             Value::Text(HTTP)
         } else {
@@ -438,6 +453,7 @@ pub(crate) async fn places(
                     ("run_count", stored(0)),
                     ("error_count", stored(0)),
                     ("revision", stored(1)),
+                    sources,
                 ];
                 ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
                 due_at(&rows, by, Kind::Schedule, now)?;
@@ -454,6 +470,7 @@ pub(crate) async fn places(
                     ("result_at", Value::Null),
                     ("last_at", Value::Null),
                     ("last_run", Value::Null),
+                    sources,
                 ];
                 ScopedTx::run(&rows, ADD_FEED, row)?;
                 due_at(&rows, by, Kind::Feed, now)?;
@@ -1688,12 +1705,37 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     assert_eq!(kept(&home).await, [(4, r#"{"value":{"n":6}}"#.to_owned())]);
 }
 
+/// What starts by itself, and what it is given, was written from all that
+/// whoever set it had read. So whatever it starts has read that.
+#[tokio::test]
+async fn what_starts_in_its_time_has_read_what_it_was_set_from() {
+    let home = Home::open().await;
+    let (sanctum, own) = (&home.opus.sanctum, home.athanor());
+    let from = [
+        ScopeId::Athanor(own),
+        ScopeId::Shared(SharedThreadId::mint(1, [7; 10])),
+    ];
+    let from = ScopeSet::from_iter(from);
+    for kind in [StandingKind::Schedule, StandingKind::Feed] {
+        places_from(sanctum, own, kind, (fetching(), from.clone())).await;
+    }
+    assert_eq!(home.claims().await.len(), 2);
+    let runs = home.runs().await;
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        assert_eq!(run.read_scopes, from, "{:?}", run.origin);
+    }
+}
+
 /// Whoever consumes the record of a note takes what it said as it fired, once,
 /// whatever the schedule is set to say by then.
 #[tokio::test]
 async fn a_note_is_taken_as_it_was_when_it_fired() {
     let home = Home::open().await;
-    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let from = ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [7; 10]))]);
+    let (sanctum, own) = (&home.opus.sanctum, home.athanor());
+    let set = (noting(), from.clone());
+    let schedule = places_from(sanctum, own, StandingKind::Schedule, set).await;
     let webhook = home.places(StandingKind::Webhook, noting()).await;
     let now = home.clock.now().0;
     assert!(home.claims().await.is_empty());
@@ -1724,10 +1766,12 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
         thread: ThreadId::mint(1, [1; 10]),
     };
     let at_that_time = format!("{schedule}/{now}");
-    assert!(takes(at_that_time.clone()).await.as_ref() == Some(&said));
+    // With what it was written from, though a person set it otherwise since.
+    let of_a_turn = (said.clone(), from);
+    assert!(takes(at_that_time.clone()).await == Some(of_a_turn));
     assert!(takes(at_that_time).await.is_none());
     let sent = format!("{webhook}/{}", Digest::of(b"d-1").hex());
-    assert!(takes(sent).await == Some(said));
+    assert!(takes(sent).await == Some((said, ScopeSet::new())));
     // Paused and given back since, it says nothing of before.
     assert_eq!(home.sends("d-2").await, Ok(Received::New));
     home.turns(webhook, StandingChange::Suspended).await;

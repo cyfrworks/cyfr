@@ -210,11 +210,11 @@ fn athanor(rows: &impl ScopedRead) -> Result<AthanorId, StoreError> {
 }
 
 /// Tells the Gate what `call` is told from beside the rows it reached.
-/// Whoever is told anything of a file, that it is there or what it is called,
-/// has read by it what the file drew on: whoever wrote it may have named it
-/// for that. A refusal tells as much, so this is said before there may be
-/// one.
-fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
+/// Whoever is told anything of a file, or of what was set to start by itself,
+/// that it is there or what it is called, has read by it what that drew on:
+/// whoever wrote it may have named it for that. A refusal tells as much, so
+/// this is said before there may be one.
+pub(crate) fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
     for scope in drew_on.iter() {
         call.drew_on(*scope);
     }

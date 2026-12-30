@@ -172,7 +172,7 @@ Eleven outbox consumers run across the two persistence crates—eight in `crates
 | Consumer | Crate | Reads | Reaction |
 |---|---|---|---|
 | `aqua.fill` | `crates/aqua` | `sanctum.athanor.made`, `sanctum.athanor.follow` | Seeds a new athanor's soul and rules; in an existing one, brings each that nobody changed up to the release (§4.8) |
-| `aqua.wake` | `crates/aqua` | `opus.schedule.fired`, `opus.webhook.received`, `canvas.acted` | Posts the note as it was when the trigger fired, where it was to go then (`Opus::take_note`)—or, for a press on an own thread's canvas, a note of what the person did (§4.11)—and starts a turn |
+| `aqua.wake` | `crates/aqua` | `opus.schedule.fired`, `opus.webhook.received`, `canvas.acted` | Posts the note as it was when the trigger fired, where it was to go then, with what it was written from (`Opus::take_note`)—or, for a press on an own thread's canvas, a note of what the person did (§4.11)—and starts a turn |
 | `aqua.work` | `crates/aqua` | `opus.run.ended`, `compendium.build.ended` | Delivers the outcome to the waiting turn (program session exit is observed directly by the turn's live carrier) |
 | `aqua.card` | `crates/aqua` | `sanctum.card.settled` | Feeds `CardSettled` to the waiting turn, or starts a new turn for a card settled after its original turn ended |
 | `aqua.standing` | `crates/aqua` | `sanctum.standing.changed` | Stops the turns that had begun under a standing when it was suspended or revoked |

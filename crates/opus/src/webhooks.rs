@@ -10,7 +10,7 @@
 use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
-use prima::{Class, Reason, Refusal, Revision, StandingId, b64};
+use prima::{Class, Reason, Refusal, Revision, ScopeSet, StandingId, b64};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::{Admitted, PresentedMac, Repeat, Verified};
@@ -372,7 +372,13 @@ impl Delivery {
                     source_revision: Revision(1),
                     payload: json!(received),
                 };
-                triggers::says(rows, (id, live.revision()), note, record)?;
+                // A person alone sets one, and says its note themselves.
+                triggers::says(
+                    rows,
+                    (id, live.revision()),
+                    (note, &ScopeSet::new()),
+                    record,
+                )?;
                 None
             }
         };

@@ -8,6 +8,7 @@
 
 use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use canvas::{ACTED, Acted};
+use opus::ops::schedule::Note;
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
 use prima::{Class, Refusal, ScopeSet, ThreadRef};
 use sanctum::Entered;
@@ -57,7 +58,8 @@ impl Consumer for Wake {
             Err(_) => return Ok(Reaction::Done),
         };
         // It may have been paused, and its thread thrown away, since.
-        let Some(note) = note.filter(|note| Threads::get(&rows, note.thread).is_ok()) else {
+        let is_there = |(note, _): &(Note, ScopeSet)| Threads::get(&rows, note.thread).is_ok();
+        let Some((note, drew_on)) = note.filter(is_there) else {
             return Ok(Reaction::Done);
         };
         let key = format!(
@@ -65,13 +67,14 @@ impl Consumer for Wake {
             record.source_id(),
             record.source_revision().0
         );
-        // What it says is its person's own words, written from nothing else.
+        // What it says is its person's own words, or those of a turn that set
+        // it for them, which were written from all that had read.
         let by = By::Home {
             person: live.person(),
             standing: Some(standing),
             surface,
             key: &key,
-            read: &ScopeSet::new(),
+            read: &drew_on,
         };
         messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
         let next = engine.turns(tx, &rows).begin(note.thread)?;
