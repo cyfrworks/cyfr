@@ -10,7 +10,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
@@ -134,82 +133,25 @@ const (
 	devicesUpdateGives = "This machine can run each person's programs in a small computer of their own. `cyfr update` turns that on here, and says first what it removes."
 )
 
-type locusWallState int
-
-const (
-	locusWallUnknown locusWallState = iota
-	locusWallGiven
-	locusWallSpaces
-)
-
-const (
-	keeperWallGivenPrefix  = "each person's work runs in a separate small computer on this machine"
-	keeperWallSpacesPrefix = "each person's work runs in its own space on this machine: "
-)
-
-// readLocusWall reads the Locus keeper's startup wall decision from its
-// container's log (the last line giveWall wrote): locusWallGiven where each
-// person's programs run in a VM of their own, locusWallSpaces with the
-// keeper's redacted reason where they run in namespaces on the shared kernel
-// (whether for want of KVM, guest files, guard support or VM memory), and
-// locusWallUnknown when the container or its start line is not observed.
-func readLocusWall(ctx context.Context, e stackEngine) (locusWallState, string) {
-	cs, err := e.Containers(ctx)
-	if err != nil {
-		return locusWallUnknown, ""
-	}
-	at := slices.IndexFunc(cs, func(c access.Container) bool { return c.Service == readerService })
-	if at < 0 {
-		return locusWallUnknown, ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, linkLogTimeout)
-	defer cancel()
-	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"logs", "--tail", "200", cs[at].Name}, Deadline: linkLogTimeout})
-	if err != nil || res.ExitCode != 0 {
-		return locusWallUnknown, ""
-	}
-	state, why := parseLocusWallLog(string(res.Stdout) + "\n" + string(res.Stderr))
-	if state == locusWallSpaces {
-		why = e.Redactor().Text(why)
-	}
-	return state, why
-}
-
-func parseLocusWallLog(log string) (locusWallState, string) {
-	state, why := locusWallUnknown, ""
-	for _, line := range strings.Split(log, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.Contains(line, keeperWallGivenPrefix) {
-			state, why = locusWallGiven, ""
-			continue
-		}
-		if _, after, ok := strings.Cut(line, keeperWallSpacesPrefix); ok {
-			state, why = locusWallSpaces, strings.TrimSpace(after)
-		}
-	}
-	return state, why
-}
-
-// warnLocusWall warns after a confirmed start whenever Locus's keeper runs
-// each person's programs in Linux namespaces on the shared kernel instead of
-// per-person VMs. It follows the keeper's actual startup wall decision first
-// (covering WallNoRoom and WallLacking even when .env passes both VM devices),
-// and falls back to .env's device settings only when the keeper's log line is
-// unavailable.
+// warnLocusWall asks the running Locus keeper which wall it uses for each
+// person's programs after a confirmed start and warns whenever programs run in
+// Linux namespaces on the shared kernel rather than per-person VMs, or when
+// the keeper cannot be asked.
 func warnLocusWall(ctx context.Context, e stackEngine, out io.Writer) {
-	switch state, why := readLocusWall(ctx, e); state {
-	case locusWallGiven:
+	wall, err := e.LocusWall(ctx)
+	if err != nil {
+		fmt.Fprintln(out, "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
 		return
-	case locusWallSpaces:
-		if why != "" {
-			fmt.Fprintf(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (%s); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.\n", why)
-			return
-		}
-		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+	}
+	switch wall {
+	case access.WallGiven:
+		return
+	case access.WallNoRoom:
+		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (not enough work-pool memory for a VM); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+	case access.WallLacking:
+		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (KVM, /dev/net/tun, guest files, or guard support is unavailable); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
 	default:
-		if values, err := access.ReadEnvValues(".env"); err == nil && !passes(values) {
-			fmt.Fprintln(out, "Warning: .env does not pass /dev/kvm and /dev/net/tun to Locus, so each person's programs run in Linux namespaces on the shared kernel rather than per-person VMs; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
-		}
+		fmt.Fprintln(out, "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
 	}
 }
 
