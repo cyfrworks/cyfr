@@ -444,6 +444,7 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			if err := b.rows.Forgot(home, b.key.ID(), a.key.ID()); err != nil {
 				t.Fatal(err)
 			}
+			b.stands(bucket, home, SilentFor)
 			b.tries(bucket, home, "with what nobody says is its own", "nothing says whose it is", "node rebind "+home)
 			if err := place.Rebind(t.Context(), b.rows, locus, b.key.ID(), home, a.key.ID()); err != nil {
 				t.Fatal(err)
