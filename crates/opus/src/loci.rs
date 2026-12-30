@@ -332,6 +332,13 @@ impl Loci {
             .is_some_and(|at| Arc::ptr_eq(&at, locus))
     }
 
+    /// Whether what the service at `locus` says of a program of `athanor` is about
+    /// one it has.
+    pub(crate) fn has_programs(&self, locus: &LocusClient, athanor: AthanorId) -> bool {
+        self.programs_now(athanor)
+            .is_ok_and(|at| std::ptr::eq(&**at, locus))
+    }
+
     /// Where a program of `athanor` is to run: a place is had for it, where the
     /// home is given any. Whatever it keeps is there, or was nowhere yet.
     pub(crate) async fn programs_at(
@@ -562,11 +569,6 @@ impl Loci {
         if let Whom::Athanor(athanor) = whom {
             known.here.remove(athanor);
         }
-    }
-
-    /// The service that was started as `boot` is there no more.
-    pub(crate) fn restarted(&self, boot: &str) {
-        self.all().iter().for_each(|locus| locus.forgets(boot));
     }
 
     /// `athanor` was erased. Nothing is written down of it from here on.

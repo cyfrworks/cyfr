@@ -89,6 +89,24 @@ fn process_of(of: &Attached, boot: &str) -> Option<(SessionOwner, Process)> {
     Some((owner, process))
 }
 
+/// One start of the service at one Locus. What another calls its own is nothing to
+/// this one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Start {
+    /// None for the home's own.
+    node: Option<String>,
+    pub(super) boot: String,
+}
+
+impl Start {
+    fn of(locus: &LocusClient, boot: &str) -> Self {
+        Self {
+            node: locus.node().map(str::to_owned),
+            boot: boot.to_owned(),
+        }
+    }
+}
+
 /// What is still to be ended with one Locus.
 struct Ends {
     at: At,
@@ -154,12 +172,14 @@ impl Opus {
         self.greeted(&locus).await.map(drop)
     }
 
-    /// The service at its start `boot` is there no more: it is greeted anew, and
-    /// every session that ran on it is over with it.
-    pub(super) fn restarted(&self, boot: &str) {
-        self.loci.restarted(boot);
-        self.held.resumes.restarted(boot);
-        self.held.restarted(boot);
+    /// The service at `locus` is no more the one that was started as `boot`: it is
+    /// greeted anew, and every session that ran on it is over with it. What runs at
+    /// another Locus is none of its, whatever that one's start is called.
+    pub(super) fn restarted(&self, locus: &LocusClient, boot: &str) {
+        locus.forgets(boot);
+        let is_its = |athanor| self.loci.has_programs(locus, athanor);
+        self.held.resumes.restarted(&Start::of(locus, boot), is_its);
+        self.held.restarted(boot, is_its);
     }
 
     async fn greets(&self, locus: &LocusClient) -> Result<Arc<Greeting>, Refusal> {
@@ -187,8 +207,7 @@ impl Opus {
     /// had, and its service is the same.
     fn has_nothing_at(&self, locus: &LocusClient, boot: &str) {
         for (owner, _) in self.held.owners() {
-            let at = self.loci.programs_now(owner.of.athanor);
-            if owner.of.boot == boot && at.is_ok_and(|at| std::ptr::eq(&**at, locus)) {
+            if owner.of.boot == boot && self.loci.has_programs(locus, owner.of.athanor) {
                 self.is_let_go(&owner, &Over::RESTARTED);
             }
         }
@@ -235,10 +254,10 @@ impl Opus {
 
     /// What the controller hears instead of an answer, and what follows from
     /// it for all it knows.
-    async fn heard(&self, boot: &str, undone: &Undone) {
+    async fn heard(&self, locus: &LocusClient, boot: &str, undone: &Undone) {
         match undone {
             Undone::Refused(refused) if refused.code == Code::StaleBoot => {
-                self.restarted(boot);
+                self.restarted(locus, boot);
             }
             undone => drop(self.unsaid(undone).await),
         }
@@ -277,21 +296,22 @@ impl Opus {
     /// What a start that was not heard for a while is then asked has a place of
     /// its own, once for each, so that no lease waits for that answer.
     async fn renews(&self) {
-        let mut under_way: BTreeMap<String, BoxFuture<'_, Vec<Arc<Owner>>>> = BTreeMap::new();
-        let mut asks: BTreeMap<String, BoxFuture<'_, ()>> = BTreeMap::new();
+        let mut under_way: BTreeMap<Start, BoxFuture<'_, Vec<Arc<Owner>>>> = BTreeMap::new();
+        let mut asks: BTreeMap<Start, BoxFuture<'_, ()>> = BTreeMap::new();
         while !self.held.is_over() {
-            for (boot, owners) in self.leases() {
-                let renews = under_way.entry(boot);
-                renews
-                    .or_insert_with_key(|boot| Box::pin(self.renews_leases(boot.clone(), owners)));
+            for (start, owners) in self.leases() {
+                let renews = under_way.entry(start);
+                renews.or_insert_with_key(|start| {
+                    Box::pin(self.renews_leases(start.clone(), owners))
+                });
             }
             let answered = poll_fn(|cx| {
-                under_way.retain(|boot, renews| {
+                under_way.retain(|start, renews| {
                     let Poll::Ready(run) = renews.as_mut().poll(cx) else {
                         return true;
                     };
-                    let asks = asks.entry(boot.clone());
-                    asks.or_insert_with_key(|boot| Box::pin(self.sees_again(boot.clone(), run)));
+                    let asks = asks.entry(start.clone());
+                    asks.or_insert_with_key(|start| Box::pin(self.sees_again(start.clone(), run)));
                     false
                 });
                 asks.retain(|_, sees| sees.as_mut().poll(cx).is_pending());
@@ -305,15 +325,18 @@ impl Opus {
     }
 
     /// Every version whose lease is still wanted, by the start that runs it.
-    fn leases(&self) -> BTreeMap<String, Vec<Arc<Owner>>> {
+    fn leases(&self) -> BTreeMap<Start, Vec<Arc<Owner>>> {
         let used = self.held.owners().into_iter();
         let used = used.filter(|(owner, goes_on)| *goes_on && owner.synced.initialized());
-        let mut by_boot: BTreeMap<String, Vec<Arc<Owner>>> = BTreeMap::new();
+        let mut by_start: BTreeMap<Start, Vec<Arc<Owner>>> = BTreeMap::new();
         for (owner, _) in used {
-            let boot = owner.of.boot.clone();
-            by_boot.entry(boot).or_default().push(owner);
+            // What is nowhere now has nobody to renew it.
+            if let Ok(at) = self.loci.programs_now(owner.of.athanor) {
+                let start = Start::of(&at, &owner.of.boot);
+                by_start.entry(start).or_default().push(owner);
+            }
         }
-        by_boot
+        by_start
     }
 
     /// The Locus whose service runs `owners` at one start of it.
@@ -322,10 +345,10 @@ impl Opus {
         self.loci.programs_now(athanor).ok()
     }
 
-    /// Renews the leases of `owners`, which the start `boot` runs, once, and
+    /// Renews the leases of `owners`, which the start `start` runs, once, and
     /// answers those that it still runs. A program the service runs no more takes
     /// its sessions with it.
-    async fn renews_leases(&self, boot: String, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
+    async fn renews_leases(&self, start: Start, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
         let Some(locus) = self.locus_of(&owners) else {
             return Vec::new();
         };
@@ -335,16 +358,16 @@ impl Opus {
         // One the home has not greeted yet runs none of them, which the greeting
         // finds.
         if self.greeted(&locus).await.is_err() {
-            self.lost_sight(&boot, &owners);
+            self.lost_sight(&start, &owners);
             return Vec::new();
         }
-        let by = self.controller(&boot);
+        let by = self.controller(&start.boot);
         let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
         let renewal = match backends.renew(&by, LEASE_MS, named).await {
             Ok(renewal) => renewal,
             Err(undone) => {
-                self.lost_sight(&boot, &owners);
-                self.heard(&boot, &undone).await;
+                self.lost_sight(&start, &owners);
+                self.heard(&locus, &start.boot, &undone).await;
                 return Vec::new();
             }
         };
@@ -489,14 +512,14 @@ impl Opus {
             match closed {
                 Ok(()) => self.is_closed(of.id).await,
                 Err(Undone::Lost) => return Some(of.id),
-                Err(undone) => self.heard(boot, &undone).await,
+                Err(undone) => self.heard(at, boot, &undone).await,
             }
         }
         for owner in ends.unused {
             let by = self.controller(&owner.of.boot);
             match backends.release(&by, vec![epoch_of(&owner.of)]).await {
                 Ok(_) => self.held.drops(&owner),
-                Err(undone) => self.heard(&owner.of.boot, &undone).await,
+                Err(undone) => self.heard(at, &owner.of.boot, &undone).await,
             }
         }
         None
@@ -567,7 +590,7 @@ impl Opus {
                 Ok(DiskState::Removed) => {}
                 Ok(DiskState::Removing) => is_clear = false,
                 Err(undone) => {
-                    self.heard(boot, &undone).await;
+                    self.heard(at, boot, &undone).await;
                     is_clear = false;
                 }
             }
@@ -578,7 +601,7 @@ impl Opus {
         let there = match backends.homes(&by).await {
             Ok(there) => there,
             Err(undone) => {
-                self.heard(boot, &undone).await;
+                self.heard(at, boot, &undone).await;
                 return false;
             }
         };
@@ -604,7 +627,7 @@ impl Opus {
             match gone {
                 Ok(gone) => is_clear &= gone,
                 Err(undone) => {
-                    self.heard(boot, &undone).await;
+                    self.heard(at, boot, &undone).await;
                     is_clear = false;
                 }
             }
