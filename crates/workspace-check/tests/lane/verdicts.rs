@@ -267,6 +267,24 @@ fn the_fortress_selects_only_suites_it_can_run() {
 
     let reusable: Value =
         serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/suites.yml")).unwrap();
+    // The fast lane has the native client, and in jobs of its own each of the
+    // parts a change asks for, which run whole after the merge.
+    let calls = |workflow: &str| {
+        let workflow: Value = serde_yaml_ng::from_str(workflow).unwrap();
+        serde_yaml_ng::to_string(&workflow["jobs"]).unwrap()
+    };
+    let elsewhere = [
+        (
+            "prism-native",
+            calls(include_str!(
+                "../../../../.github/workflows/fast-product.yml"
+            )),
+        ),
+        (
+            "parts",
+            calls(include_str!("../../../../.github/workflows/full.yml")),
+        ),
+    ];
     // A job runs by its suite's word, and one that several suites take something
     // from by each of theirs.
     let words = reusable["jobs"]
@@ -284,6 +302,14 @@ fn the_fortress_selects_only_suites_it_can_run() {
                 selected("fortress", "")
                     .split(['=', ' ', '\n'])
                     .any(|it| it == suite)
+            );
+        } else if let Some((_, jobs)) = elsewhere.iter().find(|(word, _)| *word == suite) {
+            assert_eq!(selected("fortress", suite), selected("fortress", ""));
+            assert!(
+                jobs.lines()
+                    .filter_map(|line| line.trim_start().strip_prefix("suites: "))
+                    .any(|words| words.split(' ').any(|it| it == suite)),
+                "{suite}"
             );
         } else {
             assert_eq!(selected("fast", suite), format!("suites={suite}\n"));
