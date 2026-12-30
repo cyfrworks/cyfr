@@ -27,7 +27,7 @@ use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
 use crate::scroll::{self, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
-use crate::tables::{DROP_ACTIVATION, DROP_ENTRY, DROP_VERSIONS, FORKS};
+use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
     Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
 };
@@ -191,6 +191,11 @@ impl Entries {
         let (op, core) = (Arc::new(op), self.core.clone());
         let version = VersionId::of(&op.args().entry).ok_or(NO_VERSION)?;
         let read = self.read_scroll(&op).await?;
+        let payer = self.core.store().read({
+            let op = op.clone();
+            move |tx| Ok::<_, Refusal>(op.enter(tx)?.athanor())
+        });
+        let allowance = self.core.blobs.allowance(payer.await?).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
@@ -199,8 +204,8 @@ impl Entries {
             let last = rows::last(&rows, entry, before.as_ref())?;
             let changes = match &op.args().changes {
                 Some(changes) => changed(&held.manifest, changes)?,
-                None => match last.changes {
-                    Some(changes) => Some(kept(&held.manifest, &changes)?),
+                None => match &last.changes {
+                    Some(changes) => Some(kept(&held.manifest, changes)?),
                     None => None,
                 },
             };
@@ -236,6 +241,8 @@ impl Entries {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
+            let (stood, now) = (last.changes.as_deref(), next.changes.as_deref());
+            rows::change(&rows, entry, stood, now, &allowance)?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
             Ok(chosen(next.active.revision))
         });
@@ -614,6 +621,7 @@ impl Whole {
         }
         rows.run(DROP_ACTIVATION, at)?;
         rows.run(DROP_VERSIONS, at)?;
+        rows.run(DROP_CHANGES, at)?;
         rows.run(DROP_ENTRY, at)?;
         sources::remove(rows, entry)?;
         if !self.versions.is_empty() {

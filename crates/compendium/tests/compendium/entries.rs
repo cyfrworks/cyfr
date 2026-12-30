@@ -710,6 +710,64 @@ impl Quota for Waits {
     }
 }
 
+/// So many bytes and no more, for everyone.
+struct At(u64);
+
+impl Quota for At {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+        let ceiling = CapacityCeiling::At(self.0);
+        Box::pin(async move { Ok(ceiling) })
+    }
+}
+
+/// What a person changed of an entry's defaults is stored for them too, once,
+/// whether a version of it runs or none does, and going back to what ships
+/// gives the room back.
+#[tokio::test]
+async fn what_is_changed_of_an_entrys_defaults_is_charged() {
+    let home = Home::new();
+    let defaults = r#","defaults":{"note":"a"}"#;
+    for name in ["kept", "other"] {
+        holds(&home, name, "1.0.0", defaults).await;
+    }
+    let activates = async |name: &str, changes: serde_json::Value| {
+        let builds = Arc::new(FakeBuilds::default());
+        let quota = Arc::new(At(100_000));
+        let held = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+        let changes = Document::parse(&changes.to_string()).unwrap();
+        let args = EntryActivateArgs {
+            entry: entry(&format!("r:local.{name}:1.0.0")),
+            changes: Some(changes),
+        };
+        let call = home.admit::<EntryActivate>(args).await;
+        let activated = EntryHandlers::activate(&held, call).await;
+        activated
+            .map(drop)
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    let changed = async |name: &str| {
+        let answer = inspect(&home, &format!("r:local.{name}")).await.unwrap();
+        let EntryInspectAnswer::Entry { changes, .. } = answer else {
+            panic!("an entry")
+        };
+        changes.map(|it| prima::json::write(it.value()).len())
+    };
+    let note = |bytes: usize| json!({ "note": "x".repeat(bytes) });
+    let full = Err("storage_quota_reached".to_owned());
+    assert_eq!(activates("kept", note(60_000)).await, Ok(()));
+    assert_eq!(activates("other", note(60_000)).await, full);
+    assert_eq!(changed("other").await, None);
+    home.deactivate("r:local.kept").await.unwrap();
+    assert_eq!(changed("kept").await, Some(60_011));
+    assert_eq!(activates("other", note(60_000)).await, full);
+    // Whoever has too much may have less.
+    assert_eq!(activates("kept", note(30_000)).await, Ok(()));
+    assert_eq!(activates("other", note(50_000)).await, Ok(()));
+    assert_eq!(activates("kept", json!({})).await, Ok(()));
+    assert_eq!(changed("kept").await, None);
+    assert_eq!(activates("other", note(60_000)).await, Ok(()));
+}
+
 /// Writes `path` of `r:local.mine` as it was read at `at`, and has `meanwhile`
 /// be done after the source was read and before the write is stored. Without
 /// `text` the file is removed.

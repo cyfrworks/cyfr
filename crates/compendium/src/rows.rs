@@ -5,8 +5,8 @@
 //! rows say.
 
 use arca::{
-    BlobRef, Charge, HolderId, HomeTx, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError,
-    Value,
+    AthanorTx, BlobRef, Charge, HolderId, HomeTx, Record, Row, RowQuota, ScopedRead, ScopedTx,
+    StagedBlob, StorageAllowance, StoreError, Value,
 };
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal, Revision};
@@ -18,9 +18,9 @@ use crate::events::{
 use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
-    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED, ADD_VERSION,
-    CompendiumTables, DIGESTS, DROP_ACTIVATION, ENTRIES, ENTRY, SEEDED, SET_ACTIVATION, SET_ASIDE,
-    SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
+    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED,
+    ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES, ENTRIES, ENTRY, SEEDED,
+    SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version, wit_text};
 
@@ -503,16 +503,47 @@ pub(crate) fn deactivate(
         entry: entry.unversioned(),
         manifest: ran.ok_or(CORRUPT)?.manifest,
     };
-    let changes = ("changes", text_or_null(before.changes.as_deref()));
     let revision = before.active.revision;
     let stood = ("activation_revision", Value::Integer(number(revision.0)?));
-    rows.run(SETS_ASIDE, [at, changes, stood])?;
+    rows.run(SETS_ASIDE, [at, stood])?;
     rows.run(DROP_ACTIVATION, [at])?;
     owe(rows, ENTRY_DEACTIVATED, &name, revision, &deactivated)
 }
 
+/// Has what its person changed of the defaults of `entry` be `next`, where it
+/// is `stood` until now, whichever version runs. They are charged for it.
+pub(crate) fn change(
+    rows: &AthanorTx<'_, '_>,
+    entry: &EntryRef,
+    stood: Option<&str>,
+    next: Option<&str>,
+    allowance: &StorageAllowance,
+) -> Result<(), Refusal> {
+    let name = entry.unversioned().to_string();
+    let at = ("entry", Value::Text(&name));
+    let Some(next) = next else {
+        rows.run(DROP_CHANGES, [at])?;
+        return Ok(());
+    };
+    if stood != Some(next) {
+        let row = [
+            at,
+            ("changes", Value::Text(next)),
+            ("stored_bytes", Value::Integer(number(next.len() as u64)?)),
+        ];
+        let change = if stood.is_some() {
+            SET_CHANGES
+        } else {
+            ADD_CHANGES
+        };
+        rows.run_charged(change, row, RowQuota::Within(allowance))?;
+    }
+    Ok(())
+}
+
 /// Has `version`, which `rows` hold, run as `next` says, in place of
-/// `before`. Whoever answered for another version is owed word of it.
+/// `before`. Whoever answered for another version is owed word of it. What its
+/// person changed of the defaults stays as it is (`change`).
 pub(crate) fn activate(
     rows: &impl ScopedTx,
     version: &Manifest,
@@ -524,7 +555,6 @@ pub(crate) fn activate(
         ("entry", Value::Text(&name)),
         ("version", Value::Text(&next.active.version)),
         ("follows", Value::Text(next.active.follows.word())),
-        ("changes", text_or_null(next.changes.as_deref())),
         ("revision", Value::Integer(number(next.active.revision.0)?)),
     ];
     let change = if before.is_some() {

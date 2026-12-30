@@ -97,9 +97,10 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 
 | Table | Holds |
 |---|---|
-| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, its changed defaults and the revision its last activation stood at |
+| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, the revision its last activation stood at |
 | `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
+| `compendium_changes` | `(athanor_id, entry)` → what its person changed of its defaults, whether a version runs or none does, and how many bytes that is, which they are charged for |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
 | `compendium_sources` | An editable source tree: files as blobs, revision, and the version it was forked from |
 | `compendium_source_revisions` | The last revision the athanor gave a source. It gives none twice, so a source that was removed and made again is at none the one before it was |
