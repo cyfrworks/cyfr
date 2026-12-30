@@ -42,7 +42,7 @@ use prima::model::Tool;
 use prima::task::{Exit, Token};
 use prima::{
     Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
-    SharedThreadId, Stage, StandingId, ThreadRef,
+    SharedThreadId, Stage, ThreadRef,
 };
 use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
 use tokio::time::sleep;
@@ -259,6 +259,9 @@ impl Engine {
                 Ok(_) if revoked.is_cancelled() => break StopReason::StandingEnded,
                 Ok(Left::Over) => return Err(Exit::Done),
                 Ok(Left::Idle) => return Ok(()),
+                // Nothing of it has failed: it is taken up again once its
+                // person's account is read (`aqua.next`).
+                Err(why) if sanctum::is_paused(&why) => return Ok(()),
                 Err(why) => why,
             };
             match why.class {
@@ -500,7 +503,13 @@ impl Engine {
         turn: &Arc<Carrying>,
         f: impl FnOnce(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<Option<T>, Refusal> {
-        self.write_in(Lane::Normal, turn, turn.standing, f).await
+        let (engine, turn) = (self.clone(), turn.clone());
+        let written = self.store().write(Lane::Normal, move |tx| {
+            let (sanctum, claim) = (&engine.sanctum, turn.execution());
+            let grant = sanctum.enter_execution(tx, turn.person, claim, turn.standing)?;
+            f(&engine, tx, &engine.turns(tx, &tx.athanor(&grant)))
+        });
+        unless_over(written.await)
     }
 
     /// The same, for ending the turn. It is written before what waits to be
@@ -511,22 +520,11 @@ impl Engine {
         turn: &Arc<Carrying>,
         f: impl FnOnce(&Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<Option<T>, Refusal> {
-        self.write_in(Lane::Control, turn, None, |_, _, turns| f(turns))
-            .await
-    }
-
-    async fn write_in<T: Send + 'static>(
-        &self,
-        lane: Lane,
-        turn: &Arc<Carrying>,
-        standing: Option<StandingId>,
-        f: impl FnOnce(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>) -> Result<T, Refusal> + Send + 'static,
-    ) -> Result<Option<T>, Refusal> {
         let (engine, turn) = (self.clone(), turn.clone());
-        let written = self.store().write(lane, move |tx| {
-            let (sanctum, claim) = (&engine.sanctum, turn.execution());
-            let grant = sanctum.enter_execution(tx, turn.person, claim, standing)?;
-            f(&engine, tx, &engine.turns(tx, &tx.athanor(&grant)))
+        let written = self.store().write(Lane::Control, move |tx| {
+            let claim = turn.execution();
+            let grant = engine.sanctum.looks_after(tx, turn.person, claim)?;
+            f(&engine.turns(tx, &tx.athanor(&grant)))
         });
         unless_over(written.await)
     }

@@ -202,12 +202,14 @@ arca::statements! { Older;
 /// This crate's domain as those migrations leave it.
 pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
+    // Its threads do not say where they were stopped.
+    let is_later = |it: &&arca::Statement| ["STOP_THREAD", "WAITING_THREADS"].contains(&it.name);
+    let fits = now.statements.iter().filter(|it| !is_later(it));
+    let fits: Vec<_> = fits.copied().collect();
     arca::DomainSpec {
         migrations: &now.migrations[..4],
         blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
-        statements: [now.statements, <Older as arca::Statements>::ALL]
-            .concat()
-            .leak(),
+        statements: [&fits, <Older as arca::Statements>::ALL].concat().leak(),
         ..now
     }
 }
