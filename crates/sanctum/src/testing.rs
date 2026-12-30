@@ -1345,7 +1345,7 @@ pub async fn sweeps_until(sanctum: &Sanctum, token: Token) -> Exit {
 }
 
 /// The last of that alone.
-pub async fn closes(sanctum: &Sanctum) -> Exit {
+pub async fn sweeps_last(sanctum: &Sanctum) -> Exit {
     let (closes, token) = Token::new();
     closes.cancel();
     sweeps_until(sanctum, token).await
