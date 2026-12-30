@@ -177,7 +177,7 @@ All inter-module and inter-process communication uses one of these defined chann
 | External surface acting | Declared operation routed through the Gate, or a listed `AdmissionEntry` (§5.3) |
 | External surface reading live | Declared stream opened through the Gate under a revocable grant |
 | `cyfrd` ↔ `cyfr-teller` | `cyfr-teller/v1` over Unix socket ([teller.md](modules/teller.md) §3.1) |
-| `cyfrd` ↔ Locus | One TLS 1.3 stream the home dials, pinned to its Locus's key and opened under the home's own credential, which carries both ends' calls; the home listens for nothing from Locus. Builds and program sessions are asked over HTTP, each request signed for the home that asks, under a key each role has of that home ([opus.md](modules/opus.md) §4.11) |
+| `cyfrd` ↔ Locus | One TLS 1.3 stream the home dials, pinned to its Locus's key and opened under the home's own credential, which carries both ends' calls; the home listens for nothing from Locus. Builds and program sessions are asked over HTTP, builds under a certificate the Locus made for that role, each request signed for the home that asks, under a key each role has of that home ([opus.md](modules/opus.md) §4.11) |
 | `cyfrd` ↔ `cyfr-hostd` | HTTP over the home's Unix socket plus the compact home-control protocol ([cyfr-host.md](modules/cyfr-host.md) §3.2–§3.4) |
 | `cyfrd` ↔ `cyfr-link` | `cyfr-link-control/v1` over the tunnel Unix socket |
 | Prism trusted host ↔ application | `HostBridge`: one `MessagePort` in the browser host, one command and one channel in the native host, the same messages on both, pinned by `host_bridge.json` ([prism.md](modules/prism.md) §3.1) |

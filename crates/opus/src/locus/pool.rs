@@ -22,6 +22,7 @@ use prima::mac::{Envelope, Field, FieldType, Key, is_value};
 
 use super::{LocusClient, http, now_ms};
 use crate::core::usage::{Counter, is_told};
+use crate::ports::LocusRole;
 
 /// The version every request and answer carries as `v`.
 pub(crate) const VERSION: u64 = 2;
@@ -232,9 +233,9 @@ fn day(text: &str) -> Option<i64> {
 pub(crate) enum By<'l> {
     /// Over the home's stream to its Locus.
     Stream(&'l LocusClient),
-    /// Where it listens, as this home, under the key its requests are signed
+    /// Of this Locus, where it listens, under the key its requests are signed
     /// with.
-    Http(&'l str, HomeId, Key),
+    Http(&'l LocusClient, &'l str, Key),
 }
 
 impl By<'_> {
@@ -250,15 +251,21 @@ impl By<'_> {
                 let asked = runtime.ask("pool", body.into_bytes(), most, within);
                 (locus.home, asked.await.ok()?)
             }
-            Self::Http(address, home, key) => {
-                let header = role.sign(key, *home, now_ms(), body.as_bytes())?;
+            Self::Http(locus, address, key) => {
+                let header = role.sign(key, locus.home, now_ms(), body.as_bytes())?;
                 let headers = [
                     (AUTH_HEADER, header.as_str()),
                     ("content-type", "application/json"),
                 ];
                 let body = body.as_bytes();
-                let posted = http::post(address, ROUTE, &headers, body, most, within);
-                (*home, posted.await.ok()?)
+                let connects = async {
+                    match role {
+                        Role::Builds => locus.reaches(LocusRole::Builds, address).await,
+                        Role::Backends | Role::Runtime => http::plain(address).await,
+                    }
+                };
+                let posted = http::post(connects, (address, ROUTE), &headers, body, most, within);
+                (locus.home, posted.await.ok()?)
             }
         };
         let report = read(status, &answer)?;
@@ -276,7 +283,7 @@ impl LocusClient {
 
     /// How `role` is asked, if this home has it.
     fn given(&self, role: Role) -> Option<By<'_>> {
-        let http = |address, key| Some(By::Http(address, self.home, key));
+        let http = |address, key| Some(By::Http(self, address, key));
         match role {
             Role::Runtime => self.has_runs.then_some(By::Stream(self)),
             Role::Builds => {
@@ -416,12 +423,12 @@ mod tests {
             let locus = LocusClient::new(home(), Some(endpoint));
             let asked = locus.reporters().into_iter().map(|(role, by)| match by {
                 By::Stream(_) => (role, None),
-                By::Http(address, of, key) => {
+                By::Http(of, address, key) => {
                     let held = match role {
                         Role::Builds => root().builds_key(),
                         _ => root().backends_key(),
                     };
-                    assert!(of == home() && same(&key, &role.key(&held).unwrap()));
+                    assert!(of.home() == home() && same(&key, &role.key(&held).unwrap()));
                     (role, Some(address.to_owned()))
                 }
             });

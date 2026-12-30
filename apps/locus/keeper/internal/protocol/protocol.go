@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 18` and a `type`.
+// one JSON object per line, each carrying `"v": 20` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,54 +15,55 @@
 //
 // Client to keeper:
 //
-//	{"v":18,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":18,"type":"drop","place":…}
-//	{"v":18,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":18,"type":"rest","place":…,"rests":…}
-//	{"v":18,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":18,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":18,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":18,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":18,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":18,"type":"pool","id":…,"pool":…}
-//	{"v":18,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":18,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":18,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":18,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":18,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":18,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":18,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":18,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":18,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":18,"type":"identity","id":…}
-//	{"v":18,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":18,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":18,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
+//	{"v":20,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":20,"type":"drop","place":…}
+//	{"v":20,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":20,"type":"rest","place":…,"rests":…}
+//	{"v":20,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":20,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":20,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":20,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":20,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":20,"type":"pool","id":…,"pool":…}
+//	{"v":20,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":20,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":20,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":20,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":20,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":20,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":20,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":20,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":20,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":20,"type":"identity","id":…}
+//	{"v":20,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":20,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":20,"type":"certify","id":…,"public_key":…}
+//	{"v":20,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":18,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":18,"type":"assigned","id":…}
-//	{"v":18,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":18,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":18,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":18,"type":"give_way","place":…}
-//	{"v":18,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
-//	{"v":18,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":18,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":18,"type":"released","spawn_id":…}
-//	{"v":18,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":18,"type":"home_made","id":…,"uid":…}
-//	{"v":18,"type":"home_measured","id":…,"bytes":…}
-//	{"v":18,"type":"home_retired","id":…}
-//	{"v":18,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":18,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":18,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":18,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":18,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":18,"type":"home_keyed","id":…,"key":…}
-//	{"v":18,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":18,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
+//	{"v":20,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":20,"type":"assigned","id":…}
+//	{"v":20,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":20,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":20,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":20,"type":"give_way","place":…}
+//	{"v":20,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
+//	{"v":20,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":20,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":20,"type":"released","spawn_id":…}
+//	{"v":20,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":20,"type":"home_made","id":…,"uid":…}
+//	{"v":20,"type":"home_measured","id":…,"bytes":…}
+//	{"v":20,"type":"home_retired","id":…}
+//	{"v":20,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":20,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":20,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":20,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":20,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":20,"type":"home_keyed","id":…,"key":…}
+//	{"v":20,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":20,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -396,6 +397,7 @@ package protocol
 import (
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -410,11 +412,12 @@ import (
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/wire/attested"
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/recipient"
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 18
+const Version = 20
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -506,6 +509,8 @@ const (
 	TypeHomeKeyed    = "home_keyed"
 	TypeVouch        = "vouch"
 	TypeVouched      = "vouched"
+	TypeCertify      = "certify"
+	TypeCertified    = "certified"
 	TypeAttest       = "attest"
 	TypeAttested     = "attested"
 )
@@ -887,7 +892,8 @@ type Request struct {
 	HomeID  string `json:"home_id,omitempty"`
 	Service string `json:"service,omitempty"`
 	// Boot is a vouch's and an attest's: the start of the backends service that
-	// asks. PublicKey is the key it drew as it started.
+	// asks. PublicKey is a vouch's and a certify's: a key that the role that
+	// asks drew as it started, a vouch's of P-256 and a certify's of Ed25519.
 	Boot      string `json:"boot,omitempty"`
 	PublicKey string `json:"public_key,omitempty"`
 	// Generation is the opening of the home that an attest is for, Nonce what
@@ -1263,6 +1269,16 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if !recipient.PublicKey(req.PublicKey) {
 			return nil, refuse("public_key must be an uncompressed point of P-256 in base64url")
+		}
+	case TypeCertify:
+		if !req.only("id", "public_key") {
+			return nil, refuse("certify carries only id and public_key")
+		}
+		if !idPattern.MatchString(req.ID) {
+			return nil, refuse("id must match " + idPattern.String())
+		}
+		if raw, ok := macenvelope.DecodeURL(req.PublicKey); !ok || len(raw) != ed25519.PublicKeySize {
+			return nil, refuse("public_key must be a key of Ed25519 in base64url")
 		}
 	case TypeAttest:
 		if !req.only("id", "place", "boot", "generation", "nonce", "wakes") {
@@ -1918,6 +1934,20 @@ type Vouched struct {
 // NewVouched builds a `vouched` reply.
 func NewVouched(id, name, signature string) Vouched {
 	return Vouched{V: Version, Type: TypeVouched, ID: id, Name: name, Signature: signature}
+}
+
+// Certified answers a certify.
+type Certified struct {
+	V    int    `json:"v"`
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// Certificate is the role's (locushomes.Identity.Certify), in base64url.
+	Certificate string `json:"certificate"`
+}
+
+// NewCertified builds a `certified` reply.
+func NewCertified(id string, certificate []byte) Certified {
+	return Certified{V: Version, Type: TypeCertified, ID: id, Certificate: macenvelope.EncodeURL(certificate)}
 }
 
 // Attested answers an attest.

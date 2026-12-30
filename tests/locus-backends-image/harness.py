@@ -472,7 +472,7 @@ def post(url, headers, body, timeout=60):
     """POSTs `body`, whatever the answer's status: (status, JSON or text or None, the boot it names)."""
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=imagesuite.ANYBODY) as response:
             return response.status, _decode(response.read()), response.headers.get(BOOT_HEADER)
     except urllib.error.HTTPError as error:
         return error.code, _decode(error.read()), error.headers.get(BOOT_HEADER)

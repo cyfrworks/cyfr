@@ -1001,16 +1001,16 @@ class Health(unittest.TestCase):
 
     SCRIPT = os.path.join(TESTS, "..", "apps", "locus", "health.sh")
 
-    def test_each_health_body_is_at_its_wires_version(self):
+    def test_each_role_is_asked_at_its_port_by_its_wire(self):
         with open(self.SCRIPT, encoding="utf-8") as handle:
             script = handle.read()
         with open(os.path.join(TESTS, "..", "contracts", "vectors", "locus_roles.json"), encoding="utf-8") as handle:
             ports = {role["name"]: role["port"] for role in json.load(handle)["roles"]}
-        self.assertIn(f'cyfr-locus stream-check "$address:{ports["runtime"]}"', script)
-        for role in ("builds", "backends"):
-            with open(os.path.join(TESTS, "..", "contracts", "vectors", f"locus_{role}.json"), encoding="utf-8") as handle:
-                wire = json.load(handle)
-            self.assertIn(f"""-d '{{"version":{wire["version"]}}}' \\\n  "http://$address:{ports[role]}{wire["routes"]["health"]}" """, script)
+        for role in ("runtime", "builds"):
+            self.assertIn(f'cyfr-locus role-check {role} "$address:{ports[role]}"', script)
+        with open(os.path.join(TESTS, "..", "contracts", "vectors", "locus_backends.json"), encoding="utf-8") as handle:
+            wire = json.load(handle)
+        self.assertIn(f"""-d '{{"version":{wire["version"]}}}' \\\n  "http://$address:{ports["backends"]}{wire["routes"]["health"]}" """, script)
 
     def probe(self, folder):
         """The probe's end where the folder of homes is `folder`, on a machine whose guard has no address: what is asked

@@ -56,6 +56,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/backends"
 	"github.com/cyfr/locus/keeper/internal/builds"
+	"github.com/cyfr/locus/keeper/internal/certified"
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/listener"
@@ -105,6 +106,11 @@ type serving func(net.Listener) error
 // overHTTP serves handler.
 func overHTTP(handler http.Handler, log *Log) serving {
 	return func(ln net.Listener) error { return Serve(ln, handler, log) }
+}
+
+// overTLS serves handler to whoever takes the role by the certificate of its own.
+func overTLS(handler http.Handler, own *certified.Own, log *Log) serving {
+	return func(ln net.Listener) error { return server(handler, log).ServeTLS(ln, own.Config()) }
 }
 
 // roleSettings are what every role's boot reads of its settings: its
@@ -230,11 +236,16 @@ func serveUntil(name string, ln net.Listener, serves serving, k keeperOf, log *L
 }
 
 // Serve serves handler on ln until ln fails, and answers why
-// (listener.NewServer). A handler's panic
+// (server).
+func Serve(ln net.Listener, handler http.Handler, log *Log) error {
+	return server(handler, log).Serve(ln)
+}
+
+// server is what serves handler (listener.NewServer). A handler's panic
 // fails its own request, its connection closed, recovered by net/http and
 // logged as one error line of log's.
-func Serve(ln net.Listener, handler http.Handler, log *Log) error {
-	return listener.NewServer(handler, stdlog.New(errorLines{log}, "", 0)).Serve(ln)
+func server(handler http.Handler, log *Log) *listener.Server {
+	return listener.NewServer(handler, stdlog.New(errorLines{log}, "", 0))
 }
 
 // runtimeService is the runtime role's service (package runtime): a boot of
@@ -261,7 +272,8 @@ func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log)
 
 // buildsService is the builds role's service (package builds): its limits from
 // its settings, its builds on its keeper for the homes the keeper knows, the
-// answering count's bound, and a table of the nonces its listener saw.
+// answering count's bound, a table of the nonces its listener saw, and the key it
+// draws for its connections with the keeper's certificate of that.
 func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (serving, error) {
 	b := s.(BuildsSettings)
 	svc, err := builds.NewService(ctx, builds.ServiceOptions{
@@ -272,7 +284,12 @@ func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (s
 	if err != nil {
 		return nil, err
 	}
-	return overHTTP(svc.Handler(), log), nil
+	own, err := certified.Draw(ctx, k.builds, log)
+	if err != nil {
+		return nil, err
+	}
+	go own.Keep(ctx)
+	return overTLS(svc.Handler(), own, log), nil
 }
 
 // backendsService is the backends role's service (package backends): a boot of

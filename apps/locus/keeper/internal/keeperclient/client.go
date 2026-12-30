@@ -480,6 +480,8 @@ func (c *Client) route(reply any) {
 		c.answered(r.ID, r, nil)
 	case protocol.Vouched:
 		c.answered(r.ID, r, nil)
+	case protocol.Certified:
+		c.answered(r.ID, r, nil)
 	case protocol.Attested:
 		c.answered(r.ID, r, nil)
 	}
@@ -745,7 +747,8 @@ var askable = map[string]bool{
 	protocol.TypeHomeMake: true, protocol.TypeHomeMeasure: true, protocol.TypeHomeReset: true,
 	protocol.TypeHomeRetire: true, protocol.TypeHomeList: true,
 	protocol.TypePacksHold: true, protocol.TypePacksPut: true, protocol.TypeDiskRemove: true,
-	protocol.TypeIdentity: true, protocol.TypeHomeKey: true, protocol.TypeVouch: true, protocol.TypeAttest: true,
+	protocol.TypeIdentity: true, protocol.TypeHomeKey: true, protocol.TypeVouch: true, protocol.TypeCertify: true,
+	protocol.TypeAttest: true,
 }
 
 // Ask sends req under an id of the client's own and answers the keeper's

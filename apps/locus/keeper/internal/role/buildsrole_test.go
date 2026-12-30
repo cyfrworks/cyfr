@@ -6,6 +6,7 @@
 package role
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/backends/backendstest"
+	"github.com/cyfr/locus/keeper/internal/certified"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
@@ -47,12 +49,14 @@ func buildsEnv(t *testing.T, channel string, more map[string]string) map[string]
 // and ends ExitLost at its channel's loss, saying so.
 func TestTheBuildsRoleServesHealthOnThePortItTookAndEndsAtItsChannelsLoss(t *testing.T) {
 	keeper, theirs, name := channelPair(t)
+	folder := locushomes.Folder(t.TempDir())
+	playKeeper(t, "builds", keeper, 2, folder)
 	role := start(t, buildsEnv(t, name, nil), "builds", theirs)
 	address, ok := strings.CutPrefix(role.ready, "[Locus] builds ready on 127.0.0.1:")
 	if !ok || address == "" || address == "0" {
 		t.Fatalf("the ready line is %q", role.ready)
 	}
-	resp, err := http.Post("http://127.0.0.1:"+address+builderprotocol.HealthRoute, "application/json", bytes.NewReader([]byte(`{"version":4}`)))
+	resp, err := homesClient(t, "builds", folder).Post("https://127.0.0.1:"+address+builderprotocol.HealthRoute, "application/json", bytes.NewReader([]byte(`{"version":4}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +94,77 @@ func TestTheBuildsRolesBootEndsWithoutTheKeepersChannelOrAtARefusedSetting(t *te
 	}
 }
 
+// homesClient asks the role of that name as the homes of the Locus of folder do.
+func homesClient(t *testing.T, role string, folder locushomes.Folder) *http.Client {
+	t.Helper()
+	loci, err := folder.Loci()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := certified.Dials(role, loci)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}}
+}
+
+// The builds role is there for the homes of its Locus alone, by the certificate
+// its keeper made for that role: nobody is answered in the clear, no home of
+// another Locus takes it for its own, and none takes it for another role.
+func TestTheBuildsRoleIsTakenForThatRoleOfItsLocusAlone(t *testing.T) {
+	keeper, theirs, name := channelPair(t)
+	folder, another := locushomes.Folder(t.TempDir()), locushomes.Folder(t.TempDir())
+	playKeeper(t, "builds", keeper, 2, folder)
+	if _, err := another.Identity(); err != nil {
+		t.Fatal(err)
+	}
+	role := start(t, buildsEnv(t, name, nil), "builds", theirs)
+	address := strings.TrimPrefix(role.ready, "[Locus] builds ready on ")
+	var said bytes.Buffer
+	if code := check([]string{"builds", address}, string(folder), &said); code != 0 || said.Len() != 0 {
+		t.Fatalf("the role's check ended %d: %s", code, said.String())
+	}
+	for why, c := range map[string]struct{ role, folder string }{"another Locus's homes": {"builds", string(another)}, "the runtime": {"runtime", string(folder)}} {
+		if code := check([]string{c.role, address}, c.folder, &said); code != 1 {
+			t.Errorf("%s take it for theirs: %d", why, code)
+		}
+	}
+	asks := func(client *http.Client, scheme string) (int, error) {
+		resp, err := client.Post(scheme+"://"+address+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+	if status, err := asks(homesClient(t, "backends", folder), "https"); err == nil {
+		t.Errorf("it is taken for the backends role, and answers %d", status)
+	}
+	if status, err := asks(&http.Client{}, "http"); err != nil || status != http.StatusBadRequest {
+		t.Errorf("in the clear it answers %d, %v", status, err)
+	}
+}
+
+// A keeper that does not certify the role's key ends the boot.
+func TestABuildsRoleWhoseKeyIsNotCertifiedEndsItsBoot(t *testing.T) {
+	keeper, theirs, name := channelPair(t)
+	go func() {
+		line, err := bufio.NewReader(keeper).ReadBytes('\n')
+		if req, refused := protocol.ParseRequest(line); err == nil && refused == nil {
+			answer, _ := protocol.Encode(protocol.NewError(req.ID, "", protocol.CodeUnavailable))
+			_, _ = keeper.Write(answer)
+		}
+	}()
+	stdout, stderr, code := boot(t, buildsEnv(t, name, nil), "builds", theirs)
+	if code != ExitStart || stdout != "" || !strings.HasPrefix(stderr, FatalPrefix+"the builds role's service: the keeper did not certify its key: ") {
+		t.Errorf("the boot ended %d, printing %q and %q", code, stdout, stderr)
+	}
+}
+
 // buildAnswer is the status and the answer of a build request of home's, signed
 // under the key secret makes for the builds role, whose deadline is past: what a
 // role that takes it answers without a build.
-func buildAnswer(t *testing.T, address, home, secret string) (int, string) {
+func buildAnswer(t *testing.T, folder locushomes.Folder, address, home, secret string) (int, string) {
 	t.Helper()
 	root, ok := macenvelope.DecodeRoot(secret)
 	if !ok {
@@ -107,12 +178,12 @@ func buildAnswer(t *testing.T, address, home, secret string) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://"+address+builderprotocol.BuildRoute, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, "https://"+address+builderprotocol.BuildRoute, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set(macenvelope.AuthHeader, header)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := homesClient(t, "builds", folder).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +202,13 @@ func TestTheBuildsRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 	playKeeper(t, "builds", keeper, 2, folder)
 	role := start(t, buildsEnv(t, name, nil), "builds", theirs)
 	address := strings.TrimPrefix(role.ready, "[Locus] builds ready on ")
-	if status, answer := buildAnswer(t, address, home.Home, home.Secret); status != 504 || !strings.Contains(answer, `"timeout"`) {
+	if status, answer := buildAnswer(t, folder, address, home.Home, home.Secret); status != 504 || !strings.Contains(answer, `"timeout"`) {
 		t.Fatalf("a home's build was answered %d %s; the role's standard error: %s", status, answer, role.stderr.String())
 	}
-	if status, answer := buildAnswer(t, address, home.Home, stranger.Secret); status != 401 || !strings.Contains(answer, `"bad_mac"`) {
+	if status, answer := buildAnswer(t, folder, address, home.Home, stranger.Secret); status != 401 || !strings.Contains(answer, `"bad_mac"`) {
 		t.Fatalf("a home's build under another's key was answered %d %s", status, answer)
 	}
-	if status, answer := buildAnswer(t, address, stranger.Home, stranger.Secret); status != 401 || !strings.Contains(answer, `"unknown_home"`) {
+	if status, answer := buildAnswer(t, folder, address, stranger.Home, stranger.Secret); status != 401 || !strings.Contains(answer, `"unknown_home"`) {
 		t.Fatalf("a stranger's build was answered %d %s", status, answer)
 	}
 }

@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prima::locus::envelope::MAX_BODY_BYTES;
-use prima::locus::stream::GREETED_WITHIN_MS;
+use prima::locus::stream::{GREETED_WITHIN_MS, Unwelcome};
 use prima::locus::worker::{
     Callback, Dispatched, Refused, Root, Start, kill_body, read_dispatched,
 };
@@ -47,14 +47,14 @@ use self::backends::BackendsKey;
 use self::backends::answer::Greeting;
 use self::backends::client::Backends;
 use self::builds::Builds;
+use self::http::Broken;
 use self::stream::{Heard, Line};
-use crate::ports::LocusDial;
+use crate::ports::{LocusDial, LocusRole, NoLocus, RoleBytes};
 
 /// Where a home's Locus is, and the secret it knows the home by. Its two
-/// roles beside the runtime are each at a host and a port, on the island's own
-/// network, and are asked in the clear.
+/// roles beside the runtime are each at a host and a port.
 pub struct LocusEndpoint {
-    /// What reaches its runtime.
+    /// What reaches its runtime, and each role that proves which one it is.
     pub dial: Arc<dyn LocusDial>,
     /// The runtime's configured id, which its keys are derived over.
     pub service: String,
@@ -282,13 +282,14 @@ impl LocusClient {
     }
 
     /// Whether this is the client for `endpoint`: the home is known there by the
-    /// same secret, and each role is where it was.
+    /// same secret, the Locus is who it was, and each role is where it was.
     pub(crate) fn is_at(&self, endpoint: &LocusEndpoint) -> bool {
         self.is_known_by(&endpoint.root)
             && self.endpoint.as_ref().is_some_and(|its| {
                 its.service == endpoint.service
                     && its.builds == endpoint.builds
                     && its.backends == endpoint.backends
+                    && its.dial.whom() == endpoint.dial.whom()
             })
     }
 
@@ -312,6 +313,27 @@ impl LocusClient {
     fn greeted(&self) -> MutexGuard<'_, Arc<OnceCell<Arc<Greeting>>>> {
         // Nothing panics while it holds this.
         self.greeting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A connection to the role `role`, which listens at `at`.
+    pub(crate) async fn reaches(&self, role: LocusRole, at: &str) -> Result<RoleBytes, Broken> {
+        let endpoint = self.endpoint.as_ref().ok_or(Broken)?;
+        let reached = endpoint.dial.reaches(role, at).await;
+        reached.map_err(|why| {
+            self.hears(&why);
+            Broken
+        })
+    }
+
+    /// What is heard of the home's place there from why it is not reached: the
+    /// node may be another by now, or know the home by another secret.
+    pub(crate) fn hears(&self, why: &NoLocus) {
+        match why {
+            NoLocus::Another(_) | NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) => {
+                self.doubt.arises()
+            }
+            NoLocus::Unreached(_) | NoLocus::Refused(_) | NoLocus::Silent => {}
+        }
     }
 
     /// The service that runs the home's programs, or the refusal of a home

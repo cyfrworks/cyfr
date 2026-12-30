@@ -775,7 +775,7 @@ def test_home_out_of_reach(stack):
         time.sleep(0.5)
         after = heard()
         expect(after["locus"] == 0 and after["elsewhere"] == 0, "no packet of Locus's reached the home", after)
-        checked = run("docker", "exec", stand_in, "cyfr-locus", "stream-check", f"{stack.address()}:{PORT}", check=False)
+        checked = run("docker", "exec", stand_in, "cyfr-locus", "role-check", "runtime", f"{stack.address()}:{PORT}", check=False)
         after = heard()
         expect(checked.returncode == 0 and after["locus"] > 0 and after["elsewhere"] == 0,
                "and from the home's address the runtime's port takes a home's connection, whose answers are heard as Locus's",

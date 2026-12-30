@@ -297,13 +297,14 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 
 ### 4.10 The way to Locus
 
-`locus.rs` implements `opus::ports::LocusDial`, the home's one connection to its Locus's runtime ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
+`locus.rs` implements `opus::ports::LocusDial`: the home's one connection to its Locus's runtime, and a connection to the builds role for each question it is asked ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
 
 - **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
 - **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/5`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
+- **Certified.** A role that has no key of the Locus's is taken by a certificate that one of those keys signed, for that role's name and at that time, and by no other (`locus_homes.json`'s `certificates`). ALPN is `http/1.1`. `rustls` checks it as it does any server's, with the name and the key of each Locus as its trust anchors.
 - **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
 - **Placed.** `place.rs` implements `opus::ports::LocusPlaces` where the description has a `place`: it asks at that socket, a connection for each question, for a place and for its end ([enterprise.md](enterprise.md) §4.9). An answer is taken only for the handle and the node that were asked for. The Locus of a place is dialed in the same way, by the key that the answer names instead of the file's. What it is known by is dropped with the place, and `cyfrd` tells its Teller nothing of it: whose word a Teller takes is root's to say.
-- **Said once.** Why no Locus is reached goes to standard error when it changes, not at every dial.
+- **Said once.** Why no Locus is reached, or a role of it, goes to standard error when it changes, not at every dial.
 
 ## 5. Security rules
 
@@ -323,7 +324,7 @@ Every change to `cyfrd` must maintain six security invariants:
 | Check | Budget | How |
 |---|---|---|
 | Description: every accepted and refused case of `host_control.json` | < 1 s | Pure unit tests |
-| Whom the home takes for its Locus: a pinned key, another, a copied certificate without its key, another scheme or protocol, TLS 1.2, no identities | < 1 s | A TLS server in the test's own process |
+| Whom the home takes for its Locus: a pinned key, another, a copied certificate without its key, another scheme or protocol, TLS 1.2, no identities; and for a role of it: its certificate, one of another role, Locus or time, and the Locus's own | < 1 s | A TLS server in the test's own process |
 | `Scope`: restart limits, escalation, close order, effect outliving its caller | < 1 s | Paused-time tests |
 | Next wake and idle detection | < 1 s | Pure unit tests |
 | Opening order | < 10 s | Temporary home folder with `testkit` components recording when each step touched them; each step fails once to prove nothing after it ran |

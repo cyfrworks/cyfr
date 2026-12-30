@@ -16,16 +16,22 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -166,6 +172,43 @@ func (i Identity) Key() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(i.see
 // taken for the other.
 func (i Identity) Sign(statement string) string {
 	return macenvelope.EncodeURL(ed25519.Sign(i.Key(), []byte(statement)))
+}
+
+// How long a role's certificate is good, and how much earlier than it was made:
+// as far apart as the clocks of a home and its Locus may be for any request.
+const (
+	certifiedFor    = 24 * time.Hour
+	certifiedBefore = time.Minute
+)
+
+// Certify is this Locus's certificate, made at now, that whoever has the private
+// half of key is its role of that name, for a day. A home takes a connection of
+// the role by it (Anchor). It begins with the byte that every certificate does,
+// which begins neither a statement that Sign signs nor what TLS signs.
+func (i Identity) Certify(role string, key ed25519.PublicKey, now time.Time) ([]byte, error) {
+	now = now.UTC().Truncate(time.Second)
+	// Nobody reads the number, which every certificate has to have.
+	number := sha256.Sum256(fmt.Appendf(nil, "%s %x %d", role, key, now.Unix()))
+	number[0] &= 0x7f
+	return x509.CreateCertificate(nil, &x509.Certificate{
+		SerialNumber: new(big.Int).SetBytes(number[:16]), Subject: pkix.Name{CommonName: role}, DNSNames: []string{role},
+		NotBefore: now.Add(-certifiedBefore), NotAfter: now.Add(certifiedFor),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true,
+	}, &x509.Certificate{Subject: pkix.Name{CommonName: i.Name}}, key, i.Key())
+}
+
+// Anchor is what a certificate of the Locus name, whose key is key, is checked
+// against: a name and a key are all there is of a trust anchor (RFC 5280, 6.1.1),
+// and it is no certificate of the Locus's.
+func Anchor(name string, key ed25519.PublicKey) (*x509.Certificate, error) {
+	subject, err := asn1.Marshal(pkix.Name{CommonName: name}.ToRDNSequence())
+	if err != nil {
+		return nil, err
+	}
+	return &x509.Certificate{
+		Version: 3, RawSubject: subject, PublicKeyAlgorithm: x509.Ed25519, PublicKey: key,
+		BasicConstraintsValid: true, IsCA: true, NotBefore: time.Unix(0, 0), NotAfter: time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+	}, nil
 }
 
 // String is its name: no format shows the seed.

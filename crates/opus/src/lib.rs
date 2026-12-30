@@ -62,7 +62,9 @@ pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};
 pub use loci::Loci;
 pub use locus::{LocusClient, LocusEndpoint};
-pub use ports::{DialedLocus, LocusDial, LocusPlaces, NoLocus, NoPlace, Placed, Room};
+pub use ports::{
+    DialedLocus, LocusDial, LocusPlaces, LocusRole, NoLocus, NoPlace, Placed, RoleBytes, Room,
+};
 pub use programs::{
     Acted, Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall,
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,

@@ -168,7 +168,8 @@ class RolesStack(Stack):
         })
 
     def port(self, role):
-        return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
+        scheme = "https" if role == "builds" else "http"
+        return f"{scheme}://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
 
     def role_pids(self):
         """The role processes, by role, each under the role's uid: cyfr-locus's own `role NAME`
@@ -402,8 +403,7 @@ printf '%s\\n' "$answer"
                    "the keeper to restart builds and finish its second Rust probe", timeout_s=65)
         expect("the Rust toolchain probe did not complete: context deadline exceeded" in stack.logs(),
                "the first builds role failed startup at its probe deadline")
-        at = stack.compose("port", GUARD, str(ROLES["builds"]["port"])).stdout.strip().splitlines()[0]
-        url = "http://" + at + builder.ROUTES["health"]
+        url = stack.port("builds") + builder.ROUTES["health"]
         for _ in range(2):
             status, answer, _ = post(url, {"Content-Type": "application/json"},
                                      wire_json({"version": builder.VERSION}), timeout=5)

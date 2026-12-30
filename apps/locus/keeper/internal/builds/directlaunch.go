@@ -99,17 +99,22 @@ func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed,
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
-// Ask answers what a home is known by, and nothing else: the direct launcher
+// Ask answers what a home is known by and certifies the role's key, and nothing
+// else: the direct launcher
 // keeps no counters, so the pool route's report is refused unavailable, as a
 // keeper that does not answer.
 func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if req.Type != protocol.TypeHomeKey {
+	if req.Type != protocol.TypeHomeKey && req.Type != protocol.TypeCertify {
 		return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
 	}
-	reply, err := protocol.HomesReply(d.homes, locushomes.Identity{}, "builds", &req)
+	id, err := d.homes.Identity()
+	if err != nil {
+		return nil, err
+	}
+	reply, err := protocol.HomesReply(d.homes, id, "builds", &req)
 	if refused, isRefusal := reply.(protocol.ErrorReply); isRefusal {
 		return nil, &keeperclient.Refusal{Code: refused.Code}
 	}

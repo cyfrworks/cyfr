@@ -16,8 +16,12 @@ use opus::testkit::locus::backends::Heard;
 use opus::testkit::locus::builds::Reply;
 use opus::testkit::locus::homes::Homes;
 use opus::testkit::locus::worker::report;
-use opus::{DialedLocus, EgressPolicy, Loci, LocusClient, LocusDial, LocusEndpoint, NoLocus};
+use opus::{
+    DialedLocus, EgressPolicy, Loci, LocusClient, LocusDial, LocusEndpoint, LocusRole, NoLocus,
+    RoleBytes,
+};
 use prima::entry::EntryKind;
+use prima::locus::identity::Identities;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 
 use super::*;
@@ -225,9 +229,17 @@ struct Counts {
 }
 
 impl LocusDial for Counts {
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>> {
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>> {
         self.dials.fetch_add(1, Ordering::Relaxed);
         self.dial.dial()
+    }
+
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
+        self.dial.reaches(role, at)
     }
 
     fn comes_to(&self, told: Result<(), &NoLocus>) {
@@ -467,4 +479,106 @@ async fn a_run_ends_soon_where_its_node_does_not_know_the_home() {
         assert_eq!(why.reason.as_str(), "runner_exited");
         assert_eq!(node.asked.load(Ordering::Relaxed), 2);
     }
+}
+
+/// What dials a node, whose Locus is whoever it is just now. It takes the one it
+/// was told of and nobody else.
+struct Knows {
+    dial: Arc<dyn LocusDial>,
+    whom: Identities,
+    is: Arc<Mutex<Identities>>,
+}
+
+impl LocusDial for Knows {
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>> {
+        self.dial.dial()
+    }
+
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
+        if *self.is.lock().unwrap() == self.whom {
+            return self.dial.reaches(role, at);
+        }
+        Box::pin(async { Err(NoLocus::Another("its key is another's".to_owned())) })
+    }
+
+    fn whom(&self) -> Option<&Identities> {
+        Some(&self.whom)
+    }
+
+    fn comes_to(&self, told: Result<(), &NoLocus>) {
+        self.dial.comes_to(told);
+    }
+
+    fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool {
+        self.dial.vouches(name, statement, signature)
+    }
+}
+
+/// A node that says who its Locus is as it gives a place.
+struct Says {
+    node: Arc<Renews>,
+    is: Arc<Mutex<Identities>>,
+}
+
+impl LocusPlaces for Says {
+    fn place<'a>(
+        &'a self,
+        handle: &'a str,
+        room: Room,
+        node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
+        Box::pin(async move {
+            let Placed { node, endpoint } = self.node.place(handle, room, node).await?;
+            let dial = Arc::new(Knows {
+                dial: endpoint.dial,
+                whom: self.is.lock().unwrap().clone(),
+                is: self.is.clone(),
+            });
+            let endpoint = LocusEndpoint { dial, ..endpoint };
+            Ok(Placed { node, endpoint })
+        })
+    }
+
+    fn release<'a>(
+        &'a self,
+        handle: &'a str,
+        node: &'a str,
+        memory_bytes: u64,
+        last: bool,
+    ) -> BoxFuture<'a, bool> {
+        self.node.release(handle, node, memory_bytes, last)
+    }
+}
+
+/// A node whose Locus is another than it was, as one is that was set up anew, is
+/// taken for that once whoever placed the home there says so, by the same secret
+/// and at the same place.
+#[tokio::test]
+async fn a_node_whose_locus_is_another_is_asked_for_and_taken_for_that() {
+    let who = |key: u8| {
+        let key = prima::b64::encode_url(&[key; 32]);
+        let text = format!(r#"{{"loci":{{"loc_a":{{"tls_key":"{key}"}}}},"v":1}}"#);
+        Identities::read(text.as_bytes()).unwrap()
+    };
+    let node = Renews::new(false).await;
+    let is = Arc::new(Mutex::new(who(1)));
+    let says = Arc::new(Says {
+        node: node.clone(),
+        is: is.clone(),
+    });
+    let (_one, at) = hosted(None, says).await;
+    let builds = opus::ports::BuildClient::new(at);
+    let role = node.locus.builds();
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    *is.lock().unwrap() = who(2);
+    let refused = builds.run(order(EntryKind::Reagent)).await;
+    assert_eq!(refused.unwrap_err(), BuildRefusal::Unavailable);
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
 }

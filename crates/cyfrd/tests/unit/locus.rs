@@ -4,6 +4,7 @@
 //! Whom a home takes for its Locus, and whom it does not.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use prima::b64;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_ED25519, PublicKeyData as _};
@@ -132,7 +133,11 @@ async fn locus(tls: ServerConfig) -> (String, mpsc::UnboundedReceiver<Made>) {
 /// What a home of its own comes to at `at`, once it took what is there for its
 /// Locus: the bytes TLS gives out for the connection.
 async fn reaches(dial: &Dial) -> Result<[u8; 32], String> {
-    let mut dialed = dial.dial().await?;
+    let dialed = dial.dial().await;
+    let mut dialed = dialed.map_err(|why| match why {
+        NoLocus::Unreached(why) | NoLocus::Another(why) => why,
+        why => format!("{why:?}"),
+    })?;
     dialed.to.write_all(b"?").await.unwrap();
     dialed.to.flush().await.unwrap();
     assert_eq!(dialed.from.read_u8().await.unwrap(), b'!');
@@ -354,4 +359,92 @@ fn a_locuss_word_is_by_its_own_key_and_name() {
     assert!(!own.vouches(name, statement, &signature));
     file.is(text);
     assert!(own.vouches(name, statement, &signature));
+}
+
+/// The certificates that every home takes for a role and those that none does, as
+/// the keeper makes them.
+#[test]
+fn a_role_is_taken_by_what_its_locus_certified_it_as_and_while_that_is_good() {
+    let homes = prima::testkit::vectors("locus_homes");
+    let public = homes.cases("public")[0]["text"].as_str().unwrap();
+    let takes = certified(&Identities::read(public.as_bytes()).unwrap()).unwrap();
+    let is_taken = |case: &serde_json::Value| {
+        let shown = prima::testkit::unhex(&case["certificate_hex"]);
+        let role = ServerName::try_from(case["role"].as_str().unwrap().to_owned()).unwrap();
+        let at = Duration::from_secs(case["at"].as_u64().unwrap());
+        let at = UnixTime::since_unix_epoch(at);
+        takes.verify_server_cert(&CertificateDer::from(shown), &[], &role, &[], at)
+    };
+    for case in homes.cases("certificates") {
+        assert!(is_taken(case).is_ok(), "{}", case["why"]);
+    }
+    for case in homes.cases("certificates_refused") {
+        let Error::InvalidCertificate(refused) = is_taken(case).unwrap_err() else {
+            panic!("{}", case["why"])
+        };
+        // What is not good now is said the same however late it is.
+        let is_of_its_time = unproved(&refused).ends_with("by this machine's clock");
+        let when = ["before it is good", "once its day is over"];
+        let when = when.contains(&case["why"].as_str().unwrap());
+        assert_eq!(is_of_its_time, when, "{}: {refused:?}", case["why"]);
+    }
+}
+
+/// What the keeper makes of the key `key` for `role`, by the Locus called `name`.
+fn certifies(name: &str, locus: &KeyPair, role: &str, key: &KeyPair) -> CertificateDer<'static> {
+    let mut its = CertificateParams::new(Vec::new()).unwrap();
+    its.distinguished_name = rcgen::DistinguishedName::new();
+    let called = rcgen::DnValue::Utf8String(name.to_owned());
+    its.distinguished_name
+        .push(rcgen::DnType::CommonName, called);
+    let params = CertificateParams::new(vec![role.to_owned()]).unwrap();
+    let made = params
+        .signed_by(key, &rcgen::Issuer::new(its, locus))
+        .unwrap();
+    made.der().clone()
+}
+
+/// A home reaches a role of its Locus, and nothing it asks goes to anybody else:
+/// not to another role, nor to the Locus's own key there, nor to another Locus's
+/// role, nor to one that has seen the certificate and not its key.
+#[tokio::test]
+async fn a_home_asks_a_role_of_its_locus_and_nobody_else() {
+    let (own, role, other) = (ed25519(), ed25519(), ed25519());
+    let builds = certifies("loc_node", &own, "builds", &role);
+    let is = |certificate, key| config(certificate, key, &TLS13, &[HTTP]);
+    let asks = async |tls: ServerConfig| {
+        let (at, mut made) = locus(tls).await;
+        let dial = Dial::to("127.0.0.1:1".to_owned(), named("loc_node", &own));
+        let reached = dial.reaches(LocusRole::Builds, &at).await;
+        let said = match reached {
+            Ok(mut stream) => {
+                stream.write_all(b"?").await.unwrap();
+                stream.flush().await.unwrap();
+                assert_eq!(stream.read_u8().await.unwrap(), b'!');
+                Ok(())
+            }
+            Err(why) => Err(why),
+        };
+        (said, made.recv().await.unwrap().is_some())
+    };
+    assert_eq!(asks(is(builds.clone(), &role)).await, (Ok(()), true));
+    for tls in [
+        is(certifies("loc_node", &own, "backends", &role), &role),
+        is(certificate(&own), &own),
+        is(certifies("loc_node", &other, "builds", &role), &role),
+        is(certifies("loc_other", &own, "builds", &role), &role),
+        is(builds.clone(), &other),
+    ] {
+        let (refused, is_asked) = asks(tls).await;
+        assert!(matches!(refused, Err(NoLocus::Another(_))), "{refused:?}");
+        assert!(!is_asked);
+    }
+    for tls in [
+        config(builds.clone(), &role, &TLS12, &[HTTP]),
+        config(builds, &role, &TLS13, &[ALPN]),
+    ] {
+        let (refused, is_asked) = asks(tls).await;
+        assert!(matches!(refused, Err(NoLocus::Unreached(_))), "{refused:?}");
+        assert!(!is_asked);
+    }
 }

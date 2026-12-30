@@ -5,9 +5,12 @@ package listener
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -85,9 +88,27 @@ func until(ctx context.Context, set func(time.Time) error, by time.Time) (settle
 // closed: closed as any other it would leave the kernel with what it still had to
 // send, up to its whole send queue, for as long as its client reads nothing. A
 // client that has read nothing for so long may hear of it only as it next writes.
-type conn struct{ *net.TCPConn }
+//
+// Nothing is written on it after a write that was cut short: what follows half of
+// one is nothing its client can read, and TLS, which says that it closes, would
+// wait for that client to take it.
+type conn struct {
+	*net.TCPConn
+	isCut atomic.Bool
+}
 
-func (c conn) SetWriteDeadline(at time.Time) error {
+func (c *conn) Write(b []byte) (int, error) {
+	if c.isCut.Load() {
+		return 0, os.ErrDeadlineExceeded
+	}
+	n, err := c.TCPConn.Write(b)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.isCut.Store(true)
+	}
+	return n, err
+}
+
+func (c *conn) SetWriteDeadline(at time.Time) error {
 	if at.Equal(past) {
 		_ = c.SetLinger(0)
 	}
@@ -100,7 +121,7 @@ type accepting struct{ net.Listener }
 func (l accepting) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
 	if tcp, is := c.(*net.TCPConn); is {
-		return conn{tcp}, nil
+		return &conn{TCPConn: tcp}, nil
 	}
 	return c, err
 }

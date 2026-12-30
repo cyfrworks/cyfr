@@ -7,8 +7,12 @@
 
 use std::time::Duration;
 
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+};
 use tokio::net::TcpStream;
+
+use crate::ports::RoleBytes;
 
 /// The most bytes a request's or an answer's head spans.
 pub(crate) const MAX_HEAD_BYTES: usize = 16 * 1024;
@@ -275,8 +279,8 @@ impl<R: AsyncBufRead + Unpin> Lines<R> {
 
 /// Posts `body` to `path` over `stream` and reads the head of its answer:
 /// the status, and the headers.
-async fn ask(
-    stream: &mut BufReader<TcpStream>,
+async fn ask<S: AsyncBufRead + AsyncWrite + Unpin>(
+    stream: &mut S,
     (authority, path): (&str, &str),
     headers: &[(&str, &str)],
     body: &[u8],
@@ -301,36 +305,44 @@ async fn ask(
     Ok((status, self::headers(stream, &mut left).await?))
 }
 
-/// Posts `body` to `path` of the server at `authority` (`host:port`) and
-/// answers the lines of its answer, unread, whatever its status: its last
-/// line says more. How long all of it may take is its caller's to say.
+/// Posts `body` to `path` of the server at `authority` (`host:port`), on the
+/// connection that `connects` makes, and answers the lines of its answer, unread,
+/// whatever its status: its last line says more. How long all of it may take is
+/// its caller's to say.
 pub(crate) async fn open(
+    connects: impl Future<Output = Result<RoleBytes, Broken>>,
     authority: &str,
     path: &str,
     headers: &[(&str, &str)],
     body: &[u8],
-) -> Result<Lines<BufReader<TcpStream>>, Broken> {
-    let connected = tokio::time::timeout(CONNECT, TcpStream::connect(authority));
-    let stream = connected.await.map_err(|_| Broken)?.map_err(|_| Broken)?;
+) -> Result<Lines<BufReader<RoleBytes>>, Broken> {
+    let connected = tokio::time::timeout(CONNECT, connects);
+    let stream = connected.await.map_err(|_| Broken)??;
     let mut stream = BufReader::new(stream);
     let (_, headers) = ask(&mut stream, (authority, path), headers, body).await?;
     Lines::new(stream, &headers)
 }
 
-/// Posts `body` to `path` of the server at `authority` (`host:port`) and
-/// reads its answer whole: its status and at most `most` bytes. Anything
-/// else within `within`, and nothing at all, is `Broken`.
+/// A connection to `authority` in the clear.
+pub(crate) async fn plain(authority: &str) -> Result<RoleBytes, Broken> {
+    let stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
+    Ok(Box::new(stream))
+}
+
+/// Posts `body` to `path` of the server at `authority` (`host:port`), on the
+/// connection that `connects` makes, and reads its answer whole: its status and at
+/// most `most` bytes. Anything else within `within`, and nothing at all, is
+/// `Broken`.
 pub(crate) async fn post(
-    authority: &str,
-    path: &str,
+    connects: impl Future<Output = Result<RoleBytes, Broken>>,
+    (authority, path): (&str, &str),
     headers: &[(&str, &str)],
     body: &[u8],
     most: usize,
     within: Duration,
 ) -> Result<(u16, Vec<u8>), Broken> {
     let asked = async {
-        let stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
-        let mut stream = BufReader::new(stream);
+        let mut stream = BufReader::new(connects.await?);
         let (status, headers) = ask(&mut stream, (authority, path), headers, body).await?;
         let body = answer_body(&mut stream, &headers, most).await?;
         Ok((status, body))

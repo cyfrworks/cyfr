@@ -25,6 +25,7 @@ use prima::{HomeId, b64};
 
 use super::http::{self, Broken, NoLine};
 use super::{LocusClient, now_ms, random};
+use crate::ports::{LocusRole, RoleBytes};
 
 /// The version every body and every line carries.
 pub(crate) const VERSION: u64 = 4;
@@ -710,7 +711,7 @@ impl From<NoLine> for BuildRefusal {
     }
 }
 
-type Lines = http::Lines<tokio::io::BufReader<tokio::net::TcpStream>>;
+type Lines = http::Lines<tokio::io::BufReader<RoleBytes>>;
 
 impl LocusClient {
     /// Posts `body` to the role's `route`, signed where the route takes
@@ -729,7 +730,8 @@ impl LocusClient {
             .iter()
             .map(|(name, it)| (*name, it.as_str()))
             .collect();
-        Ok(http::open(&role.address, route, &headers, body.as_bytes()).await?)
+        let connects = self.reaches(LocusRole::Builds, &role.address);
+        Ok(http::open(connects, &role.address, route, &headers, body.as_bytes()).await?)
     }
 
     /// Has the role run a build of the home's, and answers what it made or

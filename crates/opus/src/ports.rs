@@ -7,6 +7,7 @@
 use std::net::IpAddr;
 
 use arca::AthanorRead;
+use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
@@ -44,11 +45,37 @@ pub struct DialedLocus {
     pub exporter: [u8; 32],
 }
 
-/// Why a home is not on its Locus.
+/// A role of a Locus that is asked over a connection of its own, one for each
+/// question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LocusRole {
+    Builds,
+}
+
+impl LocusRole {
+    /// What its Locus certifies it as.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Builds => "builds",
+        }
+    }
+}
+
+/// The bytes of a connection, both ways.
+pub trait Bytes: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Bytes for T {}
+
+/// A connection to a role, whose other end proved to be it.
+pub type RoleBytes = Box<dyn Bytes>;
+
+/// Why a home is not on its Locus, or does not reach a role of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoLocus {
     /// No connection to it could be made, and why.
     Unreached(String),
+    /// Whoever answers there did not prove to be it, and why.
+    Another(String),
     /// It does not take this home, or this opening of it.
     Refused(Unwelcome),
     /// It said nothing that reads.
@@ -58,8 +85,20 @@ pub enum NoLocus {
 /// What dials the home's Locus. Opus speaks TLS to nobody, and `cyfrd`
 /// implements it.
 pub trait LocusDial: Send + Sync {
-    /// Makes one connection, or says why there is none.
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>>;
+    /// Makes one connection to its runtime, or says why there is none.
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>>;
+    /// Makes one connection to its role `role`, which listens at the host and
+    /// port `at`, or says why there is none.
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>>;
+    /// Whom it takes for the Locus, where whoever placed the home there said.
+    /// None for the home's own, which says so itself.
+    fn whom(&self) -> Option<&Identities> {
+        None
+    }
     /// What came of a dial, once the Locus answered the home on it or did not.
     fn comes_to(&self, told: Result<(), &NoLocus>);
     /// Whether `signature` is of `statement`, by the key that the Locus called
