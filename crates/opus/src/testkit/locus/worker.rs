@@ -8,13 +8,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use prima::Secret;
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::locus::envelope::{self, Answer};
 use prima::locus::host_api::{CallFields, Callback, Frame, Frames, Half};
 use prima::locus::recipient::{Disclosed, runner_context, runner_statement};
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Root, Token, open_attempt_keys};
+use prima::{Generation, Secret};
 use sanctum::testing::recipient::{Locus, RUNNER, Reads};
 use tokio::sync::mpsc;
 
@@ -22,6 +22,7 @@ use super::homes::{Homes, Shared};
 use super::pool::Pool;
 use super::runtime::{Pair, Question, Runtime, Told};
 use crate::Opus;
+use crate::locus::read_attempt_id;
 use crate::locus::stream::Heard;
 
 /// How many runners a test made: no two present one nonce.
@@ -239,6 +240,19 @@ impl Runner {
     /// The home it calls.
     pub fn home(&self) -> &Arc<Opus> {
         &self.opus
+    }
+
+    /// Its attempt called just now as often as its home keeps in mind of one.
+    pub fn has_called_without_end(&self) {
+        let home = self.opus.sanctum.store().home();
+        let (run, fence) = read_attempt_id(home, &self.attempt.attempt).unwrap();
+        let fence = Generation::new(fence).unwrap();
+        self.opus.nonces.fills((run, fence));
+    }
+
+    /// How many calls its home keeps in mind, of every attempt's.
+    pub fn calls_kept(&self) -> usize {
+        self.opus.nonces.held()
     }
 
     /// The runner of the child that `answer`, to an `admit_child` of this

@@ -5,11 +5,12 @@
 //! verified and answered under its attempt's own keys, and what the runtime
 //! says of its runners, which is its own to say.
 //!
-//! A header is verified before a byte of its body is read, and whatever
-//! refuses a call before its body is opened is said in the clear, since
-//! nobody yet holds the keys to seal it for.
+//! A header is verified before a byte of its body is read, and what is wrong
+//! with it, or with the body it names, is said in the clear. Whatever else a
+//! call is answered is sealed for the runner that made it.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ use prima::locus::stream::Open;
 use prima::locus::worker::AttemptKeys;
 use prima::mac::WINDOW_MS;
 use prima::task::Token;
+use prima::{Generation, RunId};
 use sanctum::Attached;
 use tokio::time::{Instant, timeout};
 
@@ -103,19 +105,84 @@ impl Answer {
     }
 }
 
-/// The nonces each caller presented of late. One presented twice within
-/// two windows is a call made twice.
+/// The most nonces that are held of one attempt, and of all of the home's: past
+/// 500 calls and 4,000 a second for as long as one is held, each of which the
+/// home's one writer commits.
+const MAX_NONCES: usize = 32_768;
+const MAX_HOME_NONCES: usize = 262_144;
+
+/// Who presents a nonce: a run's attempt.
+pub(crate) type Presenter = (RunId, Generation);
+
+/// Why a call is not heard, as its nonce says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unheard {
+    /// It was presented before.
+    Again,
+    /// No more are held just now. Nothing is written down of it.
+    Full,
+}
+
+/// The nonces each open attempt presented of late. One presented twice
+/// within two windows is a call made twice.
 #[derive(Default)]
-pub(crate) struct Nonces(Mutex<HashMap<(String, String), u64>>);
+pub(crate) struct Nonces(Mutex<Presented>);
+
+#[derive(Default)]
+struct Presented {
+    /// Each by its digest, so that a long one takes no more than another.
+    of: HashMap<Presenter, HashSet<Digest>>,
+    /// All of them as they came, and when.
+    in_turn: VecDeque<(u64, Presenter, Digest)>,
+}
 
 impl Nonces {
-    /// Whether `who` presents `nonce` for the first time, and writes it
-    /// down.
-    fn fresh(&self, who: &str, nonce: &str, now: u64) -> bool {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|_, at| now.saturating_sub(*at) <= 2 * WINDOW_MS);
-        seen.insert((who.to_owned(), nonce.to_owned()), now)
-            .is_none()
+    /// Writes down that `who` presents `nonce` for the first time.
+    fn presents(&self, who: Presenter, nonce: &str, now: u64) -> Result<(), Unheard> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.lets_go(now);
+        let nonce = Digest::of(nonce.as_bytes());
+        let its = held.of.get(&who);
+        if its.is_some_and(|its| its.contains(&nonce)) {
+            return Err(Unheard::Again);
+        }
+        if its.map_or(0, HashSet::len) >= MAX_NONCES || held.in_turn.len() >= MAX_HOME_NONCES {
+            return Err(Unheard::Full);
+        }
+        held.of.entry(who).or_default().insert(nonce);
+        held.in_turn.push_back((now, who, nonce));
+        Ok(())
+    }
+
+    /// `who` presents as many as are held of one attempt.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn fills(&self, who: Presenter) {
+        for n in 0..MAX_NONCES {
+            let _ = self.presents(who, &format!("filled_{n}"), now_ms());
+        }
+    }
+
+    /// How many are held of all of the home's.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn held(&self) -> usize {
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.in_turn.len()
+    }
+}
+
+impl Presented {
+    /// Lets go of those whose header verifies no more, and looks at no other.
+    fn lets_go(&mut self, now: u64) {
+        let is_over =
+            |(at, ..): &mut (u64, Presenter, Digest)| now.saturating_sub(*at) > 2 * WINDOW_MS;
+        while let Some((_, who, nonce)) = self.in_turn.pop_front_if(is_over) {
+            if let Entry::Occupied(mut its) = self.of.entry(who) {
+                its.get_mut().remove(&nonce);
+                if its.get().is_empty() {
+                    its.remove();
+                }
+            }
+        }
     }
 }
 
@@ -233,9 +300,23 @@ async fn call(
         Ok(verified) => verified,
         Err(why) => return refuse(exchange, 401, why.name()).await,
     };
-    let (who, nonce) = (&fields.attempt.attempt, &fields.nonce);
-    if !opus.nonces.fresh(who, nonce, now) {
-        return refuse(exchange, 401, "replayed").await;
+    let seal = |plain: &str| {
+        let iv = random().map_err(|_| Untold)?;
+        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
+        sealed.map_err(|_| Untold)
+    };
+    let unheard = |error| seal(&write_error(error, &Members::new()));
+    match opus.presenter(locus, &fields).await {
+        Ok(Some(who)) => match opus.nonces.presents(who, &fields.nonce, now) {
+            Ok(()) => {}
+            Err(Unheard::Again) => return refuse(exchange, 401, "replayed").await,
+            // Nothing was done for it, and its runner is told so.
+            Err(Unheard::Full) => return answer(exchange, 200, unheard("unavailable")?).await,
+        },
+        // A call of an attempt that is over changes nothing, however often it
+        // is made.
+        Ok(None) => {}
+        Err(error) => return answer(exchange, 200, unheard(error)?).await,
     }
     let body = body(exchange).await?;
     if Digest::of(&body) != named {
@@ -271,11 +352,6 @@ async fn call(
             }
         }
         Err(why) => Answer::refused(why.name()),
-    };
-    let seal = |plain: &str| {
-        let iv = random().map_err(|_| Untold)?;
-        let sealed = fields.seal(&keys.seal, Half::Answer, plain.as_bytes(), &iv);
-        sealed.map_err(|_| Untold)
     };
     let mut sealed = match told {
         Answer::Ok(value) => seal(&write_ok(&value))?,
@@ -378,17 +454,76 @@ mod tests {
     use crate::locus::stream::tests::{Answerers, Raw};
     use crate::testkit::locus::runtime::Pair;
 
+    fn attempt(run: u8, of: u64) -> Presenter {
+        (RunId::mint(1, [run; 10]), Generation::new(of).unwrap())
+    }
+
     #[test]
-    fn a_nonce_is_fresh_once_for_its_caller_until_two_windows_have_passed() {
+    fn a_nonce_is_fresh_once_for_its_attempt_until_two_windows_have_passed() {
         let nonces = Nonces::default();
         let drawn = prima::b64::encode_url(&random::<9>().unwrap());
-        let fresh = |who: &str, at: u64| nonces.fresh(who, &drawn, at);
-        assert!(fresh("one", 1_000));
-        assert!(!fresh("one", 1_001));
-        // Another caller's is its own.
-        assert!(fresh("other", 1_001));
-        assert!(!fresh("one", 1_001 + 2 * WINDOW_MS));
-        assert!(fresh("one", 1_002 + 4 * WINDOW_MS));
+        let presents = |who, at: u64| nonces.presents(who, &drawn, at);
+        let (one, other) = (attempt(1, 1), attempt(2, 1));
+        assert_eq!(presents(one, 1_000), Ok(()));
+        assert_eq!(presents(one, 1_001), Err(Unheard::Again));
+        // Another's is its own, and so is that of the run's next attempt.
+        assert_eq!(presents(other, 1_001), Ok(()));
+        assert_eq!(presents(attempt(1, 2), 1_001), Ok(()));
+        assert_eq!(presents(one, 1_000 + 2 * WINDOW_MS), Err(Unheard::Again));
+        assert_eq!(presents(one, 1_001 + 2 * WINDOW_MS), Ok(()));
+        assert_eq!(presents(other, 1_001 + 2 * WINDOW_MS), Err(Unheard::Again));
+    }
+
+    /// How many are held, once each way of counting them came to the same.
+    fn held(nonces: &Nonces) -> usize {
+        let of = nonces.0.lock().unwrap();
+        let of_each: usize = of.of.values().map(HashSet::len).sum();
+        drop(of);
+        assert_eq!(of_each, nonces.held());
+        of_each
+    }
+
+    #[test]
+    fn an_attempt_that_calls_without_end_is_held_up_alone_until_its_first_calls_are_old() {
+        let nonces = Nonces::default();
+        let (busy, other) = (attempt(1, 1), attempt(2, 1));
+        let presents = |who, n: usize, at| nonces.presents(who, &format!("n{n}"), at);
+        assert_eq!(presents(busy, 0, 0), Ok(()));
+        for n in 1..MAX_NONCES {
+            assert_eq!(presents(busy, n, 1), Ok(()));
+        }
+        for n in MAX_NONCES..MAX_NONCES + 10 {
+            assert_eq!(presents(busy, n, 1), Err(Unheard::Full));
+        }
+        // What is refused takes no place, and what was heard is still known.
+        assert_eq!(held(&nonces), MAX_NONCES);
+        assert_eq!(presents(busy, 0, 1), Err(Unheard::Again));
+        assert_eq!(presents(other, 0, 1), Ok(()));
+        // One of its calls is old, which makes room for one.
+        let later = 2 * WINDOW_MS + 1;
+        assert_eq!(presents(busy, MAX_NONCES, later), Ok(()));
+        assert_eq!(presents(busy, MAX_NONCES + 1, later), Err(Unheard::Full));
+        // Nothing stays of whoever calls no more.
+        assert_eq!(presents(other, 1, 2 * later), Ok(()));
+        assert_eq!(held(&nonces), 1);
+        assert_eq!(nonces.0.lock().unwrap().of.len(), 1);
+    }
+
+    #[test]
+    fn a_home_holds_no_more_than_so_many_however_many_attempts_call() {
+        let nonces = Nonces::default();
+        let presents = |who: usize, n: usize, at| {
+            let who = attempt(u8::try_from(who).unwrap(), 1);
+            nonces.presents(who, &format!("n{n}"), at)
+        };
+        for n in 0..MAX_HOME_NONCES {
+            assert_eq!(presents(n / MAX_NONCES, n % MAX_NONCES, 0), Ok(()));
+        }
+        let next = MAX_HOME_NONCES / MAX_NONCES;
+        assert_eq!(presents(next, 0, 0), Err(Unheard::Full));
+        assert_eq!(held(&nonces), MAX_HOME_NONCES);
+        assert_eq!(presents(next, 0, 2 * WINDOW_MS + 1), Ok(()));
+        assert_eq!(held(&nonces), 1);
     }
 
     /// A body that gives one piece and then never another.
