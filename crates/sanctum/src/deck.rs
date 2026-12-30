@@ -40,7 +40,7 @@ use crate::grants;
 use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
-use crate::people::RETURN_PATH;
+use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
 use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
 use crate::shares;
@@ -135,7 +135,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
 );
-const NO_CREDENTIAL: Refusal = Refusal::new(
+pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
@@ -396,6 +396,17 @@ pub(crate) fn is_used_up(
 pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     row.deadline = Some(0);
     keep(rows, row)
+}
+
+/// The same of every call that `athanor`'s person signed for or allowed once
+/// and that nobody made yet. A card they allowed for good says so by the
+/// answer it left, which is not ended by this.
+pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
+    let given = rows.cards_allowed(athanor)?.into_iter();
+    for mut row in given.filter(|row| row.deadline != Some(0)) {
+        lapse(rows, &mut row)?;
+    }
+    Ok(())
 }
 
 /// How the card of a line names who asked it: one attempt of a run, which is
@@ -1197,8 +1208,9 @@ fn named(
     let offers = || -> Result<Vec<Offer>, Refusal> {
         let own = rows.entries(found.athanor)?.into_iter();
         let mut offers: Vec<_> = own.map(|entry| Offer { entry, share: None }).collect();
-        let shared = core.judge.offered(rows, found.person)?.into_iter();
-        offers.extend(shared.map(|(share, entry)| Offer {
+        let belief = Belief::of(core, tx);
+        let shared = core.judge.offered(rows, belief, found.person)?;
+        offers.extend(shared.into_iter().map(|(share, entry)| Offer {
             entry,
             share: Some(share.id),
         }));
@@ -1678,6 +1690,7 @@ fn attaching(
     Ok(Allowed {
         line,
         credential: Some(Box::new(attachable(core, rows, entry)?)),
+        lent: None,
         disclosure: None,
     })
 }
@@ -1694,6 +1707,7 @@ fn allow(
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     if let Some(offer) = &way.offer {
@@ -1704,10 +1718,12 @@ fn allow(
         } else {
             // What another shares is used as often as its owner lets it be,
             // and each use is counted in the commit that allows it.
-            if let (Some(share), Some(person)) = (offer.share, line.by.person()) {
+            let lent = offer.share.zip(line.by.person());
+            if let Some((share, person)) = lent {
                 core.judge.count(rows, share, person, shares::day(now))?;
             }
-            return attaching(core, rows, line.digest, &offer.entry);
+            let attached = attaching(core, rows, line.digest, &offer.entry)?;
+            return Ok(Allowed { lent, ..attached });
         }
     }
     Ok(allowed)
@@ -2168,8 +2184,14 @@ pub(crate) fn settle(
             if answers.is_empty() {
                 return Ok(Err(NOT_HERE));
             }
-            for answer in &answers {
-                rows.put_answer(answer)?;
+            // What is shared with its person no more leaves none. Whoever
+            // asked is told that there is no such credential as it asks again.
+            let share = answers.iter().find_map(|answer| answer.share);
+            let stands = |share| shares::stands(core, tx, found.person, share);
+            if share.map_or(Ok(true), stands)? {
+                for answer in &answers {
+                    rows.put_answer(answer)?;
+                }
             }
         }
         // What was asked for is not to be had by it any more.
@@ -2635,6 +2657,7 @@ pub(crate) fn program_session(
         Ok(Allowed {
             line: Digest::of(line.as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(recorded)),
         })
     });

@@ -58,6 +58,8 @@ fn another() -> EntryId {
     EntryId::mint(1, [8; 10])
 }
 
+/// Has a source written at whichever revision it is at.
+const NOW: u64 = u64::MAX;
 /// Every entry a test touches.
 const ENTRIES: [&str; 14] = [
     "r:local.kept",
@@ -210,6 +212,12 @@ impl Turned {
 
     /// The call of `named` that `who` makes, under a key of its own.
     async fn calls(&self, who: &Caller, named: &str, args: Value) -> Result<Value, Refusal> {
+        let mut args = args;
+        if args["at"] == NOW {
+            let inspects = json!({ "entry": args["entry"] });
+            let read = Box::pin(self.calls(&self.me, "entry.inspect", inspects)).await?;
+            args["at"] = read["entry"]["source"]["revision"].clone();
+        }
         static KEYS: AtomicU64 = AtomicU64::new(0);
         let key = format!("call-{}", KEYS.fetch_add(1, Ordering::Relaxed));
         self.calls_under(who, named, args, key).await
@@ -465,7 +473,7 @@ fn at_home() -> Vec<Done> {
             named: "build.compile",
             call: json!({ "entry": "r:local.made" }),
             undone: vec![removes("r:local.made"), source(0, "1.0.0")],
-            next: vec![source(1, "1.1.0")],
+            next: vec![source(NOW, "1.1.0")],
             version: json!({ "entry": "r:local.made" }),
             other: json!({ "entry": "r:local.more" }),
         },
@@ -499,7 +507,7 @@ fn at_home() -> Vec<Done> {
             call: file("r:local.mine", 0, "a.txt"),
             undone: vec![removes("r:local.mine")],
             next: Vec::new(),
-            version: file("r:local.mine", 1, "b.txt"),
+            version: file("r:local.mine", NOW, "b.txt"),
             other: file("r:local.yours", 0, "a.txt"),
         },
     ]
@@ -614,7 +622,7 @@ async fn what_was_allowed_for_good_is_so_of_every_version_of_that_entry_alone() 
 #[tokio::test]
 async fn nothing_that_was_allowed_of_an_entry_outlives_it() {
     let home = Turned::new().await;
-    let writes = |entry: &str| json!({ "entry": entry, "at": 1, "path": "a.txt", "content": { "text": "one" } });
+    let writes = |entry: &str| json!({ "entry": entry, "at": NOW, "path": "a.txt", "content": { "text": "one" } });
     let forks = json!({ "entry": "r:local.kept:1.0.0", "into": "r:local.mine" });
     let activates = |entry: &str| json!({ "entry": entry });
     let allowed = [
@@ -673,7 +681,7 @@ async fn a_yes_ends_with_its_entry(is_late: bool) {
     let removes = |entry: &str| ("entry.remove", json!({ "entry": entry }));
     let writes = |entry: &str| {
         let content = json!({ "text": "one" });
-        let args = json!({ "entry": entry, "at": 1, "path": "a.txt", "content": content });
+        let args = json!({ "entry": entry, "at": NOW, "path": "a.txt", "content": content });
         ("source.write", args)
     };
     let of_it = [removes("r:local.made"), writes("r:local.made")];
@@ -1086,7 +1094,7 @@ async fn nobody_but_a_person_and_their_turn_has_a_scroll_used() {
 #[tokio::test]
 async fn what_is_asked_of_one_thing_allows_no_other_done_to_the_same_entry() {
     let file = |more: Value| {
-        let mut args = json!({ "entry": "r:local.made", "at": 1, "path": "cyfr-manifest.json" });
+        let mut args = json!({ "entry": "r:local.made", "at": NOW, "path": "cyfr-manifest.json" });
         let members = args.as_object_mut().unwrap();
         members.extend(more.as_object().unwrap().clone());
         args
@@ -1189,10 +1197,10 @@ async fn what_changed_since_they_were_asked_is_asked_about_anew() {
             removes("r:local.other"),
             vec![activates("r:local.other:1.1.0")],
         ),
-        // Another source, at the revision the first one was at.
+        // Another source of its name.
         (
             vec![writes("r:local.mine", 0, "one")],
-            writes("r:local.mine", 1, "two"),
+            writes("r:local.mine", NOW, "two"),
             vec![removes("r:local.mine"), writes("r:local.mine", 0, "three")],
         ),
         // What is forked is the version that runs.
@@ -1204,7 +1212,7 @@ async fn what_changed_since_they_were_asked_is_asked_about_anew() {
         (
             Vec::new(),
             ("build.compile", json!({ "entry": "r:local.made" })),
-            vec![made(1, "one")],
+            vec![made(NOW, "one")],
         ),
     ];
     for (first, (named, call), changed) in cases {
@@ -1359,12 +1367,12 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
         ),
         (
             "source.write",
-            file("r:local.mine", 1, "../a", "two"),
+            file("r:local.mine", NOW, "../a", "two"),
             "path_invalid",
         ),
         (
             "source.write",
-            json!({ "entry": "r:local.mine", "at": 1, "path": "b.txt", "remove": true }),
+            json!({ "entry": "r:local.mine", "at": NOW, "path": "b.txt", "remove": true }),
             "file_not_found",
         ),
         (
@@ -1432,22 +1440,22 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             forks,
             json!({ "forked": { "entry": "r:alice.sky:1.0.0" } }),
         ),
-        // The write that was made last, one of what is there, and one that
+        // Two of what is there already, whichever it was seen at, and one that
         // comes too late.
         (
             "source.write",
             file("r:local.mine", 0, "a.txt", "one"),
-            json!({ "written": { "revision": 1 } }),
+            json!({ "written": { "revision": 3 } }),
         ),
         (
             "source.write",
             file("r:local.mine", 1, "a.txt", "one"),
-            json!({ "written": { "revision": 1 } }),
+            json!({ "written": { "revision": 3 } }),
         ),
         (
             "source.write",
             file("r:local.mine", 0, "a.txt", "two"),
-            json!({ "changed": { "revision": 1 } }),
+            json!({ "changed": { "revision": 3 } }),
         ),
     ] {
         assert_eq!(home.goes(named, &args).await, answer, "{named} {args}");
