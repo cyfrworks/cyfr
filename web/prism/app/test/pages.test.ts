@@ -540,6 +540,13 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   assert.deepEqual(made.classed("pill").map((label) => label.textContent), Array(5).fill("Active"));
 });
 
+test("a chat that is active and silent says why, and what brings it back", async () => {
+  const chat = { channel: "std_1", platform: "telegram", state: "active", reason: "token_unfit", allow_once: false, made_at: 1 };
+  const { ground: on } = await ground({ "channel.list": { channels: { channels: [chat], more: false } } });
+  const made = await shown(settings(on, "chats"));
+  assert.match(made.classed("row")[0]?.textContent ?? "", /silent: its token cannot be used\. Replace it under Credentials, or pair the chat again with another/);
+});
+
 test("a list refusal stays with that list, and Retry reads it again", async () => {
   let available = false;
   const { ground: on, kernel } = await ground({

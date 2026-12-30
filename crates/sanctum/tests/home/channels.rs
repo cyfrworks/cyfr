@@ -718,8 +718,8 @@ async fn a_chat_is_connected_with_its_own_opener() {
 
 /// Its person may store another token in the place of one a chat is paired
 /// with, and an older one says no place at all. Neither goes out by a chat
-/// whose bridge has it go elsewhere, to open it or to write in it. One that
-/// goes the same way does.
+/// whose bridge has it go elsewhere, to open it or to write in it, and the
+/// list says why that chat is silent. One that goes the same way does.
 #[tokio::test]
 async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
     for platform in [
@@ -730,7 +730,17 @@ async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
     ] {
         let home = home_that_carries(chats());
         let me = home.bound_for(platform).await;
-        let paired = home.asks_to_pair(&me, platform).await.channel;
+        let asked = home.asks_to_pair(&me, platform).await;
+        let paired = asked.channel;
+        let code = Written {
+            platform,
+            ..written("1")
+        };
+        home.redeems_in(&code, &asked.code).await.unwrap();
+        let stands = async || {
+            let listed = answer(home.chats(&me).await)["channels"]["channels"].take();
+            (listed[0]["state"].clone(), listed[0]["reason"].clone())
+        };
         let cards = home.sanctum.cards();
         for (entry, is_opener) in [(BOT, false), (OPENER, true)] {
             if is_opener && platform != Platform::Slack {
@@ -752,8 +762,27 @@ async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
                 let ended = Err((Class::Forbidden, "channel_ended".to_owned()));
                 let expected = if goes { Ok(()) } else { ended };
                 assert_eq!(asked.map(drop).map_err(refused), expected, "{on}");
+                let silent = if goes {
+                    Value::Null
+                } else {
+                    json!("token_unfit")
+                };
+                assert_eq!(stands().await, (json!("active"), silent), "{on}");
             }
         }
+        // Replaced by one that fits, it is the token the chat was paired with,
+        // and the chat goes on without another pairing.
+        testing::places(&home.sanctum, EntryId::parse(BOT).unwrap(), None).await;
+        assert_eq!(stands().await.1, json!("token_unfit"));
+        let mut token = a_key("Bot", "chat", BOT, 2);
+        token["destination"] = bound(platform)[0].take();
+        token["placement"] = json!(read_at(platform).as_str());
+        home.stores(&me, token).await;
+        assert_eq!(stands().await, (json!("active"), Value::Null));
+        assert!(cards.channel(paired).await.is_ok(), "{platform:?}");
+        // One that its person ended is as silent.
+        answer(home.revoke(&me, BOT).await);
+        assert_eq!(stands().await, (json!("active"), json!("token_unfit")));
     }
 }
 

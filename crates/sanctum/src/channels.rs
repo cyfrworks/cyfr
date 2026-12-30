@@ -356,16 +356,15 @@ fn unmet<'n>(needs: &'n [Need], with: Credential, token: &EntryRow) -> Option<&'
     needs.find(|need| !goes_so(need))
 }
 
-/// The token `with` that `carried` goes by, if it is one its bridge can use
-/// as it is now. Its person may have stored another in its place since they
-/// paired the chat.
+/// The token `with` that `athanor`'s chat `bridged` goes by, if it is one its
+/// bridge can use as it is now. Its person may have stored another in its
+/// place since they paired the chat.
 pub(crate) fn token_carried(
     chats: &Chats,
     rows: &Rows<'_, '_>,
-    carried: &OnItsWay,
+    (athanor, bridged): (AthanorId, &Bridged),
     with: Credential,
 ) -> Result<Option<EntryRow>, Refusal> {
-    let bridged = &carried.bridged;
     let named = match with {
         Credential::Bot => Some(bridged.bot),
         Credential::Opener => bridged.opener,
@@ -373,8 +372,27 @@ pub(crate) fn token_carried(
     let (Some(needs), Some(named)) = (chats.get(&bridged.platform), named) else {
         return Ok(None);
     };
-    let token = credential(rows, carried.athanor, named, CredentialKind::Chat)?;
+    let token = credential(rows, athanor, named, CredentialKind::Chat)?;
     Ok(token.filter(|token| unmet(needs, with, token).is_none()))
+}
+
+/// Whether `channel` has every token it goes by. One that is no bridge's goes
+/// by none.
+pub(crate) fn has_its_tokens(
+    chats: &Chats,
+    rows: &Rows<'_, '_>,
+    channel: &ChannelRow,
+) -> Result<bool, Refusal> {
+    let Some(bridged) = channel.bridged() else {
+        return Ok(true);
+    };
+    let opener = bridged.opener.map(|_| Credential::Opener);
+    for with in [Some(Credential::Bot), opener].into_iter().flatten() {
+        if token_carried(chats, rows, (channel.athanor, bridged), with)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The credential `entry` of `athanor`'s own vault, if it is in use and of
