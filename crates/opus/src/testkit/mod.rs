@@ -74,7 +74,7 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_attached DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN source_scopes;
     ALTER TABLE opus_feeds DROP COLUMN source_scopes;
-    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 9;
+    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 11;
 ";
 
 /// Has `schedule`, which starts a note, say it as at `due_at`, whether or not
