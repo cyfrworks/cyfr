@@ -1777,7 +1777,17 @@ def ends_with_its_homes_secret(image):
             uid = disk_record(stack, a)["uid"]
             charged_at_reading(stack, uid, "the VM to be charged its reading")
             session = c.mcp(a, "probe", key=key, home_id=row_of(a)).session
+            sleeps = stack.logs().count(SLEEPS_SAID)
             expect(c.send(a, session, [waits], rests=True)[0] == 200, "the program waits")
+            status, answer = c.mcp(b, "probe", key=key, home_id=row_of(b)).request("tools/list", {})
+            if status == 409 and answer.get("error") == "capacity":
+                # Saving can outlast an admission wait. Wait for this VM to give up its charge before opening again.
+                renewed()
+                eventually(lambda: stack.logs().count(SLEEPS_SAID) > sleeps,
+                           "the first VM's checkpoint to be saved and its place released", timeout_s=60)
+                renewed()
+            else:
+                expect(status == 200 and "result" in answer, "the second VM's session opens", answer)
             b_boot = boot_id(c, b, key)
             expect(list(vmms(stack).values()) == [disk_record(stack, b)["uid"]] and len(saved_files(stack)) == 4
                    and disk_record(stack, a).get("resumable") is True, "one VM sleeps and the other runs",
