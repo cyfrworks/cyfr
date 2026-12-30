@@ -6,7 +6,8 @@
 
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
-import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { type Ground, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
+import { words } from "../../shared/src/lists.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -179,7 +180,7 @@ export function entry(ground: Ground, named: string): View {
       if ("valid" in answer) page.feedback(`It can be built, with ${answer.valid.toolchain}.`);
       else page.say(answer.invalid.message);
     });
-    const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(entry, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read);
+    const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(entry, version), ...(libraries ? { libraries: words.read(libraries) } : {}) }), read);
     return part("Source", list, next, open, write, el("div", { class: "acts" }, check), compile);
   }
 

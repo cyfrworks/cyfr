@@ -19,7 +19,7 @@ use crate::custody::refusal;
 use crate::deck::{gives_instead, inert, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
-use crate::instead::{GONE, instead, is_as_signed};
+use crate::instead::{GONE, instead};
 use crate::ops::vault::{Client, Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
@@ -449,7 +449,8 @@ pub(crate) fn replacing(
     let bound = binding(core.store.home(), found.athanor, &args);
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let (held, now) = stored(rows, &args, &bound)?;
-    instead(rows, held.as_ref(), &now, GONE).map_err(|why| why.at(Stage::Fresh))
+    let taken = instead(rows, held.as_ref(), &now, GONE);
+    Ok(taken.map_err(|why| why.at(Stage::Fresh))?.shown)
 }
 
 /// What stands under the entry of `args` now, if anything does, and what will
@@ -698,7 +699,7 @@ impl VaultHandlers for Sanctum {
                 let signed = call.consume_confirmation(tx)?;
                 let (held, row) = stored(&rows, args, &binding)?;
                 // It takes the place of what its person was shown it does.
-                if !is_as_signed(&signed, &instead(&rows, held.as_ref(), &row, GONE)?) {
+                if !instead(&rows, held.as_ref(), &row, GONE)?.is_as_signed(&signed) {
                     return Err(NOT_NEXT);
                 }
                 let now = tx.now().0;

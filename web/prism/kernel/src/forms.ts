@@ -10,8 +10,9 @@
 import type { Guard } from "./cards.ts";
 import { type Asked, type Confirmations, NOT_KEPT } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, type Held, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
+import { lines, spaced, words } from "../../shared/src/lists.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -60,7 +61,7 @@ const BUNDLED = 16;
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
-type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
 /** A field for one line of text, which nothing but its person fills in. */
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
@@ -85,7 +86,7 @@ export class Forms {
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", () => this.end());
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. */
@@ -104,7 +105,7 @@ export class Forms {
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
     const hosts = line({ required: "", placeholder: "api.openai.com" });
-    const paths = line({ placeholder: "/v1" });
+    const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
     const methods = line({ required: "" });
     const provider = line({ maxlength: "80", placeholder: "openai.com" });
     const seen = el("input", { type: "checkbox" });
@@ -113,7 +114,7 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)];
+    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths, one on each line", paths), field("Methods", methods)];
     const whose = () => field("Provider (optional)", provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -137,7 +138,7 @@ export class Forms {
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
-      for (const left of rest.querySelectorAll("input")) if (left !== hosts && left !== paths) left.value = "";
+      for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
       [bundled, seen.checked, methods.value] = [[], false, KINDS[of][1] ?? ""];
       provider.required = of === "oauth_client";
       this.status.textContent = "";
@@ -148,19 +149,20 @@ export class Forms {
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
         registry: () => [field("Secret", secret), ...goes()],
-        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes)", scopes)],
+        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes, with a space between)", scopes)],
         oauth_client: () => [field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
       if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
     };
+    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [words.shown(to.hosts), lines.shown(to.paths), words.shown(to.methods)]);
     /** Has the form say what is so of a credential that is there: all of it but what it holds. */
     const opens = ({ destination, client, ...its }: Held) => {
       [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
-      if (destination) [hosts.value, paths.value, methods.value] = [destination.hosts, destination.paths, destination.methods].map((said) => said.join(", ")) as [string, string, string];
+      if (destination) shows(destination);
       [id.value, page.value, exchange.value] = [client?.id ?? "", client?.sign_in_url ?? "", client?.exchange_url ?? ""];
-      scopes.value = (its.scopes ?? []).join(" ");
+      scopes.value = spaced.shown(its.scopes ?? []);
       at.replaceChildren(el("option", { value: provider.value }, provider.value));
       says();
     };
@@ -170,9 +172,7 @@ export class Forms {
     const said = () => {
       const { scheme, port } = held?.destination ?? { scheme: "https", port: 443 };
       const destination = { ...destinationOf(hosts.value, paths.value, methods.value, held?.destination), scheme, port };
-      hosts.value = destination.hosts.join(", ");
-      paths.value = destination.paths.join(", ");
-      methods.value = destination.methods.join(", ");
+      shows(destination);
       return destination;
     };
     /** What is in `control`, and exactly what `was` there where its person left that alone. */
@@ -189,7 +189,7 @@ export class Forms {
         const named = kept(name, held?.name);
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
-          const asked = list(scopes.value, held?.scopes);
+          const asked = spaced.read(scopes.value, held?.scopes);
           return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, destination: said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
@@ -333,7 +333,7 @@ export class Forms {
       if (!submit || send.disabled) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const at = document.activeElement as Partial<HTMLElement> | null;
-      const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
+      const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
       void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
@@ -360,7 +360,7 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
-    for (const field of this.dialog.querySelectorAll("input")) field.value = "";
+    for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();
   }

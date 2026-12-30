@@ -89,7 +89,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, holds_back, lets, lets_in, makes, may_do, renews, revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, renews, revokes,
+    stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -795,6 +796,7 @@ fn attachable(
     };
     Attachable {
         generation: core.store.generation(),
+        bound: Digest::of(b"as it stands"),
         binding: Binding {
             home: core.store.home(),
             athanor,
@@ -1756,6 +1758,7 @@ pub mod custody {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: Some(Box::new(Attachable {
                 generation,
+                bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
@@ -1789,6 +1792,7 @@ pub mod custody {
     ) -> Allowed {
         let shown = Attachable {
             generation,
+            bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
         };

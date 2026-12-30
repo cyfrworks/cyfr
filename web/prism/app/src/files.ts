@@ -9,7 +9,8 @@ import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./b
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
-import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
+import { type Ground, Page, bytes, part, pill, row, when } from "./parts.ts";
+import { words } from "../../shared/src/lists.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -183,6 +184,6 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
     el("p", { class: "quiet" }, "Look up the files offered in a shared thread."),
     el("div", { class: "acts filter-bar" }, thread, look),
     shown,
-    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.feedback("Offered."), "Offer files to someone"),
+    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: words.read(files) }), () => page.feedback("Offered."), "Offer files to someone"),
   );
 }
