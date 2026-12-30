@@ -621,7 +621,7 @@ func startPool(t *testing.T, k *poolKeeper, options ...func(*PoolOptions)) *pool
 	o := PoolOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: k, Command: poolRunner(""),
 		Owner:         p.heard.Put,
-		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log,
+		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log, Shared: NewShared(),
 	}
 	for _, option := range options {
 		option(&o)

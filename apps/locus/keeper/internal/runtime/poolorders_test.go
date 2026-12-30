@@ -384,7 +384,7 @@ func ordersRun(t *testing.T, seed uint64, steps int) {
 			told = append(told, ordersTold{e: e, at: time.Now()})
 			recMu.Unlock()
 		},
-		WatchdogGrace: time.Second, IdleTTL: time.Hour, Log: &testLog{},
+		WatchdogGrace: time.Second, IdleTTL: time.Hour, Log: &testLog{}, Shared: NewShared(),
 		retireBound: 150 * time.Millisecond,
 		clock:       func() time.Time { return start.Add(time.Duration(clock.Load()) * time.Millisecond) },
 	}

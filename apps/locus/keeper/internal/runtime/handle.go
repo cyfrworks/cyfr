@@ -76,6 +76,9 @@ const (
 	// placeMargin is how long past the keeper's own wait for room a place
 	// is waited for.
 	placeMargin = 5 * time.Second
+	// runnerLine is the longest line the service waits for of a runner: an exit's, with
+	// runnerwire.MaxOpen ids as CYFR gives them. Of a longer one nothing more is kept.
+	runnerLine = 64 << 10
 )
 
 // longestSubtree is the longest a subtree runs: no run's timeout passes the
@@ -205,6 +208,9 @@ type Work struct {
 	Keys       workerauth.AttemptKeys
 	Opening    *Opening
 	Deadline   time.Time
+	// room is what it holds of what is asked, until its start is answered, or the line
+	// that carries it is written where that waits for its runner.
+	room *request
 }
 
 // String is the work's attempt and the size of its input: no key, token or
@@ -362,6 +368,7 @@ type handleState struct {
 	relay     *relay
 	binding   *binding // an assign's, held until the relay starts
 	pending   [][]byte // lines held until the channel attaches
+	pends     *request // the room of the assign among them
 	waiting   []*assignCmd
 	athanor   string
 	opening   *Opening // the last work's, which its events are of
@@ -430,6 +437,7 @@ type handleTimers struct {
 func (s *handleState) run() {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	defer close(s.h.done)
+	defer func() { s.pends.gone() }()
 	defer func() {
 		if r := recover(); r != nil {
 			s.failed(r)
@@ -662,6 +670,7 @@ func (s *handleState) assigned(w Work) error {
 		// Held until the runner attaches, its relay bound first.
 		s.binding = b
 		s.pending = append(s.pending, line)
+		s.pends = w.room.passes()
 		s.hold(w)
 		return nil
 	}
@@ -879,6 +888,7 @@ func (s *handleState) onAttached() {
 	}
 	pending := s.pending
 	s.pending = nil
+	defer s.pends.gone()
 	for _, line := range pending {
 		if err := s.write(line); err != nil {
 			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("a held control write failed: %w", err)})
@@ -928,7 +938,9 @@ func (s *handleState) lines() {
 		if i < 0 {
 			break
 		}
-		m, err := runnerwire.Decode(rest[:i])
+		var m runnerwire.Message
+		var err error
+		s.o.Shared.reading(func() { m, err = runnerwire.Decode(rest[:i]) })
 		rest = rest[i+1:]
 		switch {
 		case err != nil:
@@ -940,7 +952,7 @@ func (s *handleState) lines() {
 		}
 	}
 	switch {
-	case len(rest) > runnerwire.MaxLineBytes:
+	case len(rest) > runnerLine:
 		s.buffer = nil
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("protocol: oversize_line")})
 	case len(rest) == 0:

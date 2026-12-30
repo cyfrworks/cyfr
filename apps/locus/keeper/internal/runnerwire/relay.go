@@ -602,8 +602,8 @@ func Begun(buffer []byte) (int, bool) {
 }
 
 func (c *Channel) read(data []byte) (Frame, error) {
-	object, err := wirejson.Object(data)
-	if err != nil {
+	object, ok := wire(data, maxFrameValues)
+	if !ok {
 		return Frame{}, refuse(Malformed, "")
 	}
 	if !isVersion(object["v"], RelayVersion) {

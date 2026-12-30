@@ -62,7 +62,7 @@ type Role struct {
 // a role that keeps none; Answering is the one count its answers draw on, none for
 // the runtime, which holds no answer whole; and
 // Bodies is what its homes' requests hold (listener.TakeBody), and of the runtime
-// what its homes' runs ask (runtime's room). A share is the most of its bound that one home's
+// what its homes and their runs ask (runtime's room). A share is the most of its bound that one home's
 // hold together, so that a home that takes all it may leaves the others room:
 // AnsweringShare, none for a role whose answers are no home's to hold for long,
 // and BodiesShare.

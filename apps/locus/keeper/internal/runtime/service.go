@@ -119,6 +119,9 @@ type Service struct {
 	box  *mailbox[serviceMsg]
 	pool *Pool
 	ctx  context.Context
+	// shared is what it has a part in with its runners' relays: what a home asks has the
+	// room that its runs' requests have.
+	shared *Shared
 }
 
 type serviceMsg struct {
@@ -193,6 +196,7 @@ type start struct {
 
 func (s *start) answer(a startAnswer) {
 	s.reply <- a
+	s.work.room.gone()
 	<-s.work.Opening.starts
 }
 
@@ -237,12 +241,12 @@ type serviceState struct {
 // each ending with ctx, which lasts as long as the role. A pool that cannot
 // start starts no service.
 func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
-	s := &Service{o: o, box: newMailbox[serviceMsg](), ctx: ctx}
+	s := &Service{o: o, box: newMailbox[serviceMsg](), ctx: ctx, shared: NewShared()}
 	po := PoolOptions{
 		ServiceID: o.ServiceID, Boot: o.Boot, Keeper: o.Keeper, Command: o.Command,
 		Owner:         func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
 		Events:        (*Opening).forward,
-		WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log,
+		WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log, Shared: s.shared,
 	}
 	if o.pool != nil {
 		o.pool(&po)
@@ -347,10 +351,13 @@ func (s *Service) checkStart(o *Opening, token, input, sealed string, now time.T
 	if _, names := boundOf(a, keys, o); !names {
 		return Work{}, false
 	}
-	if _, err := wirejson.Object([]byte(input)); err != nil {
+	// The runner reads it: what a guest is given may hold many times its length.
+	document := []byte(input)
+	object, _ := wirejson.Outline(document, 0, 1, wirejson.MaxValues)
+	if text, _ := object.(wirejson.Unread); len(text) == 0 || text[0] != '{' {
 		return Work{}, false
 	}
-	return Work{Assignment: a, Input: []byte(input), Keys: keys, Opening: o, Deadline: deadline(a, now)}, true
+	return Work{Assignment: a, Input: document, Keys: keys, Opening: o, Deadline: deadline(a, now)}, true
 }
 
 // deadline is a start's one deadline: its assignment's claim_by, never
@@ -378,8 +385,10 @@ func (s *Service) Start(ctx context.Context, w Work) startAnswer {
 	select {
 	case w.Opening.starts <- struct{}{}:
 	case <-timer.C:
+		w.room.gone()
 		return unavailable
 	case <-ctx.Done():
+		w.room.gone()
 		return unavailable
 	}
 	reply := make(chan startAnswer, 1)

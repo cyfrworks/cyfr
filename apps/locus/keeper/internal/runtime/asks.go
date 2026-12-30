@@ -13,13 +13,18 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// bodyWithin is how long a home has to send a question, once it has asked.
+// bodyWithin is how long a home has to send a question, once it has asked, the wait for
+// its room among it.
 const bodyWithin = 30 * time.Second
+
+// questionValues is the most values a question's envelope has: v, op, args and theirs.
+const questionValues = 16
 
 // askPool is the one question of a home's that is not a WorkerAPI callback:
 // what its runs used of this machine (contracts/vectors/locus_pool.json).
@@ -31,7 +36,8 @@ const askPool = "pool"
 //
 // Whose the question is was settled by the hello of the stream it came by,
 // so what it names is o's home's or nothing's. A question longer than any of
-// its kind is answered 413 malformed unread. One is read as its callback
+// its kind is answered 413 malformed unread, and one that found no room in time, or gave
+// its up as it stood still, 503 unavailable (question). One is read as its callback
 // (400 unknown_version, then malformed; 404 not_found for one there is not).
 // A start is answered 200 ok, or 200 malformed for a start the service does
 // not take; 503 unavailable where no runner ran it, with the keeper's
@@ -58,12 +64,15 @@ func (s *Service) Serve(o *Opening, a *stream.Asked) {
 		return
 	}
 	now := time.Now()
-	body, ok := s.question(o, a, workerwire.MaxBodyBytes)
+	body, room, ok := s.question(o, a, workerwire.MaxBodyBytes)
 	if !ok {
 		return
 	}
+	defer room.gone()
 	// The body's version is read before its callback.
-	decoded, err := wirejson.Read(body)
+	var decoded any
+	var err error
+	s.shared.reading(func() { decoded, err = wirejson.Outline(body, 2, questionValues, questionValues) })
 	if err != nil {
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
 		return
@@ -75,7 +84,7 @@ func (s *Service) Serve(o *Opening, a *stream.Asked) {
 	case err != nil || op != a.Op:
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
 	case op == "start":
-		s.serveStart(o, a, args, now)
+		s.serveStart(o, a, args, now, room)
 	case op == "kill":
 		s.serveKill(o, a, args)
 	default:
@@ -83,21 +92,45 @@ func (s *Service) Serve(o *Opening, a *stream.Asked) {
 	}
 }
 
-// question reads what a asks, of max bytes at the most, or refuses it.
-func (s *Service) question(o *Opening, a *stream.Asked, max int) ([]byte, bool) {
+// question reads what a asks, of max bytes at the most, and answers it with the room it
+// has, which is its caller's to give back; or refuses it. It has the room before any of it
+// is read, of what its home and the home's runs ask together. One that the stream carries
+// unasked has none, so that a kill waits for nothing that its home sends or runs.
+func (s *Service) question(o *Opening, a *stream.Asked, max int) ([]byte, *request, bool) {
+	if a.Bytes > uint64(max) {
+		s.refuse(o, a, http.StatusRequestEntityTooLarge, "malformed")
+		return nil, nil, false
+	}
 	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
 	defer cancel()
-	body, fits, err := a.Question(ctx, max)
-	switch {
-	case !fits:
-		s.refuse(o, a, http.StatusRequestEntityTooLarge, "malformed")
-	case err != nil:
-		s.o.Log.Warn("%s's %s was not heard whole", o.Home, a.Op)
+	var room *request
+	if a.Bytes > locusstream.ExchangeFirst {
+		var ok bool
+		if room, ok = s.shared.asks.take(ctx, o.Home, s.shared.asks.questionHolds(int(a.Bytes)), func(*request) { cancel() }); !ok {
+			s.unheard(o, a)
+			return nil, nil, false
+		}
 	}
-	return body, fits && err == nil
+	body, err := a.Question(ctx, func() { room.goes(nil) })
+	if err != nil {
+		room.gone()
+		s.unheard(o, a)
+		return nil, nil, false
+	}
+	room.stays()
+	return body, room, true
 }
 
-func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, now time.Time) {
+// unheard refuses a question that was not read whole, where its home waits for it still.
+func (s *Service) unheard(o *Opening, a *stream.Asked) {
+	if a.Context().Err() == nil {
+		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	s.o.Log.Warn("%s's %.32q was not heard whole", o.Home, a.Op)
+}
+
+func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, now time.Time, room *request) {
 	token, okToken := args["assignment"].(string)
 	input, okInput := args["input"].(string)
 	sealed, okSealed := args["sealed_keys"].(string)
@@ -105,11 +138,15 @@ func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, n
 		s.answer(o, a, http.StatusOK, workerwire.Error("malformed", nil))
 		return
 	}
-	work, ok := s.checkStart(o, token, input, sealed, now)
+	var work Work
+	var ok bool
+	s.shared.reading(func() { work, ok = s.checkStart(o, token, input, sealed, now) })
 	if !ok {
 		s.answer(o, a, http.StatusOK, workerwire.Error("malformed", nil))
 		return
 	}
+	// The start has its room for as long as anybody has it, whoever waits.
+	work.room = room.passes()
 	came := s.Start(a.Context(), work)
 	switch {
 	case came.outcome == startOK:
@@ -167,10 +204,11 @@ func (s *Service) serveStatus(o *Opening, a *stream.Asked, args map[string]any) 
 // home alone: the keeper leaves every other's counters out of it. One asked for
 // of a keeper that refuses or does not answer is 503 unavailable.
 func (s *Service) servePool(o *Opening, a *stream.Asked) {
-	body, ok := s.question(o, a, locuspool.MaxRequestBytes)
+	body, room, ok := s.question(o, a, locuspool.MaxRequestBytes)
 	if !ok {
 		return
 	}
+	defer room.gone()
 	rev, err := locuspool.ReadRequestBody(body)
 	switch {
 	case errors.Is(err, locuspool.ErrVersion):

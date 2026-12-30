@@ -748,14 +748,24 @@ func (a *Asked) Context() context.Context { return a.ctx }
 // Gone closes once whoever asked waits for no answer, or was answered.
 func (a *Asked) Gone() <-chan struct{} { return a.it.gone }
 
-// Question reads the whole question, of max bytes at the most: false for a
-// longer one, of which nothing is read.
-func (a *Asked) Question(ctx context.Context, max int) ([]byte, bool, error) {
-	if a.Bytes > uint64(max) {
-		return nil, false, nil
+// Question reads the whole question, Bytes long, which its caller bounds first; went is
+// called as each part of it comes.
+func (a *Asked) Question(ctx context.Context, went func()) ([]byte, error) {
+	b := make([]byte, a.Bytes)
+	body := &Body{s: a.s, it: a.it, ctx: ctx}
+	for at := 0; at < len(b); {
+		n, err := body.Read(b[at:])
+		if err != nil {
+			return nil, err
+		}
+		at += n
+		went()
 	}
-	b, err := io.ReadAll(&Body{s: a.s, it: a.it, ctx: ctx})
-	return b, true, err
+	// One that was let go of is not whole, though all of it came.
+	if _, err := body.Read(nil); err != io.EOF {
+		return nil, err
+	}
+	return b, nil
 }
 
 // Answer answers with status and body, and answers once all of it is

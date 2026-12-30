@@ -355,6 +355,11 @@ PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
 # smallRequest, pinAnswer), and what it has beside it, 3 kB and a stack, measured.
 CALL_BYTES = 4 * 1024 + 3 * 1024
 CALL_STACK = 4 * 1024
+# What the documents hold that the service reads at once, each of at most so many values
+# (relay.go, readsAtOnce; hostapi's MaxValues), a value 94 to 114 bytes measured.
+READING = 4 * 4096 * 128
+# The longest line the service waits for of a runner (handle.go, runnerLine).
+LINE_BYTES = 64 * 1024
 # What the kernel may keep of a fetch's answer that nobody took, twice what it is asked for:
 # FAR_AT_ONCE of all fetches have the more (fetch.go: farBytes, nearBytes, farAtOnce).
 FAR_BYTES, NEAR_BYTES, FAR_AT_ONCE = 2 * 128 * 1024, 2 * 32 * 1024, 16
@@ -419,6 +424,8 @@ def at_the_fullest(idle):
         "their fetches": fetches * (FETCH_BYTES + FETCH_STACKS) + FAR_AT_ONCE * FAR_READS,
         "what they ask, on its way": MEMORY["bodies"],
         "their homes' streams, unread": RUNNERS * UNREAD_BYTES,
+        "their lines that have not ended": RUNNERS * LINE_BYTES,
+        "what is being read": READING,
         "the role idle": idle,
     }
 

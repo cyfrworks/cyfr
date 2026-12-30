@@ -12,13 +12,14 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
 
-// asks is the room that what runs ask has in the service, of every home together: a
-// frame of a runner's from when it begins to come until its request was sent on, and what
-// admits a child, where that is long, until it was read (Prima.LocusRoles' runtime
-// bodies). A home's is at most its share of it. One waits behind those that are moving
+// asks is the room that what is asked has in the service, of every home together
+// (Prima.LocusRoles' runtime bodies): a frame of a runner's from when it begins to come
+// until its request was sent on, and what admits a child, where that is long, until it was
+// read; and a question of a home's own from before it is read until it is answered. What a
+// home and its runs ask has its share of it at most. One waits behind those that are moving
 // alone. What stood still for standsStill while another waits for the same room gives way,
-// whoever's it is: a home that takes none of its calls or sends no more of an admission, a
-// server that takes none of a request, a runner in the middle of a frame.
+// whoever's it is: a home that takes none of its calls, or sends no more of an admission or
+// a question, a server that takes none of a request, a runner in the middle of a frame.
 type asks struct {
 	count        *count.Count
 	bound, share int64
@@ -28,8 +29,9 @@ type asks struct {
 	held map[*request]bool
 }
 
-// request is what one frame holds of the room, or nil for a frame of at most
-// smallRequest, which every call and fetch may have beside it.
+// request is what one frame or question holds of the room, or nil for one so short that
+// it has none: a frame of at most smallRequest, which every call and fetch may have
+// beside it, and a question the stream carries unasked.
 type request struct {
 	of    *asks
 	grant *count.Grant
@@ -43,6 +45,9 @@ type request struct {
 const (
 	// smallRequest is the longest frame that has no room of its own.
 	smallRequest = 4 << 10
+	// questionBeside is what a question holds beside its text: its goroutine, and an
+	// assignment as it is read.
+	questionBeside = 16 << 10
 	// standsStill is how long a request may stand still that others wait for.
 	standsStill = 5 * time.Second
 )
@@ -60,7 +65,11 @@ func (a *asks) longest() int { return int(a.share / 2) }
 // the relay reads of that.
 func (a *asks) holds(n int) int64 { return min(3*int64(n), a.share) }
 
-// take waits for bytes of the room for what a run of home's asks, or answers false
+// questionHolds is what a question of n bytes holds at the most: its text, what is read
+// of it and the line a runner is handed it in, and what serves it.
+func (a *asks) questionHolds(n int) int64 { return min(3*int64(n)+questionBeside, a.share) }
+
+// take waits for bytes of the room for what home or a run of its asks, or answers false
 // where ctx ends first.
 func (a *asks) take(ctx context.Context, home string, bytes int64, ends func(*request)) (*request, bool) {
 	waits, granted := context.WithCancel(ctx)
@@ -134,6 +143,34 @@ func (r *request) goes(ends func(*request)) {
 	if ends != nil {
 		r.ends = ends
 	}
+}
+
+// stays says that it is all there: it waits for nobody who sends or takes it, and gives
+// way to nothing.
+func (r *request) stays() {
+	if r == nil {
+		return
+	}
+	r.of.mu.Lock()
+	defer r.of.mu.Unlock()
+	r.ends = nil
+}
+
+// passes is another that has its room from here on, whose gone gives it back: r's gives
+// back nothing.
+func (r *request) passes() *request {
+	if r == nil {
+		return nil
+	}
+	r.of.mu.Lock()
+	defer r.of.mu.Unlock()
+	if !r.of.held[r] {
+		return nil
+	}
+	next := *r
+	delete(r.of.held, r)
+	r.of.held[&next] = true
+	return &next
 }
 
 // keeps gives back all of its room but bytes: the rest of what it held is gone.

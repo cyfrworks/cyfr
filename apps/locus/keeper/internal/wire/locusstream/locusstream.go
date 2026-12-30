@@ -435,12 +435,16 @@ func (c Control) encode() ([]byte, error) {
 	return out, nil
 }
 
+// maxValues is the most values a control document has, a welcome's attempts among them.
+const maxValues = 2 * MaxWelcomed
+
 // decode reads a control document, which is canonical or no document of
 // this wire: a member twice, one more, one left out, another order or a
 // space between are each refused.
 func decode(payload []byte) (Control, error) {
-	o, err := wirejson.Object(payload)
-	if err != nil || len(o) != 1 {
+	v, err := wirejson.ReadWithin(payload, maxValues)
+	o, isObject := v.(map[string]any)
+	if err != nil || !isObject || len(o) != 1 {
 		return Control{}, ErrMalformed
 	}
 	var c Control

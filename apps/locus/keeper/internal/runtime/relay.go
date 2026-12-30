@@ -38,15 +38,37 @@ type RelayParams struct {
 	Shared *Shared
 }
 
-// Shared is what every relay of a service has a part in: the room for what runs ask,
-// and the places of the fetches that may have much on its way (far).
+// Shared is what a service and every relay of its have a part in: the room for what is
+// asked, the places of the fetches that may have much on its way (far), and those of the
+// documents that are being read.
 type Shared struct {
-	asks *asks
-	far  chan struct{}
+	asks  *asks
+	far   chan struct{}
+	reads chan struct{}
 }
 
-// NewShared is what a service's relays share.
-func NewShared() *Shared { return &Shared{asks: newAsks(), far: make(chan struct{}, farAtOnce)} }
+const (
+	// readsAtOnce is how many documents the service reads at once: what one holds as it
+	// is read is many times its length.
+	readsAtOnce = 4
+	// callValues is the most values a call's envelope has, a guest's document among them
+	// as one: v, op, args and the callback's few. deltaValues is that of one of a
+	// push_deltas' items.
+	callValues, deltaValues = 64, 16
+)
+
+// NewShared is what a service and its relays share.
+func NewShared() *Shared {
+	return &Shared{asks: newAsks(), far: make(chan struct{}, farAtOnce), reads: make(chan struct{}, readsAtOnce)}
+}
+
+// reading reads documents, in one of the places there are for that: do waits for
+// nothing.
+func (s *Shared) reading(do func()) {
+	s.reads <- struct{}{}
+	defer func() { <-s.reads }()
+	do()
+}
 
 // binding is what an assign binds a relay to: the assignment, the attempt's
 // opened keys and the opening its calls go to.
@@ -507,7 +529,9 @@ func (s *relayState) readIn(data []byte) (error, bool) {
 			return nil, false
 		}
 		whole := min(4+n, len(s.buffer))
-		frames, _, err := s.channel.Decode(s.buffer[:whole])
+		var frames []runnerwire.Frame
+		var err error
+		s.p.Shared.reading(func() { frames, _, err = s.channel.Decode(s.buffer[:whole]) })
 		switch {
 		case err != nil:
 			code := string(runnerwire.Malformed)
@@ -584,7 +608,7 @@ func (s *relayState) hostCall(f runnerwire.Frame, room *request) (_ error, end b
 	fields, reason := s.verified(b, f)
 	var args map[string]any
 	if reason == "" {
-		args, reason = checkedBody(b, fields, f)
+		s.p.Shared.reading(func() { args, reason = checkedBody(b, fields, f) })
 	}
 	if reason != "" {
 		return s.close(reason)
@@ -656,7 +680,8 @@ func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[
 	if err != nil {
 		return nil, "malformed_call"
 	}
-	decoded, err := wirejson.ReadWithin(plain, hostapi.MaxBodyValues)
+	// A guest's document, its output among them, is checked where it lies, and not read.
+	decoded, err := wirejson.Outline(plain, 2, callValues, hostapi.MaxBodyValues)
 	if err != nil {
 		return nil, "malformed_call"
 	}
@@ -665,13 +690,18 @@ func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[
 		return nil, "malformed_call"
 	}
 	if op == "push_deltas" {
-		if deltas, ok := args["deltas"].([]any); ok {
-			for _, d := range deltas {
-				delta, _ := d.(map[string]any)
-				if event, isText := delta["event"].(string); isText && uint64(len(event)) > b.limits.MaxRequestSize {
-					return nil, "request_too_large"
-				}
-			}
+		long := false
+		deltas, _ := args["deltas"].(wirejson.Unread)
+		if len(deltas) > 0 && deltas[0] == '[' && !deltas.Each(1, deltaValues, func(d any) bool {
+			delta, _ := d.(map[string]any)
+			event, isText := delta["event"].(string)
+			long = isText && uint64(len(event)) > b.limits.MaxRequestSize
+			return !long
+		}) {
+			return nil, "malformed_call"
+		}
+		if long {
+			return nil, "request_too_large"
 		}
 	}
 	return args, ""
@@ -854,7 +884,7 @@ func (s *relayState) says(p *poster) any {
 	if err != nil {
 		return nil
 	}
-	decoded, err := wirejson.Read(plain)
+	decoded, err := wirejson.ReadWithin(plain, hostapi.MaxValues)
 	if err != nil {
 		return nil
 	}
@@ -888,11 +918,13 @@ func (s *relayState) answer(w *answerWord) (error, bool) {
 		delete(s.calls, w.p)
 	}
 	if r := w.p.reads; r != nil && r.found && len(r.text) > 0 {
-		if said := s.says(w.p); w.p.asked != nil {
-			s.pinned(w.p, said)
-		} else {
-			s.admitted(w.p, said)
-		}
+		s.p.Shared.reading(func() {
+			if said := s.says(w.p); w.p.asked != nil {
+				s.pinned(w.p, said)
+			} else {
+				s.admitted(w.p, said)
+			}
+		})
 	}
 	return s.send(runnerwire.Frame{Kind: runnerwire.KindHostAnswer, Attempt: w.p.attempt, Re: w.p.re,
 		Status: w.status, Left: w.left, Body: w.piece}, w.written)

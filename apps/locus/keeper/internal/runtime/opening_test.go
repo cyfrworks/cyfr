@@ -35,7 +35,7 @@ func TestACallIsAskedOnceAndAnsweredWithTheHomesBytes(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	o := reachedBy(t, func(a *stream.Asked) {
-		body, _, _ := a.Question(context.Background(), 100)
+		body, _ := a.Question(context.Background(), func() {})
 		mu.Lock()
 		seen = append(seen, a.Op+" "+a.Header+" "+string(body))
 		mu.Unlock()

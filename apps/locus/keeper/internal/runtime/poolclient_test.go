@@ -102,7 +102,7 @@ func TestARunnerExitedBeforeItsRelayAttachedIsTaintedThoughItsReleaseNeverComes(
 	events := make(chan PoolEvent, 256)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	p, err := StartPool(ctx, PoolOptions{ServiceID: testService, Boot: testBoot, Keeper: Keepers(c),
+	p, err := StartPool(ctx, PoolOptions{Shared: NewShared(), ServiceID: testService, Boot: testBoot, Keeper: Keepers(c),
 		Command: []string{"/bin/true"}, Owner: func(e PoolEvent) {
 			select {
 			case events <- e:

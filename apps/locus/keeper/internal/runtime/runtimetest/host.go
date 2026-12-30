@@ -354,11 +354,12 @@ func (h *Host) serve(a *stream.Asked) {
 		h.refuse(a, "not_found", http.StatusNotFound)
 		return
 	}
-	body, fits, err := a.Question(ctx, hostapi.MaxBodyBytes)
-	switch {
-	case !fits:
+	if a.Bytes > hostapi.MaxBodyBytes {
 		h.refuse(a, "too_large", http.StatusRequestEntityTooLarge)
 		return
+	}
+	body, err := a.Question(ctx, func() {})
+	switch {
 	case err != nil:
 		return
 	case isReport(op):
