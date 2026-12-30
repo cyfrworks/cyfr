@@ -280,6 +280,7 @@ async fn that_nothing_begins_is_told_where_it_was_asked() {
         let bot = prima::EntryId::mint(1, [1; 10]);
         let chat = testing::stands(&home.sanctum, me(), bot, made).await;
         let (page, chat) = (person(me()), testing::channel(chat, me()));
+        sets(&home, json!({ "name": "aqua", "text": "You are Aqua." })).await;
         let thread = home.say("k0", "Morning").await;
         let (first, second) = if chat_waits {
             (&page, &chat)
