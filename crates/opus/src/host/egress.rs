@@ -125,18 +125,6 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
     Some(Answer::guest(kind, &message))
 }
 
-/// `response`, unless it is a part of one: a credential that is echoed in it
-/// could be cut in two, and the teller finds no half.
-fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
-    if core::egress::is_a_part(response.status, &response.headers) {
-        return Err(NotSent {
-            kind: "http_error",
-            message: "The other side answered with a part, which is not passed on.".to_owned(),
-        });
-    }
-    Ok(response)
-}
-
 /// What a run is told that was started to use one credential of its person's,
 /// by name. A line cannot say which it is to be, and no other is used in its
 /// place.
@@ -375,9 +363,10 @@ impl Opus {
                 return named(Answer::guest("invalid_request", &message));
             }
         }
-        // An answer that is asked for whole is one the teller can mask.
+        // The teller refuses one that asks for a part. This one is asked
+        // whole.
         let headers = &mut request.headers;
-        headers.retain(|(name, _)| !core::egress::asks_for_a_part(name));
+        headers.retain(|(name, _)| !net::asks_for_a_part(name));
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
@@ -569,7 +558,6 @@ impl Opus {
         match handed_over(send, within, gone).await {
             Some(sent) => {
                 self.came(&of, post, Known::Answered).await;
-                let sent = sent.and_then(whole);
                 Answer::Frames {
                     call_id,
                     sent,

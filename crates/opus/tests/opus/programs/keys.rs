@@ -433,7 +433,7 @@ async fn a_key_reads_nothing_that_was_asked_with_it_before() {
 }
 
 /// A provider that is nowhere, or at an address nothing may reach, is not
-/// reached, and no answer of one is taken for another address's or a part's.
+/// reached, and no answer of one is taken for another address's.
 #[tokio::test]
 async fn a_request_that_does_not_get_there_says_so() {
     let ask = || asking(vec![request("r1", "/v1/messages", 0)]);
@@ -449,7 +449,7 @@ async fn a_request_that_does_not_get_there_says_so() {
         assert_eq!(of.why().await.unwrap(), "unreached");
         assert!(of.custody.asked().is_empty());
     }
-    for status in [206, 302, 307] {
+    for status in [302, 307] {
         let of = Keyed::new(anywhere(), ask()).await;
         let _ = of.custody.clone().answers(Ok(answers(status)));
         let _brain = of.asks().await;

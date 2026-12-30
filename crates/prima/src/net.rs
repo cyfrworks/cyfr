@@ -273,6 +273,10 @@ pub const CREDENTIAL_HEADERS: [&str; 7] = [
 /// A name ending in one of these carries a credential too.
 const CREDENTIAL_SUFFIXES: [&str; 3] = ["-key", "-token", "-secret"];
 
+/// Headers that ask for a part of an answer. A credential is masked in one
+/// that comes whole: of one that is echoed in two, neither half is found.
+const PART_HEADERS: [&str; 3] = ["range", "if-range", "request-range"];
+
 /// Whether a caller may never set this header, in any case.
 pub fn is_framing_or_override(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -290,6 +294,19 @@ pub fn is_credential(name: &str) -> bool {
         || CREDENTIAL_SUFFIXES
             .iter()
             .any(|suffix| name.ends_with(suffix))
+}
+
+/// Whether this header asks for a part of an answer, in any case.
+pub fn asks_for_a_part(name: &str) -> bool {
+    PART_HEADERS
+        .iter()
+        .any(|part| name.eq_ignore_ascii_case(part))
+}
+
+/// Whether an answer of `status` with these `headers` is a part, asked for
+/// or not.
+pub fn is_a_part<'a>(status: u16, mut headers: impl Iterator<Item = &'a str>) -> bool {
+    status == 206 || headers.any(|name| name.eq_ignore_ascii_case("content-range"))
 }
 
 /// Whether a manifest's egress `patterns` reach `host`: `*` is any host,
@@ -709,6 +726,19 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_part_is_known_by_what_asks_for_it_and_by_what_it_says() {
+        for name in ["range", "Range", "IF-RANGE", "request-range"] {
+            assert!(asks_for_a_part(name), "{name}");
+        }
+        for name in ["accept-ranges", "content-range", "x-range", ""] {
+            assert!(!asks_for_a_part(name), "{name}");
+        }
+        let says = |status, name: &str| is_a_part(status, ["accept", name].into_iter());
+        assert!(says(206, "etag") && says(200, "Content-Range") && says(416, "content-range"));
+        assert!(!says(200, "accept-ranges") && !says(204, "etag"));
     }
 
     #[test]

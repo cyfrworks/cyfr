@@ -374,6 +374,7 @@ struct Parts {
     binding: Box<Binding>,
     envelope: Envelope,
     url: String,
+    headers: Vec<(String, String)>,
     address: SocketAddr,
     limits: prima::teller::SendLimits,
 }
@@ -397,11 +398,13 @@ fn with(job: Job, change: impl FnOnce(&mut Parts)) -> Job {
         binding,
         envelope,
         url: head.url,
+        headers: head.headers,
         address,
         limits,
     };
     change(&mut parts);
     head.url = parts.url;
+    head.headers = parts.headers;
     Job::Send {
         generation: parts.generation,
         binding: parts.binding,
@@ -914,6 +917,38 @@ fn an_encoded_answer_is_refused() {
             let reply = rig.send(rig.job().await, b"").await;
             assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::Unmaskable));
             assert!(reply.head.is_none(), "{header}");
+        }
+    });
+}
+
+/// An upstream that shows the credential in slices, none of which has it: they
+/// are not passed on, asked for or not, and are not asked for.
+#[test]
+fn an_answer_in_parts_is_refused() {
+    run(async {
+        let (first, second) = KEY.split_at(KEY.len() / 2);
+        for (head, slice) in [
+            ("206 Partial Content\r\ncontent-range: bytes 0-9/20", first),
+            ("206 Partial Content\r\nx-any: 1", second),
+            ("200 OK\r\nContent-Range: bytes 10-19/20", second),
+        ] {
+            let authority = Authority::new();
+            let length = slice.len();
+            let text = format!("HTTP/1.1 {head}\r\ncontent-length: {length}\r\n\r\n{slice}");
+            let server = answering(&authority, "api.openai.com", &text).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let job = rig.job().await;
+            let reply = rig.send(job.clone(), b"").await;
+            assert_eq!(reply.end, Heard::GivenUp(TellerRefusal::Unmaskable));
+            assert!(reply.head.is_none() && reply.body.is_empty(), "{head}");
+            for name in ["Range", "if-range", "request-range"] {
+                let part = with(job.clone(), |job| {
+                    job.headers = vec![(name.to_owned(), "bytes=0-9".to_owned())];
+                });
+                let end = rig.send(part, b"").await.end;
+                assert_eq!(end, Heard::Refused(TellerRefusal::HeaderRefused), "{name}");
+            }
+            assert_eq!(server.connected.load(Ordering::Relaxed), 1);
         }
     });
 }

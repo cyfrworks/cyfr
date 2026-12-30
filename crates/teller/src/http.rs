@@ -19,11 +19,11 @@ use std::{collections::VecDeque, convert::Infallible};
 
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1;
-use hyper::header::{CONTENT_ENCODING, HeaderValue, TRANSFER_ENCODING, UPGRADE};
+use hyper::header::{CONTENT_ENCODING, HeaderName, HeaderValue, TRANSFER_ENCODING, UPGRADE};
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use prima::Secret;
 use prima::mask::Forms;
-use prima::net::FRAMING_HEADERS;
+use prima::net::{self, FRAMING_HEADERS};
 use prima::teller::{MAX_DATA_BYTES, MAX_FRAME_BYTES, TellerRefusal};
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -279,7 +279,7 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
             // What follows is no body, and nobody asked for it.
             return said(tell, Said::Head(told)).await;
         }
-        if is_encoded(&head.headers) {
+        if !is_maskable(head.status, &head.headers) {
             return Err(TellerRefusal::Unmaskable.into());
         }
         said(tell, Said::Head(told)).await?;
@@ -353,7 +353,7 @@ pub(crate) async fn fetch(
         .await
         .map_err(|_| Failed::Cut)?;
     let (head, mut body) = Response::into_parts(response);
-    if is_encoded(&head.headers) {
+    if !is_maskable(head.status, &head.headers) {
         return Err(TellerRefusal::Unmaskable.into());
     }
     // Room for all it may be, so that no part is left where it grew from.
@@ -570,6 +570,13 @@ where
 
 async fn said(tell: &mpsc::Sender<Said>, said: Said) -> Result<(), Failed> {
     tell.send(said).await.map_err(|_| Failed::Cut)
+}
+
+/// Whether a credential is found in the body that comes with this head, if
+/// it is there: all of the answer comes, and in its own form.
+fn is_maskable(status: StatusCode, headers: &HeaderMap) -> bool {
+    let names = headers.keys().map(HeaderName::as_str);
+    !is_encoded(headers) && !net::is_a_part(status.as_u16(), names)
 }
 
 /// Whether the body is in any form but its own.

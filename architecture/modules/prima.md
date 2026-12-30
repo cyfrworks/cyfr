@@ -228,7 +228,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | Module | Contents | Vectors |
 |---|---|---|
 | `json`, `jcs`, `digest`, `b64` | Strict JSON parsing, RFC 8785 canonical form, `sha256:<hex>` digests, and base64 | `wire_json.json` |
-| `net` | Address classification, refusal list, and credential, framing, and override header rosters | `authority_wire.json` (egress), `host_api.json` (pins) |
+| `net` | Address classification, refusal list, credential, framing, and override header rosters, and what asks for a part of an answer or is one | `authority_wire.json` (egress), `host_api.json` (pins) |
 | `dest` | `Destination` (hosts, scheme, port, methods, paths), `covers`, and `is_within` | — |
 | `placement` | `Placement`: where in a request a credential goes, and whether a request fills that place itself | `placements.json` |
 | `mac`, `seal` | HMAC-derived keys, AES-256-GCM envelopes, and wire headers | `worker_auth.json` |

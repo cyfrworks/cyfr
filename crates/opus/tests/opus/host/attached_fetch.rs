@@ -80,32 +80,6 @@ async fn no_part_of_an_answer_is_asked_for() {
     );
 }
 
-/// Whoever answers in parts unasked is not passed on either.
-#[tokio::test]
-async fn an_answer_that_is_a_part_is_not_passed_on() {
-    let part = |status, header: &str| {
-        Ok(Answer::Head {
-            status,
-            headers: vec![(header.to_owned(), "bytes 0-9/90".to_owned())],
-        })
-    };
-    let custody = FakeCustody::default()
-        .answers_with(part(206, "x-any"), vec![b"sk-live-7f".to_vec()])
-        .answers_with(part(200, "Content-Range"), vec![b"3Aq9".to_vec()]);
-    let (home, _worker, mut runner) = sender(vec![LineAnswer::Allow; 2], custody).await;
-    for ask_no in 1..=2 {
-        let sent = request(ask_no, "said", "", &[]);
-        let Reply::Frames(frames) = runner.call(Callback::AttachedFetch, &sent).await else {
-            panic!("it is answered by frames")
-        };
-        let [Frame::Error { kind, .. }] = frames.as_slice() else {
-            panic!("one error frame, of {frames:?}")
-        };
-        assert_eq!(kind, "http_error");
-    }
-    assert_eq!(heads(&home).len(), 2);
-}
-
 /// Where the credential goes is the home's to fill, and nobody is asked
 /// about a request that fills it itself.
 #[tokio::test]

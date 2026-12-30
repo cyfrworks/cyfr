@@ -194,7 +194,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 4. The request's scheme, host, port, method, and path match `binding.destination` under Prima's destination grammar. A token placed in the path is what the path begins with, and the URL's own path comes after it: what is matched is the path as it is sent.
 5. The scheme is `https`, unless the binding itself allows `http`.
 6. The pinned IP address passes Prima's address policy: metadata, link-local, loopback, multicast, and unspecified addresses are always refused; private addresses are permitted only when `policy.json` lists the host.
-7. Caller-supplied headers carry no credential, framing, routing, or override header, and the request says nothing of its own in the credential's place: no header of its name, and no member of the query that may be read as its name (`header_refused`).
+7. Caller-supplied headers carry no credential, framing, routing, or override header, none asks for a part of the answer (`range`, `if-range`, `request-range`), and the request says nothing of its own in the credential's place: no header of its name, and no member of the query that may be read as its name (`header_refused`).
 8. TLS connects to the pinned IP address using the URL's host as the verification name.
 
 What a coding program asks its provider goes out by this same job: Opus names the address its person signed for with the key, and the driver that passed the request on is handed only the masked response ([opus.md](opus.md) §4.10).
@@ -211,6 +211,7 @@ Once connected, request and response bodies stream both ways within the job's li
 | Upstream answers in lines and does not end its body | A line feed passes on everything up to it at once, where no form of the credential holds one: a form that begins before it does not go on behind it. Each line, and so each event of an event stream, reaches the home as it ends, whatever it says |
 | Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
+| Upstream answers with a part (`206`, or a `content-range`) | Fails with `unmaskable` and closes, asked for or not: a credential echoed in slices is whole in none of them |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
 | Upstream never ends | The job's deadline and byte limit terminate it |
 
