@@ -660,7 +660,7 @@ fn comes_to(name: &str, op: &Operation) -> String {
         .comes_to
         .iter()
         .filter_map(|(_, comes_to)| match comes_to {
-            ComesTo::Word(it) if ["asked", "nothing", "failed"].contains(&&**it) => None,
+            ComesTo::Word(it) if ["asked", "nothing"].contains(&&**it) => None,
             ComesTo::Word(it) => Some(Some(it)),
             ComesTo::DoneUnless(_) => Some(None),
         });

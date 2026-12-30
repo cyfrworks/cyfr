@@ -1041,6 +1041,7 @@ async fn a_program_that_is_not_installed_says_why() {
     .await;
     let _speaks = home.speaks();
     let answer = home.installs("thinker", 1).await.unwrap();
+    assert_eq!(answer["not_done"]["failed"], true);
     assert_eq!(answer["not_done"]["why"], "failed");
     let says = answer["not_done"]["says"].as_str().unwrap();
     assert_eq!(says, "Failed to fetch package information");

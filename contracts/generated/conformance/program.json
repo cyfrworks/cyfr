@@ -2752,6 +2752,7 @@
         "not_done": {
           "least": {
             "not_done": {
+              "failed": false,
               "program": "a",
               "says": "",
               "why": "failed"
@@ -2759,6 +2760,7 @@
           },
           "most": {
             "not_done": {
+              "failed": true,
               "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "says": {
                 "$repeat": [
