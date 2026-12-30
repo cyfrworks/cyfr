@@ -616,6 +616,38 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     chats.hears_nothing().await;
 }
 
+/// What was written yesterday and comes again today was answered yesterday: the
+/// chat stays where its person writes now, whatever became of the clock since,
+/// and a stop stops what goes on there.
+#[tokio::test]
+async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
+    const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
+    const DAY: u64 = 24 * 60 * 60 * 1_000;
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let yesterdays = chats.place;
+    chats.house.clock.advance_ms(DAY);
+    *chats.house.thread.today.lock().unwrap() = TOMORROW;
+    assert_eq!(chats.writes("77", "Good morning").await, Ok(()));
+    for (nth, back) in [(1, 0), (2, DAY)] {
+        chats.house.clock.set_back_ms(back);
+        assert_eq!(chats.delivered("77", yesterdays, "Hi").await, Ok(()));
+        chats.house.thread.turn("working");
+        assert_eq!(chats.writes("77", "/stop").await, Ok(()));
+        let stopped = chats.house.thread.stopped.lock().unwrap().clone();
+        assert_eq!(stopped, vec![TOMORROW; nth]);
+    }
+    assert_eq!(chats.sent(), ["Hi", "Good morning"]);
+    // What they write there now is where it goes on.
+    *chats.house.thread.today.lock().unwrap() = crate::support::THREAD;
+    assert_eq!(chats.writes("77", "Still up").await, Ok(()));
+    chats.house.thread.turn("working");
+    assert_eq!(chats.writes("77", "/stop").await, Ok(()));
+    let stopped = chats.house.thread.stopped.lock().unwrap().clone();
+    assert_eq!(stopped.last().unwrap(), crate::support::THREAD);
+}
+
 #[tokio::test]
 async fn a_stop_is_a_stop_and_no_message() {
     let mut chats = Chats::new().await;

@@ -4,6 +4,10 @@
 //! What Opus does about a right to act that changed: what a standing that is
 //! gone had started ends, one that is given back starts things again, and of
 //! one that was ended for good nothing is kept.
+//!
+//! It is heard of late, and the right may have changed again since. So what
+//! ends is what had begun before the record, and nothing that began by a right
+//! that was given back.
 
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, Value, WriteTx};
 use prima::{Refusal, ScopeId};
@@ -13,7 +17,7 @@ use crate::Opus;
 use crate::programs;
 use crate::runs::written_down;
 use crate::tables::{CURSORS, DROP_DUE_OF, DROP_SLUGS_OF, GIVEN_UP, OpusTables};
-use crate::{schedules, triggers};
+use crate::{rows, schedules, triggers};
 
 /// Hears of each standing that is suspended, given back or revoked, and of
 /// each person's own place in the home, which all of theirs follow.
@@ -51,10 +55,16 @@ impl Consumer for Changes {
         };
         if change == StandingChange::Reenabled {
             match (grant, standing) {
-                (Some(grant), Some(id)) => triggers::wake(opus, tx, grant, id)?,
+                (Some(grant), Some(id)) => {
+                    let by = (record.source_revision(), record.at().0);
+                    triggers::wake(opus, tx, grant, id, by)?;
+                }
                 (Some(grant), None) => {
                     let rows = tx.athanor(grant);
-                    if written_down(&rows)? {
+                    // Whoever would have said what their triggers did found
+                    // nobody here meanwhile.
+                    let more = triggers::unsaid(&rows, None, record.seq())?;
+                    if written_down(&rows)? || more {
                         return Ok(Reaction::More);
                     }
                     programs::written_down(&rows)?;
@@ -65,12 +75,17 @@ impl Consumer for Changes {
         }
         let home = tx.home::<OpusTables>();
         match standing {
-            Some(id) => {
+            Some(id) if opus.sanctum.standings().acting(tx, id)?.is_none() => {
                 triggers::silence(&home, id)?;
                 if let Some(grant) = grant {
                     schedules::moved(&tx.athanor(grant), id)?;
                 }
             }
+            // It was given back since, and is found where that put it.
+            Some(_) => {}
+            // They are let in again. Each standing of theirs was suspended
+            // with their place, and has a record of its own.
+            None if grant.is_some() => {}
             None => {
                 let whose = athanor.to_string();
                 for list in [DROP_DUE_OF, DROP_SLUGS_OF] {
@@ -78,8 +93,13 @@ impl Consumer for Changes {
                 }
             }
         }
+        let before = record.seq();
         let more = match (grant, standing) {
-            (Some(grant), _) => triggers::stop(&tx.athanor(grant), standing)?,
+            (Some(grant), _) => {
+                let rows = tx.athanor(grant);
+                let more = triggers::unsaid(&rows, standing, before)?;
+                triggers::stop(&rows, &rows::open_before(&rows, standing, before)?)? || more
+            }
             (None, None) => triggers::stop_all(opus, tx, athanor)?,
             // Their person's own place is gone too, and that stops them all.
             (None, Some(_)) => false,
@@ -87,7 +107,7 @@ impl Consumer for Changes {
         if more {
             return Ok(Reaction::More);
         }
-        programs::ends_under(opus, tx, athanor, standing)?;
+        programs::ends_under(opus, tx, athanor, standing, before)?;
         Ok(Reaction::Done)
     }
 }

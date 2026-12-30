@@ -750,6 +750,40 @@ async fn a_turn_whose_standing_ended_is_stopped_and_what_was_said_meanwhile_is_n
     assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Stopped");
 }
 
+/// Aqua hears late that a chat was paused, and it was given back by then: a
+/// turn that began by it since goes on.
+#[tokio::test]
+async fn a_loss_that_is_heard_of_late_stops_no_turn_that_began_since() {
+    let chat = StandingId::mint(1, [1; 10]);
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    testing::resident(&home.sanctum, me()).await;
+    let pauses = async |nth: u64| {
+        let changed = StandingChanged {
+            person: me(),
+            standing: Some(chat),
+            change: StandingChange::Suspended,
+        };
+        let source = format!("{chat}/{nth}");
+        owes(&home, sanctum::STANDING_CHANGED, source, json!(changed)).await;
+    };
+    pauses(1).await;
+    let by_chat = testing::channel(chat, me());
+    let sent = home.send(&by_chat, "k1", json!({ "body": "Hi" })).await;
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(thread),
+        ..
+    } = sent.unwrap()
+    else {
+        panic!("their own")
+    };
+    let id = turn(&home, thread).await;
+    hears(&home, "aqua.standing").await;
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    pauses(2).await;
+    hears(&home, "aqua.standing").await;
+    assert_eq!(home.fence(me(), id).await, None);
+}
+
 #[tokio::test]
 async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_another() {
     let script = Scripted::default()
@@ -836,16 +870,71 @@ pub(super) async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -
     schedule
 }
 
+/// The schedule fires, and nobody hears of it yet.
+async fn fires_unheard(home: &Home, schedule: StandingId, nth: u64) {
+    let sanctum = home.sanctum.clone();
+    let fired = home.sanctum.store().write(Lane::Normal, move |tx| {
+        opus::testkit::fires(&sanctum, tx, schedule, nth)
+    });
+    fired.await.unwrap();
+}
+
 /// The schedule fires, and whoever hears of it is told.
-pub(super) async fn fires(home: &Home, schedule: StandingId, thread: prima::ThreadId, nth: u64) {
-    let fired = opus::ScheduleFired {
-        schedule,
-        due_at: nth,
-        thread,
-    };
-    let source = format!("{schedule}:{nth}");
-    owes(home, opus::SCHEDULE_FIRED, source, json!(fired)).await;
+pub(super) async fn fires(home: &Home, schedule: StandingId, nth: u64) {
+    fires_unheard(home, schedule, nth).await;
     hears(home, "aqua.wake").await;
+}
+
+/// What a schedule says as it fires is of its right to: paused and given back
+/// before anybody hears of that, it begins nothing, whichever is heard first.
+#[tokio::test]
+async fn a_note_of_before_a_pause_is_not_said_after_it() {
+    for first in ["aqua.standing", "aqua.wake"] {
+        let home = home(Scripted::default());
+        testing::resident(&home.sanctum, me()).await;
+        let thread = workspace(&home).await;
+        let schedule = schedule(&home, thread, "Good morning").await;
+        fires_unheard(&home, schedule, 1).await;
+        let sanctum = home.sanctum.clone();
+        let turned = home.sanctum.store().write(Lane::Control, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            sanctum.standings().suspend(tx, &grant, schedule)?;
+            sanctum.standings().reenable(tx, &grant, schedule, None)
+        });
+        turned.await.unwrap();
+        for consumer in [first, "aqua.wake", "aqua.standing"] {
+            hears(&home, consumer).await;
+        }
+        assert!(home.begun().is_none());
+        assert!(home.read(me(), thread).await.is_empty());
+    }
+}
+
+/// What a schedule said as it fired is what it was set to say then, and is
+/// said where that was to go, though its person sets it otherwise before
+/// anybody hears.
+#[tokio::test]
+async fn a_note_is_said_as_it_was_when_its_schedule_fired() {
+    use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "Good morning").await;
+    fires_unheard(&home, schedule, 1).await;
+    let other = json!({ "title": "Evenings" });
+    let ThreadCreateAnswer::Created { thread: other } =
+        op!(&home, ThreadHandlers::create, ThreadCreate, "w2", other);
+    let set = json!({
+        "schedule": schedule, "title": "Say it", "when": { "at": 4_102_444_800_000_u64 },
+        "starts": { "thread": { "thread": other, "note": "Good evening" } },
+    });
+    let call = admitted::<ScheduleSet>(&home, me(), "sch2", &set).await;
+    let set = home.opus.set(call).await.unwrap();
+    assert!(matches!(set, ScheduleSetAnswer::Set { .. }));
+
+    hears(&home, "aqua.wake").await;
+    assert_eq!(home.read(me(), thread).await[0].1, "home: Good morning");
+    assert!(home.read(me(), other).await.is_empty());
 }
 
 #[tokio::test]
@@ -855,7 +944,7 @@ async fn what_a_schedule_says_when_it_fires_is_said_in_its_thread_and_answered()
     testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Good morning").await;
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     let read = home.read(me(), thread).await;
     let said = [
@@ -865,8 +954,9 @@ async fn what_a_schedule_says_when_it_fires_is_said_in_its_thread_and_answered()
     ];
     assert_eq!(read, lines(said));
     // Once it is suspended, what it fires begins nothing.
+    fires_unheard(&home, schedule, 2).await;
     home.rights.end_standing(schedule);
-    fires(&home, schedule, thread, 2).await;
+    hears(&home, "aqua.wake").await;
     assert!(home.begun().is_none());
     assert_eq!(home.read(me(), thread).await.len(), 3);
 }
@@ -882,7 +972,7 @@ async fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_once_its_person_said_y
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
     home.tool_says(&asked_on(card), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
     // Nobody is there to ask: it ends, and the card waits for its person.
@@ -890,9 +980,20 @@ async fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_once_its_person_said_y
     assert_eq!(home.fence(me(), id).await, None);
     assert!(home.begun().is_none());
 
+    // Its schedule is paused and given back while it waits there, and nobody
+    // hears of that until the turn goes on again.
+    let paused = StandingChanged {
+        person: me(),
+        standing: Some(schedule),
+        change: StandingChange::Suspended,
+    };
+    let source = schedule.to_string();
+    owes(&home, sanctum::STANDING_CHANGED, source, json!(paused)).await;
+
     home.tool_says(&json!({ "added": { "note": "1" } }), ScopeSet::new());
     testing::settle(&home.sanctum, me(), card, true).await;
     hears(&home, "aqua.card").await;
+    hears(&home, "aqua.standing").await;
     // The same turn goes on from what was said, carried by another.
     assert_eq!(home.fence(me(), id).await, Some(2));
     home.carry().await;
@@ -1153,7 +1254,7 @@ async fn what_follows_a_build_nobody_watched_is_not_watched_either() {
     testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Build it").await;
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
     let built = compendium::BuildEnded {

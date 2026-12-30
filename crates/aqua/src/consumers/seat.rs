@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.seat`: ends the turns of whoever lost their seat that were asked
-//! beside that thread. What they remember of it needs no deleting: without
+//! beside that thread by then. What they remember of it needs no deleting: without
 //! a seat nothing of the thread is read.
 
 use aqua_core::StopReason;
@@ -11,7 +11,7 @@ use prima::{Class, Refusal};
 use sanctum::{Execution, SEAT_CHANGED, SeatChanged};
 
 use crate::engine::Engine;
-use crate::tables::{AquaTables, CURSORS, GIVEN_UP, LIVE_BESIDE, LiveRow};
+use crate::tables::{AquaTables, CURSORS, GIVEN_UP, LIVE_BESIDE, LiveRow, TurnRow};
 
 pub(crate) struct Seats(pub(crate) Engine);
 
@@ -57,9 +57,11 @@ impl Consumer for Seats {
                 Err(why) => return Err(why),
             };
             let rows = tx.athanor(&grant);
+            // They may sit there again, and what they asked since goes on.
+            let is_it = |turn: &TurnRow| turn.id == live.turn;
             engine
                 .turns(tx, &rows)
-                .give_up(live.turn, StopReason::SeatLost)?;
+                .end_where(StopReason::SeatLost, record.seq(), is_it)?;
         }
         Ok(Reaction::Done)
     }

@@ -269,6 +269,45 @@ async fn a_session_ends_with_the_standing_that_started_it() {
     assert!(home.types("shell", own, "ls").await.is_ok());
 }
 
+/// The schedule was paused and given back before anybody heard of either: a
+/// session that it started since goes on.
+#[tokio::test]
+async fn a_session_that_began_since_its_standing_was_given_back_goes_on() {
+    let home = Home::open().await;
+    FakeBrain::plays(&home.backends, brain::COMMAND);
+    home.creates(&brain::thinker()).await.unwrap();
+    let (standing, turn) = home.started_by_a_schedule().await;
+    let _before = home.thinks(&turn, brain::starting()).await.unwrap();
+    home.suspends(standing).await;
+    let (sanctum, athanor) = (home.sanctum.clone(), home.athanor());
+    let given_back = home.sanctum.store().write(Lane::Control, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        sanctum.standings().reenable(tx, &grant, standing, None)
+    });
+    given_back.await.unwrap();
+    let turn = home.turns.begins((8, 1), home.me, Some(standing));
+    let another = BrainStart {
+        thread: brain::thread(2),
+        ..brain::starting()
+    };
+    let _since = home.thinks(&turn, another).await.unwrap();
+    let open = async || {
+        let listed = home.lists().await;
+        listed[0]["sessions"].as_array().unwrap().len()
+    };
+
+    // The one from before ends by the record of the loss, so that was heard of.
+    home.opus.start();
+    let mut ended = home.sanctum.store().signal(SESSION_ENDED);
+    ended.mark_unchanged();
+    let _hears = home.runs("opus.standing");
+    ended.changed().await.unwrap();
+    assert_eq!(open().await, 1);
+    home.suspends(standing).await;
+    ended.changed().await.unwrap();
+    assert_eq!(open().await, 0);
+}
+
 /// Whoever the home lets in no more has nothing running, whoever looks.
 #[tokio::test]
 async fn nothing_runs_for_a_person_who_is_let_in_no_more() {

@@ -401,13 +401,18 @@ pub fn seated<'x>(tx: &impl Tx<'x>, thread: SharedThreadId, person: PersonId) ->
     SeatCheck::mint(&SecurityCap::of(tx.opening()), tx, thread, person, REV)
 }
 
-/// `record` as its consumer is handed it in `tx`: the home's first.
+/// `record` as its consumer is handed it in `tx`: the one after all that the
+/// home has.
 pub fn delivered<'x>(
     tx: &WriteTx<'x>,
     scope: Option<ScopeId>,
     record: OutboxRecord,
 ) -> Delivered<'x> {
-    Delivered::of(tx, Seq(1), scope, record)
+    let last = tx
+        .engine()
+        .emitted()
+        .unwrap_or_else(|why| panic!("{why:?}"));
+    Delivered::of(tx, Seq(last.0 + 1), scope, record)
 }
 
 /// Fails unless `C`'s two tables are its domain's own, and the home's.

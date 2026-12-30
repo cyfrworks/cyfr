@@ -124,7 +124,7 @@ impl Home {
         let raw = RawCall::new(to_raw_value(&args).unwrap().into());
         let gate = self.sanctum.gate();
         let answered = gate.answer::<O>(caller, raw, first, unrepeatable::<O>);
-        let Answered { answer, read } = answered.await?;
+        let Answered { answer, read, .. } = answered.await?;
         Ok((serde_json::from_str(answer.get()).unwrap(), read))
     }
 

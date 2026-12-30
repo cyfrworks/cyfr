@@ -14,7 +14,9 @@
 use std::sync::Arc;
 
 use arca::{AthanorGrant, AthanorTx, Head, Lane, OutboxRecord, RecordKind, ScopedTx, WriteTx};
-use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, RunId, StandingId};
+use prima::{
+    AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, RunId, Seq, StandingId,
+};
 use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
@@ -267,16 +269,18 @@ pub(crate) fn written_down(rows: &AthanorTx<'_, '_>) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Ends every session of `athanor` that `standing` started, or every one
-/// where its person's own place in the home is gone.
+/// Ends every session of `athanor` that `standing` started before the record
+/// at `before`, or every one where that says that its person's own place in
+/// the home was taken away.
 pub(crate) fn ends_under(
     opus: &Opus,
     tx: &WriteTx<'_>,
     athanor: AthanorId,
     standing: Option<StandingId>,
+    before: Seq,
 ) -> Result<(), Refusal> {
     let home = tx.home::<OpusTables>();
-    for id in rows::attached_under(&home, athanor, standing)? {
+    for id in rows::attached_under(&home, athanor, standing, before)? {
         settle_anywhere(opus, tx, id, &Over::RIGHT_ENDED)?;
     }
     Ok(())

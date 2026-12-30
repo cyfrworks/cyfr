@@ -14,19 +14,20 @@ use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, ScopedRead, Store};
+use arca::{Lane, ScopedRead, Store, WriteTx};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
-use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
+use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, StandingId};
 use sanctum::testing::{NoQuota, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
+use crate::ops::schedule::Starts;
 use crate::ports::Names;
 use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
-use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus};
+use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus, schedules};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
@@ -41,6 +42,24 @@ pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 /// nobody else.
 pub fn speaks(opus: &Opus) -> prima::task::Work {
     opus.speaks_for_programs()
+}
+
+/// Has `schedule`, which starts a note, say it as at `due_at`, whether or not
+/// it is due.
+pub fn fires(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    schedule: StandingId,
+    due_at: u64,
+) -> Result<(), Refusal> {
+    let live = sanctum.standings().hold(tx, schedule)?;
+    let rows = tx.athanor(live.grant());
+    match schedules::find(&rows, schedule)?.map(|it| it.starts) {
+        Some(Starts::Thread(note)) => {
+            schedules::says(&rows, (schedule, live.revision()), due_at, &note)
+        }
+        _ => panic!("{schedule} says nothing"),
+    }
 }
 
 /// A run a test's Opus was asked to start.

@@ -4,22 +4,19 @@
 //! Feeds: what a reagent's function last returned, kept fresh under a name.
 //!
 //! A feed runs one at a time. What a run of it returned is kept if it holds
-//! to the shape the feed was set with, in the transaction that hears that
-//! the run ended; the result before it stays otherwise.
+//! to the shape the feed was set with, in the transaction that ends the run;
+//! the result before it stays otherwise.
 
 use std::sync::Arc;
 
-use arca::{
-    AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, Reaction, ReadTx, Record, Row,
-    ScopedRead, ScopedTx, Value, WriteTx,
-};
+use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
 use prima::{Class, EntryRef, Reason, Refusal, RunId, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::cards::Fact;
-use sanctum::{Admitted, Entered, Event, Grant, Source};
+use sanctum::{Admitted, Event, Grant, Source};
 
 use crate::core::feed::Binding;
 use crate::core::fire::Due;
@@ -30,10 +27,10 @@ use crate::ops::{
     FeedDelete, FeedDeleteAnswer, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer, FeedSetArgs,
     FeedValues,
 };
-use crate::runs::{Begun, Origin, RUN_ENDS, RunEnd, RunEnded};
+use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
-    ADD_FEED, ADD_RESULT, CURSORS, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, GIVEN_UP,
-    KEEP_RESULT, LAST_RESULT, OpusTables, RESULTS, SET_FEED,
+    ADD_FEED, ADD_RESULT, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, KEEP_RESULT,
+    LAST_RESULT, RESULTS, SET_FEED,
 };
 use crate::triggers::{self, Acts, Count, Kind, Last, stored};
 use crate::watch::{Look, watch};
@@ -181,7 +178,7 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
         return Ok(None);
     }
     acts.moves_on(Kind::Feed, &feed.due)?;
-    if !rows::open(rows, Some(id))?.is_empty() {
+    if !rows::open(rows, id)?.is_empty() {
         return Ok(None);
     }
     let (function, args) = (&feed.binding.function, &feed.binding.args);
@@ -218,42 +215,23 @@ fn keep(rows: &AthanorTx<'_, '_>, id: StandingId, result: &str) -> Result<(), Re
     Ok(())
 }
 
-/// Keeps what `run` returned, where it is one that a feed started as it is
-/// set now, and that returned what the feed was set for.
-fn hears(rows: &AthanorTx<'_, '_>, run: RunId) -> Result<(), Refusal> {
-    let ran = rows::run(rows, run)?.filter(|ran| ran.origin == Origin::Feed);
-    let Some((Some(id), Some(RunEnd::Completed(result)))) = ran.map(|ran| (ran.standing, ran.end))
-    else {
+/// Keeps what `run` returned as it ends so, where it is one that a feed
+/// started and that returned what the feed is set for. Whoever sets a feed
+/// otherwise stops the run it has, so one that ends was started as it is set.
+pub(crate) fn ended(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd) -> Result<(), Refusal> {
+    let RunEnd::Completed(result) = end else {
         return Ok(());
     };
-    let last = |feed: &Feed| feed.last.as_ref().and_then(|last| last.run);
-    let feed = find(rows, id)?.filter(|feed| last(feed) == Some(run));
-    let takes = |feed: Feed| feed.binding.takes(&result).is_ok();
-    match document(&result).filter(|_| feed.is_some_and(takes)) {
+    let ran = rows::run(rows, run)?;
+    let ran = ran.filter(|ran| ran.origin == Origin::Feed && ran.root == run);
+    let Some(id) = ran.and_then(|ran| ran.standing) else {
+        return Ok(());
+    };
+    let takes = |feed: Feed| feed.binding.takes(result).is_ok();
+    let feed = find(rows, id)?;
+    match document(result).filter(|_| feed.is_some_and(takes)) {
         Some(result) => keep(rows, id, &result),
         None => Ok(()),
-    }
-}
-
-/// Keeps what each run of a feed returned.
-pub(crate) struct Results(pub(crate) Opus);
-
-impl Consumer for Results {
-    type Domain = OpusTables;
-    const SPEC: ConsumerSpec = ConsumerSpec {
-        name: "opus.feed",
-        subscribes: &[RUN_ENDS],
-        cursors: CURSORS,
-        parked: GIVEN_UP,
-    };
-
-    fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
-        let Self(opus) = self;
-        let RunEnded { run } = record.read()?;
-        if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
-            hears(&tx.athanor(&grant), run)?;
-        }
-        Ok(Reaction::Done)
     }
 }
 
@@ -346,7 +324,7 @@ impl Feeds<'_> {
             let id = match before {
                 Some(before) => {
                     if !is_same {
-                        while triggers::stop(&rows, Some(before.id))? {}
+                        while triggers::stop(&rows, &rows::open(&rows, before.id)?)? {}
                         let named = before.id.to_string();
                         let named = ("standing_id", Value::Text(&named));
                         let [binding, entry, version] = said;
@@ -375,8 +353,8 @@ impl Feeds<'_> {
                     id
                 }
             };
-            opus.sanctum.standings().reenable(tx, &grant, id, None)?;
-            triggers::due_at(&rows, id, Kind::Feed, Some(rows.now().0))?;
+            let by = triggers::given_back(&opus, tx, &grant, id)?;
+            triggers::due_at(&rows, (id, by), Kind::Feed, Some(rows.now().0))?;
             Ok(FeedSetAnswer::Set { feed: id, name })
         });
         set.await

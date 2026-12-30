@@ -13,9 +13,8 @@ use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{CardId, Class, EntryId, OpName, Refusal, Seq, StandingId, ThreadRef};
-use sanctum::{Caller, Channels, Paired, Posted, RawCall, Writer, Written};
+use sanctum::{Answered, Caller, Channels, Paired, Posted, RawCall, Writer, Written};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use tokio::time::{Instant, sleep};
 
 use super::voice::Voice;
@@ -265,17 +264,14 @@ impl Bot {
         name: &'static str,
         idem: Option<String>,
         args: &impl Serialize,
-    ) -> Result<Box<RawValue>, Refusal> {
+    ) -> Result<Answered, Refusal> {
         let call = RawCall {
             idem,
             ..RawCall::of(args)?
         };
         let gate = self.voice.home.sanctum.gate();
         let answered = gate.dispatch(caller, OpName::declared(name), call).await;
-        match answered {
-            Ok(answered) => Ok(answered.answer),
-            Err(why) => Err(why.refusal().clone()),
-        }
+        answered.map_err(|why| why.refusal().clone())
     }
 
     /// What its person wrote: a stop, what is done in CYFR alone, or
@@ -323,22 +319,23 @@ impl Bot {
             self.calls(&caller, "message.send", idem, &Send { body })
                 .await
         };
-        match answer.map(|answer| read(&answer)) {
-            Ok(Some(Answer::Sent { thread, seq })) => {
+        match answer.map(|it| (read(&it.answer), it.place)) {
+            Ok((Some(Answer::Sent { thread, seq }), Some(said))) => {
                 let on = Told {
                     thread,
                     seq: Seq(seq),
                 };
-                let follows = tables::follows(store, channel, on).await;
+                let follows = tables::follows(store, channel, on, said).await;
                 follows.map_err(|_| BridgeError::Unavailable)
             }
-            Ok(Some(Answer::Idle {})) => {
+            Ok((Some(Answer::Idle {}), _)) => {
                 voice.replies(chat, NOTHING_TO_STOP);
                 Ok(())
             }
             // The thread itself says so.
-            Ok(Some(Answer::Stopped {})) => Ok(()),
-            Ok(None) => {
+            Ok((Some(Answer::Stopped {}), _)) => Ok(()),
+            // Whatever was sent is written down.
+            Ok((Some(Answer::Sent { .. }) | None, _)) => {
                 voice.replies(chat, NOT_KNOWN);
                 Ok(())
             }

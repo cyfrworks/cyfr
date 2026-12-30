@@ -11,7 +11,7 @@ use prima::digest::Digest;
 use prima::op::Fresh;
 use prima::secret::eq_ct;
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, Stage, StandingId};
+use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, Revision, Stage, StandingId};
 
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
@@ -82,6 +82,7 @@ pub(crate) const NO_SIGNING_SECRET: Refusal = Refusal::new(
 pub struct StandingLive<'x> {
     person: PersonId,
     kind: StandingKind,
+    revision: Revision,
     grant: AthanorGrant<'x>,
 }
 
@@ -93,6 +94,11 @@ impl<'x> StandingLive<'x> {
     /// What it is, and by that the most it does whatever its person may.
     pub fn kind(&self) -> StandingKind {
         self.kind
+    }
+
+    /// Which of its own revisions acts here (`Standings::acting`).
+    pub fn revision(&self) -> Revision {
+        self.revision
     }
 
     /// Their athanor.
@@ -192,13 +198,28 @@ impl Standings {
     /// read here.
     pub fn hold<'x>(&self, tx: &WriteTx<'x>, id: StandingId) -> Result<StandingLive<'x>, Refusal> {
         let core = &self.core;
-        let (found, kind) = core.judge.hold(&core.rows(tx), id)?;
+        let rows = core.rows(tx);
+        let (found, kind) = core.judge.hold(&rows, id)?;
+        let revision = core.judge.acting(&rows, id)?;
+        let revision = revision.ok_or(NOBODY.at(Stage::Whose))?;
         let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
         Ok(StandingLive {
             person: found.person,
             kind,
+            revision,
             grant,
         })
+    }
+
+    /// The revision of the standing `id` while it acts in `tx`, and none once
+    /// it does not. One that was suspended and given back since acts by a
+    /// later one: whoever keeps what was made by it keeps this too, and what is
+    /// of an earlier one is of a right that was gone in between. It is no
+    /// right itself, and is told of a person who waits for their account as of
+    /// anyone.
+    pub fn acting(&self, tx: &WriteTx<'_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        let core = &self.core;
+        core.judge.acting(&core.rows(tx), id)
     }
 }
 
@@ -397,6 +418,9 @@ pub(crate) trait Acting: Send + Sync {
     /// found now, and what it is (`Standings::hold`).
     fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal>;
 
+    /// Its revision, if it acts (`Standings::acting`).
+    fn acting(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal>;
+
     /// Makes a standing of `owner`'s (`Standings::mint`).
     fn mint(
         &self,
@@ -457,6 +481,20 @@ impl Acting for Live {
         let found = whose(rows, athanor.person, Some(id))?;
         crate::people::unpaused(rows, athanor.person, Some(id))?;
         Ok((found, row.kind))
+    }
+
+    fn acting(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        let Some(row) = rows.standing(id)? else {
+            return Ok(None);
+        };
+        let Some(athanor) = rows.athanor(row.athanor)? else {
+            return Ok(None);
+        };
+        match whose(rows, athanor.person, Some(id)) {
+            Ok(_) => Ok(Some(Revision(row.rev))),
+            Err(why) if why.class == Class::Unauthenticated => Ok(None),
+            Err(why) => Err(why),
+        }
     }
 
     fn mint(

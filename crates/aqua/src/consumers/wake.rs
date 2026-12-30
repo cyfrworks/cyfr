@@ -38,19 +38,17 @@ impl Consumer for Wake {
         if record.is(ACTED) {
             return used(engine, (tx, &rows), record);
         }
-        let (standing, thread, surface, note) = if record.is(SCHEDULE_FIRED) {
-            let ScheduleFired {
-                schedule, thread, ..
-            } = record.read()?;
-            let note = engine.opus.schedules().note(&rows, schedule)?;
-            (schedule, thread, "schedule", note)
+        let (standing, surface) = if record.is(SCHEDULE_FIRED) {
+            let ScheduleFired { schedule, .. } = record.read()?;
+            (schedule, "schedule")
         } else {
-            let WebhookReceived { webhook, thread } = record.read()?;
-            let note = engine.opus.webhooks().note(&rows, webhook)?;
-            (webhook, thread, "webhook", note)
+            let WebhookReceived { webhook } = record.read()?;
+            (webhook, "webhook")
         };
+        let note = engine.opus.take_note(tx, &rows, record)?;
         // What fired acts for its person still, or it begins nothing: a
-        // standing that was suspended since starts no turn.
+        // standing that was suspended since starts no turn, though it was given
+        // back.
         let live = match engine.sanctum.standings().hold(tx, standing) {
             Ok(live) => live,
             Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
@@ -58,8 +56,8 @@ impl Consumer for Wake {
             }
             Err(_) => return Ok(Reaction::Done),
         };
-        // It may have been changed, and its thread thrown away, since.
-        let Some(note) = note.filter(|_| Threads::get(&rows, thread).is_ok()) else {
+        // It may have been paused, and its thread thrown away, since.
+        let Some(note) = note.filter(|note| Threads::get(&rows, note.thread).is_ok()) else {
             return Ok(Reaction::Done);
         };
         let key = format!(
@@ -75,8 +73,8 @@ impl Consumer for Wake {
             key: &key,
             read: &ScopeSet::new(),
         };
-        messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
-        let next = engine.turns(tx, &rows).begin(thread)?;
+        messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
+        let next = engine.turns(tx, &rows).begin(note.thread)?;
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }

@@ -545,8 +545,6 @@ async fn a_page_is_sent_each_result_a_feed_keeps() {
     resident(&home.sanctum, home.me).await;
     let feed = feeds(&home, counts("many")).await.unwrap();
     let driver = drives(&home).await;
-    let (_canceller, keeping) = home.tasks.take("opus.feed").unwrap();
-    let keeping = tokio::spawn(keeping);
     let subject = |args: Value| RawSubject(to_raw_value(&args).unwrap().into());
     let opens = async |args: Value, after| {
         let caller = person(home.me);
@@ -608,7 +606,6 @@ async fn a_page_is_sent_each_result_a_feed_keeps() {
     assert_eq!((it.function.as_str(), it.every_minutes), ("api#fetch", 15));
     assert!(it.last.as_ref().is_some_and(|last| last.run.is_some()));
     driver.abort();
-    keeping.abort();
 }
 
 /// Each kind is listed and ended by its own operations and by no other's, a
