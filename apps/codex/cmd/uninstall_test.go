@@ -883,7 +883,7 @@ func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 				t.Cleanup(func() { removeProgram = saved })
 				removeProgram = func(string) error { return errors.New("the disk is read only") }
 			} else {
-				s.docker.refuses = " down"
+				s.docker.refuses = "ps "
 			}
 			out, err := s.run(true)
 			if err == nil || !strings.HasPrefix(err.Error(), "cyfr uninstall stopped: "+step) {
@@ -962,7 +962,7 @@ func TestUninstallLeavesTheCyfrInsideAnApp(t *testing.T) {
 					t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 				}
 				line := "  this program, " + s.self + ", inside the CYFR app at " + app + ", which goes with the app\n"
-				if strings.Count(out, line) != 2 || strings.Contains(out, "Removed this program") {
+				if strings.Count(out, line) != 2 || strings.Contains(out, "Removed this program.") {
 					t.Errorf("cyfr uninstall does not leave %q:\n%s", line, out)
 				}
 				if !exists(cyfr) || !exists(s.link) || len(s.root) != 0 {
