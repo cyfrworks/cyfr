@@ -812,6 +812,16 @@ async fn a_server_at_an_address_nobody_may_reach_is_asked_nothing() {
     assert_eq!(home.sent()[0].1, format!("{}:443", public()));
 }
 
+/// The credential of these tests for a server that is reached without TLS.
+fn in_the_clear() -> VaultEntry {
+    let over_http = Destination {
+        scheme: Scheme::Http,
+        port: 8_080,
+        ..only("tools.lan", None)
+    };
+    entry(1, true, over_http)
+}
+
 #[tokio::test]
 async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
     let private = "10.0.0.7".parse().unwrap();
@@ -819,18 +829,7 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         Hosts::default().at("tools.lan", private),
         listed(&["tools.lan"]),
     );
-    let over_http = Destination {
-        scheme: Scheme::Http,
-        port: 8_080,
-        ..only("tools.lan", None)
-    };
-    home.rights.keep(
-        home.me,
-        VaultEntry {
-            entry: home.key,
-            ..entry(1, true, over_http)
-        },
-    );
+    home.rights.keep(home.me, in_the_clear());
     home.has("github", "http://tools.lan:8080/mcp", json!([]))
         .await;
     let (url, address, _) = home.sent().remove(0);
@@ -838,6 +837,45 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
         (url.as_str(), address.as_str()),
         ("http://tools.lan:8080/mcp", "10.0.0.7:8080")
     );
+}
+
+/// The host of a server that is reached without TLS may lead to a public
+/// address by the time it is asked. Nothing is sent there, with a credential or
+/// without: what is asked of it would cross the network in the clear.
+#[tokio::test]
+async fn nothing_is_sent_in_the_clear_to_a_public_address() {
+    const PLAIN: &str = "http://tools.lan:8080/mcp";
+    let private = "10.0.0.7".parse().unwrap();
+    let home = Home::on(
+        Hosts::default().at("tools.lan", public()),
+        listed(&["tools.lan"]),
+    );
+    home.rights.keep(home.me, in_the_clear());
+    for (server, at) in [
+        ("signed", home.at(PLAIN)),
+        ("open", json!({ "url": { "url": PLAIN } })),
+    ] {
+        home.connects(json!({ "server": server, "at": at }))
+            .await
+            .unwrap();
+        home.round().await;
+        let stands = home.stands(home.me, server).await;
+        assert_eq!(
+            (&stands["state"], &stands["reason"]),
+            (
+                &json!("failing"),
+                &json!("The server is at an address CYFR does not send to.")
+            )
+        );
+    }
+    assert!(home.sent().is_empty() && home.hosts.outside().sent().is_empty());
+
+    // Of several it goes to the private one, whichever is found first.
+    let both = Hosts::default().at("tools.lan", public());
+    let home = Home::on(both.at("tools.lan", private), listed(&["tools.lan"]));
+    home.rights.keep(home.me, in_the_clear());
+    home.has("github", PLAIN, json!([])).await;
+    assert_eq!(home.sent().remove(0).1, "10.0.0.7:8080");
 }
 
 #[tokio::test]

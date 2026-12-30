@@ -138,8 +138,9 @@ impl Opus {
         if at.is_empty() {
             return Err(NOT_FOUND);
         }
-        let address = self.egress.pick(to.name(), at).ok_or(NOT_REACHED)?;
-        Ok(SocketAddr::new(address, to.port))
+        let is_over_tls = to.scheme == "https";
+        let address = self.egress.pick_server(is_over_tls, to.name(), at);
+        Ok(SocketAddr::new(address.ok_or(NOT_REACHED)?, to.port))
     }
 
     /// What carries messages to `server`, for whoever `whose` is.
