@@ -205,6 +205,10 @@ func (r *runs) does(ctx context.Context, kind, about, from string, public ed2551
 		if !homes.IsID(about) || q.Opening < 0 || q.Opening >= homesock.Greatest {
 			return nothing
 		}
+		// Whatever is said of a credential is of an epoch, and leaves room for the next.
+		if kind != asksRelease && (q.Epoch <= 0 || q.Epoch >= store.MostEpoch) {
+			return reply{Is: failed, Why: "it is of an epoch that there is none of"}
+		}
 	default:
 		return nothing
 	}
@@ -270,7 +274,7 @@ func (r *runs) isOthers(home, from string, shown [][]byte) (kept, is bool, err e
 // provisions has the home be known here by the credential. That it is to be is on the
 // disk first, and then the credential is, before it is answered.
 func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) reply {
-	if !locusdir.IsSecret(string(q.Secret)) || !q.isBounded() || q.Epoch <= 0 || q.Epoch >= homesock.Greatest {
+	if !locusdir.IsSecret(string(q.Secret)) || !q.isBounded() {
 		return reply{Is: failed, Why: "it is no credential, or for no room that there may be"}
 	}
 	// A home of this node's own keeps what it has here itself (store.ErrOwn).

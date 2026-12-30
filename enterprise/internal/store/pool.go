@@ -31,6 +31,22 @@ type Credential struct {
 	Opening int64
 }
 
+// MostEpoch is later than any epoch that is said of a home's credential, by any node. What this
+// node counts on by itself, as a home changes hands, has room above it, and so has the number
+// in the text that says it.
+const MostEpoch = 1 << 52
+
+// last is the epoch that the word of another node than c.By has to be later than, as the home
+// comes to be known by that one's. It is c's own, by which nothing that was heeded before is
+// taken for what is now. One that leaves no later one was said by a node that is not to be
+// relied on, and says nothing to the next: the count begins anew.
+func (c Credential) last() int64 {
+	if c.Epoch >= MostEpoch-1 {
+		return 0
+	}
+	return c.Epoch
+}
+
 // Behind is of what is said of a home's credential by an epoch that is no later
 // than the last that was heeded.
 type Behind struct{ Epoch int64 }
@@ -150,10 +166,16 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 		if err != nil {
 			return err
 		}
-		if c.Epoch <= was.Epoch {
-			return &Behind{was.Epoch}
+		last, opening := was.Epoch, max(was.Opening, c.Opening)
+		if was.By != c.By {
+			last = was.last()
+		} else if was.begins() {
+			opening = c.Opening
 		}
-		_, err = tx.Exec(written, c.Home, c.Node, c.By, c.Epoch, c.Live, max(was.Opening, c.Opening))
+		if c.Epoch <= last {
+			return &Behind{last}
+		}
+		_, err = tx.Exec(written, c.Home, c.Node, c.By, c.Epoch, c.Live, opening)
 		return err
 	})
 	if err == nil && own {
@@ -259,23 +281,32 @@ func (s *Store) Unbind(home, node, to string) (was Credential, err error) {
 }
 
 // Rebind writes down that a home is known at this node, node, by the word of the node to
-// from now on, whoever's it was: this node's operator says so. It is of a later epoch than
-// any that was heeded, and is no more live than Unbind left it. It is ErrUntrusted for a
-// node that is not trusted, ErrUnknown for a home that was never known here, and ErrOwn
-// for one of this node's own. One that is another node's yet is that one's alone.
+// from now on, whoever's it was: this node's operator says so. What is said of it is counted
+// anew by that, so that no node before has a say in it by the number it left. Of the opening
+// that was heard of last that is so once the node to has said one (begins): no handover that it
+// signed before counts meanwhile. It is no more live than Unbind left it. One that is known by
+// to's word already stays as it is, unless its epoch leaves no later one.
+//
+// It is ErrUntrusted for a node that is not trusted, ErrUnknown for a home that was never known
+// here, and ErrOwn for one of this node's own. One that is another node's yet is that one's
+// alone.
 func (s *Store) Rebind(home, node, to string) error {
 	return s.write(func(tx *sql.Tx) error {
 		was, err := boundTo(tx, home, node, to)
-		if err != nil || was.By == to {
+		if err != nil || was.By == to && was.last() == was.Epoch {
 			return err
 		}
-		if was.Live {
+		if was.Live && was.By != to {
 			return errors.New("the home may be known here still")
 		}
-		_, err = tx.Exec(written, home, node, to, was.Epoch+1, false, was.Opening)
+		_, err = tx.Exec(written, home, node, to, 1, was.Live, was.Opening)
 		return err
 	})
 }
+
+// begins is whether the home is known by c.By's word since the operator said so, and nothing was
+// heard of that one yet.
+func (c Credential) begins() bool { return c.Epoch == 1 && !c.Live }
 
 // Bind is Rebind of a home of which nothing is written down here, and something is kept.
 func (s *Store) Bind(home, node, to string) error {

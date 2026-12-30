@@ -6,11 +6,16 @@ package place
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 )
@@ -29,7 +34,18 @@ func machine(t *testing.T) (*Machine, func(path, text string)) {
 	puts("proc/meminfo", "MemTotal:       67108864 kB\nMemFree:         1048576 kB\nMemAvailable:   41943040 kB\nBuffers:               0 kB\n")
 	puts("proc/1/comm", "systemd\n")
 	puts("proc/self/comm", "firecracker\n") // It is no process's number.
+	opens(t, m, 1, "/dev/null")
 	return m, puts
+}
+
+// opens has the process have these open.
+func opens(t *testing.T, m *Machine, pid int, what ...string) {
+	t.Helper()
+	at := filepath.Join(m.Proc, strconv.Itoa(pid), "fd")
+	must(t, os.MkdirAll(at, 0o700))
+	for i, one := range what {
+		must(t, os.Symlink(one, filepath.Join(at, strconv.Itoa(i))))
+	}
 }
 
 func TestAMachineIsMeasuredByWhatIsOnIt(t *testing.T) {
@@ -56,7 +72,14 @@ func TestAMachineIsMeasuredByWhatIsOnIt(t *testing.T) {
 	puts("proc/200/statm", fmt.Sprintf("%d %d 1 1 0 1 0\n", 8*gib/page, 2*gib/page))
 	puts("proc/201/comm", "firecracker\n")
 	puts("proc/201/statm", fmt.Sprintf("%d %d 1 1 0 1 0\n", 8*gib/page, gib/page))
+	opens(t, m, 200, "/dev/null", "/dev/kvm", hasOne, "anon_inode:kvm-vcpu:0")
+	opens(t, m, 201, hasOne)
 	puts("proc/202/comm", "firecracker-not\n")
+	opens(t, m, 202, hasOne)
+	// It calls itself so, and has the device open at the most.
+	puts("proc/204/comm", "firecracker\n")
+	puts("proc/204/statm", fmt.Sprintf("%d %d 1 1 0 1 0\n", 32*gib/page, 32*gib/page))
+	opens(t, m, 204, "/dev/kvm", "/tmp/"+hasOne, "anon_inode:[eventfd]")
 	must(t, os.MkdirAll(filepath.Join(m.Proc, "203"), 0o700)) // It has just ended.
 	is("two run", func(m *Measured) { m.KVM, m.Active = true, 2 })
 	m.Memory = 16 * gib
@@ -99,9 +122,15 @@ func TestAMachineThatCannotBeMeasuredIsNot(t *testing.T) {
 		"no number": func(_ *Machine, puts func(string, string)) {
 			puts("proc/meminfo", "MemTotal: lots\nMemAvailable: 1 kB\n")
 		},
-		"one that runs and has no number": func(_ *Machine, puts func(string, string)) {
+		"one that runs and has no number": func(m *Machine, puts func(string, string)) {
 			puts("proc/9/comm", "firecracker\n")
 			puts("proc/9/statm", "x")
+			puts("proc/9/fd/3", "")
+			must(t, errors.Join(os.Remove(filepath.Join(m.Proc, "9/fd/3")), os.Symlink(hasOne, filepath.Join(m.Proc, "9/fd/3"))))
+		},
+		"one that is not to be looked into": func(_ *Machine, puts func(string, string)) {
+			puts("proc/9/comm", "firecracker\n")
+			puts("proc/9/fd", "")
 		},
 		"a home's disks that are a link": func(m *Machine, _ func(string, string)) {
 			must(t, os.Symlink(t.TempDir(), filepath.Join(m.Locus.Folder, "private/kept", home)))
@@ -130,4 +159,69 @@ func TestAContainerThatDoesNotSeeTheMachineSaysSo(t *testing.T) {
 	if m.Sees() == nil {
 		t.Error("nobody knows, and it is taken to see")
 	}
+	// It sees them, and is not let look into any.
+	must(t, errors.Join(os.Symlink(firstNamespace, at), os.RemoveAll(filepath.Join(m.Proc, "1/fd"))))
+	if err := m.Sees(); err == nil || !strings.Contains(err.Error(), "SYS_PTRACE") {
+		t.Errorf("it looks into none: %v", err)
+	}
+}
+
+// On this very machine: a process that calls itself as those of virtual machines are is none,
+// and takes nothing off the room for them. One that has a virtual machine of the kernel's is
+// one, where this machine runs any.
+func TestWhatOnlyCallsItselfAVirtualMachineIsNone(t *testing.T) {
+	m := &Machine{Proc: "/proc"}
+	own, err := os.Executable()
+	must(t, err)
+	program := filepath.Join(t.TempDir(), monitor)
+	must(t, os.Symlink(own, program))
+	for what, has := range map[string]bool{"it has the name alone": false, "it has one": true} {
+		device, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+		if has && err != nil {
+			t.Logf("this machine runs no virtual machine: %v", err)
+			continue
+		} else if err == nil {
+			_ = device.Close()
+		}
+		before, used, err := m.active()
+		must(t, err)
+		cmd := exec.Command(program)
+		cmd.Env = append(os.Environ(), actsAs+"="+strconv.FormatBool(has))
+		in, err := cmd.StdinPipe()
+		must(t, err)
+		out, err := cmd.StdoutPipe()
+		must(t, errors.Join(err, cmd.Start()))
+		if _, err := out.Read(make([]byte, 1)); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		after, by, err := m.active()
+		must(t, err)
+		if want := before + map[bool]int64{true: 1}[has]; after != want || !has && by != used {
+			t.Errorf("%s: %d run and have %d bytes, after %d and %d", what, after, by, before, used)
+		}
+		must(t, errors.Join(in.Close(), cmd.Wait()))
+	}
+}
+
+// actsAs has the test's own program be a process that has a virtual machine, or none, until
+// its input ends.
+const actsAs = "CYFR_ACTS_AS_MACHINE"
+
+func TestMain(m *testing.M) {
+	has, is := os.LookupEnv(actsAs)
+	if !is {
+		os.Exit(m.Run())
+	}
+	if has == "true" {
+		device, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+		if err != nil {
+			os.Exit(1)
+		}
+		const create = 0xae01 // KVM_CREATE_VM
+		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, device.Fd(), create, 0); errno != 0 {
+			os.Exit(1)
+		}
+	}
+	_, _ = os.Stdout.Write([]byte("."))
+	_, _ = io.ReadAll(os.Stdin)
 }

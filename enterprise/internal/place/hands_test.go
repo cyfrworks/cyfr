@@ -1116,13 +1116,12 @@ func TestAnOperatorSaysWhoseAHomeIsWhereNoNodeCan(t *testing.T) {
 	old := a.opened(home)
 	a.sees()
 	old.is("it is open", old.place(question{node: k.self}), placed, k)
-	live := k.credential(home, k)
 	began := time.Now()
 	must(t, k.Rebind(t.Context(), home, b.self))
 	if took := time.Since(began); took < locusdir.GoneWithin-100*time.Millisecond {
 		t.Errorf("it took %s, and its Locus has longer to end what it had", took)
 	}
-	if is := k.credential(home, k); is.By != b.self || is.Live || is.Epoch <= live.Epoch || k.knows(home) != "" || !k.isKept(home) {
+	if is := k.credential(home, k); is.By != b.self || is.Live || is.Epoch != 1 || k.knows(home) != "" || !k.isKept(home) {
 		t.Errorf("it is written down as %+v, and known by %q", is, k.knows(home))
 	}
 	if all, _, _ := k.runs.reserved(""); all != 0 {
@@ -1162,4 +1161,54 @@ func TestAHomeIsRemovedThatWasAtANodeWhichIsGoneForGood(t *testing.T) {
 	}
 	must(t, a.Pool.Untrust(t.Context(), k.self))
 	must(t, a.Forget(t.Context(), home))
+}
+
+// A node says of its home an epoch that there is none of, in whatever it says: nothing is
+// written down of it, and nothing done. It says the greatest there is, and is lost: the home is
+// another's by the word of this node's operator, who has it placed here and what it keeps
+// deleted. No other node has a say in that by what it said before.
+func TestNoNodeHasASayInWhoseAHomeIsAfterIt(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	was := k.credential(home, k)
+	says := func(kind string, epoch int64) string {
+		t.Helper()
+		text, err := a.says(k.self, kind, home, ask{Once: "x", Epoch: epoch, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+		must(t, err)
+		is, err := a.sent(k, text)
+		must(t, err)
+		return is.Is
+	}
+	for _, kind := range []string{asksProvision, asksReserve, asksRevoke, asksForget} {
+		for _, epoch := range []int64{-1 << 63, -1, 0, store.MostEpoch, 1<<53 - 1, 1<<63 - 1} {
+			if is := says(kind, epoch); is != failed || k.credential(home, k) != was || k.knows(home) != "" || !k.isKept(home) {
+				t.Errorf("%s of epoch %d is answered %s, and it is %+v", kind, epoch, is, k.credential(home, k))
+			}
+		}
+	}
+	if is := says(asksRevoke, store.MostEpoch-1); is != done {
+		t.Errorf("the greatest there is: %s", is)
+	}
+	// The node itself says nothing later, and is told what does.
+	a.sees()
+	asks := a.opened(home)
+	asks.is("its own node", asks.place(question{node: k.self}), unavailable, nil)
+	a.over(asks.opening)
+	if err := a.erases(t.Context(), seat{home, k.self}); err == nil || !strings.Contains(err.Error(), "`cyfr-hostd node rebind "+home+" "+a.self+"`") {
+		t.Errorf("why it is not deleted: %v", err)
+	}
+	b := begins(t, "b", 0)
+	b.has(home)
+	trust(t, b, k)
+	must(t, k.Rebind(t.Context(), home, b.self))
+	b.sees()
+	asks = b.opened(home)
+	asks.is("the one that the operator names", asks.place(question{node: k.self}), placed, k)
+	b.over(asks.opening)
+	b.settle(t.Context())
+	defer k.passes()()
+	must(t, b.Forget(t.Context(), home))
+	if k.isKept(home) {
+		t.Error("what it keeps is there still")
+	}
 }

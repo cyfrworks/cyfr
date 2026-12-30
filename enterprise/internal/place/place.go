@@ -641,8 +641,8 @@ func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws 
 				continue
 			}
 		case is.Is == behind:
-			if is.Epoch <= 0 || is.Epoch >= homesock.Greatest {
-				return is, 0, errors.New("it says that it heard an epoch that there is none of")
+			if is.Epoch <= 0 || is.Epoch >= store.MostEpoch-1 {
+				return is, 0, fmt.Errorf("it says that it heard epoch %d, after which there is none: `cyfr-hostd node rebind %s %s`, typed there, has it count anew", is.Epoch, home, p.self)
 			}
 			if behinds++; behinds < 2 {
 				continue

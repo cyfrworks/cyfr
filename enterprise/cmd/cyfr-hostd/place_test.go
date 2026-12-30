@@ -60,7 +60,7 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	// What runs on this very machine is nobody's here.
 	machine := t.TempDir()
 	if err := errors.Join(os.WriteFile(filepath.Join(machine, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
-		os.MkdirAll(filepath.Join(machine, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(machine, "self/ns/pid")), os.Mkdir(filepath.Join(machine, "9"), 0o700)); err != nil {
+		os.MkdirAll(filepath.Join(machine, "self/ns"), 0o700), os.MkdirAll(filepath.Join(machine, "1/fd"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(machine, "self/ns/pid")), os.Mkdir(filepath.Join(machine, "9"), 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(procOf, machine)
@@ -191,7 +191,7 @@ func machine(t *testing.T) {
 	t.Helper()
 	at := t.TempDir()
 	if err := errors.Join(os.WriteFile(filepath.Join(at, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
-		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid"))); err != nil {
+		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.MkdirAll(filepath.Join(at, "1/fd"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid"))); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(procOf, at)

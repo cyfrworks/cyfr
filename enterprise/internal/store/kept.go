@@ -147,7 +147,7 @@ func (s *Store) comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]
 	if err := s.unknown(home); err != nil || was.By == "" {
 		return err
 	}
-	_, err = tx.Exec(written, home, node, from, was.Epoch+1, false, was.Opening)
+	_, err = tx.Exec(written, home, node, from, was.last()+1, false, was.Opening)
 	return err
 }
 
@@ -194,8 +194,8 @@ func (s *Store) unknown(home string) error {
 // known here by another's word the next is the first, and nothing is written.
 func (s *Store) Follows(home, node, to string, last int64) error {
 	return s.write(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, live = 0, epoch = epoch + 1, opening = max(opening, ?4)
-			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR opening < ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
+		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, live = 0, epoch = CASE WHEN epoch < ?5 THEN epoch + 1 ELSE 1 END, opening = max(opening, ?4)
+			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR opening < ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last, MostEpoch-1)
 		return err
 	})
 }

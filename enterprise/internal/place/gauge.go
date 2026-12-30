@@ -45,8 +45,11 @@ type Machine struct {
 }
 
 const (
-	// monitor is what the process of each virtual machine is called.
+	// monitor is what the process of each virtual machine is called. Any process may call
+	// itself so, and hasOne is what the kernel calls what each has open that has a virtual
+	// machine: no process has that but by the device that runs them.
 	monitor = "firecracker"
+	hasOne  = "anon_inode:kvm-vm"
 	// firstNamespace is the kernel's number of the process namespace that all others
 	// are in (PROC_PID_INIT_INO).
 	firstNamespace = "pid:[4026531836]"
@@ -55,8 +58,8 @@ const (
 	manifests, machines = "manifests", "machines"
 )
 
-// Sees fails unless this process sees all that runs on the machine: one that does not
-// would find no virtual machine where there are some.
+// Sees fails unless this process sees all that runs on the machine, and what each has open:
+// one that does not would find no virtual machine where there are some.
 func (m *Machine) Sees() error {
 	is, err := os.Readlink(filepath.Join(m.Proc, "self/ns/pid"))
 	if err != nil {
@@ -64,6 +67,10 @@ func (m *Machine) Sees() error {
 	}
 	if is != firstNamespace {
 		return errors.New("this cyfr-hostd is in a container that does not show it what runs on the machine: start that with the machine's own processes (--pid host)")
+	}
+	// The first process of the machine is nobody's to look into but who may into each.
+	if _, err := os.ReadDir(filepath.Join(m.Proc, "1/fd")); err != nil {
+		return fmt.Errorf("this cyfr-hostd is not let see what the processes of the machine have open, by which a virtual machine is known: start its container with --cap-add SYS_PTRACE, and with --security-opt apparmor=unconfined where the machine has AppArmor: %w", err)
 	}
 	return nil
 }
@@ -158,6 +165,13 @@ func (m *Machine) active() (count, bytes int64, err error) {
 		if strings.TrimSpace(string(called)) != monitor {
 			continue
 		}
+		is, err := isMachine(filepath.Join(proc.Name(), name, "fd"))
+		if gone(err) || err == nil && !is {
+			continue
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("whether a process that is called %s has a virtual machine: %w", monitor, err)
+		}
 		has, err := os.ReadFile(filepath.Join(proc.Name(), name, "statm"))
 		if gone(err) {
 			continue
@@ -173,6 +187,25 @@ func (m *Machine) active() (count, bytes int64, err error) {
 		bytes += resident * int64(os.Getpagesize())
 	}
 	return count, bytes, nil
+}
+
+// isMachine is whether a process has a virtual machine, by the folder of what it has open. One
+// that has none yet, or no more, has the memory of any other process, and counts as that.
+func isMachine(open string) (bool, error) {
+	all, err := os.ReadDir(open)
+	for _, one := range all {
+		to, err := os.Readlink(filepath.Join(open, one.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // It is open no more.
+		}
+		if err != nil {
+			return false, err
+		}
+		if to == hasOne {
+			return true, nil
+		}
+	}
+	return false, err
 }
 
 // asleep is how many virtual machines are on the disk alone, and how much they have
