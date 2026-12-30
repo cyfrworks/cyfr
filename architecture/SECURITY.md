@@ -97,7 +97,7 @@ An administrator may archive a denied person's athanor, view its byte size, and 
 
 ### 2.3 When a person leaves
 
-Removing or denying a person commits one atomic transaction that ends all of their sessions, device admissions, shared-thread seats, open cards, and shares, and suspends all of their standings. Any two-person pair thread they belonged to closes, as does any group thread left empty. Their athanor is archived and remains sealed. Messages, artifacts, and whatever they drew on a shared canvas stay in those threads; any shared credentials or schedules others depended on stop immediately, and another member must set up replacements.
+Removing or denying a person commits one atomic transaction that ends all of their sessions, device admissions, shared-thread seats, open cards, and shares, and suspends all of their standings. What others shared with them by name ends with it, for good: let in again, they have what they are given from then on. What is shared with a thread or with everyone stays, for those who are there. Any two-person pair thread they belonged to closes, as does any group thread left empty. Their athanor is archived and remains sealed. Messages, artifacts, and whatever they drew on a shared canvas stay in those threads; any shared credentials or schedules others depended on stop immediately, and another member must set up replacements.
 
 ## 3. Witness types
 

@@ -118,7 +118,8 @@ impl Lending<'_> {
     /// goes. It holds for all of that, as its person reads it, and for what is
     /// lent as they named, entered and narrowed it, at the revision of its
     /// share, for everybody who sits in a thread it is or was lent to, named or
-    /// not, and since they sit there themselves. Fails for what is lent to
+    /// not, since they sit there themselves, and for one person as they were let
+    /// in. Fails for what is lent to
     /// nobody however it is signed.
     fn shown(
         &self,
@@ -134,6 +135,11 @@ impl Lending<'_> {
                 .thread(thread)?
                 .is_some_and(|row| row.kind == ThreadKind::Group);
         }
+        // Whoever went and came back since is let in at another revision.
+        let known = match self.audience {
+            Audience::Person(person) => rows.person(person)?.map(|row| row.rev),
+            Audience::Thread(_) | Audience::Everyone => None,
+        };
         let (revision, since) = (self.by.map(|it| it.revision), seat.map(|it| it.since));
         let what = called::credential(rows, &row)?;
         let with = whom(rows, self.audience, person)?;
@@ -162,7 +168,7 @@ impl Lending<'_> {
                 _ => None,
             })
         });
-        let kept = (deck::bound(&row)?, &row.name, revision, since);
+        let kept = (deck::bound(&row)?, &row.name, revision, since, known);
         let stands = Stands::of(said, &(kept, &what, &with, now?, before?))?;
         let lent = if self.by.is_some() {
             "share"
