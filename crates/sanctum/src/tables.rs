@@ -263,13 +263,15 @@ arca::statements! { SanctumTables;
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
-    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE decision_id = :decision_id";
-    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
-    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
+    DECISION = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE decision_id = :decision_id";
+    DECISION_OF = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND place < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY place DESC LIMIT :limit";
     DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
-    LAST_DECISION = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE id = 1";
-    SET_LAST_DECISION = update sanctum_decision_places set "last = :last" where "id = 1";
-    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more);
+    // Under a person's id their own, and under none the home's.
+    LAST_PLACE = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE person_id = :person_id";
+    ADD_PLACE = insert sanctum_decision_places (person_id, last);
+    SET_PLACE = update sanctum_decision_places set "last = :last" where "person_id = :person_id";
+    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more);
     SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, came_to = :came_to, read_scopes = :read_scopes" where "decision_id = :decision_id";
     DROP_DECISION = delete sanctum_decisions where "decision_id = :decision_id";
 
@@ -1033,6 +1035,7 @@ impl Record for DecisionRow {
         Ok(Self {
             id: read.number("decision_id")?,
             person: read.parsed("person_id", PersonId::parse)?,
+            place: read.number("place")?,
             actor: read.maybe_text("actor")?.map(str::to_owned),
             named: read.text("named")?.to_owned(),
             stream: read.flag("stream")?,
@@ -1053,10 +1056,16 @@ impl Record for DecisionRow {
     }
 }
 
+/// Whose number it is: the home's own is nobody's.
+fn place_of(person: Option<PersonId>) -> Bound {
+    text(person.map_or_else(String::new, |person| person.to_string()))
+}
+
 fn decision(row: &DecisionRow) -> Binds {
     Binds(vec![
         ("decision_id", number(row.id)),
         ("person_id", text(row.person)),
+        ("place", number(row.place)),
         ("actor", maybe(row.actor.as_ref(), text)),
         ("named", text(&row.named)),
         ("stream", flag(row.stream)),
@@ -1972,7 +1981,7 @@ impl Rows<'_, '_> {
         self.one(DECISION_OF, binds)
     }
 
-    /// The decisions of `person`'s calls before `before`, the newest first
+    /// The decisions of `person`'s calls before their own `before`, the newest first
     /// and `limit` at most: of the operation `named` where one is, and of
     /// that outcome where one is.
     pub(crate) fn decisions_before(
@@ -2005,9 +2014,11 @@ impl Rows<'_, '_> {
     }
 
     /// The last number a decision was given, whether or not that is kept
-    /// still.
-    pub(crate) fn last_decision(&self) -> Kept<u64> {
-        self.counted::<DECISION_ID>(LAST_DECISION)
+    /// still: the home's, or the one of `person` alone.
+    pub(crate) fn last_decision(&self, person: Option<PersonId>) -> Kept<Option<u64>> {
+        let of = Binds(vec![("person_id", place_of(person))]);
+        let last: Option<Counted<DECISION_ID>> = self.one(LAST_PLACE, of)?;
+        Ok(last.map(|last| last.0))
     }
 }
 
@@ -2629,17 +2640,29 @@ impl RowsMut<'_, '_> {
     /// Writes `row` down under a number of its own, which no decision had
     /// before it, and gives it that.
     pub(crate) fn add_decision(&self, row: &mut DecisionRow) -> Kept<()> {
-        row.id = self.last_decision()? + 1;
-        self.run(SET_LAST_DECISION, Binds(vec![("last", number(row.id))]))?;
+        row.id = self.next_decision(None)?;
+        row.place = self.next_decision(Some(row.person))?;
         self.run(ADD_DECISION, decision(row))
+    }
+
+    /// The next number of the home's, or of `person`'s, which is given to no
+    /// other.
+    fn next_decision(&self, person: Option<PersonId>) -> Kept<u64> {
+        let last = self.last_decision(person)?;
+        let next = last.unwrap_or_default() + 1;
+        let place = Binds(vec![
+            ("person_id", place_of(person)),
+            ("last", number(next)),
+        ]);
+        self.run(if last.is_some() { SET_PLACE } else { ADD_PLACE }, place)?;
+        Ok(next)
     }
 
     /// Gives a decision's number to none. It changes a row, and says nothing of
     /// anyone.
     #[cfg(feature = "testkit")]
     pub(crate) fn skip_decision(&self) -> Kept<()> {
-        let next = self.last_decision()? + 1;
-        self.run(SET_LAST_DECISION, Binds(vec![("last", number(next))]))
+        self.next_decision(None).map(drop)
     }
 
     pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {

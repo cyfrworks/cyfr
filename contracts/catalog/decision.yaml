@@ -45,6 +45,7 @@ $defs:
     additionalProperties: false
     required: [decision, operation, actor, admitted, came_to, at]
     properties:
+      # Its number among your own: what others do gives none of these.
       decision: { type: integer, minimum: 1, maximum: 9007199254740991 }
       # `unknown` for a name there is none of.
       operation: { type: string, minLength: 3, maxLength: 64 }

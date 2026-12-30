@@ -661,8 +661,12 @@ pub(crate) struct AnswerRow {
 /// so it is not one to print.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
+    /// Its number among the home's, which is told to nobody.
     pub(crate) id: u64,
     pub(crate) person: PersonId,
+    /// Its number among its person's own, by which they are told of it: it
+    /// says nothing of what others do.
+    pub(crate) place: u64,
     /// Who acted, as JSON.
     pub(crate) actor: Option<String>,
     pub(crate) named: String,

@@ -278,7 +278,7 @@ fn decides(folder: &Path, from: u64, many: usize, at: u64) {
                  keyed, admitted, at, answer_bytes)
              WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {last})
              SELECT i, '', '', 0, '', 0, 0, 1, {at}, 0 FROM n;
-             UPDATE sanctum_decision_places SET last = {last};"
+             UPDATE sanctum_decision_places SET last = {last} WHERE person_id = '';"
         ),
     );
 }
@@ -378,7 +378,8 @@ async fn was(folder: &Path, parts: &Parts, many: usize, later: &[&str]) {
 }
 
 /// A home that had decisions before their numbers were counted goes on after
-/// the last of them.
+/// the last of them, and tells each person theirs by numbers of their own, in
+/// the order they stood in.
 #[tokio::test]
 async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
     let folder = Folder::new();
@@ -395,10 +396,15 @@ async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
         folder,
         "INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes,
              keyed, admitted, at, answer_bytes)
-         VALUES (3, '', '', 0, '', 0, 0, 1, 0, 0), (41, '', '', 0, '', 0, 0, 1, 0, 0)",
+         VALUES (3, 'a', '', 0, '', 0, 0, 1, 0, 0), (7, 'b', '', 0, '', 0, 0, 1, 0, 0),
+             (19, 'a', '', 0, '', 0, 0, 1, 0, 0), (41, 'b', '', 0, '', 0, 0, 1, 0, 0)",
     );
     let (sanctum, _lease) = sanctum_of(folder, parts);
     assert_eq!(testing::last_decision(&sanctum).await, 41);
+    let places = "SELECT person_id || place FROM sanctum_decisions ORDER BY decision_id";
+    assert_eq!(asked(folder, places), ["a1", "b1", "a2", "b2"]);
+    let last = "SELECT person_id || last FROM sanctum_decision_places ORDER BY person_id";
+    assert_eq!(asked(folder, last), ["41", "a2", "b2"]);
 }
 
 /// A home that had frames keeps the cards none of them raised, with what

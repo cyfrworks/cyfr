@@ -307,6 +307,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
   }
 
+  /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. */
+  function gives(): void {
+    if (!asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
+  }
+
   /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
   function keep(said: Page): void {
     place = said;
@@ -335,8 +340,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
-      // Whoever looks at it has it before them: it has the focus unless something of the kernel's took it.
-      if (!spoke && !asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
+      if (!spoke) gives();
       [spoke, silent] = [true, SILENT_MS];
       bridge.heard(data);
     };
@@ -421,7 +425,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   for (const dialog of [layer.dialog, forms.dialog]) {
     dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
-    dialog.addEventListener("close", () => void (dialog.open || held.delete(dialog)));
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) held.delete(dialog);
+      gives();
+    });
   }
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {

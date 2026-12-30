@@ -636,6 +636,8 @@ await proof(async (keep) => {
   // ── what others do, on a page that nobody pressed ──────────
   const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8701";
   const saw = (thread) => home.heard.map((frame) => JSON.parse(frame)).filter(({ op, args }) => op === "thread.seen" && args.thread.startsWith(thread)).length;
+  // A picture that the page being left still reads would be waited for in vain.
+  await until("no picture being read before that", () => page.asking("/api/v2/call/canvas.asset") === 0);
   await page.goto(`${home.origin}/`);
   await page.waitFor(APP, "today's thread again", isHeading, "Today");
   // What comes while its person only looks at it is before their eyes: the page has the focus once it is loaded.

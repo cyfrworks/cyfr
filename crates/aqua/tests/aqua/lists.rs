@@ -18,8 +18,8 @@ use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{Class, SharedThreadId, ThreadRef};
 use sanctum::ops::{
-    SharedThreadAdd, SharedThreadCreate, SharedThreadCreateAnswer, SharedThreadHandlers,
-    SharedThreadRemove, SharedThreadUpdate,
+    DecisionHandlers, DecisionList, DecisionListAnswer, SharedThreadAdd, SharedThreadCreate,
+    SharedThreadCreateAnswer, SharedThreadHandlers, SharedThreadRemove, SharedThreadUpdate,
 };
 use sanctum::testing::{
     Directory, LiveGate, Parts, alice, bob, let_in, neighbour, numbered, person, sits,
@@ -544,5 +544,39 @@ async fn in_any_order_each_change_of_her_lists_is_told_and_nothing_else() {
             what.push((does, at, concerns));
         }
         assert_eq!(rose(&mut changes, &mut count).await, is_hers, "{what:?}");
+    }
+}
+
+/// Whoever wrote something learns by nothing of their own whether the other
+/// has read it: their decisions are numbered for them alone.
+#[tokio::test]
+async fn ones_own_decisions_say_nothing_of_whether_another_has_read_what_one_wrote() {
+    let (home, _) = live(Scripted::default());
+    let (reader, _) = signs_in(&home, &alice()).await;
+    let_in(&home.sanctum, &bob()).await;
+    let (writer, _) = signs_in(&home, &bob()).await;
+    let shared = SharedThreadId::mint(1, numbered(7));
+    let people = [reader.person().unwrap(), writer.person().unwrap()];
+    sits(&home.sanctum, shared, &people).await;
+    let newest = async || {
+        let DecisionListAnswer::Decisions { decisions } = done!(
+            home.sanctum,
+            &writer,
+            DecisionHandlers::list,
+            DecisionList,
+            json!({ "limit": 1 })
+        );
+        decisions[0].decision
+    };
+    for (nth, reads) in (1..).zip([false, true, true, false, true]) {
+        let asks = json!({ "body": "Did you see this?", "thread": shared });
+        home.send(&writer, &format!("k{nth}"), asks).await.unwrap();
+        let wrote = newest().await;
+        if reads {
+            sees(&home, &reader, ThreadRef::Shared(shared), nth).await;
+        }
+        // A call of their own that does nothing, and is recorded.
+        sees(&home, &writer, ThreadRef::Shared(shared), 1).await;
+        assert_eq!(newest().await - wrote, 1, "read: {reads}");
     }
 }
