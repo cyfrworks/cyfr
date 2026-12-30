@@ -219,7 +219,7 @@ function drawForm(view: NodeView, form: Kinds["form"], drawing: Drawing): Child[
         button("Got it", () => store.dismiss(view.node)),
       )
     : false;
-  return [form.title !== undefined && el("h3", {}, form.title), earlier, ...(form.fields ?? []).map((field) => drawField(view, field, draft?.values[field.key], drawing)), el("p", { class: "trouble", role: "alert" }, draft?.trouble ?? ""), send];
+  return [form.title !== undefined && el("h3", {}, form.title), earlier, ...(form.fields ?? []).map((field) => drawField(view, field, draft?.values.get(field.key), drawing)), el("p", { class: "trouble", role: "alert" }, draft?.trouble ?? ""), send];
 }
 
 /** The model's parameter a control moves, where it moves one. */

@@ -642,6 +642,8 @@ pub mod thread {
         ProgramNotReady,
         #[serde(rename = "program_signed_out")]
         ProgramSignedOut,
+        #[serde(rename = "program_denied")]
+        ProgramDenied,
         #[serde(rename = "folder_full")]
         FolderFull,
         #[serde(rename = "program_failed")]

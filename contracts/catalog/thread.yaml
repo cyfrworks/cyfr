@@ -356,6 +356,8 @@ $defs:
       # The program is not installed, or not in a version that works.
       - program_not_ready
       - program_signed_out
+      # The program asked for leave that no turn can give it.
+      - program_denied
       # The folder the program keeps has no room left.
       - folder_full
       # The program could not go on.

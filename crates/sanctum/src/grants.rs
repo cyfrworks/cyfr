@@ -29,6 +29,7 @@ use crate::cards::{Allowed, Attachable, Disclosure, recipient};
 use crate::channels;
 use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
+    Renewal,
 };
 use crate::entropy;
 use crate::gate::{Basis, Caller};
@@ -280,7 +281,7 @@ pub(crate) fn administers(rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<boo
         return Ok(false);
     };
     let person = rows.person(athanor.person)?;
-    Ok(person.is_some_and(|row| row.admitted && row.administrator))
+    Ok(person.is_some_and(|row| row.administers()))
 }
 
 /// The client that serves the home and that `fits`: the one its
@@ -302,6 +303,15 @@ fn attachable(core: &Core, held: Held) -> Attachable {
         binding: *held.binding,
         envelope: held.envelope,
     }
+}
+
+/// `entry` as it is now, for whoever has leave to use its `revision`. What its
+/// person entered, authorized or narrowed since is another credential, which
+/// that leave is not for.
+fn same(rows: &Rows<'_, '_>, entry: EntryId, revision: u64) -> Result<EntryRow, Refusal> {
+    let row = rows.entry(entry)?.filter(EntryRow::live);
+    let row = row.ok_or(NO_ENTRY)?;
+    (row.entered <= revision).then_some(row).ok_or(NOT_NEXT)
 }
 
 /// The envelope of `row` as it is now.
@@ -382,15 +392,7 @@ impl Kept for KeptRows {
     }
 
     fn client(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        self.read(move |rows| {
-            let row = rows.entry(of)?.filter(EntryRow::live).ok_or(NO_ENTRY)?;
-            let found = if row.kind == CredentialKind::OauthClient {
-                client(rows, |client| client.id == row.id)?
-            } else {
-                client(rows, |client| client.oauth == row.oauth)?
-            };
-            held(rows, &found)
-        })
+        self.read(move |rows| held(rows, &client(rows, |client| client.id == of)?))
     }
 
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
@@ -445,11 +447,13 @@ impl Kept for KeptRows {
         }))
     }
 
-    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
         self.read(move |rows| {
-            let row = rows.entry(of)?;
-            let row = row.filter(|row| row.live() && row.kind == CredentialKind::Oauth);
-            held(rows, &row.ok_or(NO_ENTRY)?)
+            let row = same(rows, of, revision)?;
+            Ok(Renewal {
+                client: held(rows, &client(rows, |client| client.oauth == row.oauth)?)?,
+                account: held(rows, &row)?,
+            })
         })
     }
 }
@@ -710,9 +714,10 @@ impl Vault {
     /// An account whose token is about to run out is renewed, once however
     /// many ask, and what it is renewed to is kept before it is used. Leave
     /// to show one is of what there is by then, and that is written down as
-    /// shown before this answers it. Permission for anything else comes back
-    /// as it was. A provider that does not renew it leaves the account as it
-    /// was, and this says why.
+    /// shown before this answers it. An account that is another since is
+    /// refused (`same`). Permission for anything else comes back as it was. A
+    /// provider that does not renew it leaves the account as it was, and this
+    /// says why.
     pub async fn renewed(
         &self,
         allowed: Allowed,
@@ -720,8 +725,10 @@ impl Vault {
     ) -> Result<Allowed, Refusal> {
         let core = &self.core;
         let shown = allowed.disclosure.as_ref().map(|shown| shown.held());
-        let entry = match allowed.credential.as_deref().or(shown) {
-            Some(held) if held.binding.kind == CredentialKind::Oauth => held.binding.entry,
+        let (entry, revision) = match allowed.credential.as_deref().or(shown) {
+            Some(Attachable { binding, .. }) if binding.kind == CredentialKind::Oauth => {
+                (binding.entry, binding.revision)
+            }
             _ => return Ok(allowed),
         };
         let turn = core.renewals.of(entry);
@@ -731,9 +738,7 @@ impl Vault {
                 let core = core.clone();
                 move |tx| {
                     let rows = core.rows(tx);
-                    let row = rows.entry(entry)?;
-                    let row = row.filter(|row| row.live() && row.kind == CredentialKind::Oauth);
-                    let row = row.ok_or(NO_ENTRY)?;
+                    let row = same(&rows, entry, revision)?;
                     let due = Self::runs_out(row.expires_at, tx.now());
                     let current = held(&rows, &row)?;
                     Ok::<_, Refusal>((due.then_some(row.oauth).flatten(), current))
@@ -743,7 +748,7 @@ impl Vault {
         let (due, mut current) = look().await?;
         if let Some(oauth) = due {
             let address = dial(&oauth, addresses).await?;
-            let step = || GrantStep::Refresh { address };
+            let step = || GrantStep::Refresh { revision, address };
             let came_to = match core.custody.exchange(entry, step()).await {
                 // The teller remembers what it came to, and says it again.
                 Err(why) if why.class == Class::Uncertain => {
@@ -760,7 +765,7 @@ impl Vault {
                 ..allowed
             });
         };
-        let disclosure = if shown.held().binding.revision == current.binding.revision {
+        let disclosure = if revision == current.binding.revision {
             shown
         } else {
             self.shows_renewed(*shown).await?
@@ -772,18 +777,13 @@ impl Vault {
     }
 
     /// Leave to show what `shown` is of as it is now, written down beside what
-    /// was. What its person entered or authorized since is another credential,
-    /// which nobody gave leave to show.
+    /// was.
     async fn shows_renewed(&self, shown: Disclosure) -> Result<Box<Disclosure>, Refusal> {
         let core = self.core.clone();
         let written = self.core.store.write(Lane::Normal, move |tx| {
             let rows = core.rows_mut(tx);
             let was = &shown.held().binding;
-            let row = rows.entry(was.entry)?.filter(EntryRow::live);
-            let row = row.ok_or(NO_ENTRY)?;
-            if row.entered > was.revision {
-                return Err(NOT_NEXT);
-            }
+            let row = same(&rows, was.entry, was.revision)?;
             let current = attachable(&core, held(&rows, &row)?);
             Ok(Box::new(shown.renewed(&rows, current, tx.now().0)?))
         });

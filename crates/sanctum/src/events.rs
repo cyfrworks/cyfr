@@ -8,6 +8,7 @@
 //! signal: nobody owes a reaction to it.
 
 use arca::{OutboxRecord, RecordKind, StoreError};
+use prima::digest::encode_hex;
 use prima::{AthanorId, Mark, PersonId, Revision, SharedThreadId, StandingId};
 use serde::{Deserialize, Serialize};
 
@@ -93,18 +94,18 @@ pub(crate) fn standing_changed(
 }
 
 /// Owes the record that what waits of `person`'s goes on, in the commit that
-/// has it do so. `read_at` is when their account was read: each pause that ends
-/// is one record.
+/// has it do so. Each pause that ends is one record, however soon after another
+/// it does: `nth` tells them apart.
 pub(crate) fn person_resumed(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
     person: PersonId,
-    read_at: u64,
+    nth: [u8; 10],
 ) -> Kept<()> {
     let record = OutboxRecord {
         kind: PERSON_RESUMED,
-        source_id: person.to_string(),
-        source_revision: Revision(read_at),
+        source_id: format!("{person}:{}", encode_hex(&nth)),
+        source_revision: Revision(1),
         payload: serde_json::Value::Object(serde_json::Map::new()),
     };
     rows.emit(athanor, record)

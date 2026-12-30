@@ -11,7 +11,8 @@ use aqua_core::{
 };
 use opus::ops::RunStartArgs;
 use opus::{
-    BrainBlock, BrainFailure, BrainNo, BrainProgram, BrainSaid, BrainStop, BrainTool, RunEnd,
+    BrainAsks, BrainBlock, BrainFailure, BrainNo, BrainOption, BrainProgram, BrainQuestion,
+    BrainReply, BrainSaid, BrainStop, BrainTool, BrainToolKind, RunEnd,
 };
 use prima::json::{self, Document, Value};
 use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_description};
@@ -418,6 +419,7 @@ fn read(message: &Message, sight: Sight) -> String {
     }
 }
 
+/// The program cannot go on with what it was given.
 const BRAIN_FAILED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_brain_failed"),
@@ -450,6 +452,40 @@ const NOT_READY: Refusal = Refusal::new(
     Reason::new("program_not_ready"),
     "Install or update the program first.",
 );
+
+/// A turn can use a one-time rejection or decline a prompt that permits it.
+pub(crate) fn rejection(question: &BrainQuestion) -> Option<BrainReply> {
+    if let BrainAsks::Leave { options, .. } = &question.asks
+        && let Some(reject) = options
+            .iter()
+            .find(|option| option.is == BrainOption::RejectOnce)
+    {
+        return Some(BrainReply::Chosen(reject.id.clone()));
+    }
+    question.declines.then_some(BrainReply::Declined)
+}
+
+pub(crate) const UNANSWERABLE_PROMPT: &str =
+    "CYFR turned down a program prompt it cannot answer in a turn.";
+
+/// What the turn says it turned down, from the wire's kind alone.
+pub(crate) fn prompt_notice(question: &BrainQuestion) -> &'static str {
+    let BrainAsks::Leave { about, .. } = &question.asks else {
+        return UNANSWERABLE_PROMPT;
+    };
+    match about.as_ref().map(|(_, kind, _)| kind) {
+        Some(BrainToolKind::Read) => "CYFR turned down the program’s request to read a file.",
+        Some(BrainToolKind::Edit) => "CYFR turned down the program’s request to edit a file.",
+        Some(BrainToolKind::Run) => "CYFR turned down the program’s request to run a command.",
+        Some(BrainToolKind::Search) => "CYFR turned down the program’s request to search.",
+        Some(BrainToolKind::Fetch) => {
+            "CYFR turned down the program’s request to read from the web."
+        }
+        Some(BrainToolKind::Other) | None => {
+            "CYFR turned down the program’s request to use a tool."
+        }
+    }
+}
 
 /// Nobody knows whether the program was told what the turn asks, and it is
 /// not told again by itself.
@@ -527,6 +563,11 @@ impl Hearing {
             posts,
             shown,
         }
+    }
+
+    /// A cancelled native turn that could be the one we are listening to.
+    pub(crate) fn cancelled_here(&self, answered: &[String]) -> bool {
+        answered.is_empty() || answered.iter().any(|post| self.posts.contains(post))
     }
 
     /// Takes the next thing a program said, and answers what happened to

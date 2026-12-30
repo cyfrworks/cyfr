@@ -1927,7 +1927,7 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
         .ends_by(&me, Way::Unseated, Send::NAME.as_str(), 1_000)
         .await;
     let gate = sanctum.gate();
-    let named = json!({ "thread": things.thread });
+    let named = naming(&example(Send::NAME.as_str()), Some(things.thread));
     let call = gate.admit::<Send>(&caller, raw(named)).await.unwrap();
     let call = Arc::new(call);
     let seats = async || {

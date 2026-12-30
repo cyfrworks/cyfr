@@ -37,7 +37,6 @@ use tokio::sync::oneshot;
 
 use super::aloud::drew_on;
 use super::assistant::hears;
-use super::assistant::hears;
 use super::turns::{
     Home, Meanwhile, ended, held_up, home_of, in_a_word, lines, reads_a_page, says, until_it_waits,
     waiting,
@@ -540,11 +539,15 @@ async fn what_an_ended_chat_asked_strands_nothing_in_a_home_that_closes() {
 /// the account is read again.
 #[tokio::test]
 async fn a_turn_waits_for_its_persons_account_and_keeps_nobody_elses() {
-    let (home, _teller) = live(
-        Scripted::default()
-            .then(Ok(RunState::Running))
-            .then(Ok(RunState::Running)),
-    );
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(Ok(RunState::Running));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..parts(&FakeCustody::default())
+    };
+    let home = home_of(script, parts, |parts| LiveGate.sanctum(parts));
     let (alice, _) = signs_in(&home, &alice()).await;
     testing::let_in(&home.sanctum, &bob()).await;
     let (bob, _) = signs_in(&home, &bob()).await;
@@ -552,20 +555,22 @@ async fn a_turn_waits_for_its_persons_account_and_keeps_nobody_elses() {
     let mut carried = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut carried).await, None);
     drop(carried);
+    // Hers is the first of the two that a home finds.
+    clock.advance_ms(1);
     let his = say(&home, &bob, "Hello").await;
     let mut carried = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut carried).await, None);
     drop(carried);
 
     let person = alice.person().unwrap();
-    testing::pauses(&home.sanctum, person, false).await;
+    testing::pauses(&home.sanctum, person).await;
     aqua::testkit::recovers(&home.aqua).await;
     home.answers(1, &says("Hello, Bob.")).await;
     home.carry().await;
     assert_eq!(read(&home, &bob, his).await.pop().unwrap().1, "Answered");
 
     home.answers(0, &says("Hello, Alice.")).await;
-    testing::pauses(&home.sanctum, person, true).await;
+    testing::resumes(&home.sanctum, person).await;
     hears(&home, "aqua.next").await;
     home.carry().await;
     let said = read(&home, &alice, hers).await;

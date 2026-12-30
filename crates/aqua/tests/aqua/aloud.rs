@@ -425,10 +425,10 @@ async fn a_seat_that_is_lost_while_its_persons_account_is_unread_ends_the_turn_t
     let seated = seated(script).await;
     let own = seated.asks("Tell them hello").await;
     let sanctum = &seated.home.sanctum;
-    testing::pauses(sanctum, seated.person(), false).await;
+    testing::pauses(sanctum, seated.person()).await;
     testing::unseated(sanctum, seated.person()).await;
     super::assistant::hears(&seated.home, "aqua.seat").await;
-    testing::pauses(sanctum, seated.person(), true).await;
+    testing::resumes(sanctum, seated.person()).await;
     assert_eq!(seated.own(own).await.last().unwrap(), "Stopped");
 }
 

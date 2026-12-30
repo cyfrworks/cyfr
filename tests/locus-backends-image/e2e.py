@@ -36,6 +36,12 @@ gives, and call the program's tools:
 - the program's tools are listed, and the probe's environment holds the
   canary; every answer the person sees carries it masked, a tool's error and
   a command's output among them, and a literal variable is not masked;
+- Teller logs a successful send with the attach-only entry to the test
+  HTTPS provider. The provider receives the key and echoes it, and the brain
+  receives the echo masked. The brain and its probe child have a disclosed
+  control in their initial environments and in native buffers in private
+  writable memory that can be read. The control is also in files in the
+  kept folder and /tmp. The attach-only key is absent from those scans;
 - after that round trip the canary is in no table of the home's file, where
   the program's own name is found, and in no log of Locus's, cyfrd's or the
   teller's;
@@ -45,16 +51,19 @@ gives, and call the program's tools:
   its program left, and serves nothing under it again: an open is refused
   `lapsed`, or `unknown_owner` once the service has forgotten the owner.
 
-Prerequisites: harness.py's, node, and the home's image. Usage: tests/locus-backends-image/e2e.py IMAGE
+Prerequisites: harness.py's, node, openssl, and the home's image. Usage: tests/locus-backends-image/e2e.py IMAGE
 """
 
 import http.server
 import io
 import json
 import os
+from pathlib import Path
 import secrets
+import shlex
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -86,6 +95,56 @@ LEASE_MS = 15_000
 CYFR_PORT = 4000
 HELPER = os.path.join(HERE, "e2e.mjs")
 STANDIN = os.path.join(ROOT, "tests", "registry-stand-in", "standin.py")
+PROVIDER_HOST = "provider.test"
+PROVIDER_PROGRAM = "node /probe/fake-opencode.mjs"
+PROVIDER_CHILD = "/probe/fake-opencode.mjs provider-proof-child"
+
+# Read only the two fixture processes, and report only whether each marker
+# occurs in their readable, private writable memory. Retain an overlap
+# within each mapping so a marker split across reads is found.
+PROVIDER_MEMORY_SCAN = r"""
+const fs = require('node:fs');
+const {execFileSync} = require('node:child_process');
+const page = Number(execFileSync('getconf', ['PAGESIZE'], {encoding: 'utf8'}));
+const [pid, control, key] = process.argv.slice(1);
+const markers = [
+  Buffer.concat([Buffer.from([0, 219]), Buffer.from(control), Buffer.from([157, 0])]),
+  Buffer.from(key),
+];
+const found = [false, false];
+const overlap = Math.max(...markers.map(marker => marker.length)) - 1;
+const chunk = 1024 * 1024;
+const buffer = Buffer.alloc(chunk + overlap);
+const root = '/proc/' + pid;
+const maps = fs.readFileSync(root + '/maps', 'utf8');
+const mem = fs.openSync(root + '/mem', 'r');
+for (const line of maps.trim().split('\n')) {
+  const [range, mode] = line.split(/\s+/);
+  if (mode !== 'rw-p') continue;
+  const [start, end] = range.split('-').map(value => parseInt(value, 16));
+  let tail = 0;
+  for (let at = start; at < end;) {
+    let read;
+    try {
+      read = fs.readSync(mem, buffer, tail, Math.min(chunk, end - at), at);
+    } catch (error) {
+      // Linux can put inaccessible guard pages inside an rw-p mapping.
+      if (error.code !== 'EIO') throw error;
+      at += page - at % page;
+      tail = 0;
+      continue;
+    }
+    if (read === 0) throw new Error('A fixture mapping could not be read.');
+    const data = buffer.subarray(0, tail + read);
+    markers.forEach((marker, index) => { found[index] ||= data.includes(marker); });
+    at += read;
+    tail = Math.min(overlap, data.length);
+    data.copy(buffer, 0, data.length - tail);
+  }
+}
+fs.closeSync(mem);
+console.log(JSON.stringify(found));
+"""
 
 
 def text_of(answer):
@@ -213,8 +272,11 @@ services:
       - "127.0.0.1::{CYFR_PORT}"
     extra_hosts:
       - "dir.test:${{GATEWAY:?set GATEWAY}}"
+      - "{PROVIDER_HOST}:${{GATEWAY:?set GATEWAY}}"
   teller:
     pull_policy: never
+    extra_hosts:
+      - "{PROVIDER_HOST}:${{GATEWAY:?set GATEWAY}}"
   {SERVICE}:
     volumes:
       - ./data/locus:{imagesuite.LocusFolder.PATH}
@@ -287,13 +349,74 @@ def start_loopback_relay(target_host, target_port):
     return server
 
 
+def provider_tls(folder):
+    ca, ca_key, cert, key, csr, ext = (folder / name for name in (
+        "authority.pem", "authority.key", "server.pem", "server.key", "server.csr", "server.ext",
+    ))
+    ext.write_text(f"subjectAltName=DNS:{PROVIDER_HOST}\nbasicConstraints=critical,CA:FALSE\n"
+                   "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n", encoding="utf-8")
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc"]
+    run("openssl", "req", "-x509", *ec, "-days", "1", "-subj", "/CN=CYFR image proof authority",
+        "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign",
+        "-keyout", str(ca_key), "-out", str(ca))
+    run("openssl", "req", "-new", *ec, "-subj", f"/CN={PROVIDER_HOST}", "-keyout", str(key), "-out", str(csr))
+    run("openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca), "-CAkey", str(ca_key), "-set_serial", "1",
+        "-days", "1", "-extfile", str(ext), "-out", str(cert))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    return tls, ca.read_text(encoding="utf-8")
+
+
+class Provider:
+    """A fixture provider that answers a model request only with the planted key."""
+
+    def __init__(self, folder, address, key):
+        tls, self.authority = provider_tls(folder)
+        received = self.received = threading.Event()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                if self.path != "/v1/responses":
+                    self.send_error(404)
+                    return
+                if self.headers.get_all("Authorization") != [f"Bearer {key}"]:
+                    self.send_error(401)
+                    return
+                self.rfile.read(int(self.headers["Content-Length"]))
+                received.set()
+                body = json.dumps({"proof": f"Provider echoed {key}."}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer((address, 0), Handler)
+        self.server.socket = tls.wrap_socket(self.server.socket, server_side=True)
+        self.url = f"https://{PROVIDER_HOST}:{self.server.server_port}/v1"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def close(self):
+        if self.thread.is_alive():
+            self.server.shutdown()
+            self.thread.join()
+        self.server.server_close()
+
+
 class CyfrdStack(Stack):
     """docker-compose.yml running teller, locus-guard, locus and cyfrd beside a local directory stand-in."""
 
-    def __init__(self, image, cyfrd_image):
+    def __init__(self, image, cyfrd_image, provider_key):
         super().__init__("locus-backends-cyfrd", image)
         self.cyfrd_image = cyfrd_image
         self.gateway = imagesuite.bridge_gateway()
+        self.provider = Provider(Path(self.project_dir), self.gateway, provider_key)
         self.dir_port = pick_port(self.gateway)
         self.directory = f"http://dir.test:{self.dir_port}"
         self.dir_proxy = None
@@ -315,7 +438,7 @@ class CyfrdStack(Stack):
             "folder": "/srv/cyfr/home",
             "teller": "/run/cyfr/teller.sock",
             "directory": self.directory,
-            "private_hosts": ["dir.test"],
+            "private_hosts": ["dir.test", PROVIDER_HOST],
             "listeners": {
                 "proxy": {
                     "bind": f"{ENDPOINT_ADDRESS}:{CYFR_PORT}",
@@ -334,6 +457,7 @@ class CyfrdStack(Stack):
                 "backends": f"{SERVICE}:{PORT}",
             },
         }
+        policy = json.dumps({"private_hosts": [PROVIDER_HOST], "certificate_roots": [self.provider.authority]})
         prep = subprocess.run(
             ["docker", "run", "--rm", "--interactive", *imagesuite.run_name(f"{self.project}-prep"),
              "--network", "none", "--user", "0:0", "--cap-drop", "ALL",
@@ -350,12 +474,15 @@ class CyfrdStack(Stack):
              "read -r known\n"
              "printf %s \"$known\" >\"/data/locus/homes/$home.json\"\n"
              "chmod 0400 \"/data/locus/homes/$home.json\"\n"
+             "read -r policy\n"
+             "printf %s \"$policy\" >/data/teller/policy.json\n"
+             "chown 10002:10001 /data/teller/policy.json\n"
              "cat >/data/home/home.json\n"
              "chown 10001:10001 /data/home/home.json\n"
              "chmod 0400 /data/home/home.json\n"
              "chown 0:0 /data\n"
              "chmod 0711 /data\n"],
-            input=f"{self.home.id}\n{imagesuite.home_file(self.home.secret.hex())}\n{json.dumps(home_desc)}",
+            input=f"{self.home.id}\n{imagesuite.home_file(self.home.secret.hex())}\n{policy}\n{json.dumps(home_desc)}",
             text=True, capture_output=True, check=False,
         )
         expect(prep.returncode == 0, "the data folders of cyfrd and the teller are made", prep.stdout + prep.stderr)
@@ -382,6 +509,7 @@ class CyfrdStack(Stack):
         self.stand_in = f"http://127.0.0.1:{self.dir_proxy.server_address[1]}"
 
     def up_all(self):
+        self.provider.start()
         self.start_directory()
         self.up()
         self.compose("up", "--detach", "--no-build", "teller", "cyfrd")
@@ -485,6 +613,7 @@ class CyfrdStack(Stack):
             self.dir_proc = None
             if hasattr(self, "_dir_log_fh"):
                 self._dir_log_fh.close()
+        self.provider.close()
         super().down()
 
 
@@ -498,11 +627,61 @@ def run_helper(payload, masked=()):
     return json.loads(done.stdout)
 
 
+def check_provider_sandbox(stack, key, control):
+    def process():
+        return next((p for p in stack.processes() if p["cmd"] == f"{PROVIDER_PROGRAM} acp"), None)
+
+    brain = eventually(process, "the provider proof's program to be running")
+    uid = brain["uids"][0]
+    child = eventually(
+        lambda: next((p for p in stack.under_uid(uid) if p["cmd"].partition(" ")[2] == PROVIDER_CHILD), None),
+        "the brain's proof child to be running",
+    )
+    brain_env = backend_environ(stack, brain["pid"], uid)
+    child_env = backend_environ(stack, child["pid"], uid)
+    for label, proc, env in [("brain", brain, brain_env), ("proof child", child, child_env)]:
+        expect(f"PROBE_SECRET={control}" in env.splitlines(), f"the disclosed control reaches the {label}'s environment")
+        expect(key not in env, f"the attached key stays out of the {label}'s environment")
+        scan = stack.observe(shlex.join(["node", "-e", PROVIDER_MEMORY_SCAN, str(proc["pid"]), control, key]))
+        expect(scan.returncode == 0, f"the {label}'s readable private writable memory can be read",
+               redact_diagnostics(scan.stderr, key, control))
+        saw_control, saw_key = json.loads(scan.stdout)
+        expect(saw_control, f"the disclosed control is visible in the {label}'s native buffer")
+        expect(not saw_key, f"the attached key stays out of the {label}'s readable private writable memory")
+
+    home = next(line.removeprefix("HOME=") for line in brain_env.splitlines() if line.startswith("HOME=/"))
+
+    def contains(marker, where):
+        scan = stack.observe(shlex.join(["grep", "-laFr", "--", marker, f"/proc/{brain['pid']}/root{where}"]))
+        expect(scan.returncode in (0, 1), "the canary scan completed",
+               redact_diagnostics(scan.stderr, key, control))
+        return scan.returncode == 0
+
+    for place, where in [("kept folder", home), ("temporary files", "/tmp")]:
+        expect(contains(control, where), f"the disclosed control is visible in the brain's {place}")
+        expect(not contains(key, where), f"the attached key stays out of the brain's {place}")
+
+
+def provider_send_logged(log, entry):
+    wanted = {"job": "send", "entry": entry, "host": PROVIDER_HOST, "outcome": "done", "status": 200}
+    for line in log.splitlines():
+        payload = line.partition("|")[2].strip()
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and wanted.items() <= event.items():
+            return True
+    return False
+
+
 def cyfrd_controller(image):
     canary = f"canary-{secrets.token_hex(24)}"
+    provider_key = f"provider-{secrets.token_hex(24)}"
     entry = f"e2e-canary-{secrets.token_hex(4)}"
-    stack = CyfrdStack(image, CYFR_IMAGE)
+    stack = CyfrdStack(image, CYFR_IMAGE, provider_key)
     stack.redact_in_logs(canary)
+    stack.redact_in_logs(provider_key)
     try:
         token = stack.setup_token()
         stack.up_all()
@@ -524,7 +703,7 @@ def cyfrd_controller(image):
         }, masked=(canary, token))
         cookie = setup.get("cookie", "")
         stack.redact_in_logs(cookie)
-        masked = (canary, token, cookie)
+        masked = (canary, token, cookie, provider_key)
         expect(canary not in text_of(setup["echoed"]) and "[REDACTED]" in text_of(setup["echoed"]),
                "the person sees the canary masked in toolserver.call echo_env", redact_diagnostics(setup["echoed"], *masked))
         expect(LITERAL in text_of(setup["literal"]),
@@ -553,6 +732,24 @@ def cyfrd_controller(image):
                "a command's output through cyfrd carries the masked value and no canary", redact_diagnostics(calls["ran"], *masked))
         expect(canary not in text_of(calls["who"]), "whoami carries no canary", redact_diagnostics(calls["who"], *masked))
         expect(canary not in text_of(calls["programs"]), "program.list carries no canary", redact_diagnostics(calls["programs"], *masked))
+
+        attachment = run_helper({
+            "action": "provider",
+            "origin": origin,
+            "at": stack.cyfrd_base,
+            "accounts_file": accounts_file,
+            "cookie": cookie,
+            "provider": stack.provider.url,
+            "provider_key": provider_key,
+            "control_entry": setup["entry"],
+            "command": f"cyfr-opencode {PROVIDER_PROGRAM}",
+        }, masked=masked)
+        expect(stack.provider.received.is_set(), "the TLS provider received the attached key")
+        log = stack.teller_logs()
+        expect(provider_send_logged(log, attachment["entry"]),
+               "Teller logged a successful send to the fixture hostname with the stored entry")
+        expect(provider_key not in log, "Teller's send log omits the attached key")
+        check_provider_sandbox(stack, provider_key, canary)
 
         time.sleep(1)
         db = stack.inspect_home_db([canary, "e2e-probe"])
