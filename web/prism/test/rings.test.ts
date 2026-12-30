@@ -19,7 +19,7 @@ import { Bar } from "../kernel/src/bar.ts";
 import { Bridge } from "../kernel/src/app.ts";
 import { Assets } from "../kernel/src/assets.ts";
 import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
-import { Confirmations, elsewhere } from "../kernel/src/confirm.ts";
+import { Confirmations } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
@@ -57,6 +57,9 @@ function rings(store = new FakeStore()) {
     return fetch(`${home.origin}/api/v2/call/canvas.asset`, { method: "POST", headers: { origin: home.origin, "content-type": "application/json" }, body, signal }).catch(() => undefined);
   }, clock, 64_000_000);
   let activation = "";
+  /** Resolves once the home said which session this is: what comes back with a signature is held against it. */
+  let greeted = () => {};
+  const ready = new Promise<void>((resolve) => void (greeted = resolve));
   const tellHome = (state: "live" | "lost") => kernelEnd.postMessage({ t: "home", home: { origin: home.origin, name: "Test home", epoch: 1, activation, state } });
   const sync = new Sync(
     (heard) => {
@@ -69,6 +72,8 @@ function rings(store = new FakeStore()) {
     {
       ready(ready) {
         activation = ready.activation;
+        confirmations.session(ready.session_id);
+        greeted();
         tellHome("live");
       },
       revoke() {},
@@ -86,11 +91,7 @@ function rings(store = new FakeStore()) {
   const forms = new Forms(confirmations, () => layer.open, guard);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
-      return undefined;
-    },
+    sign: (card) => confirmations.sign(card),
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
@@ -133,7 +134,7 @@ function rings(store = new FakeStore()) {
     appEnd.close();
   };
   ends.push(end);
-  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, store, answer, end };
+  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, store, answer, end, ready };
 }
 
 /** What the account's pages would send back for what they were handed. */
@@ -193,6 +194,7 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
 
   // Back in a new page of the same tab: the card is settled and the call made again.
   const second = rings(first.store);
+  await second.ready;
   const handoff = second.confirmations.returned();
   assert.equal(handoff?.kind, "confirm");
   const { card, revision } = handoff as { card: string; revision: number };
@@ -253,6 +255,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   first.end();
 
   const second = rings(bot.store);
+  await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   // A signature for another card does not settle this one, and its call is not made.
   const forged = await second.confirmations.signed(card, revision, Buffer.from('{"challenge":"other"}').toString("base64url"));
@@ -289,6 +292,7 @@ test("a chat app that posts what is written to it is paired with what it signs w
   first.end();
 
   const second = rings(signing.store);
+  await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
   assert.deepEqual([asked?.args.platform, asked?.args.signed_with], ["whatsapp", signing.asked?.args.entry]);
@@ -314,6 +318,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   first.end();
 
   const second = rings(first.store);
+  await second.ready;
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
   assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: "sam" } });
