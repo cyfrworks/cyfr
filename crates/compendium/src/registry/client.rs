@@ -306,7 +306,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let is_read = matches!(request.method, Method::Get | Method::Head);
         let heard = |why: Refusal| match Unheard::of(&why) {
             Some(Unheard::Elsewhere) => ADDRESS_REFUSED,
-            Some(Unheard::TooLong) if is_read => ANSWER_UNKNOWN,
+            Some(Unheard::TooLong | Unheard::NotPassedOn) if is_read => ANSWER_UNKNOWN,
             Some(Unheard::NoAnswer) if is_read => BUSY,
             _ => why,
         };

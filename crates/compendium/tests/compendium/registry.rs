@@ -646,6 +646,7 @@ async fn an_answer_that_does_not_come_whole_is_said_to_be_the_registrys() {
             of(Class::InvalidArgument, "too_large"),
             "registry_answer_unknown",
         ),
+        (sanctum::ANSWER_UNMASKABLE, "registry_answer_unknown"),
         // The home's own teller is down: no registry is blamed for it.
         (
             of(Class::Unavailable, "credentials_unavailable"),

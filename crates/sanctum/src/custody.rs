@@ -1445,6 +1445,14 @@ pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
     Reason::new("send_answer_too_large"),
     "The request may have been carried out: its answer is more than CYFR reads.",
 );
+/// The other side answered with a part, or compressed, in which no credential
+/// would be found: it is not passed on. What it did with the request is not
+/// known.
+pub const ANSWER_UNMASKABLE: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("send_answer_unmaskable"),
+    "The answer came in part or compressed, and is not passed on.",
+);
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
     Class::Forbidden,
@@ -1496,16 +1504,17 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
-/// own answer: its provider refused the grant. That it answered too much is
-/// said, and is no less uncertain: a request is measured before it is sent, so
-/// what was too large by then came back.
+/// own answer: its provider refused the grant. That it answered too much, or
+/// in a form that is not passed on, is said, and is no less uncertain: a
+/// request is measured before it is sent, so what was too large by then came
+/// back.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
     if sent && why != Why::GrantRefused {
-        return if why == Why::TooLarge {
-            ANSWER_TOO_LARGE
-        } else {
-            UNCERTAIN
+        return match why {
+            Why::TooLarge => ANSWER_TOO_LARGE,
+            Why::Unmaskable => ANSWER_UNMASKABLE,
+            _ => UNCERTAIN,
         };
     }
     let (class, reason, message) = match why {
@@ -1688,6 +1697,8 @@ mod tests {
             NOT_ITS_ANSWER,
             UNAVAILABLE,
             UNCERTAIN,
+            ANSWER_TOO_LARGE,
+            ANSWER_UNMASKABLE,
             NOT_THIS_REQUEST,
             NOTHING_TO_ATTACH,
             NOTHING_TO_DISCLOSE,

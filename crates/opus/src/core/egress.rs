@@ -2,8 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Whether a request may be pinned at all, before its person is asked and
-//! before anything is looked up, which address it is pinned to, and what one
-//! that carries a credential may say itself.
+//! before anything is looked up, and which address it is pinned to.
 
 use std::net::IpAddr;
 
@@ -93,22 +92,6 @@ pub(crate) fn reaches(egress: &Egress, url: &Url, from: Option<&Url>) -> Result<
     (scheme && net::domain_allowed(url.name(), &egress.domains))
         .then_some(())
         .ok_or("domain")
-}
-
-/// The headers that have an answer come in parts. The teller masks an answer
-/// that comes whole: of a credential that is echoed in two, it finds
-/// neither.
-const IN_PARTS: [&str; 3] = ["range", "if-range", "request-range"];
-
-/// Whether the header `name` asks for a part of an answer.
-pub(crate) fn asks_for_a_part(name: &str) -> bool {
-    IN_PARTS.iter().any(|part| name.eq_ignore_ascii_case(part))
-}
-
-/// Whether an answer of `status` with `headers` is a part, asked for or not.
-pub(crate) fn is_a_part(status: u16, headers: &[(String, String)]) -> bool {
-    let says_so = |(name, _): &(String, String)| name.eq_ignore_ascii_case("content-range");
-    status == 206 || headers.iter().any(says_so)
 }
 
 #[cfg(test)]

@@ -143,7 +143,7 @@ const fn method(method: dest::Method) -> Method {
 }
 
 /// The caller's own headers, none of which may frame the request, send it
-/// elsewhere or carry a credential.
+/// elsewhere, carry a credential or ask for a part of the answer.
 fn callers(headers: &[(String, String)], is_upgrade: bool) -> Option<HeaderMap> {
     let mut all = HeaderMap::new();
     for (name, value) in headers {
@@ -151,7 +151,10 @@ fn callers(headers: &[(String, String)], is_upgrade: bool) -> Option<HeaderMap> 
         let is_theirs = if name.as_str().starts_with("sec-websocket-") {
             is_upgrade && SOCKET_HEADERS.contains(&name.as_str())
         } else {
-            !net::is_credential(name.as_str()) && !net::is_framing_or_override(name.as_str())
+            let name = name.as_str();
+            !net::is_credential(name)
+                && !net::is_framing_or_override(name)
+                && !net::asks_for_a_part(name)
         };
         if !is_theirs {
             return None;
@@ -473,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn a_header_of_the_callers_carries_no_credential_and_no_framing() {
+    fn a_header_of_the_callers_carries_no_credential_and_asks_for_no_part() {
         for (name, value) in [
             ("Authorization", "x"),
             ("cookie", "x"),
@@ -485,6 +488,9 @@ mod tests {
             ("connection", "upgrade"),
             ("x-forwarded-host", "evil.example"),
             ("x-http-method-override", "DELETE"),
+            ("Range", "bytes=0-9"),
+            ("if-range", "\"v1\""),
+            ("request-range", "bytes=0-9"),
             ("x y", "x"),
             ("", "x"),
             ("x", "a\r\nauthorization: b"),

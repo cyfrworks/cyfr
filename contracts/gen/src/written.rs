@@ -235,6 +235,9 @@ const THE_CLIENTS_OWN: [&str; 22] = [
     "x-rewrite-url",
 ];
 
+/// The headers that ask for a part of an answer: no credential goes in one.
+const IN_PARTS: [&str; 3] = ["range", "if-range", "request-range"];
+
 /// Where in a request a credential goes, with `{}` for it once: a header in
 /// lower case, `?` and one member of the query, or what the path begins with.
 /// Before a header, `socket `, a pointer to a member and ` + ` say that it is
@@ -251,6 +254,7 @@ fn is_placement(text: &str) -> bool {
                 && name.len() <= 256
                 && !name.bytes().any(|byte| byte.is_ascii_uppercase())
                 && !THE_CLIENTS_OWN.contains(&name)
+                && !IN_PARTS.contains(&name)
                 && !name.starts_with("x-forwarded-")
                 && value.contains("{}")
                 && value.trim() == value

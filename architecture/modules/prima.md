@@ -228,7 +228,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | Module | Contents | Vectors |
 |---|---|---|
 | `json`, `jcs`, `digest`, `b64` | Strict JSON parsing, RFC 8785 canonical form, `sha256:<hex>` digests, and base64 | `wire_json.json` |
-| `net` | Address classification, refusal list, and credential, framing, and override header rosters | `authority_wire.json` (egress), `host_api.json` (pins) |
+| `net` | Address classification, refusal list, credential, framing, and override header rosters, and what asks for a part of an answer or is one | `authority_wire.json` (egress), `host_api.json` (pins) |
 | `dest` | `Destination` (hosts, scheme, port, methods, paths), `covers`, and `is_within` | — |
 | `placement` | `Placement`: where in a request a credential goes, and whether a request fills that place itself | `placements.json` |
 | `mac`, `seal` | HMAC-derived keys, AES-256-GCM envelopes, and wire headers | `worker_auth.json` |
@@ -279,7 +279,7 @@ Prima implements RFC 8785 (JCS) everywhere bytes are signed, hashed, or bound: c
 - Path prefixes match whole path segments. Paths containing encoded dots, separators, percent-escapes, or parameter delimiters are refused rather than normalized so upstream servers observe the exact validated path.
 - `covers(request)` checks whether a request matches a destination. `is_within(other)` checks whether one destination is no wider than another; Teller's destination-narrowing rule is `is_within` and nothing else. A destination that names no path and one that names `/` cover every path, and to both checks they are one.
 - `Destination::nowhere()` names no host and no method and covers nothing. A credential that is sent nowhere is bound to it.
-- A placement (`prima::placement`) is the one place of a request that a credential goes in, written with `{}` for the credential: a header, `authorization: Bearer {}`; a member of the query, `?key={}`; or what the path begins with, `/bot{}`. A chat's token that goes in a header may be a member of a socket's first message too, which a pointer before the header names: `socket /d/token + authorization: Bot {}`. It is one text of at most 512 bytes with one spelling, so what a person reads, signs, and seals is the same. A header's name is in lower case and is none that frames or routes a request, nor `accept-encoding`, which Teller says itself. `is_filled` says whether a request already says something in that place, and is what Opus and Teller both ask.
+- A placement (`prima::placement`) is the one place of a request that a credential goes in, written with `{}` for the credential: a header, `authorization: Bearer {}`; a member of the query, `?key={}`; or what the path begins with, `/bot{}`. A chat's token that goes in a header may be a member of a socket's first message too, which a pointer before the header names: `socket /d/token + authorization: Bot {}`. It is one text of at most 512 bytes with one spelling, so what a person reads, signs, and seals is the same. A header's name is in lower case and is none that frames or routes a request or asks for a part of an answer, nor `accept-encoding`, which Teller says itself. `is_filled` says whether a request already says something in that place, and is what Opus and Teller both ask.
 
 ### 4.5 Wire versions
 

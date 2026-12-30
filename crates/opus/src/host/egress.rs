@@ -56,6 +56,11 @@ async fn handed_over(
     match sent {
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
+        // It was answered, and that is all that is known of it.
+        Ok(Err(why)) if why == sanctum::ANSWER_UNMASKABLE => Some(Err(NotSent {
+            kind: "http_error",
+            message: why.message.into_owned(),
+        })),
         // Any other class is of a request that surely did not go out, that
         // of one the teller ran out of time for too.
         Ok(Err(why)) if why.class == Class::Uncertain => None,
@@ -124,18 +129,6 @@ fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Opti
     };
     let message = format!("Its connection sets the {what} {name}, and the request may not.");
     Some(Answer::guest(kind, &message))
-}
-
-/// `response`, unless it is a part of one: a credential that is echoed in it
-/// could be cut in two, and the teller finds no half.
-fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
-    if core::egress::is_a_part(response.status, &response.headers) {
-        return Err(NotSent {
-            kind: "http_error",
-            message: "The other side answered with a part, which is not passed on.".to_owned(),
-        });
-    }
-    Ok(response)
 }
 
 /// What a guest is told of an account whose token could not be renewed.
@@ -371,9 +364,10 @@ impl Opus {
                 return named(Answer::guest("invalid_request", &message));
             }
         }
-        // An answer that is asked for whole is one the teller can mask.
+        // The teller refuses one that asks for a part. This one is asked
+        // whole.
         let headers = &mut request.headers;
-        headers.retain(|(name, _)| !core::egress::asks_for_a_part(name));
+        headers.retain(|(name, _)| !net::asks_for_a_part(name));
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
@@ -568,7 +562,6 @@ impl Opus {
         match handed_over(send, within, gone).await {
             Some(sent) => {
                 self.came(&of, post, Known::Answered).await;
-                let sent = sent.and_then(whole);
                 Answer::Frames {
                     call_id,
                     sent,

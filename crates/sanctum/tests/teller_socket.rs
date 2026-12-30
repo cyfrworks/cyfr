@@ -291,6 +291,7 @@ async fn a_leave_is_used_for_the_request_it_was_given_for_and_no_other() {
 }
 
 const TOO_LARGE: (Class, &str) = (Class::Uncertain, "send_answer_too_large");
+const UNMASKABLE: (Class, &str) = (Class::Uncertain, "send_answer_unmaskable");
 const BROKEN: (Class, &str) = (Class::Internal, "teller_answer_unknown");
 const GONE: (Class, &str) = (Class::Unavailable, "credentials_unavailable");
 const UNCERTAIN: (Class, &str) = (Class::Uncertain, "send_uncertain");
@@ -690,7 +691,9 @@ async fn a_teller_that_goes_away_unanswering_leaves_a_send_uncertain_and_is_not_
 
 /// Whatever the rule was, a request that may have gone out is one nobody
 /// can say the end of. One that did not is refused by its rule, and so is
-/// one that was the provider's to refuse: that is its answer.
+/// one that was the provider's to refuse: that is its answer. Of an answer
+/// that is not passed on that much is said, though not what it says came of
+/// the request.
 #[tokio::test]
 async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
     const REFUSED: (Class, &str) = (Class::SetupRequired, "grant_refused");
@@ -698,7 +701,7 @@ async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
     let cases = [
         (
             TellerRefusal::Unmaskable,
-            UNCERTAIN,
+            UNMASKABLE,
             (Class::Internal, "unmaskable"),
         ),
         (
