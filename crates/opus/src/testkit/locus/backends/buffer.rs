@@ -165,7 +165,7 @@ impl Output {
 
     /// The end of its errors, with no part of a credential that was cut.
     pub(super) fn stderr_tail(&self) -> String {
-        let mut masked = self.forms().whole(&self.stderr);
+        let mut masked = self.forms().whole_before_unfinished(&self.stderr);
         if self.stderr_bytes > self.stderr.len() as u64 {
             let grown = |secret: &String| (secret.len() * 10).div_ceil(8);
             let longest = self.secrets.iter().map(grown).max().unwrap_or_default();

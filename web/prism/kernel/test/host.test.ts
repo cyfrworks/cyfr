@@ -141,7 +141,7 @@ test("a file is saved once its person says so, read of the home whole and of one
   says({ t: "host", id: 1, act: "download", arg: { kind: "file", path: "data/in/page.html" } });
   await answer({ ok: { piece: { content: { text: "<h1>é" }, revision: 7, size: 1500, next: 6 } } });
   // What it is called and how much it is are asked about before the rest of it is read.
-  assert.deepEqual([bar.querySelectorAll("p")[0]?.textContent, sent().length, saved], ["Save page.html, 2 kB?", 1, []]);
+  assert.deepEqual([bar.querySelectorAll("p")[0]?.textContent, sent().length, saved], ["Save page.html, 1.5 kB?", 1, []]);
   pass();
   yes(bar, "button").click();
   await settle();
@@ -159,7 +159,7 @@ test("a file of a message's is saved as one of the person's own is: read of the 
   says({ t: "host", id: 1, act: "download", arg: { kind: "attachment", ...of } });
   const piece = (bytes: number[], more: Json) => ({ ok: { piece: { name: "../in/\u202eplan.pdf", media_type: "text/html", size: 5, base64: Buffer.from(bytes).toString("base64"), ...more } } });
   await answer(piece([1, 2, 3], { next: 3 }));
-  assert.deepEqual([bar.querySelectorAll("p")[0]?.textContent, saved], ["Save _plan.pdf, 1 kB?", []]);
+  assert.deepEqual([bar.querySelectorAll("p")[0]?.textContent, saved], ["Save _plan.pdf, 5 bytes?", []]);
   pass();
   yes(bar, "button").click();
   await settle();
