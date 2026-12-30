@@ -21,7 +21,7 @@ use sanctum::testing::{channel, people, person, resident};
 use sanctum::{Caller, TurnClaim};
 use serde_json::json;
 
-use super::assistant::{fires, hears, owes, schedule};
+use super::assistant::{fires, hears, owes, schedule, workspace};
 use super::cards::{acts, puts_by};
 use super::turns::{
     Home, Named, calls, ended, home, me, raw, says, turn, turns_of, until_it_waits, waiting,
@@ -469,9 +469,13 @@ async fn step_of(home: &Home, turn: TurnId) -> Caller {
     Caller::Turn(TurnClaim::new(turn, fence, me(), None))
 }
 
-/// How many cards of the shared thread `caller` is told of.
-async fn lists(home: &Home, caller: &Caller) -> Result<usize, Refusal> {
-    let thread = json!({ "thread": people().thread });
+/// How many cards of `thread` `caller` is told of.
+async fn lists(
+    home: &Home,
+    caller: &Caller,
+    thread: impl serde::Serialize,
+) -> Result<usize, Refusal> {
+    let thread = json!({ "thread": thread });
     let gate = home.sanctum.gate();
     let call = gate.admit::<CardList>(caller, raw(&thread, "l")).await;
     let CardListAnswer::Cards { cards, .. } =
@@ -493,14 +497,14 @@ async fn an_aqua_reads_the_cards_of_a_thread_it_listens_to_or_was_asked_about() 
     let mut going = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut going).await, None);
     let daily = step_of(&home, turn(&home, thread).await).await;
-    let refused = lists(&home, &daily).await.unwrap_err();
+    let refused = lists(&home, &daily, shared).await.unwrap_err();
     let why = (refused.class, refused.reason.as_str());
     assert_eq!(why, (Class::Forbidden, "aqua_not_listening"));
-    assert_eq!(lists(&home, &person(me())).await, Ok(0));
+    assert_eq!(lists(&home, &person(me()), shared).await, Ok(0));
     home.rights.listens(me(), shared, true);
-    assert_eq!(lists(&home, &daily).await, Ok(0));
+    assert_eq!(lists(&home, &daily, shared).await, Ok(0));
     home.rights.listens(me(), shared, false);
-    assert!(lists(&home, &daily).await.is_err());
+    assert!(lists(&home, &daily, shared).await.is_err());
 
     stops(&home, &person(me()), thread).await;
     going.await;
@@ -509,5 +513,29 @@ async fn an_aqua_reads_the_cards_of_a_thread_it_listens_to_or_was_asked_about() 
     let mut going = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut going).await, None);
     let beside = step_of(&home, *turns_of(&home, thread).await.last().unwrap()).await;
-    assert_eq!(lists(&home, &beside).await, Ok(0));
+    assert_eq!(lists(&home, &beside, shared).await, Ok(0));
+}
+
+/// A turn reads the cards of its own thread. Another thread of its person's is
+/// to it as one that was never there, and its person reads either.
+#[tokio::test]
+async fn a_turn_is_told_of_no_cards_in_another_thread_of_its_persons() {
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let elsewhere = workspace(&home).await;
+    let thread = asks(&home, &person(me()), "What is new?").await;
+    for at in [elsewhere, thread] {
+        let card = json!([{ "card_kind": "note", "title": "A" }]);
+        let put = puts_by(&home, None, (at, card, ScopeSet::new())).await;
+        put.unwrap();
+    }
+    let mut going = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut going).await, None);
+    let step = step_of(&home, turn(&home, thread).await).await;
+    assert_eq!(lists(&home, &step, thread).await, Ok(1));
+    for at in [elsewhere, ThreadId::mint(1, [9; 10])] {
+        let refused = lists(&home, &step, at).await.unwrap_err();
+        let why = (refused.class, refused.reason.as_str());
+        assert_eq!(why, (Class::NotFound, "not_found"));
+    }
+    assert_eq!(lists(&home, &person(me()), elsewhere).await, Ok(1));
 }

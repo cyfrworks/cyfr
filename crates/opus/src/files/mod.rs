@@ -302,8 +302,10 @@ impl Files<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
-            let (entries, drew_on) = tree::list(&rows, &folder, after, most)?;
-            has_read(&call, &drew_on);
+            let entries = tree::list(&rows, &folder, after, most)?;
+            if call.execution().is_some() {
+                has_read(&call, &tree::listed_from(&rows, &folder, &entries)?);
+            }
             let whole = match call.args().whole {
                 Some(true) => tree::leaves(&rows, &Path::Folder(folder), None)?,
                 _ => None,
@@ -518,7 +520,8 @@ impl Files<'_> {
             if let Some(card) = asked((&sanctum, tx), &call, about)? {
                 return Ok(Came::Asked(card));
             }
-            Ok(Came::Done(moving.moves(&rows)?.files))
+            let read = call.read_scopes(tx)?;
+            Ok(Came::Done(moving.moves(&rows, &read)?.files))
         });
         moved.await
     }

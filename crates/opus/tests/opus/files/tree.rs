@@ -404,7 +404,7 @@ async fn a_folder_is_moved_whole_within_bounds_and_deleted_however_full() {
     let me = home.sender;
     home.writes(me, "data/first", "").await;
     let clock = home.closes().await;
-    has_many(&folder, me, 5_001);
+    has_many(&folder, me, 5_001, 5_001);
     let home = Home::within(&folder, clock).await;
     let moves = json!({ "path": "data/many/", "to": "data/moved/" });
     let refused = home.refused(me, "move", moves.clone()).await;

@@ -358,6 +358,9 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
             let read = read.ok_or(NOT_KNOWN)?;
             Ok(Recorded::Again(RecordId(earlier.id), read))
         }
+        // Another turn may have been asked elsewhere, and what this one was
+        // told of the thread it was in is not for that one.
+        Some(_) if earlier.actor != row.actor => Err(KEY_TAKEN.into()),
         // Its owner refused it, and refuses it so again: from what that was
         // told from, which a refusal of before this was kept does not say.
         Some(why) => {

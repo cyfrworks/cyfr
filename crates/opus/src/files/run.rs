@@ -224,7 +224,9 @@ impl Tree for Kept {
         Box::pin(async move {
             let folder = FolderPath::parse(folder).ok_or(PATH_INVALID)?;
             let listed = self.tells(by, Lane::Normal, move |rows| {
-                tree::list(rows, &folder, "", LISTED + 1)
+                let listed = tree::list(rows, &folder, "", LISTED + 1)?;
+                let drew_on = tree::listed_from(rows, &folder, &listed)?;
+                Ok((listed, drew_on))
             });
             let listed = listed.await?;
             if listed.len() > LISTED {

@@ -370,7 +370,7 @@ Aqua's part in a thread's canvas is what a turn asks of it, what a person's mess
 
 **A turn draws with ordinary tool calls.** `canvas.read` and `canvas.apply` are `CallTool` on the `turn` plane, with no decision or event of their own:
 
-- **A brain never writes a thread ID.** Its form of both operations has `beside: true` in place of `thread`. Without it, the core fills in the turn's own thread, also when the turn was asked beside another. With it, the core fills in the shared thread of `beside`; a turn that has none is refused before the Gate. Canvas checks the thread again, against the turn's `place` under its live fence (§3.3).
+- **A brain never writes a thread ID.** Its form of both operations, and of `file.offer` and `file.withdraw`, which it has where its turn was asked beside a shared thread and always says `beside` to, has `beside: true` in place of `thread`. Without it, the core fills in the turn's own thread, also when the turn was asked beside another. With it, the core fills in the shared thread of `beside`; a turn that has none is refused before the Gate. Canvas checks the thread again, against the turn's `place` under its live fence (§3.3).
 - **A newer canvas is an answer.** `changed` comes back as a `ToolResult`: nothing was drawn, and the brain reads again and decides again.
 - **A shared canvas may ask first.** When Canvas finds a wider audience, it writes nothing, raises one `aloud` line for the whole batch, and answers `asked`. The core gets `CardRaised { call, card, read }`. After `CardSettled(allow)` it makes the call again as a new step, with a new key and the same content, and Canvas decides afresh.
 
