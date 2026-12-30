@@ -300,6 +300,14 @@ func (f folderFile) says() string { return cmp.Or(f.said, f.name) }
 // it failed since. One that is so already it leaves alone, so whatever else is true
 // of it stays.
 func (f folderFile) put() (made bool, err error) {
+	if made, err = f.place(); made {
+		err = f.sync()
+	}
+	return made, err
+}
+
+// place is put but for making it durable (sync).
+func (f folderFile) place() (made bool, err error) {
 	if now, err := f.read(); err == nil && f.is(now) {
 		return false, nil
 	}
@@ -314,14 +322,22 @@ func (f folderFile) put() (made bool, err error) {
 	case f.gone:
 		err = removeProjectFile(f.name)
 	case f.linked:
-		return f.write(access.ReplaceFile)
+		err = f.lay(access.ReplaceFile)
 	default:
 		err = putProjectFile(f.name, f.data, f.mode, f.settle)
 	}
-	if err != nil || !fileExists(filepath.Dir(f.name)) {
-		return err == nil, err
+	return err == nil, err
+}
+
+// sync makes what place did of the file durable.
+func (f folderFile) sync() error {
+	if f.linked && !f.gone {
+		return access.SyncDir(filepath.Dir(resolvedOr(f.name)))
 	}
-	return true, syncDir(filepath.Dir(f.name))
+	if !fileExists(filepath.Dir(f.name)) {
+		return nil
+	}
+	return syncDir(filepath.Dir(f.name))
 }
 
 // write writes the file, one of the person's own, whole beside its name, or the one
@@ -329,11 +345,15 @@ func (f folderFile) put() (made bool, err error) {
 // (access.ReplaceFile, or access.PlaceFile where nothing may be at it). placed says
 // that it has it, whatever failed since.
 func (f folderFile) write(place func(from, to string) error) (placed bool, err error) {
-	at := resolvedOr(f.name)
-	if err := writeFileFor(at, f.data, f.mode, func(tmp, _ string) error { return f.settle(tmp) }, place); err != nil {
+	if err := f.lay(place); err != nil {
 		return false, err
 	}
-	return true, access.SyncDir(filepath.Dir(at))
+	return true, f.sync()
+}
+
+// lay is write but for making it durable.
+func (f folderFile) lay(place func(from, to string) error) error {
+	return writeFileFor(resolvedOr(f.name), f.data, f.mode, func(tmp, _ string) error { return f.settle(tmp) }, place)
 }
 
 // refuseFolder refuses, before anything stops, a restore that could not give

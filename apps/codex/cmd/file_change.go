@@ -36,15 +36,16 @@ func (f folderFile) replace(held folderFile) (*fileChange, error) {
 	if !held.is(now) {
 		return nil, f.another()
 	}
-	made, err := f.put()
-	if !made {
+	if made, err := f.place(); !made {
 		return nil, err
 	}
+	// Read before the disk is waited for: what somebody makes of it meanwhile, its
+	// permissions too, is theirs.
 	change := &fileChange{before: now}
 	if left, readErr := f.read(); readErr == nil && left.gone == f.gone && bytes.Equal(left.data, f.data) {
 		change.left = &left
 	}
-	return change, err
+	return change, f.sync()
 }
 
 // another is the refusal of a file that somebody changed meanwhile.

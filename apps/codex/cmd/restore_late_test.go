@@ -205,3 +205,62 @@ func TestAChangeIsNotedOnceItIsMade(t *testing.T) {
 		t.Errorf("going back answered %v, and left %q and in .env %q", err, read(t, caddyfile), read(t, ".env"))
 	}
 }
+
+// What somebody makes of a file while the disk is waited for, after the restore put
+// it there, is theirs: its bytes, and its permissions alone too.
+func TestAFileChangedWhileTheDiskIsWaitedForIsTheirs(t *testing.T) {
+	for name, change := range map[string]func() error{
+		"its bytes": func() error { return os.WriteFile("roots.pem", []byte("theirs"), 0o600) },
+		"its permissions": func() error {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows has no such permissions")
+			}
+			return os.Chmod("roots.pem", 0o640)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			r := &restorer{updater: updater{engine: &fakeEngine{s: &fakeStack{t: t}, dir: "."}}, snap: &snapshotFiles{}, held: map[string]folderFile{"roots.pem": {name: "roots.pem", gone: true}}}
+			t.Cleanup(func() { syncDir = access.SyncDir })
+			syncDir = func(string) error { return change() }
+			if err := r.change(folderFile{name: "roots.pem", data: []byte("the snapshot's"), mode: 0o600}); err != nil {
+				t.Fatal(err)
+			}
+			syncDir = access.SyncDir
+			left, err := folderFile{name: "roots.pem"}.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			theirs, err := r.undoChanges()
+			if now, readErr := (folderFile{name: "roots.pem"}).read(); err != nil || !slices.Equal(theirs, []string{"roots.pem"}) || readErr != nil || !left.is(now) {
+				t.Errorf("going back answered %v, %v, and left %+v (%v)", theirs, err, now, readErr)
+			}
+		})
+	}
+}
+
+// The bar goes into .env as it was read for it: one that somebody saved since stays.
+func TestTheBarGoesOverNoSaveOfAMomentAgo(t *testing.T) {
+	t.Chdir(t.TempDir())
+	r := &restorer{snap: &snapshotFiles{dir: "/p/backups/x"}}
+	env := folderFile{name: ".env", linked: true}
+	for _, saved := range []bool{false, true} {
+		if err := os.WriteFile(".env", []byte("A=1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		now, err := env.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "A=1\n" + restoreBarrier + "=/p/backups/x\n"
+		if saved {
+			want = "A=2\n"
+			if err := os.WriteFile(".env", []byte(want), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.barOver(now); (err != nil) != saved || read(t, ".env") != want {
+			t.Errorf("saved meanwhile %v, it answered %v and left %q, want %q", saved, err, read(t, ".env"), want)
+		}
+	}
+}

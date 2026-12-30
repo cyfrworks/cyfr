@@ -268,6 +268,18 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
+			"a record and another after it": func(r *restoreScenario) {
+				at := filepath.Join(r.dir, laidRecord)
+				if err := os.WriteFile(at, []byte(read(t, at)+read(t, at)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"a record and more after it": func(r *restoreScenario) {
+				at := filepath.Join(r.dir, laidRecord)
+				if err := os.WriteFile(at, []byte(read(t, at)+"}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
 			"another folder's record": func(r *restoreScenario) { record(r, func(laid map[string]string) { laid["folder"] = "/elsewhere" }) },
 			"another list's record":   func(r *restoreScenario) { record(r, func(laid map[string]string) { laid["list"] = "D:P(A;;FA;;;WD)" }) },
 		} {
