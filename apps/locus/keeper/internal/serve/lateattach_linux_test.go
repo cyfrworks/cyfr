@@ -154,7 +154,7 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
 	events := make(chan runtime.HandleEvent, 32)
 	log := &handleLog{}
-	runtime.StartHandle(runtime.HandleOptions{ID: "rn-late-1", ServiceID: "svc-1", Boot: "boot-1",
+	runtime.StartHandle(runtime.HandleOptions{Shared: runtime.NewShared(), ID: "rn-late-1", ServiceID: "svc-1", Boot: "boot-1",
 		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", "echo the runner could not start >&2; exit 3"},
 		Owner: func(e runtime.HandleEvent) { events <- e }, Events: func(*runtime.Opening, runnerwire.Event) {}, Log: log,
 		WatchdogGrace: time.Second})

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"maps"
 	"os"
@@ -39,7 +40,7 @@ import (
 
 func init() {
 	updateCmd.Flags().String("version", "", "Install exactly this release, a pre-release or an older release included, instead of the newest one")
-	updateCmd.Flags().Bool("yes", false, "Update CYFR without asking to confirm it")
+	updateCmd.Flags().Bool("yes", false, "Update CYFR without asking to confirm it; a docker-compose.yml or a Caddyfile you edited is asked about all the same")
 	// The release the program step installed, which the new program it
 	// hands over to checks it is (updateProgram).
 	updateCmd.Flags().String("continue-as", "", "")
@@ -255,6 +256,14 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 		return engineFailure(err)
 	}
 	e, unlock, receipts, err := recovered(ctx, opened, func(ctx context.Context) ([]access.Receipt, error) {
+		// The change confirmed is the one shown: a compose file or a Caddyfile
+		// rewritten before the lock is planned afresh by a new update.
+		if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
+			return nil, fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
+		}
+		if now, err := u.caddy.read(); err != nil || !u.caddy.is(now) {
+			return nil, fmt.Errorf("Caddyfile changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
+		}
 		if fileExists(".env") {
 			data, err := os.ReadFile(".env")
 			if err != nil {
@@ -263,6 +272,10 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 			if err := access.CheckUpdateEnv(data, u.retired); err != nil {
 				return nil, err
 			}
+		}
+		// Before .env is planned, which it writes the project's name into.
+		if err := opened.Take(ctx); err != nil {
+			return nil, err
 		}
 		if u.scaffold != nil {
 			if err := u.planEnv(u.leaving); err != nil {
@@ -279,11 +292,6 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err := refuseUnfinished(receipts); err != nil {
 		return err
 	}
-	// The change confirmed is the one shown: a compose file another
-	// command rewrote before the lock is planned afresh by a new update.
-	if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
-		return fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
-	}
 	head, err := e.Head()
 	if err != nil {
 		return engineFailure(err)
@@ -292,8 +300,9 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	return u.run()
 }
 
-// plan reads and verifies the release's manifest and plans the compose file
-// against it (planCompose), which changes nothing.
+// plan reads and verifies the release's manifest, plans the compose file
+// against it (planCompose), and reads the Caddyfile that a switch replaces,
+// which changes nothing.
 func (u *updater) plan() error {
 	if err := u.fetchManifest(); err != nil {
 		return err
@@ -305,7 +314,13 @@ func (u *updater) plan() error {
 	}
 	var err error
 	u.compose, err = planCompose("docker-compose.yml", u.manifest, u.version, u.unchanged(nothingWasChanged))
-	return err
+	if err != nil || u.compose.onRelease() {
+		return err
+	}
+	if u.caddy, err = (folderFile{name: caddyfile, linked: true}).read(); err != nil {
+		return fmt.Errorf("cyfr update could not read Caddyfile, which it replaces with the release's (%v); %s", err, u.unchanged(nothingWasChanged))
+	}
+	return nil
 }
 
 // changes is whether the update planned changes this CYFR: it goes to the
@@ -336,7 +351,7 @@ func unasked(ctx context.Context, o updateOptions, v string) error {
 	}
 	edits := ""
 	if o.yes {
-		// --yes leaves the question of a compose file the person changed.
+		// --yes leaves the question of a file the person changed.
 		var none string
 		var err error
 		if _, edits, none, err = u.change(); err != nil || none != "" {
@@ -361,7 +376,7 @@ func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) err
 }
 
 // refuseUnasked refuses the change where it has to be asked and nobody can
-// be: edits, a compose file the person changed (composeEdits), is asked
+// be: edits, the files the person changed (fileEdits), are asked about
 // whatever yes says, since --yes answers the update, never the loss of a
 // person's own file.
 func (u *updater) refuseUnasked(yes bool, edits string) error {
@@ -369,7 +384,11 @@ func (u *updater) refuseUnasked(yes bool, edits string) error {
 	case personAtTerminal() || yes && edits == "":
 		return nil
 	case edits != "":
-		return fmt.Errorf("%s: docker-compose.yml is not the file release %s shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), u.leaving)
+		is, it := "is not the file", "it"
+		if len(u.edited) > 1 {
+			is, it = "are not the files", "them"
+		}
+		return fmt.Errorf("%s: %s %s release %s shipped, and there is no terminal to ask on whether to replace %s; --yes does not answer this question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), strings.Join(u.edited, " and "), is, u.leaving, it)
 	}
 	return fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(u.unchanged(nothingChanged)))
 }
@@ -468,10 +487,19 @@ type updater struct {
 	oldRelease string
 	// leaving is the release the schema read's cyfr answers before the
 	// offer, and left its verified scaffold, whose docker-compose.yml tells
-	// a person's changes apart (composeEdits) and whose .env.example planEnv
+	// a person's changes apart (fileEdits) and whose .env.example planEnv
 	// reads when the stopped image answers the same release.
-	leaving  string
-	left     scaffoldRelease
+	leaving string
+	left    scaffoldRelease
+	// caddy is Caddyfile as the update read it before its offer (plan), placed
+	// whether the release's has taken its place, placedAs what was there then,
+	// nil where that did not read, and edited which of it and
+	// docker-compose.yml is not the file the release being left shipped
+	// (fileEdits).
+	caddy    folderFile
+	placed   bool
+	placedAs *folderFile
+	edited   []string
 	snapshot string
 	// snapshotNeedsOldCyfr is whether only the old release's CLI reads the
 	// snapshot's .env because it holds settings this release refuses.
@@ -638,10 +666,14 @@ func (u *updater) run() error {
 	if err := u.engine.Release(); err != nil {
 		return u.restartOld(fmt.Errorf("cyfr update could not release its record of the stop (%v)", engineFailure(err)))
 	}
-	// The scaffold files and the compose file are written only now, with
-	// the snapshot holding both as they stood; a failure puts the scaffold
-	// files back, so the old stack starts again under its own.
+	// The scaffold files, Caddyfile and the compose file are written only
+	// now, with the snapshot holding each as it stood; a failure puts the
+	// scaffold files and Caddyfile back, so the old stack starts again under
+	// its own.
 	if err := u.writeScaffold(); err != nil {
+		return u.revertScaffold(err)
+	}
+	if err := u.switchCaddyfile(); err != nil {
 		return u.revertScaffold(err)
 	}
 	if err := u.switchCompose(); err != nil {
@@ -687,7 +719,7 @@ func (u *updater) fetchManifest() error {
 // this cyfr is refused, since the update would start older code over a
 // database the newer release migrated. An .env with no valid retirement
 // and a database another schema built also refuse the change. edits is what is said of
-// a compose file the person changed (composeEdits), apart from text,
+// the files the person changed (fileEdits), apart from text,
 // since the update asks of it apart.
 func (u *updater) change() (text, edits, none string, err error) {
 	plan := u.compose
@@ -719,7 +751,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 	if err := u.refuseNewer(u.leaving, "runs"); err != nil {
 		return "", "", "", fmt.Errorf("%w. %s", err, upperFirst(u.unchanged(nothingWasChanged)))
 	}
-	if edits, err = u.composeEdits(); err != nil {
+	if edits, err = u.fileEdits(); err != nil {
 		return "", "", "", err
 	}
 	hasExample := false
@@ -741,7 +773,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 	} else {
 		fmt.Fprintf(&b, "\nThis CYFR's docker-compose.yml names no release (%s); this cyfr is release %s.\n", plan.cyfrImage(), u.version)
 	}
-	fmt.Fprintf(&b, "Updating it keeps what is in it: its people, threads, files, keys and settings. It stops CYFR, takes a snapshot of it into backups/, puts release %s's own docker-compose.yml in place of this one, which the snapshot keeps with any edits you made to it, and starts it. ", u.version)
+	fmt.Fprintf(&b, "Updating it keeps what is in it: its people, threads, files, keys and settings. It stops CYFR, takes a snapshot of it into backups/, puts release %s's own docker-compose.yml and Caddyfile in place of yours, which the snapshot keeps with any edits you made to them, and starts it. ", u.version)
 	if changes := imageChanges(plan.managed); len(changes) == 0 {
 		fmt.Fprintln(&b, "Its images do not change.")
 	} else {
@@ -768,8 +800,8 @@ func (u *updater) change() (text, edits, none string, err error) {
 
 // offer shows what the update changes and asks to make it, answering done
 // when the update ends here (change): a change not confirmed is not made.
-// yes makes the change without asking, but for a compose file the person
-// changed (composeEdits), which is asked at a terminal or refused; with no
+// yes makes the change without asking, but for a file the person
+// changed (fileEdits), which is asked at a terminal or refused; with no
 // terminal to ask on and no yes, the change is shown and not made.
 func (u *updater) offer(yes bool) (bool, error) {
 	text, edits, none, err := u.change()
@@ -784,7 +816,7 @@ func (u *updater) offer(yes bool) (bool, error) {
 	question := "Update this CYFR? (yes/no)"
 	if edits != "" {
 		fmt.Fprint(u.out, edits)
-		question = fmt.Sprintf("Replace docker-compose.yml with release %s's and update this CYFR? (yes/no)", u.version)
+		question = fmt.Sprintf("Replace %s with release %s's and update this CYFR? (yes/no)", strings.Join(u.edited, " and "), u.version)
 	}
 	if err := u.refuseUnasked(yes, edits); err != nil {
 		return true, err
@@ -809,21 +841,32 @@ func (u *updater) offer(yes bool) (bool, error) {
 	return false, nil
 }
 
-// composeEditsShown bounds the differing lines composeEdits shows.
-const composeEditsShown = 12
+// editsShown bounds the differing lines fileEdits shows of a file.
+const editsShown = 12
 
-// composeEdits answers what the update says before it asks of a compose
-// file that is not the one the release being left (u.leaving) shipped,
-// its image lines aside: the lines that differ, bounded and with no
-// environment value, that going on writes the release's file and the
-// snapshot keeps the person's, and a sentence of its own when a managed
-// service's volumes differ, since the release's file mounts only its own.
-// "" when the file is the release's own. The release's file is its
-// verified scaffold's, fetched and kept (u.left), which changes nothing.
-func (u *updater) composeEdits() (string, error) {
-	going := fmt.Sprintf("Going on writes release %s's docker-compose.yml in its place; the snapshot keeps yours, with your changes, for you to carry over by hand.\n", u.version)
+// fileEdits answers what the update says before it asks of a docker-compose.yml
+// or a Caddyfile that is not the one the release being left (u.leaving) shipped,
+// the compose file's image lines aside: the lines that differ, bounded and with no
+// value a person set, of a Caddyfile their numbers and directives alone, that going on writes the release's file and the snapshot
+// keeps the person's, and a sentence of its own when a managed service's volumes
+// differ, since the release's file mounts only its own. "" when both are the
+// release's own. The release's files are its verified scaffold's, fetched and
+// kept (u.left), which changes nothing.
+func (u *updater) fileEdits() (string, error) {
+	u.edited = nil
+	going := func(name string) string {
+		return fmt.Sprintf("Going on writes release %s's %s in its place; the snapshot keeps yours, with your changes, for you to carry over by hand.\n", u.version, name)
+	}
 	if !release.IsVersion(u.leaving) {
-		return fmt.Sprintf("cyfr update cannot tell whether docker-compose.yml is the file a release shipped: the cyfr that runs this CYFR answers %q, which is no release.\n", u.leaving) + going, nil
+		u.edited = []string{composeName}
+		if !u.caddy.gone {
+			u.edited = append(u.edited, caddyfile)
+		}
+		said := ""
+		for _, name := range u.edited {
+			said += fmt.Sprintf("cyfr update cannot tell whether %s is the file a release shipped: the cyfr that runs this CYFR answers %q, which is no release.\n", name, u.leaving) + going(name)
+		}
+		return said, nil
 	}
 	left, err := fetchScaffold(u.leaving)
 	if err != nil {
@@ -834,25 +877,79 @@ func (u *updater) composeEdits() (string, error) {
 		return "", fmt.Errorf("Release %s's scaffold carries no docker-compose.yml to tell your changes to it apart; %s", u.leaving, u.unchanged(nothingWasStopped))
 	}
 	u.left = left
-	differ := composeDifference(shipped, u.compose.original)
-	if len(differ) == 0 {
-		return "", nil
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "docker-compose.yml is not the file release %s shipped: these lines differ, image lines aside (- the release's, + yours):\n", u.leaving)
-	for i, line := range differ {
-		if i == composeEditsShown {
-			fmt.Fprintf(&b, "  … and %d more\n", len(differ)-i)
-			break
+	differs := func(name, aside string, lines []string) {
+		u.edited = append(u.edited, name)
+		fmt.Fprintf(&b, "%s is not the file release %s shipped: these lines differ%s (- the release's, + yours):\n", name, u.leaving, aside)
+		for i, line := range lines {
+			if i == editsShown {
+				fmt.Fprintf(&b, "  … and %d more\n", len(lines)-i)
+				break
+			}
+			fmt.Fprintf(&b, "  %s\n", line)
 		}
-		fmt.Fprintf(&b, "  %s\n", line)
+		b.WriteString(going(name))
 	}
-	b.WriteString(going)
-	if unmounted := volumesDiffer(shipped, u.compose.original); len(unmounted) > 0 {
-		fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(unmounted, ", "), u.version)
+	if lines := composeDifference(shipped, u.compose.original); len(lines) > 0 {
+		differs(composeName, ", image lines aside", lines)
+		if unmounted := volumesDiffer(shipped, u.compose.original); len(unmounted) > 0 {
+			fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(unmounted, ", "), u.version)
+		}
+	}
+	if u.caddy.gone {
+		return b.String(), nil
+	}
+	if shipped, ok := left.File(caddyfile); !ok {
+		u.edited = append(u.edited, caddyfile)
+		fmt.Fprintf(&b, "Release %s shipped no Caddyfile, so cyfr update cannot tell whose the one here is.\n%s", u.leaving, going(caddyfile))
+	} else if lines := caddyDifference(shipped, u.caddy.data); len(lines) > 0 {
+		differs(caddyfile, "", lines)
 	}
 	return b.String(), nil
 }
+
+// caddyDifference answers the lines that differ between the release's Caddyfile
+// and the person's, in order, each by its number: the release's as it is, and of
+// the person's the directive it begins with alone, where it is one Caddy or the
+// release's file has (caddyDirectives). All else in it is their own text: an
+// address, a password's hash, a provider's token.
+func caddyDifference(shipped, mine []byte) []string {
+	a, b := strings.Split(string(shipped), "\n"), strings.Split(string(mine), "\n")
+	first := func(line string) string {
+		word, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		return word
+	}
+	known := map[string]bool{}
+	for _, word := range caddyDirectives {
+		known[word] = true
+	}
+	for _, line := range a {
+		known[first(line)] = known[first(line)] || caddyWord.MatchString(first(line))
+	}
+	saidA, saidB := make([]string, len(a)), make([]string, len(b))
+	for i, line := range a {
+		saidA[i] = fmt.Sprintf("line %d: %s", i+1, line)
+	}
+	for i, line := range b {
+		if saidB[i] = fmt.Sprintf("line %d", i+1); known[first(line)] {
+			saidB[i] += ": " + first(line)
+		}
+	}
+	return lineDifference(a, b, saidA, saidB)
+}
+
+// caddyWord is how Caddy writes a directive's name, and caddyDirectives are the
+// ones of a site and of the global options that a person's Caddyfile may begin a
+// line with.
+var (
+	caddyWord       = regexp.MustCompile(`^[a-z][a-z_]*$`)
+	caddyDirectives = strings.Fields(`
+		abort acme_server basic_auth bind encode error file_server forward_auth handle handle_errors handle_path
+		header import intercept invoke log log_append log_skip map method metrics php_fastcgi push redir request_body
+		request_header respond reverse_proxy rewrite root route templates tls tracing try_files uri vars
+		acme_ca acme_dns admin auto_https cert_issuer debug default_bind default_sni email grace_period http_port
+		https_port local_certs on_demand_tls order servers skip_install_trust storage`)
+)
 
 // composeImage is a compose file's image line, whose value composeDifference
 // sets aside.
@@ -874,10 +971,12 @@ func composeDifference(shipped, mine []byte) []string {
 		return out
 	}
 	ka, kb := keys(a), keys(b)
-	if slices.Equal(ka, kb) {
-		return nil
-	}
-	ma, mb := maskEnvironment(a), maskEnvironment(b)
+	return lineDifference(ka, kb, maskEnvironment(a), maskEnvironment(b))
+}
+
+// lineDifference answers the lines of a and b that differ, in order, each as its
+// own of saidA prefixed "- " or of saidB prefixed "+ ".
+func lineDifference(a, b, saidA, saidB []string) []string {
 	// The longest common subsequence of the lines, from the ends.
 	lcs := make([][]int32, len(a)+1)
 	for i := range lcs {
@@ -885,7 +984,7 @@ func composeDifference(shipped, mine []byte) []string {
 	}
 	for i := len(a) - 1; i >= 0; i-- {
 		for j := len(b) - 1; j >= 0; j-- {
-			if ka[i] == kb[j] {
+			if a[i] == b[j] {
 				lcs[i][j] = lcs[i+1][j+1] + 1
 			} else {
 				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
@@ -896,13 +995,13 @@ func composeDifference(shipped, mine []byte) []string {
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
 		switch {
-		case i < len(a) && j < len(b) && ka[i] == kb[j]:
+		case i < len(a) && j < len(b) && a[i] == b[j]:
 			i, j = i+1, j+1
 		case j < len(b) && (i == len(a) || lcs[i][j+1] >= lcs[i+1][j]):
-			out = append(out, "+ "+mb[j])
+			out = append(out, "+ "+saidB[j])
 			j++
 		default:
-			out = append(out, "- "+ma[i])
+			out = append(out, "- "+saidA[i])
 			i++
 		}
 	}
@@ -1759,6 +1858,9 @@ func (u *updater) fetchScaffold() error {
 	if !ok {
 		return fmt.Errorf("Release %s's scaffold carries no docker-compose.yml; the running stack was not touched, and %s", u.version, u.composeAsRead())
 	}
+	if _, ok := r.File(caddyfile); !ok {
+		return fmt.Errorf("Release %s's scaffold carries no Caddyfile; the running stack was not touched, and %s", u.version, u.composeAsRead())
+	}
 	pinned, pulls, err := pinRelease(compose, u.manifest, u.version)
 	if err != nil {
 		return fmt.Errorf("Release %s's docker-compose.yml could not be pinned to its manifest (%v); the running stack was not touched, and %s", u.version, err, u.composeAsRead())
@@ -2109,7 +2211,7 @@ func (u *updater) removeContainers(to []byte, which string, besides ...string) e
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := u.engine.Project()
 	listed, err := u.dockerOutput(ctx, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's containers (%v)", u.command, err)
@@ -2150,7 +2252,7 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := u.engine.Project()
 	listed, err := u.dockerOutput(ctx, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's networks (%v)", u.command, err)
@@ -2237,7 +2339,7 @@ func hostsIn(value string) []string {
 // envID is the id of an `id=URL` item.
 var envID = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// revertScaffold puts the scaffold files back from the snapshot after a
+// revertScaffold puts the scaffold files and Caddyfile back after a
 // failure before the start, then starts the old stack as restartOld does;
 // scaffold files it cannot put back leave the stack stopped, since the old
 // stack must not start under the new release's files.
@@ -2251,7 +2353,11 @@ func (u *updater) revertScaffold(reason error) error {
 			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, u.restoreInstructions())
 		}
 	}
-	if err := putScaffoldBack(u.snapshot, u.scaffold.Managed()); err != nil {
+	err := putScaffoldBack(u.snapshot, u.scaffold.Managed())
+	if err == nil {
+		err = u.putCaddyfileBack()
+	}
+	if err != nil {
 		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, u.restoreInstructions())
 	}
 	return u.restartOld(fmt.Errorf("%v; the scaffold files were put back from the snapshot %s", reason, u.snapshot))
@@ -2761,6 +2867,89 @@ func copyTo(in io.Reader, dst string) error {
 }
 
 // ---- the switch -----------------------------------------------------------------
+
+// releasesCaddyfile is the release's Caddyfile as the switch puts it in place:
+// open to whom the one before it was, and to every account where there was none.
+func (u *updater) releasesCaddyfile() folderFile {
+	data, _ := u.scaffold.File(caddyfile)
+	f := folderFile{name: caddyfile, data: data, mode: 0o644, linked: true}
+	if !u.caddy.gone {
+		f.mode, f.list = u.caddy.mode, u.caddy.list
+	}
+	return f
+}
+
+// switchCaddyfile puts the release's Caddyfile in the place of the person's, or
+// where there was none, whole or not at all: what is there must still be what the
+// plan read and the snapshot holds, looked at last thing before. That it is in
+// place is noted (placed), with what is there then (placedAs), and written down
+// where there was none (writeLaid).
+func (u *updater) switchCaddyfile() error {
+	f := u.releasesCaddyfile()
+	now, err := u.caddy.read()
+	if err != nil || !u.caddy.is(now) {
+		return fmt.Errorf("Caddyfile changed while cyfr update ran; the snapshot is %s", u.snapshot)
+	}
+	place := access.ReplaceFile
+	if u.caddy.gone {
+		place = access.PlaceFile
+	} else if bytes.Equal(f.data, u.caddy.data) {
+		return nil
+	}
+	u.placed, err = f.write(place)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("Caddyfile was made while cyfr update ran; the snapshot is %s", u.snapshot)
+	}
+	if !u.placed {
+		return err
+	}
+	now, readErr := f.read()
+	if readErr == nil && !bytes.Equal(now.data, f.data) {
+		readErr = errors.New("it is another already")
+	}
+	if readErr != nil {
+		return fmt.Errorf("the release's Caddyfile was put in place, and what is there cannot be checked (%v)", readErr)
+	}
+	u.placedAs = &now
+	if err == nil && u.caddy.gone {
+		err = writeLaid(u.snapshot, now)
+	}
+	if err != nil {
+		return err
+	}
+	said := fmt.Sprintf("Caddyfile is now release %s's own file", u.version)
+	if !u.caddy.gone {
+		said += fmt.Sprintf("; the one it replaced, with any edits you made to it, is %s", filepath.Join(u.snapshot, caddyfile))
+	}
+	fmt.Fprintln(u.out, said+".")
+	return nil
+}
+
+// putCaddyfileBack puts back what the switch replaced, while what is there is as
+// the switch left it. One that somebody changed since stays, and is said; one that
+// cannot be checked stays too, and is the error.
+func (u *updater) putCaddyfileBack() error {
+	if !u.placed {
+		return nil
+	}
+	now, err := u.caddy.read()
+	switch {
+	case err != nil:
+		return fmt.Errorf("the Caddyfile the update put in place cannot be checked and is left as it is: %w", err)
+	case u.placedAs == nil:
+		return errors.New("the Caddyfile the update put in place could not be checked and is left as it is")
+	case !u.placedAs.is(now):
+		fmt.Fprintln(u.out, "Caddyfile is left as it is: somebody changed it after the update had put the release's in place.")
+		return nil
+	}
+	if u.caddy.gone {
+		if err := dropLaid(u.snapshot); err != nil {
+			return err
+		}
+	}
+	_, err = u.caddy.put()
+	return err
+}
 
 // switchCompose writes the release's docker-compose.yml, its images pinned
 // (pinRelease), over the person's file, which must still be the bytes the

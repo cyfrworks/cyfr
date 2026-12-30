@@ -199,8 +199,9 @@ export class Guard {
       if (was || this.#away) this.arm();
     };
     page.addEventListener("blur", () => {
-      // A key comes up where the focus went, so its press is over. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
+      // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
       if (this.#press?.button === undefined) this.#press = undefined;
+      this.#writing = undefined;
       look();
       // Where the focus went is known a moment later in every browser.
       page.setTimeout(look, 0);
@@ -251,6 +252,9 @@ const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss
 const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
 const said = (value: unknown) => typeof value === "string" && value !== "";
 
+/** What is said of a card that is asked in the place of one that was signed. */
+const CHANGED = "Something changed since you signed, so nothing was done. This shows how it stands now.";
+
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
@@ -280,6 +284,8 @@ export interface Answers {
   settle(card: Card, verdict: Verdict): Promise<Outcome>;
   /** Takes the person to sign `card` with their account's key, or says why it cannot be signed here. */
   sign(card: Card): string | undefined;
+  /** Whether `card` is asked in the place of one its person signed. */
+  isAgain(card: Card): boolean;
   /** Whether a card is open, and how many wait, that one among them. Never what one says. */
   state(open: boolean, waiting: number): void;
   guard: Guard;
@@ -329,6 +335,13 @@ export class SystemLayer {
     this.#answers.guard.arm();
   }
 
+  /** `card` turned out to be asked in the place of one that was signed: it says so where it is shown already, and its approving answers wait anew. */
+  anew(card: string): void {
+    if (this.#shown?.card !== card) return;
+    this.#shown = undefined;
+    this.#draw();
+  }
+
   /** The session is over: nothing is asked any more. */
   clear(): void {
     this.#waiting.clear();
@@ -355,6 +368,7 @@ export class SystemLayer {
     this.dialog.replaceChildren(
       el("h2", { id: "card-title" }, first.title),
       el("p", { id: "card-sentence" }, first.sentence ?? ""),
+      ...(this.#answers.isAgain(first) ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),
       el("dl", {}, ...facts),
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,

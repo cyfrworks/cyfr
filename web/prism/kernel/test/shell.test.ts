@@ -284,6 +284,55 @@ test("the application stays across reconnects, and its streams end when the acti
   kernel.end();
 });
 
+test("a call answered with another card once its person signed waits for that one, which says that something changed, and is done once", async () => {
+  const NEXT = CARD.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
+  const refusal = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: NEXT };
+  const shown = { card: NEXT, revision: 1, kind: "fresh_confirmation", state: "open", title: "Store this credential", facts: [], verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
+  const entry = fixtureId("ent", 1);
+  const of = { entry, revision: 2, name: "OpenAI", provider: "example", placement: "authorization: Bearer {}" };
+  const done: [string, Json, Json, string][] = [
+    ["vault.put", { ...of, kind: "api_key", disclosable: false, sealed: { kid: "k1", enc: "e".repeat(87), ciphertext: "c".repeat(22) } }, { stored: { entry, revision: 2 } }, "Stored"],
+    ["vault.authorize", { ...of, destination: { scheme: "https", hosts: ["id.example"], port: 443, methods: ["GET"], paths: [] }, returns: "browser" }, { sign_in: { url: "https://id.example/authorize", expires_at: 1 } }, "Sign in at example"],
+  ];
+  for (const [op, args, ok, title] of done) for (const isShownFirst of [true, false]) {
+    const kept = { op, args, idem: "k1" };
+    const store = new FakeStore();
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    /** The page that comes back from signing `card`, with its call on its way again. */
+    const back = async (card: string, revision: number) => {
+      store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card, revision }));
+      const page = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+      page.home.greet();
+      await settle();
+      const settles = page.home.sent.at(-1) as Json;
+      assert.deepEqual([settles.op, settles.args.card], ["system.settle", card]);
+      page.home.say({ t: "ret", id: settles.id, ok: {} });
+      await settle();
+      const again = page.home.sent.at(-1) as Json;
+      assert.deepEqual([again.op, again.args, again.idem, again.confirmation], [op, kept.args, "k1", card]);
+      const cards = page.home.sent.find(({ t, stream }) => t === "sub" && stream === "system.cards") as Json;
+      const says = async (outcome: Json) => (page.home.say({ t: "ret", id: again.id, ...outcome }), await settle());
+      return { page, says, shows: () => page.home.say({ t: "ev", id: cards.id, seq: "1", data: shown }) };
+    };
+
+    const first = await back(CARD, 2);
+    if (isShownFirst) first.shows();
+    await first.says({ refusal });
+    if (!isShownFirst) first.shows();
+    // The card speaks, and no form says that nothing came of it.
+    assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
+    assert.match(first.page.system.textContent, /Something changed since you signed, so nothing was done\. This shows how it stands now\./);
+    assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true } });
+
+    const second = await back(NEXT, 1);
+    await second.says({ ok });
+    assert.equal(second.page.form.querySelectorAll("h2")[0]?.textContent, title);
+    assert.equal(store.getItem("cyfr.waiting"), "{}");
+    assert.equal(second.page.home.sent.filter((sent) => sent.op === op).length, 1);
+    second.page.end();
+  }
+});
+
 test("back from the account's pages, only the tab that asked settles the card and makes the call", async () => {
   // The originating tab: it holds the call, and left to sign its card.
   const store = new FakeStore();
@@ -909,7 +958,7 @@ test("a call whose card nobody waits for here is not made again when the card is
   app.send({ t: "host", id: 2, act: "share_form" });
   await until(() => kernel.form.open);
   const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
-  [what.value, who.value] = ["t:local.a:1.0.0", fixtureId("usr", 1)];
+  [what.value, who.value] = [fixtureId("ent", 1), fixtureId("usr", 1)];
   kernel.clock.advance(GUARD_MS);
   send(kernel.form);
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");

@@ -254,13 +254,19 @@ export interface Shown {
   /** What the Aqua of a person is called. */
   aqua(person: string): string;
   /** What the thread says of the card where it was put, before the card is read. */
-  placed?: { title: string; card_kind: string; by: string };
+  placed?: { title: string; card_kind: string; by(): string };
   /**
    * It is drawn in a place that may cut it off: it is read there and no
    * more. Its person answers or dismisses it once it is opened whole, by
    * what stands beside that place.
    */
   brief?: true;
+}
+
+/** A card as it is drawn. */
+export interface CardView extends View {
+  /** Says anew who put it there: somebody is called something else by now. */
+  named(): void;
 }
 
 /** Puts `parts` in place of what `into` holds. */
@@ -275,9 +281,11 @@ let drawings = 0;
  * is drawn anew whenever it is read as another, and what a person has picked
  * or written stays while the question is the one they are answering.
  */
-export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Shown): View {
+export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Shown): CardView {
   const shared = isShared(cards.thread);
   const head = el("div", { class: "tc-head" });
+  const by = el("span", { class: "by" });
+  const named = () => void (by.textContent = shown ? aqua(shown.by) : (placed?.by() ?? ""));
   const form = el("div", { class: "tc-form", hidden: "" });
   const said = el("p", { class: "tc-said quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
@@ -399,20 +407,20 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
     // The card is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();
     shown = card;
+    named();
     keep();
     acts.hidden = brief === true || card?.stands !== "open";
     if (card === undefined) {
-      const by = placed && el("span", { class: "by" }, placed.by);
       const title = placed && el("h3", {}, placed.title);
       const kind = placed && el("p", { class: "tc-kind quiet" }, placed.card_kind);
-      if (held.state === "failed") return shows(head, by, kind, title, el("p", { class: "trouble", role: "alert" }, held.why), button("Try again", () => cards.read(id)));
-      return shows(head, by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This card is in this thread no more." : "Reading this card…"));
+      if (held.state === "failed") return shows(head, placed && by, kind, title, el("p", { class: "trouble", role: "alert" }, held.why), button("Try again", () => cards.read(id)));
+      return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This card is in this thread no more." : "Reading this card…"));
     }
     const { answer } = card;
     const stands = card.stands === "done" ? pill("Done", "good") : card.stands === "dropped" ? pill(card.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "warn") : undefined;
     shows(
       head,
-      el("span", { class: "by" }, aqua(card.by)),
+      by,
       el("p", { class: "tc-kind quiet" }, `${card.card_kind} · ${card.key}`, stands),
       el("h3", {}, card.title),
       card.text !== "" && el("div", { class: "tc-text" }, ...drawn(card.text)),
@@ -426,6 +434,7 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   const undrawn = cards.draw(id, draw);
   return {
     element,
+    named,
     end() {
       unpress();
       unheard();

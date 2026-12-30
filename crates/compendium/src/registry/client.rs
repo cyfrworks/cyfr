@@ -19,8 +19,9 @@ use arca::Lane;
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, RequestHead, SendLimits, Template};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
 use sanctum::{Admitted, Attach, Attached, Unattached, Unheard};
@@ -120,6 +121,11 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
     Reason::new("release_changed"),
     "This is not what you were shown. Look at it again before you publish it.",
 );
+
+/// Where in a request a registry reads its credential.
+pub(super) fn bearer() -> Placement {
+    Placement::declared("authorization: Bearer {}")
+}
 
 /// What of these the person of a pull can do something about.
 #[cfg(test)]
@@ -300,7 +306,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let is_read = matches!(request.method, Method::Get | Method::Head);
         let heard = |why: Refusal| match Unheard::of(&why) {
             Some(Unheard::Elsewhere) => ADDRESS_REFUSED,
-            Some(Unheard::TooLong) if is_read => ANSWER_UNKNOWN,
+            Some(Unheard::TooLong | Unheard::NotPassedOn) if is_read => ANSWER_UNKNOWN,
             Some(Unheard::NoAnswer) if is_read => BUSY,
             _ => why,
         };
@@ -331,18 +337,13 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let (address, chosen) = (self.address.to_string(), self.chosen);
         let allowed = self.core.store().read(move |tx| {
             super::still_chosen(tx, &call, &address, chosen)?;
-            sanctum.cards().registry(tx, &call, credential)
+            sanctum.cards().registry(tx, &call, credential, &bearer())
         });
         let allowed = allowed.await?;
         let attach = Attach {
             line: allowed.line(),
             head: request.head,
             address: request.address,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template: Template::parse("Bearer {}").map_err(|_| CORRUPT)?,
-            },
-            field: None,
             limits: request.limits,
             body: request.body,
         };

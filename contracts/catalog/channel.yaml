@@ -225,8 +225,10 @@ $defs:
       chat: { type: string, minLength: 1, maxLength: 64 }
       state: { type: string, enum: [active, suspended, revoked] }
       # Why it is suspended: it waits for its code, its person paused it, or
-      # a restore did.
-      reason: { type: string, enum: [unpaired, paused, restore, person_denied, athanor_archived] }
+      # a restore did. Or why it is silent though it is active: a token it
+      # goes by cannot be used, since it ended, waits since a restore, or is
+      # sent another way than its chat app reads it.
+      reason: { type: string, enum: [unpaired, paused, restore, person_denied, athanor_archived, token_unfit] }
       # Whether something may be allowed once from the chat.
       allow_once: { type: boolean }
       made_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

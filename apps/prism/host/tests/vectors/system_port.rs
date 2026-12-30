@@ -170,6 +170,9 @@ fn secret_json(form: &SecretForm) -> Json {
     let mut json = json!({"page": "secret", "name": form.name, "kind": kind,
         "hosts": to["hosts"], "paths": to["paths"], "methods": to["methods"],
         "disclosable": form.disclosable, "fields": fields});
+    if let Some(placement) = &form.placement {
+        json["placement"] = placement.as_str().into();
+    }
     if let Some(provider) = &form.provider {
         json["provider"] = provider.as_str().into();
     }

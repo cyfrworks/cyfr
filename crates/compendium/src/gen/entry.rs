@@ -149,7 +149,7 @@ pub mod entry {
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again. Every version stays.",
+                "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;
@@ -297,6 +297,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub log: Option<::prima::RunId>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub webhook: Option<String>,
     }
     ::prima::object_only!(EntryInspectArgs);
     impl ::std::fmt::Debug for EntryInspectArgs {
@@ -322,9 +328,33 @@ pub mod entry {
             if let Some(value) = &self.log {
                 ::prima::op::check_written("log", value, 41, 41)?;
             }
+            if let Some(value) = &self.webhook {
+                ::prima::op::check_text("webhook", value, 1, 200)?;
+            }
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum EntryInspectWebhookIs {
+        #[serde(rename = "unused")]
+        Unused,
+        #[serde(rename = "unknown")]
+        Unknown,
+        #[serde(rename = "takes_none")]
+        TakesNone,
+        #[serde(rename = "takes")]
+        Takes,
+    }
+    ::prima::name_only!(EntryInspectWebhookIs);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum EntryInspectAnswer {
@@ -379,6 +409,12 @@ pub mod entry {
                 skip_serializing_if = "Option::is_none"
             )]
             source: Option<Source>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            unused: Option<Vec<Unused>>,
             versions: Vec<Stored>,
         },
         #[serde(rename = "file")]
@@ -419,6 +455,18 @@ pub mod entry {
             next: Option<u64>,
             text: String,
         },
+        #[serde(rename = "webhook")]
+        Webhook {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            digest: Option<String>,
+            fills: String,
+            is: EntryInspectWebhookIs,
+            others: Vec<String>,
+        },
     }
     ::prima::object_only!(EntryInspectAnswer);
     impl ::std::fmt::Debug for EntryInspectAnswer {
@@ -454,10 +502,11 @@ pub mod entry {
                 ("from", "From"),
                 ("functions", "Functions"),
                 ("log", "Build"),
+                ("webhook", "Webhook"),
             ],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"},\"webhook\":{\"description\":\"Webhook\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Entry",
             sentence: None,
@@ -1152,6 +1201,33 @@ pub mod entry {
                 9007199254740991,
             )?;
             ::prima::op::check_text("version", &self.version, 5, 64)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unused {
+        pub address: bool,
+        pub default: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub version: Option<String>,
+    }
+    ::prima::object_only!(Unused);
+    impl ::std::fmt::Debug for Unused {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unused")
+        }
+    }
+    impl ::prima::op::Bounded for Unused {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("default", &self.default, 0, 64)?;
+            if let Some(value) = &self.version {
+                ::prima::op::check_text("version", value, 5, 64)?;
+            }
             Ok(())
         }
     }

@@ -17,7 +17,7 @@ use crate::rows::{
     AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
     Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
     EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, SeatRow, SessionRow,
-    SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject, ThreadKind,
+    SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, ThreadKind,
     ThreadState,
 };
 use crate::tables::RowsMut;
@@ -110,6 +110,7 @@ fn new_entry(at: u8, athanor: AthanorId, name: &str, state: EntryState) -> Entry
             methods: vec![Method::Post],
             paths: Vec::new(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         preferred: false,
         state,
@@ -301,12 +302,14 @@ fn things(
                 name: "Mail".to_owned(),
                 provider: "Example".to_owned(),
                 destination: chat.destination.clone(),
+                placement: Placement::declared("authorization: Bearer {}"),
                 oauth: OauthBinding {
                     token_endpoint: "https://api.example.com/token".to_owned(),
                     client_id: "client-1".to_owned(),
                 },
                 scopes: Vec::new(),
                 redirect_uri: format!("{HOME}/back"),
+                instead: None,
                 session: SessionId::mint(1, [1; 10]),
             },
             expires_at: 1 << 50,
@@ -392,30 +395,22 @@ fn things(
         }
     }
 
-    let entry = |text: &str| EntryRef::parse(text).expect("it is a reference");
     let shared = [
-        (Subject::Entry(key.id), Audience::Person(filled.other), true),
-        (
-            Subject::Reagent(entry("r:local.weather:1.0.0")),
-            Audience::Everyone,
-            true,
-        ),
-        (
-            Subject::Reagent(entry("r:local.http:2.0.4")),
-            Audience::Thread(filled.thread),
-            false,
-        ),
+        (Audience::Person(filled.other), true),
+        (Audience::Everyone, true),
+        (Audience::Thread(filled.thread), false),
     ];
-    for (at, (subject, audience, live)) in (1..).zip(shared) {
+    for (at, (audience, live)) in (1..).zip(shared) {
         let share = ShareRow {
             id: ShareId::mint(2, [at; 10]),
             athanor: mine,
-            subject,
+            entry: key.id,
             audience,
             cap_each: Some(3),
             cap_all: None,
             live,
             made_at: 2,
+            revision: 1,
         };
         rows.add_share(&share)?;
         let used = ShareUse {
@@ -451,15 +446,18 @@ fn things(
         (1, DeviceState::Waiting),
         (2, DeviceState::Admitted),
         (3, DeviceState::Removed),
+        (4, DeviceState::Removed),
     ] {
         let admitted = state == DeviceState::Admitted;
         rows.add_device(&DeviceRow {
             kid: digest(&format!("device {at}")),
             person: me,
             name: format!("Phone {at}"),
+            calls_itself: None,
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
             state,
+            put_out: at == 4,
             at: 2,
         })?;
     }
@@ -475,7 +473,7 @@ fn things(
     let peers = [
         (1, Some(2), false),
         (2, None, false),
-        (3, None, true),
+        (3, Some(4), true),
         (4, Some(3), false),
     ];
     for (at, device, suspended) in peers {
@@ -484,6 +482,7 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
+            unread: suspended,
             at: 2,
         })?;
     }

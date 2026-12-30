@@ -6,7 +6,7 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import type { Starts } from "./gen/schedule.ts";
+import type { Reagent, Starts } from "./gen/schedule.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
@@ -22,6 +22,19 @@ function time(typed = ""): number {
   const at = Date.parse(typed);
   if (Number.isNaN(at)) throw new Missing("When it starts is missing, or cannot be read.");
   return at;
+}
+
+/** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ digest?: string }> {
+  const answer = await kernel.call("entry.inspect", { entry, webhook: called });
+  if (!("webhook" in answer)) return {};
+  const { is, digest, fills, others } = answer.webhook;
+  const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
+  if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
+  if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
+  if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
+  if (Object.hasOwn(input, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
+  return digest === undefined ? {} : { digest };
 }
 
 export function automation(ground: Ground): View {
@@ -46,6 +59,8 @@ export function automation(ground: Ground): View {
     { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: threads },
     { name: "note", label: "Which says", optional: true },
   ];
+  /** The same of a webhook, whose function is given what was sent. */
+  const receiving = starting.map((field): Field => (field.name === "entry" ? { ...field, like: "r:local.mine" } : field.name === "function" ? { ...field, label: "Function that takes the delivery", like: "api#push" } : field));
   /** What it is to start, which is one of the two and all of it. */
   const started = ({ entry, function: called, input = {}, thread, note }: Record<string, any>): Starts => {
     if ((entry || called) && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
@@ -128,8 +143,12 @@ export function automation(ground: Ground): View {
   );
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting],
-    ({ title, signed_with, header, prefix, delivery, ...rest }) => ({ title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) }),
+    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
+    async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
+      const starts = started(rest);
+      const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
+      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
+    },
     () => webhooks.again(),
     "New webhook",
   );

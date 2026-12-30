@@ -143,6 +143,7 @@ impl Program {
         let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
             entry: key.entry,
             url: key.url.clone(),
+            placement: key.provider.placed(),
         });
         let keys: Vec<_> = keys.collect();
         if environment.is_empty() && keys.is_empty() {
@@ -376,6 +377,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("ended", Value::Null),
         ("written", Value::Integer(0)),
         ("close_owed", Value::Integer(0)),
+        ("record", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_ATTACHED, attached).map(drop)
 }

@@ -15,7 +15,7 @@ use prima::{Catalog, Class, EntryId, Mark, OpName, Operation, Reason, Refusal};
 use sanctum::cards::{Defining, Definition};
 use sanctum::{
     Admitted, Caller, Chats, Custody, Definitions, DirectoryTransport, Dispatch, Foundation,
-    Freshness, Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription,
+    Freshness, Handlers, Logged, Naming, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription,
     ToolFacts, ToolProxy, Witness, unrepeatable,
 };
 use serde_json::Value;
@@ -116,6 +116,12 @@ impl DirectoryTransport for Logs {
             Some(Logged::Page(page.to_string().into_bytes()))
         });
         Box::pin(async { page.ok_or(ABSENT) })
+    }
+
+    /// None of them holds a name here: `cyfrd` asks the registry of each
+    /// when it opens the home.
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
+        Box::pin(async { Ok(Naming::Nameless) })
     }
 }
 

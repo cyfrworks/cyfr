@@ -28,6 +28,7 @@ use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Token};
 use serde_json::{Value, json};
 
 use crate::support::{self, Job, PROBE, Reply, Service, TEST_WASM, Upstream, call, pin, standard};
+use cyfr_runner::budget;
 use cyfr_runner::control;
 use cyfr_runner::host::Keyed;
 use cyfr_runner::words;
@@ -303,6 +304,28 @@ fn a_child_runs_in_its_parents_runner_announced_and_answers_its_results_json_for
             json!({"parent_execution_id": job.execution_id})
         )]
     );
+}
+
+#[test]
+fn a_child_runs_whose_input_doubles_as_its_admission_carries_it() {
+    // Each backslash is two bytes of the call and four of what admits the
+    // child, whose sealed text is past a host call's own bound: it comes in
+    // pieces and the child runs with every one of them.
+    const SLASHES: usize = 300_000;
+    let text = json!({"text": "\\".repeat(SLASHES)});
+    let job = probe("sizes", json!({"ops": [run("echo", &text)]}));
+    let child = child(&job, "echo", text.clone());
+    let admission = serde_json::to_string(&job.admitted(&child)).expect("JSON");
+    let sealed = admission.len().div_ceil(3) * 4;
+    assert!(sealed > prima::locus::envelope::MAX_BODY_BYTES, "{sealed}");
+    let room = budget::child_room(cyfr_runner::wire::embedded_len(&text.to_string()) as u64);
+    assert!(room >= sealed as u64, "{room} of {sealed}");
+    let mut service = Service::start();
+    service.assign(&job, admitting(vec![child]));
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    // What it echoes, as JSON text: each backslash two bytes, and the quotes.
+    assert_eq!(output(&service, &job), json!([{"ok": 2 * SLASHES + 2}]));
 }
 
 #[test]
@@ -589,8 +612,17 @@ fn an_admission_whose_input_is_not_its_digests_or_no_object_is_given_back() {
 }
 
 #[test]
+fn an_admission_whose_answer_names_another_child_is_given_back() {
+    // What admits a child is beside the answer, and the relay's service has
+    // read that alone: the two are one child's or none.
+    given_back("another", echo_child(), |answer| {
+        answer["attempt"] = json!("att_another");
+    });
+}
+
+#[test]
 fn an_admission_without_its_keys_or_input_is_given_back() {
-    for member in ["attempt_keys", "input"] {
+    for member in ["attempt_keys", "input", "attempt"] {
         let mut service = Service::start();
         let job = probe(
             "in-turn",

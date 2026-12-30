@@ -67,13 +67,13 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
 	o := unreached(t, runtimetest.Start(t))
 	st := &serviceState{
-		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
+		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg](), ctx: t.Context(), shared: NewShared()},
 		held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
 		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
 		ended: map[string]*memory{},
 	}
 	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_k", AthanorID: "ath_k"}, Deadline: time.Now().Add(time.Minute), Opening: o},
-		reply: make(chan startAnswer, 1), resend: true}
+		reply: make(chan startAnswer, 1), resend: true, given: make(chan bool, 4), done: make(chan struct{})}
 	o.starts <- struct{}{}
 	st.onStart(s)
 	if !st.onKill(o, "exec_k") {
@@ -108,13 +108,13 @@ func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailabl
 	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
 	o := unreached(t, runtimetest.Start(t))
 	st := &serviceState{
-		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
+		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg](), ctx: t.Context(), shared: NewShared()},
 		held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
 		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
 		ended: map[string]*memory{},
 	}
 	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_r", AthanorID: "ath_r"}, Deadline: time.Now().Add(time.Minute), Opening: o},
-		reply: make(chan startAnswer, 1), resend: true}
+		reply: make(chan startAnswer, 1), resend: true, given: make(chan bool, 4), done: make(chan struct{})}
 	o.starts <- struct{}{}
 	st.onStart(s)
 	runner := &Handle{id: "runner_r", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
@@ -146,14 +146,14 @@ func TestAnOrderOfAnEarlierOpeningReachesNothingOfALaterOnes(t *testing.T) {
 		t.Fatal("the two are of one home")
 	}
 	st := &serviceState{
-		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
+		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg](), ctx: t.Context(), shared: NewShared()},
 		held: map[*Handle]*holding{}, roots: map[named]*Handle{}, starting: map[named]*start{},
 		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[named]bool{},
 		ended: map[string]*memory{},
 	}
 	starts := func(execution string) *start {
 		s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: execution, Attempt: execution + ".1", AthanorID: "ath"}, Deadline: time.Now().Add(time.Minute), Opening: later},
-			reply: make(chan startAnswer, 1), resend: true}
+			reply: make(chan startAnswer, 1), resend: true, given: make(chan bool, 4), done: make(chan struct{})}
 		later.starts <- struct{}{}
 		st.onStart(s)
 		return s

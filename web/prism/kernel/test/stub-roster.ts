@@ -85,11 +85,11 @@ export function reads(op: string, args: Json): Json | undefined {
     case "program.refusals":
       return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
-      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":
-      return { listed: { devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
+      return { listed: { more: false, devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
     case "pairing.waiting":
       return { waiting: { devices: [] } };
     case "system.answers":
@@ -117,8 +117,10 @@ export function reads(op: string, args: Json): Json | undefined {
       return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
     case "decision.list":
       return { decisions: { decisions: [{ decision: 1, operation: "message.send", title: "Send a message", actor: "person", admitted: true, came_to: "done", at: AT, ended_at: AT }] } };
+    case "shared_thread.everyone":
+      return { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }] } };
     case "shared_thread.people":
-      return { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
+      return { people: { more: false, people: [ME, OTHER_PERSON] } };
     default:
       return undefined;
   }

@@ -44,7 +44,8 @@ test("a seal is RFC 9180's, byte for byte", async () => {
 
 test("a secret of each kind is sealed as the teller's vectors have it", async () => {
   const { intake, suite, cases } = vectors;
-  assert.equal(cases.length, 7);
+  // Every kind but an account, whose tokens no browser seals.
+  assert.deepEqual((cases as { binding: { kind: string } }[]).map(({ binding }) => binding.kind).sort(), ["api_key", "bundle", "chat", "oauth_client", "registry", "signing"]);
   for (const { why, binding, aad, document, ephemeral, sealed } of cases) {
     assert.equal(canonical(binding), aad, why);
     assert.equal(canonical(JSON.parse(document)), document, why);
@@ -61,6 +62,7 @@ const binding = {
   revision: 1,
   kind: "api_key",
   destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+  placement: "authorization: Bearer {}",
   disclosable: false,
 };
 
@@ -72,7 +74,8 @@ test("a binding has the one canonical form the home writes", () => {
       '"destination":{"hosts":["api.openai.com"],"methods":["POST"],"paths":[],' +
       '"port":443,"scheme":"https"},"disclosable":false,' +
       '"entry":"ent_01a09fee-045b-770b-b745-a62792bb8799",' +
-      '"home":"abcdefghijklmnop","kind":"api_key","revision":1}',
+      '"home":"abcdefghijklmnop","kind":"api_key",' +
+      '"placement":"authorization: Bearer {}","revision":1}',
   );
 });
 

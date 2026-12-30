@@ -36,6 +36,16 @@ func (e *Engine) status(ctx context.Context) (Status, error) {
 		s.Unfinished = &r
 	}
 	s.Last, _ = e.latestReceipt()
+	if e.projectErr == nil {
+		// Of another folder's stack nothing is read. A .env that says none
+		// is said by what it says of the head.
+		if err := e.look(ctx); errors.As(err, new(errUnsaid)) {
+			s.Unobserved = err
+			return s, nil
+		} else if err != nil {
+			return s, err
+		}
+	}
 	cs, err := e.observe(ctx)
 	if err != nil {
 		s.Unobserved = err

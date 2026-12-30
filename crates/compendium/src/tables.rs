@@ -50,6 +50,8 @@ arca::statements! { CompendiumTables;
         FROM own_compendium_activations a JOIN own_compendium_versions v
             ON v.entry = a.entry AND v.version = a.version
         WHERE a.entry = :entry";
+    MANIFESTS = query "SELECT v.entry, v.version, v.manifest
+        FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
     // Of the scrolls alone, whose references all begin so.
     ACTIVE_SCROLLS = query "SELECT v.entry, v.version, v.artifact_digest, v.artifact_bytes, v.scroll_files
         FROM own_compendium_activations a JOIN own_compendium_versions v
@@ -78,7 +80,7 @@ arca::statements! { CompendiumTables;
         provenance, stored_bytes, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
-    ACTIVATION = query "SELECT a.version, a.follows, c.changes, a.revision
+    ACTIVATION = query "SELECT a.version, a.follows, c.changes, c.source_scopes, c.used_addresses, c.told_addresses, a.revision
         FROM own_compendium_activations a LEFT JOIN own_compendium_changes c ON c.entry = a.entry
         WHERE a.entry = :entry";
     ADD_ACTIVATION = insert compendium_activations (entry, version, follows, revision);
@@ -86,16 +88,17 @@ arca::statements! { CompendiumTables;
         set "version = :version, follows = :follows, revision = :revision"
         where "entry = :entry";
     // What the last activation of an entry left, of one that runs no version.
-    SET_ASIDE = query "SELECT c.changes, coalesce(e.activation_revision, 0) AS activation_revision
+    SET_ASIDE = query "SELECT c.changes, c.source_scopes, c.used_addresses, c.told_addresses, coalesce(e.activation_revision, 0) AS activation_revision
         FROM own_compendium_entries e LEFT JOIN own_compendium_changes c ON c.entry = e.entry
         WHERE e.entry = :entry";
     SETS_ASIDE = update compendium_entries
         set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
-    ADD_CHANGES = insert compendium_changes (entry, changes, stored_bytes);
+    ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, used_addresses, told_addresses, stored_bytes);
     SET_CHANGES = update compendium_changes
-        set "changes = :changes, stored_bytes = :stored_bytes" where "entry = :entry";
+        set "changes = :changes, source_scopes = :source_scopes, used_addresses = :used_addresses, told_addresses = :told_addresses, stored_bytes = :stored_bytes"
+        where "entry = :entry";
     DROP_CHANGES = delete compendium_changes where "entry = :entry";
 
     SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
@@ -145,7 +148,9 @@ arca::statements! { CompendiumTables;
 
     ORDERS = query "SELECT o.build, o.person, o.standing, o.generation, o.lapsed FROM compendium_orders o ORDER BY o.build";
     ORDER = query "SELECT o.build, o.person, o.standing, o.generation, o.lapsed FROM compendium_orders o WHERE o.build = :build";
-    ADD_ORDER = insert compendium_orders (build, person, standing, generation, scope);
+    ADD_ORDER = insert compendium_orders (build, person, standing, generation, scope, record);
+    // What ordered a build, by its place among the home's records.
+    ASKED_BY = query "SELECT o.record AS n FROM compendium_orders o WHERE o.build = :build";
     SET_ORDER = update compendium_orders set "generation = :generation" where "build = :build";
     LAPSE_ORDER = update compendium_orders set "lapsed = 1" where "build = :build";
     DROP_ORDER = delete compendium_orders where "build = :build";

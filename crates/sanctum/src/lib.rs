@@ -35,8 +35,14 @@ mod follow;
 mod gate;
 mod grants;
 mod handlers;
+mod instead;
 mod link;
 mod live;
+mod names;
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an answer is made once and written out, and never kept in number"
+)]
 #[path = "gen.rs"]
 pub mod ops;
 pub mod outward;
@@ -79,8 +85,8 @@ pub use consumers::{
     TURN_ENDED, TurnEnded,
 };
 pub use custody::{
-    ANSWER_TOO_LARGE, Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme,
-    Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
+    ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
+    GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
@@ -104,7 +110,7 @@ pub use people::{
 };
 pub use ports::{
     ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
-    ExecutionFences, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -112,7 +118,7 @@ pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
-pub use shares::{SHARE_USED_UP, SharedUse, Shares};
+pub use shares::SHARE_USED_UP;
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
 pub use vault::{VAULT, Vault, VaultEntry};
@@ -154,6 +160,8 @@ struct Core {
     freshness: Freshness,
     /// The readings of accounts that are under way.
     readings: Arc<readings::Readings>,
+    /// Whose name is asked for, and when the registry was last asked.
+    asking: names::Asking,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -278,6 +286,7 @@ impl Sanctum {
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
+            asking: names::Asking::default(),
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),
@@ -375,10 +384,6 @@ impl Sanctum {
 
     pub fn shared_threads(&self) -> SharedThreads {
         SharedThreads::new(self.core.clone())
-    }
-
-    pub fn shares(&self) -> Shares {
-        Shares::new(self.core.clone())
     }
 
     pub fn standings(&self) -> Standings {
@@ -483,8 +488,9 @@ impl Sanctum {
 
     /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
-    /// of the accounts that are here. A card, a code and a session each end at
-    /// their time when they are next looked at.
+    /// of the accounts that are here and what its registry calls each. A
+    /// card, a code and a session each end at their time when they are next
+    /// looked at.
     pub fn start(&self) {
         self.consumes(purge::Purge {
             core: self.core.clone(),
@@ -506,6 +512,11 @@ impl Sanctum {
             Box::pin(people::follows(core.clone(), token))
         };
         self.tasks.run("sanctum.directory", Box::new(follows));
+        let core = self.core.clone();
+        let names = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(names::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.names", Box::new(names));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

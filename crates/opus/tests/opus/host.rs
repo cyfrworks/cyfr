@@ -14,6 +14,8 @@ mod cards;
 mod children;
 #[path = "host/crash.rs"]
 mod crash;
+#[path = "host/defaults.rs"]
+mod defaults;
 #[path = "host/ends.rs"]
 mod ends;
 #[path = "host/events.rs"]
@@ -44,7 +46,8 @@ use opus::{RunEnd, RunState};
 use prima::dest::{HostPattern, Method, Scheme};
 use prima::json::MAX_DEPTH;
 use prima::locus::host_api::{Callback, Frame};
-use prima::teller::{Answer, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, Job};
 use prima::{CardId, Class};
 use sanctum::testing::{FakeCustody, LineAnswer};
 use serde_json::json;
@@ -570,7 +573,6 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
                 binding,
                 head,
                 address,
-                placement,
                 limits,
                 ..
             },
@@ -588,13 +590,8 @@ async fn the_model_reagent_s_request_waits_at_its_credential_card_and_is_sent_wi
     );
     assert!(body.is_empty());
     assert_eq!(address, std::net::SocketAddr::new(public(), 443));
-    let Placement::Header { name, template } = placement else {
-        panic!("placed in a header")
-    };
-    assert_eq!(
-        (name.as_str(), template.halves()),
-        ("Authorization", ("Bearer ", ""))
-    );
+    let placement = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!(limits.timeout_ms, 180_000);
     assert_eq!(limits.response_bytes, 5 * 1024 * 1024);
     let destination = &binding.destination;
@@ -1189,7 +1186,7 @@ async fn a_request_with_a_credential_is_one_of_the_run_s_rate() {
     let function = "model:chat/chat@1.0.0#models";
     let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     // The keeper counts a request without a credential in the same bucket.
-    let rate = r#"{"bucket":"http:r:local.openai:2.0.3"}"#;
+    let rate = r#"{"bucket":"http:r:local.openai:2.1.0"}"#;
     assert_eq!(
         runner.call(Callback::TakeRate, rate).await.ok(),
         value("true")

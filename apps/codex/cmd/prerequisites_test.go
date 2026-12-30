@@ -1216,7 +1216,7 @@ func TestADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 		cyfrHere(t)
 		start := time.Now()
 		err := runCommandLine(t, "down")
-		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "docker ps failed") {
+		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "Docker could not say whose the stack is (") {
 			t.Fatalf("down answered %v after %s", err, took)
 		}
 	})

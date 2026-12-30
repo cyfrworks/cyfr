@@ -153,6 +153,7 @@ func TestUpForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(s.project, "keeper.seccomp.json"), []byte("{}\n"), 0644); err != nil {
 				t.Fatal(err)
 			}
+			s.lose("Caddyfile")
 			if err := os.MkdirAll(filepath.Join(s.project, "Caddyfile", "kept"), 0755); err != nil {
 				t.Fatal(err)
 			}
@@ -256,6 +257,7 @@ func TestUpForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
 			}
 			caddyfile := filepath.Join(s.project, "Caddyfile")
 			if c.obstructed {
+				s.lose("Caddyfile")
 				if err := os.MkdirAll(filepath.Join(caddyfile, "kept"), 0755); err != nil {
 					t.Fatal(err)
 				}

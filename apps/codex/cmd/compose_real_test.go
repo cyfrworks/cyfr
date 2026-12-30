@@ -177,7 +177,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 	}
 	got := serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier)
 	if got != r.dir {
-		t.Fatalf("snapshot compose is live over post-update data, but real Compose gives boot %s=%q; host .env is barred and declaration never ran", restoreBarrier, got)
+		t.Fatalf("snapshot compose is live over post-update data, but real Compose gives boot %s=%q; the record bars it and declaration never ran", restoreBarrier, got)
 	}
 
 	// Run to its end, the restore refuses the snapshot whose compose file
@@ -186,7 +186,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("config.nobar", "")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "does not take CYFR_RESTORE_INCOMPLETE from .env") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got != before {
@@ -209,8 +209,7 @@ func TestRestoreReadsTheConfigurationComposeThenRuns(t *testing.T) {
 		t.Run(cmp.Or(override, "none"), func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			at := t.TempDir()
-			// Of what was there before, only .env is as the restore reads it.
-			held := map[string]string{composeName: "services: {before: {image: before}}\n", ".env": restoreBarrier + "=/snapshot\n", "beside.yml": "services: {beside: {image: beside, volumes: ['./own:/own']}}\n"}
+			held := map[string]string{composeName: "services: {before: {image: before}}\n", ".env": "", access.RestoreRecord: restoreBarrier + "=/snapshot\n", "beside.yml": "services: {beside: {image: beside, volumes: ['./own:/own']}}\n"}
 			saved := map[string]string{composePart: base, locusEnvFile: "LOCUS_OF_THE_SNAPSHOT=1\n"}
 			parts := map[string]bool{composePart: true, locusEnvFile: true}
 			if override != "" {
@@ -225,6 +224,9 @@ services:
     volumes: ["../elsewhere:` + keptRoot + `"]
 `
 			}
+			if err := os.Mkdir(filepath.Dir(access.RestoreRecord), 0700); err != nil {
+				t.Fatal(err)
+			}
 			for dir, files := range map[string]map[string]string{".": held, at: saved} {
 				for name, content := range files {
 					if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
@@ -233,11 +235,10 @@ services:
 				}
 			}
 			snap := &snapshotFiles{dir: at, at: at, parts: parts, modes: map[string]os.FileMode{composePart: 0o644, locusEnvFile: 0o600, override: 0o600}}
-			files, err := snap.folderFiles()
-			if err != nil {
+			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}, engine: &fakeEngine{dir: "."}}, snap: snap}
+			if err := r.holdFolder(); err != nil {
 				t.Fatal(err)
 			}
-			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}}, snap: snap, files: files}
 			if err := r.putFolderFiles(false); err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +246,7 @@ services:
 			if err := r.publishCompose(); err != nil {
 				t.Fatal(err)
 			}
-			active := composeConfigOf(t, "compose", "-p", access.ProjectName("."), "--profile", "locus", "config", "--format", "json")
+			active := composeConfigOf(t, "compose", "-p", projectName("."), "--profile", "locus", "config", "--format", "json")
 			if !reflect.DeepEqual(staged, active) {
 				t.Fatalf("the restore read\n%+v\nand compose runs\n%+v", staged, active)
 			}
@@ -302,7 +303,7 @@ func TestRestoreStagedReadSelectsAsTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged := (&restorer{updater: updater{head: head}, snap: &snapshotFiles{}}).stagedComposeArgs("ps")
+	staged := (&restorer{updater: updater{head: head, engine: e}, snap: &snapshotFiles{}}).stagedComposeArgs("ps")
 	selection := func(args []string) []string {
 		var kept []string
 		for i := 0; i+1 < len(args); i++ {
@@ -357,5 +358,55 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	}
 	if after := treeOf(t, dir); !maps.Equal(after, before) {
 		t.Errorf("the project changed before the refusal:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Real Compose gives cyfrd the bar over a snapshot that is in place undeclared, by
+// the shipped compose file and by the one of an earlier release alike, also where
+// the restore that is run again ends by force at its first reading of the
+// configuration.
+func TestARetryCutShortKeepsTheBarInRealCompose(t *testing.T) {
+	requireCompose(t)
+	realDocker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, compose := range map[string][]byte{"shipped": shippedCompose(t), "earlier": askingEnv(t)} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, compose, nil, nil)
+			barred := func(when string) {
+				t.Helper()
+				cmd := exec.Command(realDocker, "compose", "--project-directory", r.project, "-f", composeName, "config", "--format", "json")
+				cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
+					return strings.HasPrefix(v, "CYFR") || strings.HasPrefix(v, "COMPOSE_")
+				})
+				raw, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("%s: real compose config: %v", when, err)
+				}
+				var config composeConfig
+				if err := json.Unmarshal(raw, &config); err != nil {
+					t.Fatal(err)
+				}
+				if got := serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier); got != r.dir {
+					t.Errorf("%s, compose gives cyfrd the bar %q", when, got)
+				}
+				r.barred()
+			}
+			r.answer("mark.exit", "1")
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+				t.Fatalf("cyfr restore answered %v", err)
+			}
+			barred("undeclared")
+			r.answer("config.kill", "")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRestoreProcessHelper$", "-test.count=1")
+			cmd.Env = append(os.Environ(), "CYFR_TEST_RESTORE_SNAPSHOT="+r.dir)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("the restore run again was not killed: %v\n%s", err, out)
+			}
+			barred("run again and cut short")
+		})
 	}
 }

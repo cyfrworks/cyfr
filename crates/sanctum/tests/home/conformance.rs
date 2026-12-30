@@ -31,10 +31,10 @@ use sanctum::ops::{
     PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionHandlers,
     SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
-    VaultRevoke, VaultUpdate,
+    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList,
+    VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -366,6 +366,7 @@ fn answered() -> Vec<Bound> {
         ShareRevoke: ShareHandlers::revoke;
         SharedThreadAdd: SharedThreadHandlers::add;
         SharedThreadCreate: SharedThreadHandlers::create / create_repeat;
+        SharedThreadEveryone: SharedThreadHandlers::everyone;
         SharedThreadPair: SharedThreadHandlers::pair / pair_repeat;
         SharedThreadList: SharedThreadHandlers::list;
         SharedThreadPeople: SharedThreadHandlers::people;
@@ -442,9 +443,19 @@ fn args(name: &str, of: &Things) -> Value {
         "athanor.erase" => json!({ "account": of.gone }),
         // Nobody's: whoever ends one says which it is (`asker`).
         "session.end" => json!({ "session": SessionId::mint(1, [9; 10]) }),
-        "athanor.get" | "channel.list" | "pairing.waiting" | "session.list" | "session.unlock"
-        | "settings.get" | "share.list" | "shared_thread.list" | "system.answers"
-        | "vault.intake" | "vault.list" | "vault.providers" => json!({}),
+        "athanor.get"
+        | "channel.list"
+        | "pairing.waiting"
+        | "session.list"
+        | "session.unlock"
+        | "settings.get"
+        | "share.list"
+        | "shared_thread.everyone"
+        | "shared_thread.list"
+        | "system.answers"
+        | "vault.intake"
+        | "vault.list"
+        | "vault.providers" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
@@ -841,7 +852,7 @@ impl Home {
         testing::seat(home, thread, person).await;
         testing::seat(home, thread, mate).await;
         let everyone = json!({ "everyone": {} });
-        let share = self.lends(person, WEATHER, everyone).await;
+        let share = self.lends(person, everyone).await;
 
         let run = RunId::mint(1, numbered(number));
         let code = format!("code {number}");
@@ -2569,7 +2580,7 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
         let things = home.things(&me, &me, number).await;
         let everyone = json!({ "everyone": {} });
         let entry = things.entry.to_string();
-        let share = home.lends(person_of(&me), &entry, everyone).await;
+        let share = home.lends_key(person_of(&me), &entry, everyone).await;
         assert_eq!(is(&me, share).await, "live", "{way}");
         // Another audience is no end of it, and is signed for.
         let audience = args(
@@ -2601,16 +2612,14 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
         assert_eq!(is(&me, share).await, ends, "{way}");
         made.push((share, things));
     }
-    // Neither its end again nor another audience brings one back.
-    let over = at(Class::Conflict, "share_ended", Stage::Handler);
+    // Neither its end again nor another audience brings one back, and nobody
+    // is asked to sign for that.
+    let over = at(Class::Conflict, "share_ended", Stage::Fresh);
     for (share, things) in made {
         let args = raw(json!({ "share": share }));
         answer(home.asks(&me, "share.revoke", args).await);
         let audience = self::args("share.audience", &Things { share, ..things });
-        let card = home
-            .signed_for(&signer, &me, "share.audience", &audience)
-            .await;
-        let call = with(card.unwrap(), audience);
+        let call = raw(audience);
         assert_eq!(why(home.asks(&me, "share.audience", call).await), over);
         assert_eq!(is(&me, share).await, ends);
     }
