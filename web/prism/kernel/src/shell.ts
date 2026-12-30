@@ -54,15 +54,22 @@ export interface Browser {
 
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
-const REFUSED = "This link was not accepted.";
+/** What is said of a link the home did not take, each for what the home says of it. An invitation that is used, taken back or run out is refused as an account nobody let in is, and the home says no more than that. */
+const DEAD = {
+  setup: "This setup link opens nothing. Ask for a new one.",
+  invite: "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one.",
+} as const;
 /** How near the end of a card that was set aside is said with the count of them. */
 const SOON_TO_END_MS = 60 * 60_000;
 /** Whether `outcome` is the home's no to a call that was signed for: not that it may have been done, that another card is asked for it, or that another window did it. */
 const isRefused = (outcome: Outcome): boolean => "refusal" in outcome && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== DONE_ELSEWHERE;
-/** What each link's page says it does, under what its button is called. */
+/** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
+const CHECKED = "Whether it is still good is checked once you are signed in.";
+/** What the page says while nobody is signed in, under what its button is called: what a link does, or who this CYFR opens for and what to do without a place in it. */
 const OPENS = {
-  setup: ["Set up this CYFR", "Whoever signs in with this link becomes an administrator of this CYFR."],
-  invite: ["Join this CYFR", "This link lets one person into this CYFR: whoever signs in with it first."],
+  setup: ["Set up this CYFR", `Whoever signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
+  invite: ["Join this CYFR", `This link lets one person into this CYFR: whoever signs in with it first. ${CHECKED}`],
+  sign_in: ["Sign in to this CYFR", "It opens for whoever its administrators let in. If that is not you yet, ask one of them for an invitation link."],
 } as const;
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
@@ -271,7 +278,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
-    const opens = signIn.hidden || door.kind === "sign_in" ? undefined : OPENS[door.kind];
+    const opens = signIn.hidden ? undefined : OPENS[door.kind];
     outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []));
     on.textContent = signIn.textContent;
     return layer;
@@ -515,7 +522,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const challenge = answer?.ok ? answer.said : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
     else if (answer?.after !== undefined) status.textContent = later(answer.after);
-    else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : UNREACHED;
+    else status.textContent = answer && door.kind !== "sign_in" ? DEAD[door.kind] : UNREACHED;
   };
   for (const button of [signIn, on]) button.addEventListener("click", enter);
 
@@ -598,7 +605,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const why = typeof message === "string" ? message : "";
       // Whoever was removed from this CYFR is told that and not of the link, which was good.
       // A link that is refused opens no older session.
-      if (!answer?.ok && kind !== "sign_in") return stand(reason === "removed" && why ? why : REFUSED);
+      // A link the home did not take is told as what it is, as far as the home says, with what to do about it.
+      if (!answer?.ok && kind !== "sign_in") return stand(reason === "removed" && why ? why : DEAD[kind]);
       unsigned = why;
     }
   }

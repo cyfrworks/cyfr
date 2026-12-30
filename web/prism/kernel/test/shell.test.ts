@@ -213,7 +213,9 @@ test("every card and form says above it which CYFR asks and who is signed in, an
 });
 
 test("a link's page says in the middle of it what the link does and where its person signs in, with the way on there too", async () => {
-  const does = { "/setup": "Whoever signs in with this link becomes an administrator of this CYFR.", "/invite": "This link lets one person into this CYFR: whoever signs in with it first." };
+  // Neither page says whether its link is still good: that is checked once its person is signed in, and the page says so.
+  const checked = "Whether it is still good is checked once you are signed in.";
+  const does = { "/setup": `Whoever signs in with this link becomes an administrator of this CYFR. ${checked}`, "/invite": `This link lets one person into this CYFR: whoever signs in with it first. ${checked}` };
   for (const { page, door, word, says } of links) {
     const kernel = await document_({ page, fragment: word });
     const [outside] = kernel.stage.elements as [FakeElement];
@@ -240,12 +242,33 @@ test("a link's page says in the middle of it what the link does and where its pe
     assert.deepEqual([on.disabled, kernel.signIn.disabled, kernel.status.textContent, kernel.posts[0]?.[0]], [false, false, "", door], page);
     kernel.end();
   }
-  // A page no link opened says nothing there.
+  // A page no link opened says who this CYFR opens for, and what somebody does who has no place in it. Its button signs in.
   const plain = await document_();
   const [outside] = plain.stage.elements as [FakeElement];
   nobody(plain);
-  assert.deepEqual(outside.elements, []);
+  assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [
+    ["h2", "Sign in to this CYFR"],
+    ["p", "It opens for whoever its administrators let in. If that is not you yet, ask one of them for an invitation link."],
+    ["p", "You sign in with your account at accounts.example and come back here."],
+    ["button", "Sign in"],
+  ]);
+  (outside.elements.at(-1) as FakeElement).click();
+  await settle();
+  assert.deepEqual([plain.posts.map(([path]) => path), plain.left.length], [["/auth/sign-in"], 1]);
   plain.end();
+  // Whoever signs in and is not let in reads that, with the same way on beneath it. Nothing is there once somebody is signed in, or where this CYFR names no accounts.
+  const stranger = await document_({ store: (() => { const store = new FakeStore(); store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" })); return store; })(), page: "/login", fragment: "c2lnbmVk", refuses: { class: "forbidden", reason: "not_admitted", message: "This CYFR does not let this account in.", stage: "handler" } });
+  nobody(stranger);
+  assert.deepEqual([stranger.status.textContent, (stranger.stage.elements[0] as FakeElement).elements[0]?.textContent], ["This CYFR does not let this account in.", "Sign in to this CYFR"]);
+  stranger.end();
+  const inside = await document_();
+  inside.home.greet();
+  assert.deepEqual((inside.stage.elements.find(({ tagName }) => tagName === "section") as FakeElement).elements, []);
+  inside.end();
+  const none = await document_({ pages: "" });
+  nobody(none);
+  assert.deepEqual((none.stage.elements[0] as FakeElement).elements, []);
+  none.end();
 });
 
 test("a session's kernel reads its cards and mounts the application the home names", async () => {
@@ -644,6 +667,12 @@ function nobody(kernel: Awaited<ReturnType<typeof document_>>): void {
   kernel.home.say({ t: "revoke", reason: "no_session" });
 }
 
+/** What is said of a link the home did not take, by the page it was opened at. */
+const DEAD: Record<string, string> = {
+  "/setup": "This setup link opens nothing. Ask for a new one.",
+  "/invite": "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one.",
+};
+
 /** What a home's own links hold: the token it is set up by, and an invitation's code. */
 const links = [
   { page: "/setup", door: "/auth/setup", word: "a1".repeat(32), name: "token", says: "Set up this CYFR" },
@@ -782,7 +811,7 @@ test("a word is gone from the tab before its door hears it, and one that is refu
     const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", refuses: true });
     assert.deepEqual([kernel.posts.map(([path]) => path), kernel.shown], [[door], [["/login", []]]]);
     // Its person is at sign-in, and no older session is opened in place of the one that was asked for.
-    assert.deepEqual([kernel.home.sockets.length, kernel.signIn.hidden, kernel.signIn.textContent, kernel.status.textContent, kernel.frames()], [0, false, "Sign in", "This link was not accepted.", []]);
+    assert.deepEqual([kernel.home.sockets.length, kernel.signIn.hidden, kernel.signIn.textContent, kernel.status.textContent, kernel.frames()], [0, false, "Sign in", DEAD[page], []]);
     const again = await document_({ store, page: "/login" });
     assert.deepEqual([again.posts, [...store.held]], [[], []]);
     again.end();
@@ -791,7 +820,7 @@ test("a word is gone from the tab before its door hears it, and one that is refu
     const closed = await document_({ store, page, fragment: word, refuses: true });
     closed.signIn.click();
     await settle();
-    assert.deepEqual([closed.left, closed.status.textContent], [[], "This link was not accepted."]);
+    assert.deepEqual([closed.left, closed.status.textContent], [[], DEAD[page]]);
   }
 });
 
@@ -818,7 +847,7 @@ test("whoever is not let in reads why, and whoever was removed is told that whic
     open.end();
   }
   for (const { page, word, name } of links) {
-    for (const [refuses, says] of [[removed, removed.message], [stranger, "This link was not accepted."]] as const) {
+    for (const [refuses, says] of [[removed, removed.message], [stranger, DEAD[page]]] as const) {
       const kernel = await comes({ kind: page.slice(1), [name]: word }, refuses);
       assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.home.sockets.length], [says, false, 0]);
     }
