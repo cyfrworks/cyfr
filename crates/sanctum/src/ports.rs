@@ -13,12 +13,12 @@ use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
 use prima::{
-    Catalog, Class, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId, StandingId,
-    StreamName, ThreadId, ThreadRef,
+    Catalog, Class, EntryId, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId,
+    StandingId, StreamName, ThreadId, ThreadRef,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cards::Also;
+use crate::cards::{Also, Definition};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -180,16 +180,19 @@ pub struct ToolFacts {
 /// What the owner of what a person defines knows of a change to it that they
 /// are asked to sign for.
 pub trait Definitions: Send + Sync {
-    /// What a confirmation of `operation` shows beside its arguments `args`:
-    /// what they allow by leaving it out, and how the thing stands in `rows`
-    /// wherever they allow more than that. Nothing for an operation that is
-    /// another's. A change that cannot be made of the thing as it stands is
-    /// refused, and nobody is asked to sign for it.
-    fn beside(
+    /// What a confirmation of `operation` with `args` shows before its other
+    /// arguments: what the change adds, then what is said by leaving an
+    /// argument out, and how each part it changes stands in `rows`. `lost` says
+    /// which credentials a thing was signed for with and is not given any more.
+    /// Nothing for an operation that is another's. A change that cannot
+    /// be made of the thing as it stands is refused, and nobody is asked to
+    /// sign for it.
+    fn shows(
         &self,
         rows: &AthanorRead<'_, '_>,
         operation: &OpName,
         args: &str,
+        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Vec<Also>, Refusal>;
 }
 

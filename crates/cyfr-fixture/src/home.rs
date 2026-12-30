@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
-use prima::{Catalog, Class, Mark, OpName, Operation, Reason, Refusal};
-use sanctum::cards::Also;
+use prima::{Catalog, Class, EntryId, Mark, OpName, Operation, Reason, Refusal};
+use sanctum::cards::{Also, Definition};
 use sanctum::{
     Admitted, Caller, Chats, Custody, Definitions, DirectoryTransport, Dispatch, Foundation,
     Freshness, Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription,
@@ -68,11 +68,12 @@ impl ToolProxy for Nobody {
 }
 
 impl Definitions for Nobody {
-    fn beside(
+    fn shows(
         &self,
         _rows: &AthanorRead<'_, '_>,
         _operation: &OpName,
         _args: &str,
+        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Vec<Also>, Refusal> {
         Ok(Vec::new())
     }

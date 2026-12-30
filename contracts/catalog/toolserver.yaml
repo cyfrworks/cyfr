@@ -63,7 +63,7 @@ operations:
     words:
       title: Change this server
       sentence: What it offers can be used for you, and what is sent to it leaves this CYFR.
-      labels: { server: Called, seen: Changed from, at: At, tools: Tools }
+      labels: { server: Called, at: At, tools: Tools }
 
   # What a change replaces, whole and in its own words: `revision` goes back as
   # `seen`. A credential is named by its entry, and its secret is never said.

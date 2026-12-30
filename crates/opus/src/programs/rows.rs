@@ -221,7 +221,8 @@ pub(crate) fn set_program(
         ("folder_id", text(&program.folder)),
         ("call_key", text(key)),
         ("name", Value::Text(&program.name)),
-        ("revision", stored(seen)),
+        ("revision", stored(program.revision)),
+        ("seen", stored(seen)),
     ];
     Ok(rows.run(SET_PROGRAM, now)?.0 > 0)
 }

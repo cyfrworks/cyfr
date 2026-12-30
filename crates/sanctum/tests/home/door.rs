@@ -1308,6 +1308,26 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
     }
 }
 
+/// A person whose account nobody can read may still take a device of theirs
+/// away: they are asked to sign for it as ever.
+#[tokio::test]
+async fn a_device_is_taken_away_while_nobody_can_read_its_person_s_account() {
+    let home = home();
+    let admin = home.alice().await;
+    home.lets_device_in(&admin, &alice()).await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(24 * 60 * MINUTE_MS);
+    testing::follow_all(&home.sanctum).await;
+    let unread = asks(&home, &admin).await.unwrap_err();
+    assert_eq!(unread.reason.as_str(), "directory_unread");
+    let args = json!({ "device": alice().device_kid() });
+    let why = home.asks_removal(&admin, raw(args)).await.unwrap_err();
+    assert_eq!(
+        (why.class(), why.stage()),
+        (Class::ConfirmationRequired, Stage::Fresh)
+    );
+}
+
 /// A home that is told to hold accounts to their directory more closely does:
 /// it asks as often as it was told, and believes nobody for longer than that
 /// without an answer, whether they are here already or only sign.

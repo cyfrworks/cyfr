@@ -166,7 +166,6 @@ export const operations = {
     "words": {
       "labels": {
         "at": "At",
-        "seen": "Changed from",
         "server": "Called",
         "tools": "Tools"
       },

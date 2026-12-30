@@ -35,8 +35,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Disclosure, Line, LineKind,
-    preview, unshowable,
+    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Content, Definition,
+    Disclosure, Line, LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -461,8 +461,7 @@ impl Signatures {
         person: PersonId,
         decl: &'static OpDecl,
         met: &Met,
-        asked: Arguments<'_>,
-        also: Vec<Also>,
+        asked: Content<'_>,
     ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
         let waits = |it: &&Raised| it.is_for(person, met) && it.state == Signing::Open;
@@ -470,8 +469,8 @@ impl Signatures {
             return Err(GateRejection::confirm(open.card));
         }
         let home = Home::parse(HOME).expect("a test's home is one");
-        let preview = preview(home, ATHANOR.to_owned(), decl, asked, &Called::new(), also)
-            .map_err(|why| unshowable(&why))?;
+        let preview =
+            preview(home, ATHANOR.to_owned(), decl, asked).map_err(|why| unshowable(&why))?;
         let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,
@@ -693,26 +692,32 @@ impl Judge for Allow {
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         let Some(signatures) = &self.signatures else {
             return Box::pin(async { Ok(()) });
         };
         Box::pin(async move {
+            let found = &basis.found;
             // The very call that was signed for goes on, as in a home.
             if signatures.lets_on(found.person, met) {
                 return Ok(());
             }
             // A card shows what a home's own does: what its owner makes of
             // the arguments beside them.
-            let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
-            let (held, found, members) = (core.clone(), *found, asked.0.clone());
-            let beside = core
+            let also = crate::handlers::shown_too(core, found, decl, asked)?;
+            let (held, basis, members) = (core.clone(), basis.clone(), asked.0.clone());
+            let first = core
                 .store
-                .read(move |tx| deck::beside(&held, tx, &found, decl, Arguments(&members)));
-            also.extend(beside.await?);
-            signatures.hold(found.person, decl, met, asked, also)
+                .read(move |tx| deck::defining(&held, tx, &basis, decl, Arguments(&members)));
+            let asked = Content {
+                args: asked,
+                called: &Called::new(),
+                first: first.await?,
+                also,
+            };
+            signatures.hold(found.person, decl, met, asked)
         })
     }
 
@@ -878,7 +883,7 @@ impl Judge for Refuse {
         _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
         _met: &'a Met,
-        _found: &'a Found,
+        _basis: &'a Basis,
         _asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         Box::pin(async { Err(self.why.clone().into()) })
@@ -1431,11 +1436,12 @@ impl ToolProxy for Nothing {
 }
 
 impl Definitions for Nothing {
-    fn beside(
+    fn shows(
         &self,
         _rows: &arca::AthanorRead<'_, '_>,
         _operation: &OpName,
         _args: &str,
+        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Vec<Also>, Refusal> {
         Ok(Vec::new())
     }

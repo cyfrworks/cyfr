@@ -193,7 +193,7 @@ Every upward dependency is inverted through an explicit trait port:
 | Outbox consumer declarations and cursors | `arca::ConsumerSpec` | Constant in each consuming domain | Stateless |
 | Entry facts needed by the Gate (whether a release exists, and its manifest digest) | `sanctum::EntryFacts` | `compendium::ports::Facts` | Stateless (uses caller's transaction) |
 | External tool-server schemas during admission | `sanctum::ToolProxy` | `opus::ports::ToolTable` | Stateless (uses caller's transaction) |
-| What a change to a person's definition allows beyond what stands, for its confirmation | `sanctum::Definitions` | `opus::ports::DefinitionTable` | Stateless (uses caller's transaction) |
+| What a change to a person's definition adds, for its confirmation | `sanctum::Definitions` | `opus::ports::DefinitionTable` | Stateless (uses caller's transaction) |
 | Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over `opus::ports::Fences` and `aqua::ports::Fences` | Stateless (uses caller's `AthanorRead` inside the transaction) |
 | Dispatching an admitted call or stream by name | `sanctum::Handlers` (and stream subscription) | `cyfrd` dispatch mailbox | Bounded channel |
 | Fetching account-directory log bytes | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |

@@ -491,12 +491,7 @@ pub mod toolserver {
                 arg: "server",
                 kind: "toolserver",
             }),
-            labels: &[
-                ("at", "At"),
-                ("seen", "Changed from"),
-                ("server", "Called"),
-                ("tools", "Tools"),
-            ],
+            labels: &[("at", "At"), ("server", "Called"), ("tools", "Tools")],
             summary: "Change how a tool server of yours is reached, or what it may offer.",
             args_schema: None,
             title: "Change this server",

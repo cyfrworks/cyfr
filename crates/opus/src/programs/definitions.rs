@@ -25,6 +25,7 @@ use crate::ops::program::{self, Made, SessionState};
 use crate::ops::{
     ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramUpdate, ProgramUpdateArgs,
 };
+use crate::revisions;
 use crate::tables::OpusTables;
 use crate::toolservers::ToolServers;
 
@@ -94,12 +95,13 @@ impl Programs<'_> {
         let definition = Definition::from(args);
         definition.check(args.way)?;
         let folder = definition.is_kept().then(|| drawn("fld")).transpose()?;
-        let program = Program {
+        let mut program = Program {
             name: args.program.clone(),
             server: drawn("prg")?,
             way: args.way,
             definition,
-            revision: 1,
+            // It is given one as it is kept.
+            revision: 0,
             epoch: 1,
             folder,
             shown: None,
@@ -116,6 +118,7 @@ impl Programs<'_> {
             if rows::programs(&rows)?.len() >= MAX_PROGRAMS {
                 return Err(TOO_MANY);
             }
+            program.revision = revisions::next(&rows)?;
             rows::add_program(&rows, &program, &op.key().map(|key| key.key().to_owned()))?;
             opus.programs().gives(tx, &op, signed, &program)?;
             let home = tx.home::<OpusTables>();
@@ -154,7 +157,7 @@ impl Programs<'_> {
             };
             let program = Program {
                 definition,
-                revision: was.revision + 1,
+                revision: revisions::next(&rows)?,
                 epoch: was.epoch + 1,
                 folder,
                 ..was.clone()
@@ -201,7 +204,8 @@ impl Programs<'_> {
             }
             rows::drop_program(&rows, &program.name)?;
             let given = Defined::Program(&program.server);
-            opus.sanctum.cards().undefine(tx, &owner, given)?;
+            let cards = opus.sanctum.cards();
+            cards.removed(tx, &owner, given, &program.name)?;
             opus.programs().leaves(tx, program.folder.as_deref())?;
             ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);

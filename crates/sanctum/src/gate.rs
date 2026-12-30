@@ -834,7 +834,7 @@ pub(crate) trait Judge:
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
@@ -1233,9 +1233,7 @@ impl Gate {
         if O::DECL.fresh.is_some() {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
-            judge
-                .fresh(&self.core, O::DECL, met, &basis.found, asked)
-                .await?;
+            judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;
         }
         Ok((args, reach, basis, actor))
     }

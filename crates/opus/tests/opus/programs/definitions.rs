@@ -56,7 +56,7 @@ async fn a_program_is_added_listed_changed_and_removed() {
     let made = home.update(raw(&changed)).await.unwrap();
     assert_eq!(
         made["updated"],
-        json!({ "program": "github", "revision": 2 })
+        json!({ "program": "github", "revision": 3 })
     );
     let listed = &home.lists().await[0];
     // What is left out is as it is for a new one, and how it is used stays.

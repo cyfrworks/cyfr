@@ -37,7 +37,7 @@ use prima::{
 };
 use sanctum::testing::{
     AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, Rights,
-    Signatures, alice, answers_kept, athanor_of, people, person, revokes, store,
+    Signatures, alice, answers_kept, athanor_of, card_state, people, person, revokes, store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -46,7 +46,7 @@ use sanctum::{
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use crate::support::{Runtime, SERVICE, public, root, signed_in, signs};
+use crate::support::{Runtime, SERVICE, public, raised, root, signed_in, signs};
 
 const HOST: &str = "tools.example";
 const URL: &str = "https://tools.example/mcp";
@@ -367,8 +367,9 @@ impl Home {
         Ok(serde_json::from_str(answered.await?.get()).unwrap())
     }
 
-    /// What the card of `args` shows beside them, each by its label.
-    async fn shows_beside(&self, args: &Value) -> BTreeMap<String, String> {
+    /// What the card of `args` says of the server first, as it stands there,
+    /// before what its other arguments say.
+    async fn shows_first(&self, args: &Value) -> Vec<(String, String)> {
         let who = person(self.me);
         let asked = raw(None, args);
         let waits = if args.get("seen").is_some() {
@@ -378,17 +379,13 @@ impl Home {
         };
         let card = waits.unwrap_err().card().unwrap();
         let shown = self.signatures.preview(card).unwrap();
-        let labels = shown.labels.into_iter().filter(|(name, _)| {
-            let said = name
-                .split_once('_')
-                .map_or(name.as_str(), |(first, _)| first);
-            name.ends_with("_until_now") || args.get(said).is_none()
-        });
+        let labels = shown.labels.into_iter();
+        let first = labels.take_while(|(_, label)| label != "Called");
         let text = |(name, label): (String, String)| match &shown.details[&name] {
             Detail::Text(text) => (label, text.clone()),
-            Detail::List(_) => panic!("{label} is one line"),
+            Detail::List(items) => (label, items.join(", ")),
         };
-        labels.map(text).collect()
+        first.map(text).collect()
     }
 
     async fn delete(&self, who: PersonId, server: &str) -> Result<Value, GateRejection> {
@@ -834,16 +831,18 @@ async fn a_server_said_back_as_it_was_inspected_stays_as_it_is() {
         if let Some(attached) = args.pointer_mut("/at/url/attached") {
             attached["header"] = json!("authorization");
         }
-        args["revision"] = json!(1);
+        // Each change, of whichever server, is at a revision of its own.
+        args["revision"] = json!(2 * n + 1);
         assert_eq!(inspected, json!({ "server": args }));
 
         let mut again = inspected["server"].clone();
         let seen = again.as_object_mut().unwrap().remove("revision").unwrap();
         again["seen"] = seen;
-        let beside = home.shows_beside(&again).await;
-        assert!(!beside.keys().any(|label| label.ends_with("until now")));
+        let first = home.shows_first(&again).await;
+        let another = |label: &str| label.starts_with("New") || label.ends_with("until now");
+        assert!(!first.iter().any(|(label, _)| another(label)), "{first:?}");
         home.changes(again).await.unwrap();
-        args["revision"] = json!(2);
+        args["revision"] = json!(2 * n + 2);
         let inspected = home.inspect(&who, &server).await.unwrap();
         assert_eq!(inspected, json!({ "server": args }));
     }
@@ -853,64 +852,133 @@ async fn a_server_said_back_as_it_was_inspected_stays_as_it_is() {
     );
 }
 
-/// Whoever signs for a change is told what it allows that was not allowed,
-/// and nothing of one that allows no more.
+/// Whoever signs for a server is told what is let in anew before anything
+/// else, each part of it whole and to the letter, and how each part that is
+/// another now was until then.
 #[tokio::test]
-async fn a_card_says_what_a_change_of_a_server_widens() {
+async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
     let home = Home::open();
     home.rights.keep(home.me, entry(2, true, only(HOST, None)));
-    let other = EntryId::mint(1, [2; 10]);
+    let (key, other) = (home.key, EntryId::mint(1, [2; 10]));
     let plain = |url: &str| json!({ "url": { "url": url } });
-    let with = |entry: EntryId| json!({ "url": { "url": URL, "attached": { "entry": entry, "header": "x-key" } } });
-    let every = ("Tools", "Every tool it offers".to_owned());
-    let made = json!({ "server": "github", "at": plain(URL) });
-    let shown = |facts: &[(&str, String)]| -> BTreeMap<String, String> {
-        let owned = |(label, said): &(&str, String)| ((*label).to_owned(), said.clone());
-        facts.iter().map(owned).collect()
+    let with = |entry: EntryId, template: Option<&str>| {
+        let mut attached = json!({ "entry": entry, "header": "X-Key" });
+        if let Some(template) = template {
+            attached["template"] = json!(template);
+        }
+        json!({ "url": { "url": URL, "attached": attached } })
     };
-    assert_eq!(
-        home.shows_beside(&made).await,
-        shown(std::slice::from_ref(&every))
-    );
+    let facts = |said: &[(&str, &str)]| -> Vec<(String, String)> {
+        let owned = |(label, said): &(&str, &str)| ((*label).to_owned(), (*said).to_owned());
+        said.iter().map(owned).collect()
+    };
+    const EVERY: (&str, &str) = ("Tools", "Every tool it offers");
+    const ALONE: (&str, &str) = ("The credential is sent", "Alone, with nothing around it");
+    let made = json!({ "server": "github", "at": plain(URL) });
+    assert_eq!(home.shows_first(&made).await, facts(&[EVERY]));
     let mut named = made.clone();
     named["tools"] = json!(["get"]);
-    assert_eq!(home.shows_beside(&named).await, shown(&[]));
+    assert_eq!(
+        home.shows_first(&named).await,
+        facts(&[("Tools", "\"get\"")])
+    );
 
     home.connects(named).await.unwrap();
-    let long = vec!["t".repeat(200); 24];
-    let until = |was: &str| ("Tools until now", was.to_owned());
+    let long: Vec<String> = (10..34)
+        .map(|n| format!("{n}{}", "t".repeat(198)))
+        .collect();
+    let all_long = long
+        .iter()
+        .map(|it| format!("\"{it}\""))
+        .collect::<Vec<_>>();
+    let shortened = format!("{}, {} and 22 more", all_long[0], all_long[1]);
+    let all_long = all_long.join(", ");
+    let (alone, others) = (
+        format!("{key} in x-key, alone"),
+        format!("{other} in x-key, alone"),
+    );
+    let bearer = format!("{other} in x-key, as \"Bearer {{}}\"");
     let elsewhere = "https://tools.example/other";
-    for (seen, (at, tools, facts)) in (1..).zip([
-        (plain(URL), Some(json!(["get", "set"])), vec![until("get")]),
-        (plain(URL), Some(json!(["set"])), vec![]),
-        (plain(URL), None, vec![every.clone(), until("set")]),
-        (plain(URL), Some(json!(long)), vec![]),
+    let get = || Some(json!(["get"]));
+    let changes: Vec<(Value, Option<Value>, Vec<(&str, &str)>)> = vec![
         (
-            with(home.key),
-            Some(json!(["get"])),
+            plain(URL),
+            Some(json!(["get", "set"])),
             vec![
-                until("24 by their names"),
-                ("Credential until now", "None".to_owned()),
+                ("New tools", "\"set\""),
+                ("Tools", "\"get\""),
+                ("Tools until now", "\"get\""),
             ],
         ),
-        (with(home.key), Some(json!(["get"])), vec![]),
+        // One goes and another comes.
         (
-            with(other),
-            Some(json!(["get"])),
-            vec![("Credential until now", home.key.to_string())],
+            plain(URL),
+            Some(json!(["set", "read, write"])),
+            vec![
+                ("New tools", "\"read, write\""),
+                ("Tools", "\"set\""),
+                ("Tools until now", "\"get\", \"set\""),
+            ],
         ),
-        (plain(URL), Some(json!(["get"])), vec![]),
+        (
+            plain(URL),
+            Some(json!([" *"])),
+            vec![
+                ("New tools", "\" *\""),
+                ("Tools until now", "\"set\", \"read, write\""),
+            ],
+        ),
+        (plain(URL), None, vec![EVERY, ("Tools until now", "\" *\"")]),
+        (
+            plain(URL),
+            Some(json!(long)),
+            vec![
+                ("Tools", &all_long),
+                ("Tools until now", "Every tool it offered"),
+            ],
+        ),
+        (
+            with(key, None),
+            get(),
+            vec![
+                ("New tools", "\"get\""),
+                ("Tools until now", &shortened),
+                ("Credential until now", "None"),
+                ALONE,
+            ],
+        ),
+        (with(key, None), get(), vec![("Tools", "\"get\""), ALONE]),
+        (
+            with(other, Some("{}")),
+            get(),
+            vec![
+                ("Tools", "\"get\""),
+                ("Credential until now", &alone),
+                ALONE,
+            ],
+        ),
+        (
+            with(other, Some("Bearer {}")),
+            get(),
+            vec![("Tools", "\"get\""), ("Credential until now", &others)],
+        ),
         (
             plain(elsewhere),
-            Some(json!(["get"])),
-            vec![("At until now", URL.to_owned())],
+            get(),
+            vec![
+                ("Tools", "\"get\""),
+                ("At until now", URL),
+                ("Credential until now", &bearer),
+                ("Credential", "None"),
+            ],
         ),
-    ]) {
+    ];
+    for (seen, (at, tools, said)) in (1..).zip(changes) {
         let mut args = json!({ "server": "github", "seen": seen, "at": at });
         if let Some(tools) = tools {
             args["tools"] = tools;
         }
-        assert_eq!(home.shows_beside(&args).await, shown(&facts), "{args}");
+        assert_eq!(home.shows_first(&args).await, facts(&said), "{args}");
         home.changes(args).await.unwrap();
     }
     // Nobody signs for a change of a server that is another by now.
@@ -919,13 +987,88 @@ async fn a_card_says_what_a_change_of_a_server_widens() {
     assert_eq!(why(late), (Class::Conflict, "server_changed".to_owned()));
 }
 
+/// What was asked and signed of a server is over once it is disconnected.
+/// Another of its name is another, whatever its person looked at before.
+#[tokio::test]
+async fn nothing_that_was_opened_for_a_server_changes_the_next_of_its_name() {
+    let (home, browser) = Home::live().await;
+    let connects = async |tools: Value| {
+        let args = json!({ "server": "github", "at": home.at(URL), "tools": tools });
+        let card = home.create(&browser, raw(None, &args)).await.unwrap_err();
+        let card = card.card().unwrap();
+        signs(&home.sanctum, &browser, card).await;
+        let signed = RawCall {
+            confirmation: Some(card),
+            ..raw(None, &args)
+        };
+        home.create(&browser, signed).await.unwrap()["created"]["revision"].clone()
+    };
+    let seen = connects(json!(["get", "drop"])).await;
+    let change = |tools: Value| json!({ "server": "github", "seen": seen, "at": home.at(URL), "tools": tools });
+    let (waits, signed) = (change(json!(["get"])), change(json!(["drop"])));
+    let card_of = async |args: &Value| {
+        let asked = home.update(&browser, raw(None, args)).await;
+        asked.unwrap_err().card().unwrap()
+    };
+    let (waiting, ready) = (card_of(&waits).await, card_of(&signed).await);
+    signs(&home.sanctum, &browser, ready).await;
+
+    home.delete_by(&browser, "github").await.unwrap();
+    assert_eq!(card_state(&home.sanctum, waiting).await, "withdrawn");
+    let revision = connects(json!(["get"])).await;
+    assert_ne!(revision, seen);
+    let late = RawCall {
+        confirmation: Some(ready),
+        ..raw(None, &signed)
+    };
+    for call in [late, raw(None, &waits)] {
+        let refused = why(home.update(&browser, call).await);
+        assert_eq!(refused, (Class::Conflict, "server_changed".to_owned()));
+    }
+    let now = home.inspect(&browser, "github").await.unwrap();
+    assert_eq!(
+        (&now["server"]["revision"], &now["server"]["tools"]),
+        (&revision, &json!(["get"]))
+    );
+}
+
+/// A credential its person took back is not given again unsaid by a change of
+/// something else.
+#[tokio::test]
+async fn a_card_says_that_a_credential_which_was_taken_back_is_given_again() {
+    let (home, browser) = Home::live().await;
+    home.connects_as(&browser, "github").await;
+    let until_now = async |tools: Value| {
+        let args = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": tools });
+        let asked = home.update(&browser, raw(None, &args)).await;
+        let card = asked.unwrap_err().card().unwrap();
+        let facts = raised(&home.sanctum, &browser, card).await.facts;
+        let mut facts = facts.into_iter();
+        let fact = facts.find(|fact| fact.label == "Credential until now");
+        fact.map(|fact| fact.value)
+    };
+    assert_eq!(until_now(json!(["get"])).await, None);
+    home.forgets(&browser, "credential").await;
+    let said = until_now(json!(["set"])).await.unwrap();
+    let expected = format!(
+        "{} in authorization, as \"Bearer {{}}\". You took it back, or changed it, since: \
+         this gives it again",
+        home.key
+    );
+    assert_eq!(said, expected);
+}
+
 /// However much a server may be said to be, and may have been, its card has
 /// room for what widens beside it.
 #[tokio::test]
 async fn the_longest_change_of_a_server_is_shown_whole() {
     let (home, browser) = Home::live().await;
     let url = |end: &str| format!("https://{HOST}/{}{end}", "p".repeat(480));
-    let tools = |letter: &str| vec![letter.repeat(200); 24];
+    let tools = |letter: &str| -> Vec<String> {
+        (10..34)
+            .map(|n| format!("{n}{}", letter.repeat(198)))
+            .collect()
+    };
     let plain = json!({ "url": { "url": url("a") } });
     let made = json!({ "server": "github", "at": plain, "tools": tools("a") });
     let signed = async |args: &Value| {
@@ -943,8 +1086,10 @@ async fn the_longest_change_of_a_server_is_shown_whole() {
     };
     let made = signed(&made).await;
     home.create(&browser, made).await.unwrap();
-    let at = home.at(&url("b"));
-    let change = json!({ "server": "github", "seen": 1, "at": at, "tools": tools("b") });
+    let mut at = home.at(&url("b"));
+    at["url"]["attached"]["template"] = json!(format!("{{}}{}", "x".repeat(198)));
+    let some = [&tools("a")[..12], &tools("b")[..12]].concat();
+    let change = json!({ "server": "github", "seen": 1, "at": at, "tools": some });
     let change = signed(&change).await;
     home.update(&browser, change).await.unwrap();
 }

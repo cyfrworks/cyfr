@@ -10,8 +10,8 @@ use arca::AthanorRead;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
-use prima::{Generation, OpName, Refusal, RunId, ScopeSet};
-use sanctum::cards::Also;
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
+use sanctum::cards::{Also, Definition};
 use sanctum::{Attached, BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -219,12 +219,13 @@ impl ToolProxy for ToolTable {
 pub struct DefinitionTable;
 
 impl Definitions for DefinitionTable {
-    fn beside(
+    fn shows(
         &self,
         rows: &AthanorRead<'_, '_>,
         operation: &OpName,
         args: &str,
+        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Vec<Also>, Refusal> {
-        crate::toolservers::beside(rows, operation, args)
+        crate::toolservers::shows(rows, operation, args, lost)
     }
 }
