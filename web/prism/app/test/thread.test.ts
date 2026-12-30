@@ -111,14 +111,14 @@ test("a refusal is said and nothing is shown as said, a turn is stopped, and wha
   await thread.stop();
   assert.equal(await thread.send("hi"), undefined);
   assert.deepEqual([kernel.calls.length, thread.state], [1, { items: [], sending: false, trouble: "Wait a moment." }]);
-  kernel.answers = sent(SHARED);
+  kernel.answers = sent(OWN);
   await thread.send("See attached.", [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], true);
   assert.deepEqual(kernel.asked("message.send").at(-1), { body: "See attached.", attachments: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], aside: true });
   assert.equal(thread.state.trouble, undefined);
   const [first] = thread.state.items;
   assert.deepEqual(first && "said" in first && first.said.attachments, [{ name: "a.txt", media_type: "text/plain", size: 2 }]);
   await thread.stop();
-  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: SHARED }]);
+  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: OWN }]);
   thread.end();
   assert.equal(kernel.reading.size, 0);
 });

@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wiredWithMalformedCalls } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
@@ -63,9 +63,9 @@ const checklist: Card = {
 };
 
 /** The System Layer over a fake home, as the kernel document wires it. */
-function layered() {
+function layered(...malformedCalls: string[]) {
   const document = fakeDocument();
-  const { sync, home } = wired();
+  const { sync, home } = wiredWithMalformedCalls(...malformedCalls);
   sync.start();
   home.greet();
   const store = new FakeStore();
@@ -481,7 +481,7 @@ test("what the tab's storage holds under a card that is no call is not signed fo
 });
 
 test("a change is signed on the account's pages, settled, and made again to the letter", async () => {
-  const { layer, button, home, store, left, confirmations, wait } = layered();
+  const { layer, button, home, store, left, confirmations, wait } = layered("vault.put");
   const [, first, repeated] = vectors.calls as [Json, Json, Json];
   const asked = JSON.parse(first.frame);
 
@@ -502,7 +502,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   assert.equal(home.sent.filter(({ op }) => op === "system.settle").length, 0);
 
   // Back from them, in a page that remembers only what the tab kept.
-  const { sync, home: later } = wired();
+  const { sync, home: later } = wiredWithMalformedCalls("vault.put");
   sync.start();
   later.greet();
   const back = new Confirmations(sync, store, "https://accounts.example", () => {});
@@ -582,7 +582,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
 });
 
 test("a card that did not settle, or was cancelled, makes no call", async () => {
-  const { layer, button, home, store, confirmations } = layered();
+  const { layer, button, home, store, confirmations } = layered("vault.put");
   const [, first] = vectors.calls as [Json, Json];
   const asked = JSON.parse(first.frame);
   const answer = confirmations.call(asked.op, asked.args, asked.idem);

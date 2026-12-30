@@ -10,7 +10,7 @@ import { Forms } from "../src/forms.ts";
 import type { Posted } from "../src/sync.ts";
 import type { FromHost, ToApp } from "../src/wire/port.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
-import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, settle, wiredWithMalformedCalls } from "./fakes.ts";
 import "./gathered.ts";
 
 /** A door for a call that answers each piece it is asked for as a test says. */
@@ -33,9 +33,9 @@ export class Door {
 }
 
 /** The application's bridge over a fake home in its first session, with everything the application was told. */
-export function bridged({ agreed = true } = {}) {
+export function bridged({ agreed = true, malformedCalls = [] as string[] } = {}) {
   const document: FakeDocument = fakeDocument();
-  const { sync, home, clock } = wired();
+  const { sync, home, clock } = wiredWithMalformedCalls(...malformedCalls);
   sync.start();
   home.greet();
   /** What the application was told under an epoch, and what it was told of its host. */

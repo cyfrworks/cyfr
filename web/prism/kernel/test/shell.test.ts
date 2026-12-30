@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { VAULT_PUT } from "../../test/fixture-calls.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 
@@ -797,7 +798,7 @@ test("a call whose card nobody waits for here is not made again when the card is
   app.send({ t: "host", id: 2, act: "share_form" });
   await until(() => kernel.form.open);
   const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
-  [what.value, who.value] = ["t:local.a:1.0.0", "sam"];
+  [what.value, who.value] = ["t:local.a:1.0.0", fixtureId("usr", 1)];
   kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");
   await until(() => calls().length === 1);

@@ -645,21 +645,20 @@ export async function stubHome(options: Options): Promise<StubHome> {
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
       return void response.end("{}");
     }
-    if (request.method === "POST" && pathname === "/api/v2/call/session.end") {
-      if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      const bad = invalid("session.end", await body(request));
-      if (bad) return void response.writeHead(400, { ...shared, "content-type": TYPES.json }).end(JSON.stringify(bad));
-      response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
-      return ended();
-    }
-    if (request.method === "POST" && pathname === "/api/v2/call/canvas.asset") {
+    const op = /^\/api\/v2\/call\/([^/]+)$/.exec(pathname)?.[1];
+    if (request.method === "POST" && op) {
       const send = (status: number, value: Json) =>
         void response.writeHead(status, { ...shared, "content-type": TYPES.json }).end(JSON.stringify(value));
       if (request.headers.origin !== origin) return send(403, refusal("forbidden", "another_origin", "This request is from another origin.", "surface"));
-      if (!sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
+      if (op !== "session.end" && !sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
       const asked = await body(request);
-      const bad = invalid("canvas.asset", asked);
+      const bad = invalid(op, asked);
       if (bad) return send(400, bad);
+      if (op === "session.end") {
+        response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
+        return ended();
+      }
+      if (op !== "canvas.asset") return send(404, refusal("not_found", "not_offered_here", `There is no ${op} here.`, "known"));
       const asset = asked.thread === thread && canvas?.assets?.find((asset: Json) => asset.blob === asked.blob);
       const bytes = asset && assets.get(asked.blob);
       if (!bytes) return send(404, refusal("not_found", "not_found", "There is nothing here.", "handler"));
