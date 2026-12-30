@@ -22,6 +22,7 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::op::{CameTo, TurnApproval};
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
 use prima::{
     CardId, Catalog, EntryId, GateRejection, Generation, Refusal, ScopeId, ScopeSet, Seq,
@@ -206,6 +207,7 @@ impl Turned {
                     methods: vec![Method::Get, Method::Head],
                     paths: Vec::new(),
                 },
+                placement: Some(Placement::declared("authorization: Bearer {}")),
                 disclosable: false,
                 live: true,
                 entered: 1,
@@ -2397,7 +2399,12 @@ async fn a_registry_is_asked_by_a_turn_once_its_person_let_it_and_not_before() {
         let call = home.home.sanctum.gate().admit::<EntryPull>(&home.turn, raw);
         let (call, sanctum) = (call.await.unwrap(), home.home.sanctum.clone());
         let read = home.home.sanctum.store().read(move |tx| {
-            let allowed = sanctum.cards().registry(tx, &call, credential);
+            let allowed = sanctum.cards().registry(
+                tx,
+                &call,
+                credential,
+                &Placement::declared("authorization: Bearer {}"),
+            );
             Ok::<_, Refusal>(
                 allowed
                     .map(drop)
@@ -2505,6 +2512,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
                 .map(|path| PathPrefix::parse(path).unwrap())
                 .collect(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live,
         entered: 1,
@@ -2512,6 +2520,10 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
     };
     let reads = &[Method::Get, Method::Head];
     let registry = CredentialKind::Registry;
+    let placed_elsewhere = VaultEntry {
+        placement: Some(Placement::declared("x-api-key: {}")),
+        ..kept(30, there, reads, &[], true)
+    };
     let other = testing::people().seated[1];
     testing::known(&home.home.sanctum, &[&person(other)]).await;
     for (whose, kind, entry) in [
@@ -2536,6 +2548,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
         ),
         (me(), registry, kept(27, there, reads, &["/"], true)),
         (me(), registry, kept(28, there, reads, &[], true)),
+        (me(), registry, placed_elsewhere),
     ] {
         store(&home.home.sanctum, whose, kind, entry).await;
     }
@@ -2544,7 +2557,7 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
         json!({ "registries": [{ "address": at, "credential": credential }] })
     };
     // Number 29 is nobody's.
-    for number in [20, 21, 22, 23, 24, 25, 29] {
+    for number in [20, 21, 22, 23, 24, 25, 29, 30] {
         let refused = home.sets(with(number)).await;
         let refused = refused.map(drop).unwrap_err();
         assert_eq!(
@@ -2606,6 +2619,7 @@ async fn a_list_is_asked_with_the_credential_that_may_go_there() {
                 methods: vec![Method::Get, Method::Head],
                 paths: vec![PathPrefix::parse(path).unwrap()],
             },
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

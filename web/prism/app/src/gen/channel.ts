@@ -23,7 +23,7 @@ export interface Channel {
   label?: Label;
   made_at: number;
   platform: "telegram" | "slack" | "discord" | "whatsapp" | "external";
-  reason?: "unpaired" | "paused" | "restore" | "person_denied" | "athanor_archived";
+  reason?: "unpaired" | "paused" | "restore" | "person_denied" | "athanor_archived" | "token_unfit";
   state: "active" | "suspended" | "revoked";
 }
 

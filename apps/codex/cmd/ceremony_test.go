@@ -130,7 +130,7 @@ func TestABackupHoldsTheTellersFolder(t *testing.T) {
 	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, "snapshot.json"))), &m); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"home", "teller", "homes", "scaffold", ".env", "compose"}; !slices.Equal(m.Parts, want) || m.StorageAdapter != "local" {
+	if want := []string{"home", "teller", "homes", "scaffold", ".env", "compose", "Caddyfile"}; !slices.Equal(m.Parts, want) || m.StorageAdapter != "local" {
 		t.Errorf("the snapshot says it holds %v of a home on %s, want %v on local", m.Parts, m.StorageAdapter, want)
 	}
 	if got := folderOf(t, filepath.Join(dir, "teller")); !maps.Equal(got, tellerFiles) {
@@ -399,7 +399,7 @@ func TestARestoreRefusesAStackItCannotWrite(t *testing.T) {
 			r.editService("locus", func(locus map[string]any) { locus["image"] = "" })
 		}, "no locus service with an image"},
 		"a CYFR that takes no bar": {func(r *restoreScenario) { r.answer("config.nobar", "") },
-			"the cyfrd service does not take CYFR_RESTORE_INCOMPLETE from .env"},
+			"the cyfrd service takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env"},
 		"no teller": {func(r *restoreScenario) { r.editService("teller", nil) },
 			"the stack's configuration has no teller service"},
 	} {
@@ -486,7 +486,7 @@ func TestAKeyringInEnvIsRefused(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.edit(".env", scenarioEnv+access.KeyringVar+"={}\n")
 	before := treeOf(t, filepath.Join(s.project, "data"))
-	e, err := access.Open(".", &tailnetDocker{})
+	e, err := access.Open(".", marked(&tailnetDocker{}))
 	if err != nil {
 		t.Fatal(err)
 	}

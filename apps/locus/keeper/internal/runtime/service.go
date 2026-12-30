@@ -197,6 +197,8 @@ type start struct {
 	// closes once it is answered.
 	given chan bool
 	done  chan struct{}
+	// gave is that it gave its place up before it had a runner.
+	gave bool
 }
 
 func (s *start) answer(a startAnswer) {
@@ -393,7 +395,7 @@ func (s *Service) Start(ctx context.Context, w Work, room *request) startAnswer 
 	case w.Opening.starts <- struct{}{}:
 	case <-timer.C:
 		room.gone()
-		return unavailable
+		return startAnswer{outcome: startUnavailable, refusal: &noRoom}
 	case <-ctx.Done():
 		room.gone()
 		return unavailable
@@ -541,7 +543,11 @@ func (st *serviceState) taken(s *start, e PoolEvent) {
 		if e.Runner != nil {
 			st.s.pool.Taint(e.Runner.ID(), 0, execution)
 		}
-		st.answer(s, startAnswer{outcome: startUnavailable})
+		answer := startAnswer{outcome: startUnavailable}
+		if s.gave {
+			answer.refusal = &noRoom
+		}
+		st.answer(s, answer)
 	case e.Err == nil:
 		st.assigning[e.Runner] = &assigning{start: s}
 		s.given <- true
@@ -596,7 +602,7 @@ func (s *Service) houses(it *start, room *request) {
 func (st *serviceState) onGives(s *start) {
 	if what := s.what(); st.starting[what] == s && st.assignedRunner(s) == nil {
 		st.s.pool.Withdraw(what.id)
-		st.killed[what] = true
+		st.killed[what], s.gave = true, true
 	}
 }
 

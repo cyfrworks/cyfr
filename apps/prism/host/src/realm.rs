@@ -947,6 +947,7 @@ impl Homes {
             name: form.name,
             provider: form.provider,
             destination: form.destination,
+            placement: form.placement,
             disclosable: form.disclosable,
             typed: form.typed,
         };

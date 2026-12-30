@@ -1199,6 +1199,129 @@ async fn what_is_said_while_a_turn_goes_on_is_answered_after_it() {
 }
 
 #[tokio::test]
+async fn pending_messages_over_the_model_limit_are_answered_in_order() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    let thread = home.say("first", "Begin.").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    for n in 1..=9 {
+        let body = format!("Pending {n}: {}", "a".repeat(29_980));
+        assert_eq!(home.say(&format!("pending-{n}"), &body).await, thread);
+    }
+    home.answers(0, &says("Begun.")).await;
+    assert_eq!(carried.await, Exit::Done);
+    home.carry().await;
+
+    let started = home.runs.started();
+    assert_eq!(started.len(), 3);
+    let first = json::write(&started[1].input);
+    let rest = json::write(&started[2].input);
+    let order = (1..=8).map(|n| first.find(&format!("Pending {n}:")).unwrap());
+    assert!(order.is_sorted());
+    assert!(!first.contains("Pending 9:"));
+    assert!(rest.contains("Pending 9:"));
+}
+
+const HISTORY_NOTICE: &str = "aqua: I left out some of your earlier messages to fit this request.";
+
+fn history_answers() -> Scripted {
+    (0..8).fold(Scripted::default(), |script, _| {
+        script.then(ended(&says("Noted.")))
+    })
+}
+
+async fn long_history(home: &Home) -> ThreadId {
+    let body = "a".repeat(30_000);
+    let mut thread = home.say("history-0", &body).await;
+    home.carry().await;
+    for n in 1..8 {
+        thread = home.say(&format!("history-{n}"), &body).await;
+        home.carry().await;
+    }
+    assert!(
+        !home
+            .read(me(), thread)
+            .await
+            .iter()
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    thread
+}
+
+#[tokio::test]
+async fn no_history_notice_is_said_when_the_key_is_refused() {
+    let home = home(history_answers().then(Ok(RunState::Running)));
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    home.answers(
+        8,
+        &json!({ "err": { "kind": "secret-denied", "message": "No key." } }),
+    )
+    .await;
+    assert_eq!(carried.await, Exit::Done);
+
+    let read = home.read(me(), thread).await;
+    assert!(
+        !waiting
+            .iter()
+            .chain(&read)
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    assert_eq!(read.last().unwrap().1, "Failed");
+    assert_eq!(
+        unanswered(&home, thread).await,
+        Some(Unanswered::KeyMissing)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_says_once_when_older_person_messages_are_left_out() {
+    let script = history_answers()
+        .then(ended(&reads_a_page()))
+        .then(ended(&json!({ "ok": "A page" })))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    assert!(!waiting.iter().any(|(_, body)| body == HISTORY_NOTICE));
+
+    let id = *turns_of(&home, thread).await.last().unwrap();
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    assert_eq!(home.fence(me(), id).await, Some(2));
+    home.answers(10, &says("Checked.")).await;
+    home.carry().await;
+
+    let read = home.read(me(), thread).await;
+    assert_eq!(
+        read.iter()
+            .filter(|(_, body)| body == HISTORY_NOTICE)
+            .count(),
+        1
+    );
+    let end: Vec<_> = read
+        .iter()
+        .rev()
+        .take(3)
+        .map(|(_, body)| body.as_str())
+        .collect();
+    assert_eq!(end, ["Answered", "aqua: Checked.", HISTORY_NOTICE]);
+    assert_eq!(home.runs.started().len(), 11);
+}
+
+#[tokio::test]
 async fn a_turn_nobody_carries_on_is_ended_by_the_next_message() {
     let script = Scripted::default()
         .then(Ok(RunState::Running))

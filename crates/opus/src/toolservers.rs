@@ -33,9 +33,8 @@ use std::time::Duration;
 use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
-use prima::net;
+use prima::placement::Placement;
 use prima::task::{Canceller, Token};
-use prima::teller::Template;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
@@ -45,9 +44,9 @@ use crate::card::{Listed, Stands, said, text};
 use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
+use crate::mcp::Unanswered;
 use crate::mcp::client::{Client, Greeted, Use, Used};
 use crate::mcp::message::TOO_LONG;
-use crate::mcp::{Unanswered, marks};
 use crate::ops::toolserver::{Address, At, Attached, FailingFor, Kept, ServerState};
 use crate::ops::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
@@ -737,7 +736,8 @@ impl ToolServers<'_> {
                     reach::picked(egress, &url, &[literal])?;
                 }
                 let attached = address.attached.as_ref().map(|attached| {
-                    let (header, _) = placed(attached)?;
+                    let header = attached.header.to_ascii_lowercase();
+                    placed(attached)?;
                     Ok::<_, Refusal>(Attached {
                         header,
                         ..attached.clone()
@@ -1003,10 +1003,10 @@ impl From<Server> for toolserver::Server {
     }
 }
 
-/// How `attached` is attached: the header in lower case, and the credential
-/// alone where nothing is said beside it. It is a header that nothing else
-/// of a request says.
-fn placed(attached: &Attached) -> Result<(String, Template), Refusal> {
+/// Where in a request the server reads what is `attached`: a header, with
+/// the credential alone where nothing is said beside it. It is one that
+/// nothing else of a request says.
+fn placed(attached: &Attached) -> Result<Placement, Refusal> {
     let header = attached.header.to_ascii_lowercase();
     // What the protocol says itself, and what says how a body is written.
     let taken = header.starts_with("mcp-")
@@ -1014,9 +1014,7 @@ fn placed(attached: &Attached) -> Result<(String, Template), Refusal> {
             header.as_str(),
             "accept" | "accept-encoding" | "content-type"
         );
-    let sent = marks::is_token(&header) && !taken && !net::is_framing_or_override(&header);
     let template = attached.template.as_deref().unwrap_or("{}");
-    let plain = template.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
-    let template = Template::parse(template).ok().filter(|_| sent && plain);
-    Ok((header, template.ok_or(HEADER_INVALID)?))
+    let placement = Placement::header(&header, template).ok();
+    placement.filter(|_| !taken).ok_or(HEADER_INVALID)
 }

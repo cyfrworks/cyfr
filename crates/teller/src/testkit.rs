@@ -9,7 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use prima::Secret;
 use prima::mask::Forms;
+use prima::teller::{Binding, Envelope, TellerRefusal};
 use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 
@@ -22,7 +24,7 @@ use crate::request::Ready;
 use crate::teller::Teller;
 use crate::websocket::Guard;
 use crate::wire::Home;
-use crate::{Config, Stop, process, transfer};
+use crate::{Config, Stop, envelope, process, transfer};
 
 /// All that was logged in this process, a line after another.
 static LOGGED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -72,6 +74,20 @@ impl Handed {
             tokio::spawn(left.over());
         }
         self.0.serve(stream).await;
+    }
+
+    /// The envelope of an account's tokens, as `exchange` seals what a
+    /// provider granted.
+    ///
+    /// # Panics
+    ///
+    /// Where the folder has no key yet: no home was opened.
+    pub fn granted(&self, account: &Binding, document: &str) -> Envelope {
+        let document = Secret::new(document.as_bytes().to_vec());
+        let sealed = self.0.sealing(|keyring| {
+            envelope::seal(keyring, account, &document).map_err(|_| TellerRefusal::Internal)
+        });
+        sealed.expect("a key to seal with")
     }
 
     /// Whether a key was read.

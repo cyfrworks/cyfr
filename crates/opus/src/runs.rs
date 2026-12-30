@@ -714,9 +714,10 @@ pub(crate) fn settle_anywhere(
     };
     rows::settling(&home, run)?;
     let attempt = live.generation;
-    // What it was started by may act no more, and that is no reason to
-    // leave it open: ending it takes away and gives nothing.
-    match sanctum.enter_execution(tx, live.person, Execution::Run { run, attempt }, None) {
+    // What it was started by may act no more, or its person's account was
+    // closed since, and that is no reason to leave it open: ending it takes
+    // away and gives nothing.
+    match sanctum.looks_after(tx, live.person, Execution::Run { run, attempt }) {
         Ok(grant) => settle(&tx.athanor(&grant), run, end, how),
         Err(why) if undecided(&why) => Err(why),
         Err(_) => {

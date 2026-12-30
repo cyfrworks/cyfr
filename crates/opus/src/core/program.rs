@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use prima::digest::Digest;
+use prima::placement::Placement;
 use prima::teller;
 use prima::{Class, EntryId, Reason, Refusal};
 use serde::{Deserialize, Serialize};
@@ -99,12 +100,12 @@ impl Provider {
         }
     }
 
-    /// The header its API takes a key in, and what the header says around it.
-    pub(crate) const fn placed(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Anthropic => ("x-api-key", "{}"),
-            Self::Openai | Self::Xai => ("authorization", "Bearer {}"),
-        }
+    /// Where in a request its API reads a key.
+    pub(crate) fn placed(self) -> Placement {
+        Placement::declared(match self {
+            Self::Anthropic => "x-api-key: {}",
+            Self::Openai | Self::Xai => "authorization: Bearer {}",
+        })
     }
 
     /// Whether a model is asked, or the models are read, by a request with

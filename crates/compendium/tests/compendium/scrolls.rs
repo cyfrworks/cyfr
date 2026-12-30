@@ -257,6 +257,7 @@ async fn the_files_of_each_version_of_a_scroll_are_read() {
             from,
             functions: None,
             log: None,
+            webhook: None,
         };
         let home = &home;
         async move {

@@ -125,6 +125,17 @@ impl ExecutionFences for Open {
             }
         }
     }
+
+    fn asked_by(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<prima::Seq>, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } => opus::ports::Fences.asked_by(rows, run, attempt),
+            Execution::Turn { .. } => Ok(None),
+        }
+    }
 }
 
 /// What a home starts beside its test. Whatever a server of tools is spoken

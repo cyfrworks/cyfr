@@ -17,8 +17,9 @@ use prima::locus::host_api::{
     read_take_rate,
 };
 use prima::net::{self, Blocked, Verdict};
+use prima::placement::{Place, Placement};
 use prima::task::{BoxFuture, Token};
-use prima::teller::{Placement, RequestHead, SendLimits};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::Attach;
 use sanctum::cards::{Allowed, Fact, LineKind, To};
@@ -55,6 +56,11 @@ async fn handed_over(
     match sent {
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
+        // It was answered, and that is all that is known of it.
+        Ok(Err(why)) if why == sanctum::ANSWER_UNMASKABLE => Some(Err(NotSent {
+            kind: "http_error",
+            message: why.message.into_owned(),
+        })),
         // Any other class is of a request that surely did not go out, that
         // of one the teller ran out of time for too.
         Ok(Err(why)) if why.class == Class::Uncertain => None,
@@ -68,7 +74,6 @@ async fn handed_over(
 /// What an attached request is admitted with.
 struct Admitted {
     allowed: Allowed,
-    placement: Placement,
     limits: prima::locus::authority::Limits,
 }
 
@@ -113,36 +118,17 @@ fn method_name(method: Method) -> &'static str {
 /// Why a guest's request is refused that says itself what its connection's
 /// credential is placed in, if it does.
 fn fills_it_itself(placement: &Placement, headers: &[String], url: &Url) -> Option<Answer> {
-    match placement {
-        Placement::Header { name, .. } => {
-            let own = headers.iter().any(|own| own.eq_ignore_ascii_case(name));
-            let message =
-                format!("Its connection sets the header {name}, and the request may not.");
-            own.then(|| Answer::guest("credential_header_refused", &message))
-        }
-        Placement::Query { name, .. } => {
-            let own = url
-                .query()
-                .is_some_and(|query| core::egress::fills(query, name));
-            let message =
-                format!("Its connection sets the parameter {name}, and the request may not.");
-            own.then(|| Answer::guest("invalid_request", &message))
-        }
-        // The path is the credential's whole: the teller sends no other.
-        Placement::Path { .. } => None,
+    if !placement.is_filled(headers.iter().map(String::as_str), url.query()) {
+        return None;
     }
-}
-
-/// `response`, unless it is a part of one: a credential that is echoed in it
-/// could be cut in two, and the teller finds no half.
-fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
-    if core::egress::is_a_part(response.status, &response.headers) {
-        return Err(NotSent {
-            kind: "http_error",
-            message: "The other side answered with a part, which is not passed on.".to_owned(),
-        });
-    }
-    Ok(response)
+    let (kind, what, name) = match placement.place() {
+        Place::Header { name, .. } => ("credential_header_refused", "header", name),
+        Place::Query { name, .. } => ("invalid_request", "parameter", name),
+        // No manifest has one there.
+        Place::Path { .. } => return None,
+    };
+    let message = format!("Its connection sets the {what} {name}, and the request may not.");
+    Some(Answer::guest(kind, &message))
 }
 
 /// What a guest is told of an account whose token could not be renewed.
@@ -361,10 +347,10 @@ impl Opus {
         .await
     }
 
-    /// A request whose credential the home attaches: decided, and then
-    /// sent by the teller with the key in the place its manifest names.
-    /// Nothing is looked up before its person has allowed it, and nothing is
-    /// sent for a runner that is `gone`.
+    /// A request whose credential the home attaches: decided, and then sent
+    /// by the teller with the key where that is bound to go, which is the
+    /// place its manifest names. Nothing is looked up before its person has
+    /// allowed it, and nothing is sent for a runner that is `gone`.
     async fn attached_fetch(&self, of: Of, mut request: AttachedRequest, gone: &Token) -> Answer {
         let call_id = request.call_id.clone();
         let named = |answer: Answer| answer.with("call_id", call_id.as_str().into());
@@ -378,9 +364,10 @@ impl Opus {
                 return named(Answer::guest("invalid_request", &message));
             }
         }
-        // An answer that is asked for whole is one the teller can mask.
+        // The teller refuses one that asks for a part. This one is asked
+        // whole.
         let headers = &mut request.headers;
-        headers.retain(|(name, _)| !core::egress::asks_for_a_part(name));
+        headers.retain(|(name, _)| !net::asks_for_a_part(name));
         let Some(url) = Url::parse(&request.url) else {
             return named(Answer::refused("malformed"));
         };
@@ -447,6 +434,7 @@ impl Opus {
                 kind: LineKind::Credential {
                     need: provider(need).to_owned(),
                     destination,
+                    placement: placement.clone(),
                     to: To {
                         method: verb,
                         host: asked.name().to_owned(),
@@ -455,6 +443,7 @@ impl Opus {
                 },
                 facts: vec![
                     fact("Needed as", &need.name, false),
+                    fact("Sent as", placement.as_str(), false),
                     fact("Address", &asked.host, true),
                 ],
                 written: vec![written.clone()],
@@ -472,7 +461,6 @@ impl Opus {
             }
             Ok(Admitted {
                 allowed,
-                placement,
                 limits: runnable.limits,
             })
         });
@@ -490,11 +478,8 @@ impl Opus {
                 let busy = Answer::guest("rate_limited", &why.message);
                 unplaced(&why, busy)
             })?;
-            let Admitted {
-                allowed,
-                placement,
-                limits,
-            } = decided.await.map_err(|stopped| stopped.answer(ask_no))?;
+            let Admitted { allowed, limits } =
+                decided.await.map_err(|stopped| stopped.answer(ask_no))?;
             // An account's token that is about to end is renewed first, which
             // sends nothing of the run's.
             let renewed = self.renewed(allowed).await;
@@ -524,8 +509,6 @@ impl Opus {
                     headers: request.headers,
                 },
                 address: SocketAddr::new(address, url.port),
-                placement,
-                field: None,
                 limits: SendLimits {
                     request_bytes: limits.max_request_size,
                     response_bytes: limits.max_response_size,
@@ -579,7 +562,6 @@ impl Opus {
         match handed_over(send, within, gone).await {
             Some(sent) => {
                 self.came(&of, post, Known::Answered).await;
-                let sent = sent.and_then(whole);
                 Answer::Frames {
                     call_id,
                     sent,

@@ -9,7 +9,9 @@
 // credential itself.
 //
 // `POST /token` is a provider's token endpoint: it grants tokens made of the
-// refresh token it is given (`granted`), and says that one back as a scope.
+// code or the refresh token it is given (`granted`), and says a refresh token
+// back as a scope. The line it writes has the challenge of a code's verifier
+// in the verifier's place, which is the teller's own.
 // An upgrade opens a WebSocket, whose first message is said back.
 //
 //   node upstream.mjs <folder of <name>.crt and <name>.key> <port>
@@ -33,10 +35,12 @@ const server = createServer(
     for await (const piece of request) body += piece;
     const { host, authorization } = request.headers;
     if (request.url === "/token") {
-      say({ host, method: request.method, path: digest(request.url), authorization: digest(authorization), body: digest(body) });
-      const given = new URLSearchParams(body).get("refresh_token");
-      const granted = (name) => `${name}-${digest(`${name} ${given}`)}`;
-      const tokens = { access_token: granted("access"), refresh_token: granted("refresh"), expires_in: 3600, scope: `mail ${given}` };
+      const challenge = (_, verifier) => `code_verifier=${createHash("sha256").update(verifier).digest("base64url")}`;
+      say({ host, method: request.method, path: digest(request.url), authorization: digest(authorization), body: digest(body.replace(/code_verifier=([^&]*)/, challenge)) });
+      const form = new URLSearchParams(body);
+      const refresh = form.get("refresh_token");
+      const granted = (name) => `${name}-${digest(`${name} ${refresh ?? form.get("code")}`)}`;
+      const tokens = { access_token: granted("access"), refresh_token: granted("refresh"), expires_in: 3600, scope: `mail ${refresh ?? ""}` };
       response.writeHead(200, { "content-type": "application/json" });
       return response.end(JSON.stringify(tokens));
     }

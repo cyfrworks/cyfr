@@ -89,7 +89,7 @@ async fn a_group_is_made_joined_and_left_until_nobody_sits_there() {
     let tried = tried();
     let [me, other, third] = people().seated;
     let thread = tried.does(me, |threads, tx, call| {
-        threads.make(tx, &call.enter(tx)?, "Studio", call.key())
+        threads.make(tx, &call.enter(tx)?, "Studio", &[], call.key())
     });
     let thread = thread.await.unwrap();
     assert_eq!(tried.sitting(me, thread).await, Ok(vec![me]));
@@ -190,18 +190,17 @@ async fn each_operation_is_answered_by_a_tests_gate() {
         }};
     }
     let thread = people.thread;
-    let known = |person| json!({ "person": person, "account": format!("{person}.dir.test") });
-    let everyone = [me, other, third].map(known);
+    let everyone = [me, other, third];
     let there = json!({ "people": { "people": everyone, "more": false } });
     let asked = asks!(SharedThreadPeople, people, json!({ "thread": thread }));
     assert_eq!(asked, there);
     let listed = asks!(SharedThreadList, list, json!({}));
     let group = json!({
         "thread": thread, "kind": "group", "title": "A shared thread",
-        "archived": false, "aqua_listens": false,
+        "seated": 3, "others": [other, third], "archived": false, "aqua_listens": false,
     });
     let pair = json!({
-        "thread": people.pair, "kind": "pair", "with": known(other),
+        "thread": people.pair, "kind": "pair", "seated": 2, "others": [other],
         "archived": false, "aqua_listens": false,
     });
     let mut both = [(thread, group), (people.pair, pair)];

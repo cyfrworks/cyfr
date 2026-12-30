@@ -73,6 +73,7 @@ fn credential(need: &str) -> LineKind {
     LineKind::Credential {
         need: need.to_owned(),
         destination: destination(),
+        placement: Placement::declared("authorization: Bearer {}"),
         to: To {
             method: Method::Post,
             host: "api.example.com".to_owned(),

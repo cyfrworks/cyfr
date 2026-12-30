@@ -24,7 +24,7 @@ export const REFUSED: Record<Reason, string> = {
   registry_changed: "What is chosen for this registry was changed meanwhile, and nothing more was asked of it. Try again.",
   registry_credential_gone: `The credential chosen for this registry can no longer be used. Choose another for it ${THERE}.`,
   registry_credential_missing: `The registry gives this to nobody without a credential. Choose one for it ${THERE}.`,
-  registry_credential_unfit: "That credential cannot be used at this registry. Choose one you keep for registries that may be sent to its address, or add one under Credentials.",
+  registry_credential_unfit: "That credential cannot be used at this registry. Choose one you keep for registries that may be sent to its address, as authorization: Bearer {}, or add one under Credentials.",
   registry_digest_wrong: "What the registry sent is not what it says it is, and none of it was kept. Try again, and tell whoever runs the registry if it stays so.",
   registry_has_none: "The registry has no such version. Check the entry’s name and its version.",
   registry_has_no_list: "This registry does not say what it has. Get an entry from it by its name.",

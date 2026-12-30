@@ -104,7 +104,8 @@ const fn state_said(state: EntryState) -> Option<State> {
     }
 }
 
-/// A credential as a list says it, with its hosts alone of where it goes.
+/// A credential as a list says it, with its hosts and its place in a request
+/// of where it goes.
 fn listed(row: EntryRow) -> Option<Listed> {
     let state = state_said(row.state)?;
     let hosts = row.destination.hosts.iter();
@@ -115,6 +116,7 @@ fn listed(row: EntryRow) -> Option<Listed> {
         kind: kind_said(row.kind),
         provider: row.provider,
         hosts: hosts.map(ToString::to_string).collect(),
+        placement: row.placement,
         disclosable: row.disclosable,
         default: row.preferred,
         state,
@@ -155,6 +157,7 @@ fn whole(row: EntryRow) -> Option<Entry> {
         client,
         scopes,
         destination: Some(row.destination).filter(|it| !it.hosts.is_empty()),
+        placement: row.placement,
         disclosable: row.disclosable,
         default: row.preferred,
         state,
@@ -201,6 +204,7 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
         None if !is_client => None,
         Some(_) | None => return Err(CLIENT_UNSAID),
     };
+    vault::is_placed(kind, args.placement.as_ref())?;
     Ok(Binding {
         home,
         athanor,
@@ -208,18 +212,21 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
         revision: args.revision,
         kind,
         destination,
+        placement: args.placement.clone(),
         disclosable: args.disclosable,
         oauth,
     })
 }
 
 /// Whether one of the two can stand in for the other: whatever asks for one
-/// could be given either. One request can go with both, or code may be
-/// shown both, or both are this CYFR's client; and both say the same of whose
-/// they are, or neither says it.
+/// could be given either. One request can go with both, in the same place of
+/// it, or code may be shown both, or both are this CYFR's client; and both say
+/// the same of whose they are, or neither says it.
 fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
     let both = |is: fn(&EntryRow) -> bool| is(one) && is(other);
-    let are_sent = both(is_sent) && one.destination.meets(&other.destination);
+    let are_sent = both(is_sent)
+        && one.placement == other.placement
+        && one.destination.meets(&other.destination);
     // Code asks for what it is shown by whose it is, or by its own name.
     let are_read = both(|row| is_read(row) && row.provider.is_some());
     let are_clients = both(|row| row.kind == CredentialKind::OauthClient);
@@ -470,6 +477,7 @@ fn stored(
         kind: bound.kind,
         provider: args.provider.clone(),
         destination: bound.destination.clone(),
+        placement: bound.placement.clone(),
         disclosable: bound.disclosable,
         preferred: false,
         state: EntryState::Live,
@@ -482,9 +490,7 @@ fn stored(
         grant: None,
     };
     if let Some(held) = &held {
-        // One used first is so still where it takes no other's place.
-        row.preferred =
-            held.preferred && is_beside(held, &row) && preferred_beside(rows, &row)?.is_empty();
+        row.preferred = stays_first(rows, held, &row)?;
     }
     Ok((held, row))
 }
@@ -743,6 +749,16 @@ impl VaultHandlers for Sanctum {
     }
 }
 
+/// Whether `now` is offered first once it takes the place of `held`: that was,
+/// and can stand in for `now`, and `now` takes that from no other.
+pub(crate) fn stays_first(
+    rows: &Rows<'_, '_>,
+    held: &EntryRow,
+    now: &EntryRow,
+) -> Result<bool, Refusal> {
+    Ok(held.preferred && is_beside(held, now) && preferred_beside(rows, now)?.is_empty())
+}
+
 /// The other credentials beside `row` that are offered first.
 fn preferred_beside(rows: &Rows<'_, '_>, row: &EntryRow) -> Result<Vec<EntryRow>, Refusal> {
     let mut others = rows.entries(row.athanor)?;
@@ -764,6 +780,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use prima::dest::{HostPattern, Method, Scheme};
+    use prima::placement::Placement;
 
     use super::*;
 
@@ -782,6 +799,7 @@ mod tests {
                 methods: vec![Method::Post],
                 paths: Vec::new(),
             },
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             preferred: false,
             state,

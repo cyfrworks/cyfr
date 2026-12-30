@@ -25,6 +25,7 @@ use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
 use prima::op::CameTo;
+use prima::placement::Placement;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
@@ -55,7 +56,7 @@ use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
     Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
-    Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -94,8 +95,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, renames, renews,
-    revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames,
+    renews, revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -831,13 +832,14 @@ impl Judge for Allow {
 
 /// A credential no teller sealed, as one is handed to the teller: of
 /// `athanor`, bound to `destination`, or to one address where a test names
-/// none.
+/// none, and to go in `placement`.
 fn attachable(
     core: &Core,
     athanor: AthanorId,
     entry: EntryId,
     kind: CredentialKind,
     destination: Option<Destination>,
+    placement: Option<Placement>,
 ) -> Attachable {
     let anywhere = || Destination {
         hosts: vec![HostPattern::parse("registry.example").expect("a host's name")],
@@ -856,6 +858,7 @@ fn attachable(
             revision: 1,
             kind,
             destination: destination.unwrap_or_else(anywhere),
+            placement,
             disclosable: false,
             oauth: None,
         },
@@ -867,9 +870,10 @@ fn attachable(
 /// a secret's is one its person lets code see.
 fn allow(core: &Core, line: Line) -> Allowed {
     let person = line.by.person().unwrap_or_else(|| people().administrator);
-    let held = |destination| {
+    let held = |destination, placement| {
         let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
-        attachable(core, athanor, entry, CredentialKind::ApiKey, destination)
+        let kind = CredentialKind::ApiKey;
+        attachable(core, athanor, entry, kind, destination, placement)
     };
     let mut allowed = Allowed {
         line: line.digest,
@@ -878,11 +882,15 @@ fn allow(core: &Core, line: Line) -> Allowed {
         disclosure: None,
     };
     match line.kind {
-        LineKind::Credential { destination, .. } => {
-            allowed.credential = Some(Box::new(held(Some(destination))));
+        LineKind::Credential {
+            destination,
+            placement,
+            ..
+        } => {
+            allowed.credential = Some(Box::new(held(Some(destination), Some(placement))));
         }
         LineKind::Secret { field, to, .. } => {
-            let mut held = held(None);
+            let mut held = held(None, None);
             held.binding.disclosable = true;
             allowed.disclosure = Some(Box::new(Disclosure::unrecorded(held, field, to)));
         }
@@ -1373,6 +1381,46 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// Has `person` be someone the home follows from here on: theirs is a
+/// session that goes on, opened as no door opens one.
+pub async fn comes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let opened = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let (now, of) = (tx.now().0, Digest::of(person.to_string().as_bytes()));
+        let mut drawn = [0; 10];
+        drawn.copy_from_slice(&of.as_bytes()[..10]);
+        core.rows_mut(tx).add_session(&crate::rows::SessionRow {
+            id: SessionId::mint(now, drawn),
+            token: of,
+            person,
+            address: "http://localhost".to_owned(),
+            signer: of,
+            ingress: Ingress::Loopback,
+            device: None,
+            opened_at: now,
+            expires_at: now + 365 * 24 * 60 * 60 * 1_000,
+            ended: false,
+        })?;
+        Ok::<_, Refusal>(())
+    });
+    opened.await.expect("the session is written");
+}
+
+/// Ends every session of `person`: the home follows them no more.
+pub async fn goes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let ended = sanctum.core.store.write(Lane::Control, move |tx| {
+        crate::people::end_sessions(&core, tx, person)
+    });
+    ended.await.expect("the sessions are ended");
+}
+
+/// Looks once for the names that are due, as the home does by itself.
+pub async fn reads_names(sanctum: &Sanctum) {
+    let looked = crate::names::look(&sanctum.core).await;
+    looked.expect("the names are looked for");
+}
+
 /// Follows those logs as an open home does, until it is dropped.
 pub async fn follows(sanctum: &Sanctum) {
     let (_open, token) = Token::new();
@@ -1579,6 +1627,10 @@ impl Definitions for Nothing {
 
 impl DirectoryTransport for Nothing {
     fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
+        Box::pin(async { Err(ABSENT) })
+    }
+
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }
@@ -1861,6 +1913,8 @@ impl Default for FakeKept {
                     methods: vec![Method::Post],
                     paths: Vec::new(),
                 },
+                placement: matches!(kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+                    .then(|| Placement::declared("authorization: Bearer {}")),
                 disclosable: matches!(kind, CredentialKind::ApiKey),
                 oauth: None,
             }),

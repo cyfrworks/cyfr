@@ -113,7 +113,7 @@
                       "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "made_at": 9007199254740991,
                       "platform": "external",
-                      "reason": "athanor_archived",
+                      "reason": "token_unfit",
                       "state": "revoked"
                     }
                   ],

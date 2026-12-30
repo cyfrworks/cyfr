@@ -143,7 +143,7 @@ async fn a_home_goes_on_where_its_keys_were_moved_to() {
         let sealed = support::seal_as_a_browser(&intake, &binding, b"{\"value\":\"sk-1\"}");
         let seal = Job::Seal {
             generation: opening(7),
-            binding: binding.clone(),
+            binding: Box::new(binding.clone()),
             sealed,
         };
         match answered(&socket, seal).await {

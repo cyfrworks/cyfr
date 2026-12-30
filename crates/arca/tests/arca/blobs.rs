@@ -77,6 +77,7 @@ impl Domain for PaidRows {
                 note INTEGER NOT NULL,
                 book INTEGER NOT NULL,
                 stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0),
+                yields_bytes INTEGER NOT NULL DEFAULT 0 CHECK (yields_bytes >= 0),
                 PRIMARY KEY (athanor_id, note),
                 FOREIGN KEY (athanor_id, book) REFERENCES paid_books (athanor_id, book)
                     ON DELETE CASCADE
@@ -99,6 +100,7 @@ impl Domain for PaidRows {
     const ROW_BYTES: &'static [RowBytes] = &[RowBytes {
         table: "paid_notes",
         column: "stored_bytes",
+        yields: Some("yields_bytes"),
     }];
     const SEARCH: &'static [arca::SearchIndex] = &[];
 }
@@ -110,6 +112,7 @@ arca::statements! { PaidRows;
     PAID_BOOK = insert paid_books (book);
     PAID_NOTE = insert paid_notes (note, book, stored_bytes);
     RESIZE_NOTE = update paid_notes set "stored_bytes = :stored_bytes" where "note = :note";
+    NOTE_YIELDS = update paid_notes set "yields_bytes = stored_bytes" where "note = :note";
     DROP_NOTE = delete paid_notes where "note = :note";
     DROP_BOOK = delete paid_books where "book = :book";
 }
@@ -202,6 +205,67 @@ async fn row_bytes_use_the_limit_in_the_writing_transaction() {
     assert_eq!(stored(&store, &cap, payer).await, 3);
 }
 
+/// What gives way is counted as any other, and takes no room from what is
+/// charged for: with it there the payer is past their ceiling by so much as has
+/// to go. What does not give way still does.
+#[tokio::test]
+async fn row_bytes_that_give_way_leave_their_room_to_what_comes() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let (cap, payer) = (Arc::new(cap), ids().0);
+    let limited = blobs(&store, CapacityCeiling::At(10));
+    let allowance = Arc::new(limited.allowance(payer).await.unwrap());
+    let ends = |note, bytes| {
+        store.write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&testkit::athanor(tx, payer));
+            rows.run_charged(PAID_NOTE, paid_note(note, 1, bytes), RowQuota::Ending)
+        })
+    };
+    let past = async || {
+        let (of, too) = (allowance.clone(), allowance.clone());
+        let read = store.read(move |tx| of.past(tx)).await.unwrap();
+        let written = store.write(Lane::Control, move |tx| too.past(tx));
+        assert_eq!(written.await.unwrap(), read);
+        read
+    };
+    ends(1, 3).await.unwrap();
+    ends(2, 6).await.unwrap();
+    assert_eq!(reason(limited.charge(payer, 2).await), FULL);
+    let gives_way = store.write(Lane::Control, move |tx| {
+        let rows = tx.athanor(&testkit::athanor(tx, payer));
+        let note = [("note", Value::Integer(2))];
+        rows.run_charged(NOTE_YIELDS, note, RowQuota::Ending)
+    });
+    gives_way.await.unwrap();
+    assert_eq!(reason(limited.charge(payer, 8).await), FULL);
+    // What is charged for and not stored puts nobody past it.
+    let charge = limited.charge(payer, 7).await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (9, 0));
+    // Nor what is staged, though it counts until it is let go of.
+    let staged = limited.stage(athanor_scope(), &charge, b"a video".to_vec());
+    let staged = staged.await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (16, 0));
+    drop((staged, charge));
+    let within = allowance.clone();
+    let adds = |bytes| {
+        let within = within.clone();
+        mine(&store, move |rows| {
+            rows.run_charged(PAID_NOTE, paid_note(3, 1, bytes), RowQuota::Within(&within))
+        })
+    };
+    assert_eq!(adds(8).await, Err(StoreError::StorageQuota));
+    adds(7).await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (16, 6));
+    // Without a ceiling nobody is past it, and with none of it all is.
+    for (ceiling, past) in [
+        (CapacityCeiling::Unlimited, 0),
+        (CapacityCeiling::At(0), 16),
+    ] {
+        let allowance = blobs(&store, ceiling).allowance(payer).await.unwrap();
+        let read = store.read(move |tx| allowance.past(tx)).await;
+        assert_eq!(read, Ok(past));
+    }
+}
+
 #[test]
 fn row_bytes_need_a_nonnegative_column_constraint() {
     const TABLES: &[Table] = &[Table {
@@ -211,6 +275,7 @@ fn row_bytes_need_a_nonnegative_column_constraint() {
     const BYTES: &[RowBytes] = &[RowBytes {
         table: "paid_items",
         column: "stored_bytes",
+        yields: None,
     }];
     const UNCHECKED: &[Migration] = &[Migration {
         name: "0001_paid",

@@ -89,6 +89,7 @@ fn as_signed(
         definition: Digest::of(json(&(name, at, patterns))?.as_bytes()),
         url: url.clone(),
         entry: attached.entry,
+        placement: super::placed(attached).map_err(|_| CORRUPT)?,
     }))
 }
 
