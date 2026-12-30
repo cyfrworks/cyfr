@@ -811,7 +811,7 @@ impl Cards {
         };
         let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
-            deck::settle(&core, tx, &found, &settlement)
+            deck::settle(&core, tx, call.admission(), &settlement)
         });
         Ok(SystemSettleAnswer::Settled {
             card,

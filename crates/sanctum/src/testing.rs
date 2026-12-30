@@ -1306,11 +1306,12 @@ pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
     crate::tally::write(&sanctum.core, Lane::Audit).await
 }
 
-/// Does what an open home does every hour once more and as it closes.
-pub async fn sweeps_and_closes(sanctum: &Sanctum) {
+/// Does what an open home does every hour once more and as it closes, and says
+/// how that ended.
+pub async fn sweeps_and_closes(sanctum: &Sanctum) -> Exit {
     let (closes, token) = Token::new();
     closes.cancel();
-    crate::purge::sweeps(sanctum.core.clone(), token).await;
+    crate::purge::sweeps(sanctum.core.clone(), token).await
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test

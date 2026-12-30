@@ -162,13 +162,13 @@ Every authenticated refusal is recorded in SQLite, of an unrecorded read too (30
 
 **Whoever the home does not know takes none of its storage.** Their refusals, and their tries at signing in, at a code, at a token, and at a delivery, are counted in memory alone, whether or not the home has room. A wrong pairing code also adds to the five that end that pairing, in the row the pairing has. Of each kind of try the home counts at most 4,096 strangers at once. Past that, whoever tried least is forgotten: nobody is kept out by how many others there are, and more than that many together are held to no limit each.
 
-**What a restart forgets.** The rates of the present minute, for people and strangers alike, and the hour's budgets are in memory, so a home that opens again counts from nothing. A home that closes has written down what it only counted. One that is killed loses that count since the last hour, and never a decision about what was taken away.
+**What a restart forgets.** The rates of the present minute, for people and strangers alike, and the hour's budgets are in memory, so a home that opens again counts from nothing. A home that closes writes down what it only counted, and tries for five seconds where that fails. One that still could not says so in its log. It loses that count since the last hour, as one that is killed does, and never a decision about what was taken away.
 
 **Re-verification at commit.** Admission and execution happen at distinct times. `Admitted::enter` re-reads the caller's standing revision inside the write transaction and fails if it changed. For external effects (outbound HTTP, starting a run), the module commits an intent row under the same check before executing the side effect.
 
 **A turn's place.** A live seat says that a person may be in a thread. It does not say that this turn was asked to act there. `sanctum::ExecutionFences::place` answers a turn's own thread and the one shared thread it was asked beside, from the row that holds its live fence, and a handler reads it inside its transaction through `Admitted::place`, or `Repeat::place` for a keyed call made again. A turn that names any other thread is answered `not_found`, whatever seats its person has.
 
-**One key, one answer.** A key and the answer an owner keeps under it last 30 days by one Sanctum constant. The Gate writes that a call ended after the handler's commit; a call whose process ended between the two is answered `uncertain` when repeated, never answered by guess.
+**One key, one answer.** A key and the answer an owner keeps under it last 30 days by one Sanctum constant. The Gate writes that a call ended after the handler's commit; a call whose process ended between the two is answered `uncertain` when repeated, never answered by guess. A call that only takes authority away ends in that commit itself.
 
 ## 5. Credentials
 

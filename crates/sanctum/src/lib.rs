@@ -168,7 +168,7 @@ struct Core {
     /// The devices that are connected, what of an unlock waits, and what
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
-    unlocking: devices::Unlocking,
+    unlocking: Arc<devices::Unlocking>,
     installation: devices::Installation,
     /// What this opening knows of the link: its control channels, the
     /// sockets peers hold and who is joining.
@@ -283,7 +283,7 @@ impl Sanctum {
             waiting: people::Waiting::default(),
             rights: Arc::default(),
             connections: Arc::default(),
-            unlocking: devices::Unlocking::default(),
+            unlocking: Arc::default(),
             installation: devices::Installation::default(),
             link: Arc::default(),
             witnessing: witness::Witnessing::by(ports.witness),

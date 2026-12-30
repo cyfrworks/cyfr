@@ -28,6 +28,7 @@ use serde_json::value::RawValue;
 
 use crate::Core;
 use crate::cards::{Arguments, Confirmed};
+use crate::deck;
 use crate::devices::Connection;
 use crate::live::{Holder, holder};
 use crate::ports::{Dispatch, Handlers, Place, Subscribe};
@@ -760,6 +761,10 @@ pub(crate) struct Admission {
     pub(crate) digest: Digest,
     pub(crate) key: Option<CallKey>,
     pub(crate) confirmation: Option<CardId>,
+    /// Whether it was let in with no room for its row, though its catalog
+    /// entry says it has one. It changes nothing then, whatever room there is
+    /// by the time it is answered.
+    pub(crate) unwritten: bool,
 }
 
 /// What an owner keeps and finds a call's answer by: the person the caller's
@@ -839,13 +844,9 @@ pub(crate) trait Judge:
     ) -> Result<Found, Refusal>;
 
     /// Fresh, asked of a change its person signs for. One without a
-    /// signature is answered with the card that asks for it, which shows
-    /// what `asked` says (`cards::preview`). The card's row keeps that, and
-    /// no decision does.
-    ///
-    /// The card its person signed for this very call lets it on whether or
-    /// not it was used: a repeat under its key is answered as the first was
-    /// (`record`), and one without finds nothing left to use (`confirmed`).
+    /// signature (`deck::is_signed`) is answered with the card that asks for
+    /// it, which shows what `asked` says (`cards::preview`). The card's row
+    /// keeps that, and no decision does.
     fn fresh<'a>(
         &'a self,
         core: &'a Arc<Core>,
@@ -1211,6 +1212,8 @@ impl Gate {
                 (None, Ok(None))
             }
         };
+        let has_a_row = claim.is_some() || basis.taking.is_some();
+        let unwritten = O::DECL.recorded && !has_a_row;
         // Whatever holds no key is asked again as it is, and has none.
         let key = met.idem.as_ref().filter(|_| met.once).zip(claim);
         let key = key.map(|(given, claim)| CallKey::of(basis.found.person, given, claim));
@@ -1240,6 +1243,7 @@ impl Gate {
                     digest: met.digest,
                     key,
                     confirmation: met.confirmation,
+                    unwritten,
                 },
                 working,
                 footing,
@@ -1277,9 +1281,11 @@ impl Gate {
             // What was done already takes nothing on by being asked again.
             let light = room::takes_nothing_on(O::DECL, reduces) || earlier.is_some();
             room::room(&core, &asked, reduces, light)?;
-            Ok::<_, Refusal>((basis, light, earlier))
+            let is_signed =
+                O::DECL.fresh.is_some() && deck::is_signed(&rows, tx.now().0, &asked, &found)?;
+            Ok::<_, Refusal>((basis, light, earlier, is_signed))
         });
-        let (basis, light, earlier) = found.await?;
+        let (basis, light, earlier, is_signed) = found.await?;
         (met.light, met.earlier) = (light, earlier);
         // What only takes authority away is not counted.
         met.reduces = basis.reduces;
@@ -1288,7 +1294,7 @@ impl Gate {
         }
         let actor = met.caller.actor().ok_or(NOBODY)?;
         let judge = &self.core.judge;
-        if O::DECL.fresh.is_some() {
+        if O::DECL.fresh.is_some() && !is_signed {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
             judge
@@ -1350,8 +1356,8 @@ impl Gate {
         met.reach = Some(reach);
         // One that has a row says itself that it was let in, and of a read
         // that is not recorded nothing does.
-        let has_none = working.is_none() && taking.is_none() && O::DECL.recorded;
-        let unsaid = has_none.then(|| Unsaid::of(&self.core, &met));
+        let unwritten = call.admission.unwritten;
+        let unsaid = unwritten.then(|| Unsaid::of(&self.core, &met));
         let unsaid = taking.as_ref().map(|it| &it.unsaid).or(unsaid.as_ref());
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));

@@ -35,7 +35,7 @@ use crate::channels;
 use crate::custody::Reader;
 use crate::entropy;
 use crate::flow;
-use crate::gate::{Admission, Basis, Execution, Found};
+use crate::gate::{Admission, Basis, Execution, Found, Met, Named};
 use crate::grants;
 use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
@@ -737,8 +737,6 @@ pub(crate) struct Change {
     pub(crate) session: Option<SessionId>,
     /// Where the device that calls reached the home, for one that does.
     pub(crate) device: Option<Home>,
-    /// The card the call was repeated with.
-    pub(crate) confirmation: Option<CardId>,
     /// What a new card and its record are made of.
     pub(crate) drawn: Drawn,
 }
@@ -816,9 +814,34 @@ impl Signing<'_> {
     }
 }
 
-/// Step 8. The card its person signed for this very call lets it on,
-/// whether or not the signature was used since. Any other call is answered
-/// with the card that waits for it, raised here when none does.
+/// Whether `met`, which `found` calls, names the card its person signed for
+/// this very call. It lets that on whether or not the signature was used
+/// since: a call made again under its key is answered as the first was, and
+/// one without a key finds nothing left to use (`confirmed`). A signature is
+/// good for a while, and one that was not used in it lets nothing on.
+pub(crate) fn is_signed(
+    rows: &Rows<'_, '_>,
+    now: u64,
+    met: &Met,
+    found: &Found,
+) -> Result<bool, Refusal> {
+    let (Some(card), Named::Operation(name)) = (met.confirmation, &met.named) else {
+        return Ok(false);
+    };
+    let card = rows.card(card);
+    let card = card.map_err(|why| Refusal::from(why).at(Stage::Fresh))?;
+    Ok(card.is_some_and(|row| {
+        let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
+        row.athanor == found.athanor
+            && row.kind == CardKind::Fresh
+            && row.asker == name.as_str()
+            && row.digest == met.digest
+            && (signed && !lapsed(&row, now) || row.state == CardState::Spent)
+    }))
+}
+
+/// Step 8, of a call with no signature (`is_signed`). It is answered with the
+/// card that waits for it, raised here when none does.
 pub(crate) fn fresh(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -835,18 +858,6 @@ pub(crate) fn fresh(
             && row.digest == change.digest
     };
     let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
-    if let Some(named) = change.confirmation {
-        let row = rows.card(named).map_err(read)?.filter(of_this_call);
-        if let Some(row) = row {
-            // A signature is good for a while. One that was not used in it
-            // lets nothing on: its person is asked anew. One that was used
-            // goes on to where a call that is made again is answered.
-            let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
-            if signed && !lapsed(&row, now) || row.state == CardState::Spent {
-                return Ok(());
-            }
-        }
-    }
     // Nobody is asked, or asked again, for what cannot be done.
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
@@ -2174,13 +2185,16 @@ pub(crate) fn only_takes_away(
 /// Settles a card with a verdict its surface may give. The first answer
 /// wins, and a later one is told what that was. A card that has waited past
 /// its time expires here, in a write that is kept though the answer is
-/// refused. A signature was verified by whoever calls this with `Sign`.
+/// refused. A signature was verified by whoever calls this with `Sign`. An
+/// answer that has no decision of its own settles nothing, and is told that
+/// there is no room for one.
 pub(crate) fn settle(
     core: &Core,
     tx: &WriteTx<'_>,
-    found: &Found,
+    admission: &Admission,
     settlement: &Settlement,
 ) -> Result<Result<u64, Refusal>, Refusal> {
+    let found = &admission.basis.found;
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let own = |row: &CardRow| row.athanor == found.athanor;
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
@@ -2190,6 +2204,9 @@ pub(crate) fn settle(
         Ok(row) => row,
         Err(why) => return Ok(Err(why)),
     };
+    if admission.unwritten {
+        return Ok(Err(StoreError::Depleted.into()));
+    }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     match settlement.verdict {

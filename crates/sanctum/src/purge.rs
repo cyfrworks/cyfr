@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use arca::{Consumer, ConsumerSpec, Delivered, Lane, OutboxRecord, Reaction, StoreError, WriteTx};
 use prima::task::{Exit, Token};
-use prima::{Refusal, Revision, ScopeId};
-use tokio::time::timeout;
+use prima::{Reason, Refusal, Revision, ScopeId};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::Core;
 use crate::events::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
@@ -35,6 +35,15 @@ const BATCH: u64 = 500;
 /// How often the shared threads and the decisions that were kept long enough
 /// are looked for, and what was only counted is written down.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// How long a home that closes tries to write down what was only counted, and
+/// how long it waits between two tries. Whatever else ends with the home has
+/// the rest of its time.
+const CLOSES_WITHIN: Duration = Duration::from_secs(5);
+const AGAIN_IN: Duration = Duration::from_millis(100);
+
+/// What was only counted of the last hour is in no row.
+const COUNT_LOST: Reason = Reason::new("decision_count_lost");
 
 /// Begins erasing `athanor`: nobody enters it again, and every domain is owed
 /// the record that has it delete what it keeps there.
@@ -147,12 +156,23 @@ pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
             }
         }
         if timeout(SWEEP_EVERY, token.cancelled()).await.is_ok() {
-            // It is lost with this opening otherwise: it is written though
-            // there be no room, and is little.
-            let _: Result<usize, Refusal> = tally::write(&core, Lane::Control).await;
-            return Exit::Done;
+            return closes(&core).await;
         }
     }
+}
+
+/// Writes down the last of what was only counted, which is lost with this
+/// opening otherwise: though there be no room, since it is little, and again
+/// for as long as a home that closes has for it.
+async fn closes(core: &Arc<Core>) -> Exit {
+    let until = Instant::now() + CLOSES_WITHIN;
+    while let Err(why) = tally::write(core, Lane::Control).await {
+        if why == Refusal::from(StoreError::NotOwner) || Instant::now() >= until {
+            return Exit::Fault(COUNT_LOST);
+        }
+        sleep(AGAIN_IN).await;
+    }
+    Exit::Done
 }
 
 /// Sanctum's own consumer of the records that say a scope is being erased.

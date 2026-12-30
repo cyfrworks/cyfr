@@ -457,7 +457,6 @@ impl Judge for Live {
             found: *found,
             session: met.caller.session().map(|session| session.id()),
             device: met.caller.device().map(|device| device.home().clone()),
-            confirmation: met.confirmation,
             drawn,
         });
         Box::pin(async move {
