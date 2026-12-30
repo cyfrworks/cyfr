@@ -4,6 +4,7 @@
 // A person's paired devices, those that ask to be, and their sessions.
 
 import { el } from "../dom.ts";
+import { titled } from "../../../shared/src/names.ts";
 import { type Ground, type Page, empty, part, pill, row, when } from "../parts.ts";
 
 /** How a device stands, as its row says it. */
@@ -21,11 +22,11 @@ export function devices(ground: Ground, page: Page): void {
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
       return { items: listed.devices, next: listed.more ? listed.devices.at(-1)?.device : undefined };
     },
-    ({ device, name, calls_itself, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(STANDS[state]), [state === "suspended" && "Let it back in under Security", calls_itself && `Calls itself ${calls_itself} now`, when(at)].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
+    ({ device, calls_itself, state, at }, again, called) => row(called, el("span", { class: "setting-meta" }, pill(STANDS[state]), [state === "suspended" && "Let it back in under Security", titled(calls_itself) && `Calls itself ${titled(calls_itself)} now`, when(at)].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
     "No device of yours is paired.",
-    ({ device }) => device,
+    ({ device, name }) => [device, name],
   );
-  const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.", ({ device }) => device);
+  const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ at }, _, called) => row(called, `asked ${when(at)}`), "No devices are waiting to be paired.", ({ device, name }) => [device, name]);
   page.add(
     part("Paired devices", list.element),
     part("Pairing requests", el("p", { class: "quiet" }, "Open Security in the CYFR bar to answer a pairing request."), waiting.element),

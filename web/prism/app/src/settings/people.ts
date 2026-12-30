@@ -189,9 +189,9 @@ function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: ()
       if (!("invitations" in answer)) return { items: [] };
       return { items: answer.invitations.invitations, next: answer.invitations.more ? answer.invitations.invitations.at(-1)?.invitation : undefined };
     },
-    ({ invitation, label, expires_at }) => row(label, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
+    ({ invitation, expires_at }, _, called) => row(called, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
     "No invitations are waiting to be used.",
-    ({ invitation }) => invitation,
+    ({ invitation, label }) => [invitation, label],
   );
   return {
     parts: [

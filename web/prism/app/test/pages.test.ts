@@ -314,7 +314,7 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
   made.button("Change").click();
   await settle();
-  await fill(made, "Change  OpenAI ", { "Code may see it": false });
+  await fill(made, "Change OpenAI", { "Code may see it": false });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), disclosable: false }]);
 });
 
@@ -2769,27 +2769,143 @@ test("no two shares stand in the same words, and each row ends the one it says",
   for (const [share, words] of await ends([...yours].reverse())) assert.equal(words, said.get(share));
 });
 
-test("two things of a list that read alike are told apart, though the second comes with a later page, and each row ends its own", async () => {
-  const ids = { std: [fixtureId("std", 1), fixtureId("std", 2)], ent: [fixtureId("ent", 1), fixtureId("ent", 2)] } as const;
-  const paged = (kind: keyof typeof ids, of: (id: string, isLater: boolean) => Json, whole: (items: Json[], more: boolean) => Json) => (args: Json) => (args.after ? whole([of(ids[kind][1], true)], false) : whole([of(ids[kind][0], false)], true));
-  const lists: [page: string, reads: string, answer: (args: Json) => Json, ends: string, act: string, of: string][] = [
-    ["chats", "channel.list", paged("std", (channel) => ({ channel, platform: "telegram", state: "active", allow_once: false, made_at: 1 }), (channels, more) => ({ channels: { channels, more } })), "channel.revoke", words("channel.revoke").title, "channel"],
-    ["devices", "session.list", paged("std", (device) => ({ device, name: "Laptop", state: "admitted", at: 1 }), (devices, more) => ({ listed: { devices, sessions: [], more } })), "pairing.remove", words("pairing.remove").title, "device"],
-    ["credentials", "vault.list", paged("ent", (entry, isLater) => ({ entry, name: isLater ? "OpenAI\u200b" : "OpenAI", kind: "api_key", hosts: ["a.example"], placement: "?k={}", state: "live", default: false, disclosable: false, revision: 1 }), (entries, more) => ({ entries: { entries, more } })), "vault.revoke", words("vault.revoke").title, "entry"],
-  ];
-  for (const [name, reads, answer, ends, act, of] of lists) {
-    const { ground: on, kernel } = await ground({ [reads]: answer, "pairing.waiting": { waiting: { devices: [] } }, [ends]: {} });
-    const made = await shown(settings(on, name as never));
-    const [first] = made.classed("row") as [Page];
-    const alone = first.tagged("strong")[0]?.textContent;
-    made.button("More").click();
-    for (let turn = 0; turn < 5; turn++) await settle();
-    const rows = made.classed("row");
-    assert.deepEqual(rows.map((row) => row.classed("nth")[0]?.textContent), [" (1 of 2)", " (2 of 2)"], name);
-    assert.equal(rows[0]?.tagged("strong")[0]?.textContent, `${alone} (1 of 2)`);
-    await twice(rows[1] as Page, act);
-    assert.deepEqual(kernel.asked(ends).map((args) => (args as Json)[of]), [ids[of === "entry" ? "ent" : "std"][1]], name);
+/** Names of which three are seen the same and one is called as the first of them would be numbered. No two are written alike, and a file or a tool may have any. */
+const ALIKE = ["Café", "Cafe\u0301", "Ca\u200bfé", "Café (1 of 3)", "Tea"];
+/** What they are called, wherever they stand. */
+const APART = ["Café (1 of 3)", "Café (1 of 3) (2)", "Café (2 of 3)", "Café (3 of 3)", "Tea"];
+/** A thing of a list, by its id, or by its path or its raw name where that is what it is known by. */
+type Thing = { id: string; name: string };
+/** A list of one kind: its page, over a home that has the things in it, and what of a call says which of them a row was pressed for. */
+interface Kind {
+  view: (on: Ground) => View;
+  /** What kind of id each has, or that it has a number. */
+  ids?: "std" | "ent" | "number";
+  answers: (things: Thing[], more: boolean, args: Json) => Json;
+  reads: string;
+  /** The call that ends one of them, which is pressed for twice. */
+  ends?: string;
+  /** Another call that is of one of them, and what is pressed for it. */
+  press?: string;
+  call?: string;
+  /** What of the call says which. */
+  by?: string;
+  /** Where a path of it begins. */
+  root?: string;
+  /** What they are called, where not as the others. */
+  called?: string[];
+  isPaged?: true;
+  first?: (made: Page) => void;
+}
+const KINDS: Record<string, Kind> = {
+  folders: { view: (on) => files(on), reads: "file.list", isPaged: true, answers: (all, more) => ({ files: { files: all.map(({ name }) => ({ folder: name })), ...(more && { next: "x" }) } }), called: ["Café (1 of 3)/", "Café/ (1 of 3)", "Café/ (2 of 3)", "Café/ (3 of 3)", "Tea/"] },
+  files: { view: (on) => files(on), reads: "file.list", isPaged: true, answers: (all, more) => ({ files: { files: all.map(({ name }) => ({ file: { name, size: 1, revision: 1, written_at: 1 } })), ...(more && { next: "x" }) } }), ends: "file.delete", by: "path", root: "data/" },
+  "files of a scroll": {
+    view: (on) => entry(on, "s:local.cyfr"), reads: "entry.inspect", press: "Read", call: "entry.inspect", by: "file",
+    answers: (all, _, { file }) => (file ? { held: { version: "1.0.0", digest: fixtureDigest(1), path: file, content: { text: "x" } } } : { entry: { entry: "s:local.cyfr", active: "1.0.0", versions: [{ version: "1.0.0", digest: fixtureDigest(1), origin: "seed", stored_at: 1 }], described: { version: "1.0.0", manifest: {}, digest: fixtureDigest(1), files: { digest: fixtureDigest(1), more: false, files: all.map(({ name }) => ({ path: name, bytes: 1 })) } } } }),
+  },
+  "files of a source": {
+    view: (on) => entry(on, "s:local.mine"), reads: "entry.inspect", isPaged: true, press: "Remove", call: "source.write", by: "path",
+    answers: (all, more) => ({ entry: { entry: "s:local.mine", versions: [], source: { revision: 3, more, files: all.map(({ name }) => ({ path: name, bytes: 1 })) } } }),
+  },
+  "tools of a server": {
+    view: (on) => settings(on, "servers"), reads: "toolserver.list", press: "Try it", call: "toolserver.list", by: "tool", first: (made) => made.button("Its tools").click(),
+    answers: (all, _, { server, tool }) => (tool ? { tool: { declared: "x", input_schema: {} } } : server ? { tools: { state: "connected", count: all.length, of: "x", tools: all.map(({ name }) => ({ tool: name })) } } : { servers: { servers: [{ server: "search", reached: { url: "https://a.example" }, state: "connected", tools: all.length, revision: 1 }] } }),
+  },
+  devices: { view: (on) => settings(on, "devices"), reads: "session.list", ids: "std", isPaged: true, answers: (all, more) => ({ listed: { sessions: [], more, devices: all.map(({ id, name }, at) => ({ device: id, name, state: "admitted", at: at * 1e9 })) } }), ends: "pairing.remove", by: "device" },
+  "devices to let in": { view: (on) => settings(on, "devices"), reads: "pairing.waiting", ids: "std", answers: (all) => ({ waiting: { devices: all.map(({ id, name }) => ({ device: id, name, at: 1 })) } }) },
+  chats: { view: (on) => settings(on, "chats"), reads: "channel.list", ids: "std", isPaged: true, answers: (all, more) => ({ channels: { more, channels: all.map(({ id, name }) => ({ channel: id, label: name, platform: "telegram", chat: id, state: "active", allow_once: false, made_at: 1 })) } }), ends: "channel.revoke", by: "channel" },
+  credentials: { view: (on) => settings(on, "credentials"), reads: "vault.list", ids: "ent", isPaged: true, answers: (all, more) => ({ entries: { more, entries: all.map(({ id, name }) => ({ entry: id, name, kind: "api_key", hosts: ["a.example"], placement: "?k={}", state: "live", default: false, disclosable: false, revision: 1 })) } }), ends: "vault.revoke", by: "entry" },
+  schedules: { view: (on) => automation(on), reads: "schedule.list", ids: "std", isPaged: true, answers: (all, more) => ({ schedules: { schedules: all.map(({ id, name }, at) => ({ schedule: id, title: name, state: "active", starts: { reagent: "r:local.http" }, when: { at } })), ...(more && { next: all.at(-1)?.id }) } }), ends: "schedule.delete", by: "schedule" },
+  feeds: { view: (on) => automation(on), reads: "feed.list", ids: "std", isPaged: true, answers: (all, more) => ({ feeds: { feeds: all.map(({ id, name }) => ({ name: id, label: name, state: "active", entry: "r:local.http", function: "f", every_minutes: 1 })), ...(more && { next: all.at(-1)?.id }) } }), ends: "feed.delete", by: "name" },
+  webhooks: { view: (on) => automation(on), reads: "webhook.list", ids: "std", isPaged: true, answers: (all, more) => ({ webhooks: { webhooks: all.map(({ id, name }) => ({ webhook: id, title: name, state: "active", path: `/w/${id}`, starts: { reagent: "r:local.http" } })), ...(more && { next: all.at(-1)?.id }) } }), ends: "webhook.delete", by: "webhook" },
+  invitations: { view: (on) => settings(on, "people"), reads: "door.list", ids: "number", answers: (all, _, { show }) => ({ [show]: { more: false, [show]: show === "invitations" ? all.map(({ id, name }) => ({ invitation: id, label: name, expires_at: 1 })) : [] } }), ends: "invitation.revoke", by: "invitation" },
+  notes: { view: (on) => settings(on, "aqua"), reads: "note.list", ids: "number", isPaged: true, answers: (all, more) => ({ notes: { notes: all.map(({ id, name }, at) => ({ note: id, body: name, by: "aqua", at })), ...(more && { next: all.at(-1)?.id }) } }), ends: "note.remove", by: "note" },
+  memories: { view: (on) => settings(on, "aqua"), reads: "memory.list", ids: "number", isPaged: true, answers: (all, more) => ({ remembered: { memories: all.map(({ id, name }, at) => ({ memory: id, text: name, kind: "fact", at })), ...(more && { next: 7 }) } }), ends: "memory.forget", by: "memory" },
+};
+
+test("whatever a list is of, no two of it are called the same wherever they stand, and each row opens and ends its own", async () => {
+  for (const [name, kind] of Object.entries(KINDS)) {
+    const { ids, root = "", called = APART, ends, by = "", first } = kind;
+    const [press, call] = ends === undefined ? [kind.press, kind.call] : [words(ends as never).title, ends];
+    const things = ALIKE.map((name, nth): Thing => ({ name, id: ids === "number" ? String(nth + 1) : ids ? fixtureId(ids, nth + 1) : `${root}${name}` }));
+    /** What each was called, by its key. */
+    let was: Map<string, string> | undefined;
+    // In whatever order they come, and whichever of them come with a later page.
+    for (const listed of [things, [...things].reverse()]) {
+      const { ground: on, kernel } = await ground({
+        [kind.reads]: (args: Json) => {
+          if (!kind.isPaged || ["file", "tool"].some((of) => args[of])) return kind.answers(listed, false, args);
+          const isLater = ["after", "before"].some((of) => args[of] !== undefined);
+          return kind.answers(isLater ? listed.slice(2) : listed.slice(0, 2), !isLater, args);
+        },
+        ...(call !== undefined && call !== kind.reads && { [call]: refusal("busy", "Not now.") }),
+      });
+      const made = await shown(kind.view(on));
+      if (kind.isPaged) for (const more of made.tagged("button").filter((it) => it.textContent === "More" && !it.hidden)) more.click();
+      first?.(made);
+      for (let turn = 0; turn < 5; turn++) await settle();
+      const titles = (row: Page) => row.tagged("strong")[0]?.textContent ?? "";
+      const rows = made.classed("row").filter((row) => /Café|Tea/.test(titles(row)));
+      assert.deepEqual(rows.map(titles).sort(), [...called].sort(), name);
+      const now = new Map(listed.map(({ id }, nth) => [id, titles(rows[nth] as Page)]));
+      if (was) assert.deepEqual([...now].sort(), [...was].sort(), name);
+      was = now;
+      if (press === undefined || call === undefined) continue;
+      for (const row of rows) {
+        row.button(press).click();
+        if (ends) row.button(`${press}: press again`).click();
+        for (let turn = 0; turn < 5; turn++) await settle();
+      }
+      const said = kernel.asked(call).map((args) => args[by]).filter((it) => it !== undefined);
+      assert.deepEqual(said, listed.map(({ id }) => id), name);
+    }
   }
+});
+
+test("what is taken off a message, taken from a thread or chosen for a registry is called by itself too", async () => {
+  // Files of one name in one draft: each button takes off its own.
+  for (const nth of [0, 1]) {
+    const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+    const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+    for (const at of [0, 1]) {
+      kernel.picked = [{ name: "report.txt", media: "text/plain", size: 1, bytes: new Uint8Array([65 + at]).buffer }];
+      made.button("Attach files").click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+    }
+    const buttons = made.classed("chosen")[0]?.tagged("button") as Page[];
+    assert.deepEqual(buttons.map((button) => [button.textContent, button.getAttribute("aria-label")]), ["report.txt (1 of 2)", "report.txt (2 of 2)"].map((name) => [`${name} ×`, `Take ${name} off`]));
+    buttons[nth]?.click();
+    made.button("Send").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    const sent = kernel.asked("message.send")[0]?.attachments as { base64: string }[];
+    assert.deepEqual(sent.map(({ base64 }) => atob(base64)), [nth === 0 ? "B" : "A"]);
+  }
+
+  const offers = [fixtureId("ofr", 1), fixtureId("ofr", 2)].map((offer, nth) => ({ offer, files: [{ name: ALIKE[nth], size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: nth * 1e9 }));
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: "pair", archived: false, others: [OTHER_PERSON], seated: 2 }] } },
+    "file.offers": { offers: { offers } },
+    "file.decline": refusal("busy", "Not now."),
+  });
+  const offered = await shown(files(on));
+  const thread = offered.tagged("select")[0] as Page;
+  thread.value = SHARED;
+  thread.dispatch("change");
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const rows = offered.classed("row").filter((row) => row.textContent.includes("Café"));
+  assert.deepEqual(rows.map((row) => row.tagged("strong")[0]?.textContent), ["Café (1 byte) (1 of 2)", "Café (1 byte) (2 of 2)"]);
+  for (const row of rows) await twice(row, words("file.decline").title);
+  assert.deepEqual(kernel.asked("file.decline").map(({ offer }) => offer), offers.map(({ offer }) => offer));
+
+  // A registry says which it uses by the name that one is chosen by.
+  const AT = "https://registry.example";
+  const keys = ALIKE.map((name, nth) => ({ entry: fixtureId("ent", nth + 11), name, kind: "registry", state: "live", placement: "authorization: Bearer {}", hosts: ["registry.example"] }));
+  const { ground: uses } = await ground({ ...chosen(keys.map(({ entry }, nth) => ({ address: `${AT}:${nth + 1}`, credential: entry })), [], []), "vault.list": { entries: { entries: keys, more: false } } });
+  const made = await shown(settings(uses, "registries"));
+  const said = made.classed("row").flatMap((row) => /Uses (.*?)(?=First|Make first|Remove|$)/.exec(row.textContent)?.[1] ?? []);
+  assert.deepEqual([...said].sort(), APART);
+  const options = form(made, "Choose its credential").tagged("select")[0]?.tagged("option").map((option) => [option.getAttribute("value"), option.textContent?.replace(/, sent to .*$/, "")]);
+  assert.deepEqual(keys.map(({ entry }) => options?.find(([of]) => of === entry)?.[1]), said);
 });
 
 test("what a share names and could not be read is said to be that, and never that it is gone", async () => {

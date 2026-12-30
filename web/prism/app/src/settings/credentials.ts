@@ -8,7 +8,7 @@
 import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
-import type { Choice } from "../../../shared/src/names.ts";
+import { type Choice, apart } from "../../../shared/src/names.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
@@ -39,11 +39,12 @@ export async function listed({ kernel }: Pick<Ground, "kernel">): Promise<Listed
   return found;
 }
 
-/** Those of `all` that are used and fit, to choose among: by what each is called and where it goes. The one that `stood` there stays what it is, also where it fits no more. */
+/** Those of `all` that are used and fit, to choose among: by what each is called among them, and where it goes. The one that `stood` there stays what it is, also where it fits no more. */
 export function fitting(all: readonly Listed[], fits: (one: Listed) => boolean, stood = ""): Choice[] {
-  const called = (one: Listed) => [one.name, goes(one)].filter(Boolean).join(", ");
   const does = (one: Listed) => one.state === "live" && fits(one);
-  return all.filter((one) => does(one) || one.entry === stood).map((one): Choice => [one.entry, does(one) ? called(one) : `${one.name}, which cannot be used here`]);
+  const these = all.filter((one) => does(one) || one.entry === stood);
+  const names = new Map(apart(these.map(({ entry, name }) => [entry, name])));
+  return these.map((one): Choice => [one.entry, does(one) ? [names.get(one.entry), goes(one)].filter(Boolean).join(", ") : `${names.get(one.entry)}, which cannot be used here`]);
 }
 
 /** Whether one that goes to `hosts` may go to `host`: to each by its name, and to every name under one that begins with `*.`. */
@@ -198,18 +199,18 @@ export function credentials(ground: Ground, page: Page): void {
       const { entries, more } = answer.entries;
       return { items: entries, next: more ? entries.at(-1)?.entry : undefined };
     },
-    ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, again) =>
+    ({ entry, kind, hosts, placement, state, default: first, disclosable, provider }, again, called) =>
       row(
-        name,
+        called,
         [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
-        button("Change", () => change(entry, again)),
+        button("Change", () => change(entry, called, again)),
         state !== "revoked" && button(kind === "oauth" ? "Connect again" : "Replace", () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
       ),
     "You stored none.",
-    ({ entry }) => entry,
+    ({ entry, name }) => [entry, name],
   );
-  const change = async (entry: string, again: () => unknown) => {
+  const change = async (entry: string, called: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));
     if (!answer || !("entry" in answer)) return;
     const { name, kind, provider, destination, placement, disclosable, default: first } = answer.entry.entry;
@@ -223,7 +224,7 @@ export function credentials(ground: Ground, page: Page): void {
         return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === undefined || filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }), ...(filled.disclosable === false ? { disclosable: false } : {}) };
       },
       () => (details.replaceChildren(), again()),
-      `Change ${name}`,
+      `Change ${called}`,
       undefined,
       { of: () => entry },
     );

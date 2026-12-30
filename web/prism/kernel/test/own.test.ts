@@ -37,6 +37,8 @@ const HELD: Record<string, Json> = {
   },
   "athanor.get": { athanor: { administrator: true } },
 };
+/** What a home says that does not do what it is asked just now. */
+const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
   { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
@@ -250,9 +252,41 @@ test("an invitation's link is said once, and only an administrator invites", asy
   assert.equal(page.querySelectorAll("p").find((made) => made.getAttribute("class") === "link")?.textContent, `https://home.example/invite#${code}`);
 });
 
-test("two devices of one name that ask to be let in are told apart, and each button is its own row's", async () => {
-  const devices = ["k9", "k8", "k7"].map((device) => ({ at: 1, device, name: device === "k7" ? "Phone" : "Laptop" }));
-  const { rows, press } = await shown({ "pairing.waiting": { ok: { waiting: { devices } } } });
-  assert.deepEqual(rows().slice(0, 3).map((row) => row.querySelectorAll("strong")[0]?.textContent), ["Laptop (2 of 2)", "Laptop (1 of 2)", "Phone"]);
-  assert.deepEqual((await press("Laptop (2 of 2)", "Refuse"))[0], ["pairing.settle", { device: "k9", verdict: "refuse" }]);
+test("no two things of the page are called the same, and each button is of what its row says", async () => {
+  // Three are seen the same, however they are written, and one is called as the first of them would be numbered.
+  const names = ["Laptop", "Lap\u200btop", " Laptop", "Laptop (1 of 3)", "Phone"];
+  const called = ["Laptop (1 of 3) (2)", "Laptop (2 of 3)", "Laptop (3 of 3)", "Laptop (1 of 3)", "Phone"];
+  const [devices, chats, entries] = [
+    names.map((name, nth) => ({ at: nth, device: `k${nth}`, name })),
+    names.map((label, nth) => ({ channel: fixtureId("std", nth + 1), platform: "external", label, state: "active", allow_once: false, chat: `at ${nth}` })),
+    names.map((name, nth) => ({ entry: fixtureId("ent", nth + 1), name, state: "suspended" })),
+  ];
+  for (const turned of [false, true]) {
+    const listed = <One>(all: One[]) => (turned ? [...all].reverse() : all);
+    const { rows, pass, answer } = await shown({
+      "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
+      // One that asks to come in and one that is here are told apart as well.
+      "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
+      "system.answers": { ok: { answers: { more: false, answers: listed(names).map((about) => ({ answer: `a${names.indexOf(about)}`, line: "ask", verdict: "allow", caller: "Your Aqua", about, may_be_for_any: false })) } } },
+      "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
+      "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
+      "pairing.settle": refusal, "pairing.readmit": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
+    });
+    const says = rows().map((row) => row.querySelectorAll("p")[0]?.textContent as string);
+    assert.equal(new Set(says).size, says.length);
+    const does = async (name: string, stands: string, label: string) => {
+      const at = says.findIndex((words) => (stands === "" ? words === name : words.startsWith(`${name}${stands}`)));
+      pass();
+      rows()[at]?.querySelectorAll("button").find((made) => made.textContent === label)?.click();
+      await settle();
+      return (await answer())[0]?.[1];
+    };
+    for (const [nth, name] of called.entries()) {
+      const isIn = nth >= 2;
+      assert.deepEqual(await does(name, isIn ? ", which calls itself Laptop now, put out" : " asks", isIn ? "Let back in" : "Let in"), { device: `k${nth}`, ...(isIn ? {} : { verdict: "admit" }) });
+      assert.deepEqual(await does(name, " at ", "Pause"), { channel: fixtureId("std", nth + 1), paused: true });
+      assert.deepEqual(await does(name, " suspended", "Use again"), { item: fixtureId("ent", nth + 1) });
+      assert.deepEqual(await does(`Your Aqua always allowed: ${name}`, "", "Forget"), { answer: `a${nth}` });
+    }
+  }
 });

@@ -269,14 +269,14 @@ export function entry(ground: Ground, named: string): View {
       shown.replaceChildren();
       shown.hidden = true;
     };
-    const show = async (path: string, note = "") => {
+    const show = async (path: string, called: string, note = "") => {
       const read = ++reading;
       const isWanted = () => !over && mine === opened && read === reading;
       const file = await whole(kernel, page, version, path, isWanted, digest);
       if (!file || !isWanted()) return;
       if (file === "changed") return reader.replaceChildren(held(version, path));
       pictures.end();
-      shown.replaceChildren(el("h3", {}, path), el("div", {}, ...preview(file, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", close)));
+      shown.replaceChildren(el("h3", {}, called), el("div", {}, ...preview(file, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", close)));
       shown.hidden = false;
       shown.scrollIntoView({ block: "nearest" });
       if (note !== "") page.feedback(note);
@@ -293,12 +293,13 @@ export function entry(ground: Ground, named: string): View {
         }
         const files = "entry" in answer ? answer.entry.described?.files : undefined;
         digest = files?.digest;
-        if (again !== undefined) void show(again, REMADE);
+        if (again !== undefined) void show(again, again, REMADE);
         again = undefined;
         return { items: files?.files ?? [], next: files?.more ? files.files.at(-1)?.path : undefined };
       },
-      (file) => row(file.path, bytes(file.bytes), button("Read", () => show(file.path))),
+      (file, _, called) => row(called, bytes(file.bytes), button("Read", () => show(file.path, called))),
       "This version holds no files.",
+      ({ path }) => [path, path],
     );
     return part(`Files of ${version.slice(version.lastIndexOf(":") + 1)}`, list.element, shown);
   }

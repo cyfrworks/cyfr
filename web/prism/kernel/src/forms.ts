@@ -14,7 +14,7 @@ import { type Credential, type Destination, type Held, destinationOf, documentOf
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
-import { type Choice, type Names, type Sits, apart, called as calledHere, lendable, sharedThreads } from "../../shared/src/names.ts";
+import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -91,7 +91,7 @@ const field = (label: string, control: HTMLElement) => el("label", {}, el("span"
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
 const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
-const choice = (options: readonly Choice[]) => el("select", {}, ...apart(options, []).map(([value, label]) => el("option", { value }, label)));
+const choice = (options: readonly Choice[]) => el("select", {}, ...apart(options).map(([value, label]) => el("option", { value }, label)));
 /** Has `select` offer `options` by what each is called: none is chosen for its person, and what they chose stays while it is there. */
 function offers(select: HTMLSelectElement, options: readonly Choice[]): void {
   const chosen = select.value;
@@ -332,7 +332,7 @@ export class Forms {
     const name = (person: string) => calledHere(person, names, mine);
     // The home says of each whether it can be shared. One that has to be narrowed first is shown with that, and is no choice.
     const lent = entries.filter(({ shareable }) => shareable !== undefined);
-    const called = new Map(lendable(lent.map(({ entry, name }) => [String(entry), String(name)])));
+    const called = new Map(apart(lent.map(({ entry, name }) => [String(entry), String(name)])));
     const offered = lent.map(({ entry, hosts }): Choice => [String(entry), `${called.get(String(entry))}, sent to ${(hosts as string[]).join(", ")}`]);
     const isWide = (of: string) => entries.some(({ entry, shareable }) => entry === of && shareable !== "now");
     return {

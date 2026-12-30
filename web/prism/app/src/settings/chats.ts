@@ -16,15 +16,15 @@ export function chats(ground: Ground, page: Page): void {
       const { channels } = await kernel.call("channel.list", after ? { after } : {});
       return { items: channels.channels, next: channels.more ? channels.channels.at(-1)?.channel : undefined };
     },
-    ({ channel, platform, label, chat, state, reason, allow_once, made_at }, again) => {
+    ({ channel, chat, state, reason, allow_once, made_at }, again, called) => {
       const silent = reason === "token_unfit";
       const why = silent ? "silent: its token cannot be used. Replace it under Credentials, or pair the chat again with another" : reason;
       const details = [chat, why, allow_once && "may allow something once", when(made_at)].filter(Boolean).join(" · ");
       const status = pill(state, state === "suspended" || silent ? "warn" : undefined);
-      return row(label ?? CHATS[platform], el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
+      return row(called, el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },
     "No chat reaches your Aqua.",
-    ({ channel }) => channel,
+    ({ channel, label, platform }) => [channel, label ?? CHATS[platform]],
   );
   page.actions(asks(ground, page, "Pair a chat", "pair_form", list)).add(part("Paired chats", list.element));
 }

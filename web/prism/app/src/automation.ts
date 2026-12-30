@@ -6,8 +6,9 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
+import type { Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
@@ -76,15 +77,15 @@ export function automation(ground: Ground): View {
       const { schedules } = await kernel.call("schedule.list", after ? { after } : {});
       return { items: schedules.schedules, next: schedules.next };
     },
-    ({ schedule, title, state, starts: what, when: at, next, last }, again) =>
+    ({ schedule, state, starts: what, when: at, next, last }, again, called) =>
       row(
-        title,
+        called,
         metadata(statePill(state), starts(what), "at" in at ? "Once" : el("code", {}, at.cron.expression), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         page.act("schedule.delete", { schedule }, again),
       ),
     "Nothing is scheduled.",
-    ({ schedule }) => schedule,
+    ({ schedule, title }) => [schedule, title],
   );
   const schedule = page.form(
     "schedule.set",
@@ -99,25 +100,26 @@ export function automation(ground: Ground): View {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
       return { items: feeds.feeds, next: feeds.next };
     },
-    ({ name, label, state, entry, function: called, every_minutes, last }, again) => row(
-      label,
-      metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${called}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
+    ({ name, label, state, entry, function: starts, every_minutes, last }, again, called) => row(
+      called,
+      metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
       page.act("feed.delete", { name }, again),
     ),
     "There are no feeds.",
-    ({ name }) => name,
+    ({ name, label }) => [name, label],
   );
   const values = el("div", { class: "feed-values rows", hidden: "" });
-  const held = new Map<string, HTMLElement>();
+  const held = new Map<string, Value>();
+  const drawn = new Rows<Value>(values, ({ at, result }, called) => row(called, when(at), el("code", {}, JSON.stringify(result.value ?? result))), ({ name, label }) => [name, label]);
   const results = reading(kernel, "your feeds", "feed.values", {}, {
-    item({ name, label, at, result }) {
-      held.set(name, row(label, when(at), el("code", {}, JSON.stringify(result.value ?? result))));
-      values.replaceChildren(...held.values());
+    item(value) {
+      held.set(value.name, value);
+      drawn.set([...held.values()]);
       values.hidden = false;
     },
     reread() {
       held.clear();
-      values.replaceChildren();
+      drawn.set([]);
       values.hidden = true;
     },
   });
@@ -135,14 +137,14 @@ export function automation(ground: Ground): View {
       const { webhooks } = await kernel.call("webhook.list", after ? { after } : {});
       return { items: webhooks.webhooks, next: webhooks.next };
     },
-    ({ webhook, title, state, path, starts: what, last }, again) => row(
-      title,
+    ({ webhook, state, path, starts: what, last }, again, called) => row(
+      called,
       metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`),
       button("Copy its path", () => ground.asks.copy(path)),
       page.act("webhook.delete", { webhook }, again),
     ),
     "There are no webhooks.",
-    ({ webhook }) => webhook,
+    ({ webhook, title }) => [webhook, title],
   );
   const webhook = page.form(
     "webhook.create",

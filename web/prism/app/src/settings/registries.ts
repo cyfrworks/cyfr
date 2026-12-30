@@ -5,6 +5,7 @@
 // CYFR has for whoever chose none. Each change is made to what was read, and
 // sent whole with the revision it was read at.
 
+import { apart } from "../../../shared/src/names.ts";
 import { el } from "../dom.ts";
 import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
 import type { Listed } from "../gen/vault.ts";
@@ -35,8 +36,9 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
 
     const yours = registries.map(({ address }) => address);
     const own = (change: Partial<RegistrySetArgs>) => ({ seen: revision, registries, namespaces, ...change });
+    const called = new Map(apart(credentials.filter(({ kind, state }) => kind === "registry" && state === "live").map(({ entry, name }) => [entry, name])));
     const uses = (credential: string) => {
-      const name = credentials.find(({ entry, kind, state }) => entry === credential && kind === "registry" && state === "live")?.name;
+      const name = called.get(credential);
       return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${name}`);
     };
     /**

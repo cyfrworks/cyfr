@@ -412,7 +412,7 @@ export class Threads {
     /** When each of `rows` that reads as another does was begun, by its words: those that were begun in one moment are numbered. */
     const since = (rows: readonly Choice[]): ReadonlyMap<string, string> => {
       const alike = rows.filter(([, words]) => rows.filter(([, other]) => other === words).length > 1);
-      return new Map(apart(alike.map(([id]) => [id, `Begun ${begun(id)}`]), []));
+      return new Map(apart(alike.map(([id]) => [id, `Begun ${begun(id)}`])));
     };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
     // A group says who else sits there, so that two of one title are told apart, and when it was begun where another reads the same.

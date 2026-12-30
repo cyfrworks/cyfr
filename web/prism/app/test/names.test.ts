@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Choice, type Names, apart, called, lendable, sharedThreads, titled } from "../../shared/src/names.ts";
+import { type Choice, type Names, apart, called, sharedThreads, titled } from "../../shared/src/names.ts";
 
 interface Case {
   why: string;
@@ -41,8 +41,8 @@ test("a title has nothing in it that nobody sees, which is what a home takes out
 });
 
 test("what reads alike is told apart as on a card of the home's", () => {
-  for (const { why, all, shown } of vectors.choices) assert.deepEqual(apart(all, []), shown, why);
-  for (const { why, all, shown } of vectors.credentials) assert.deepEqual(lendable(all), shown, why);
+  for (const { why, all, shown } of vectors.choices) assert.deepEqual(apart(all), shown, why);
+  for (const { why, all, shown } of vectors.credentials) assert.deepEqual(apart(all), shown, why);
 });
 
 test("people and threads are called as a card of the home's calls them", () => {
