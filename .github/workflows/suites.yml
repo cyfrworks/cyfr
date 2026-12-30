@@ -1829,6 +1829,9 @@ jobs:
           bash tests/update-proof/choose-test.sh
           bash tests/update-proof/lib-test.sh
 
+      - name: Test that the archive of a release's schema is made, and read by what comes after
+        run: tests/update-proof/archived-test.sh cyfr:ci
+
       - name: Test that a home of the older side has what its person had after cyfr update
         run: |
           set -euo pipefail

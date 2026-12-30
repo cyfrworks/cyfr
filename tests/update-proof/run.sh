@@ -25,7 +25,8 @@
 # than the new one's even where they are made of the same. Nothing signs either release, and each
 # `cyfr` is built to read releases from a folder (cmd/release_proof.go). A
 # pull of their images, which are in no registry, is answered from Docker's
-# own store. Both releases must say, by `cyfrd admin schema`, that they are of
+# own store. Before that a home of the last published release is opened on this
+# tree, whatever its schema (archived.sh). Both releases must say, by `cyfrd admin schema`, that they are of
 # one schema: `cyfr` updates between no others.
 #
 # The install is the shipped stack, but for its network: the shipped one is
@@ -539,6 +540,8 @@ if [ -z "$GIVEN_OLD_IMAGE" ]; then
   image_of old "$OLD_TREE"
   GIVEN_OLD_IMAGE="$RUN:old"
 fi
+step "a home of the last published release, by the schema it archived"
+"$HERE/archived.sh" "$GIVEN_IMAGE" || fail "a home of the last release does not open on this tree"
 NET="$(free_net "$(network_subnets) $(ip -4 route 2>/dev/null || true)")" || missing "$NET"
 makes_release old "$OLD_TREE" "$OLD_VERSION" "$GIVEN_OLD_IMAGE" "$old_locus" "$OLD_CYFR"
 old_schema="$SIDE_SCHEMA" old_says="$SIDE_SAYS"

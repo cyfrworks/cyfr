@@ -252,6 +252,13 @@ echo "version=$declared" >> "$GITHUB_OUTPUT"
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+# The schema's archive, of the image that the release publishes and the
+# fingerprint release.json has, before anything is signed.
+SCHEMA_RUN = """set -euo pipefail
+cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
+schema=$(jq -r .schema_fingerprint "$RUNNER_TEMP/release/release.json")
+python3 -I scripts/release/schema-archive.py make . "$GITHUB_REF_NAME" "$REGISTRY/cyfr@$cyfr" "$schema" "$RUNNER_TEMP/release/cyfr-schema.tar.gz"
+"""
 PRISM_KERNEL_RUN = (
     'python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" '
     '"$RUNNER_TEMP/release/prism-kernel.js"'
@@ -326,6 +333,7 @@ NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/di
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
 PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
+SCHEMA_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
 SCAFFOLD_RUN = """set -euo pipefail
 cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
 locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
@@ -409,7 +417,7 @@ JOBS = {
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
         {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
         {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
@@ -890,6 +898,7 @@ ATTACHED = [
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
     PRISM_KERNEL_GLOB,
+    SCHEMA_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -923,8 +932,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not the scaffold and browser kernel"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel and the schema's archive"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -2663,6 +2672,10 @@ MUTANTS = [
     ("the hosting image's schema not asked", replace_in_step("release", "manifest.sh", ' "$REGISTRY/cyfr-enterprise@$enterprise"', "")),
     ("the hosting image's schema read from a tag",
      replace_in_step("release", "manifest.sh", "cyfr-enterprise@$enterprise", "cyfr-enterprise:$GITHUB_REF_NAME")),
+    ("the schema not archived", remove_step("release", "schema-archive.py")),
+    ("the schema archived of a tag's image", replace_in_step("release", "schema-archive.py", '"$REGISTRY/cyfr@$cyfr"', '"$REGISTRY/cyfr:$GITHUB_REF_NAME"')),
+    ("the schema archived once the release is signed", move_step("release", "schema-archive.py", "release-note.sh")),
+    ("the schema archived without the manifest's fingerprint", replace_in_step("release", "schema-archive.py", '"$schema"', '"$(scripts/release/schema.sh)"')),
     ("no manifest validation", remove_step("release", "--manifest")),
     ("the manifest validation with an if:", put_on("release", "--manifest", if_="github.event_name == 'push'")),
     ("the manifest validated inside the checkout", replace_in_step("release", "--manifest", '"$RUNNER_TEMP/release/release.json"', "apps/codex/release.json")),
@@ -2858,7 +2871,8 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
-    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop()),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
+    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),

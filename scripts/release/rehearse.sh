@@ -12,6 +12,7 @@
 #
 #   cyfr-scaffold.tar.gz   what `cyfr up` lays down, its images by digest
 #   release.json           what `cyfr` reads a release by
+#   cyfr-schema.tar.gz     what the releases after it are held to
 #   cyfr-SYSTEM-ARCH       `cyfr` for each system one is for
 #
 # It is no release: it is signed by nobody, so no `cyfr` takes it, and it is
@@ -86,6 +87,10 @@ scripts/release/manifest.sh "$packed" "$version" "$cyfr" "$enterprise" "$runs" "
 told=$(python3 -I tests/ci-release-graph.py --manifest "$output/release.json" --version "$version" --scaffold "$packed" 2>&1) ||
   fail "release.json is none that cyfr reads: $told"
 ok 'what a CYFR is set up from is packed, and release.json is one that cyfr reads'
+
+python3 -I scripts/release/schema-archive.py make . "$version" "$image" "$schema" "$output/cyfr-schema.tar.gz"
+python3 -I scripts/release/schema-archive.py read . "$output/cyfr-schema.tar.gz" "$image"
+ok 'its schema is archived, and a home of it opens'
 
 compiled=()
 for system in linux/amd64 linux/arm64 darwin/arm64 windows/amd64 windows/arm64; do
