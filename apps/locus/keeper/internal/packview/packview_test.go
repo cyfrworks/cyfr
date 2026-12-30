@@ -880,6 +880,297 @@ func TestTheCleanupRule(t *testing.T) {
 	has(d)
 }
 
+// However slowly a disk empties what goes, the store answers for everyone else
+// meanwhile, and has it gone, not there half removed, from the first moment.
+func TestARemovalHoldsUpNobodyElse(t *testing.T) {
+	for name, removes := range map[string]func(s *Store, d string) error{
+		"a generation no start needs": func(s *Store, d string) error {
+			_, err := s.Hold("ath_1", "lt_next", digestOf("next"))
+			return err
+		},
+		"a person's packs": func(s *Store, d string) error { return s.Remove("ath_1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			role := &Owner{}
+			s := newStore(t)
+			clock := time.Unix(1_000_000, 0)
+			s.now = func() time.Time { return clock }
+			d := digestOf("a")
+			for _, athanor := range []string{"ath_1", "ath_2"} {
+				if _, _, err := putAll(s, role, athanor, "lt_1", d, streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clock = clock.Add(HoldFor)
+			removing, slow := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			s.remove = func(path string) error {
+				once.Do(func() { close(removing); <-slow })
+				return removeTree(path)
+			}
+			removed := make(chan error, 1)
+			go func() { removed <- removes(s, d) }()
+			<-removing
+			if _, err := os.Lstat(s.Path("ath_1", d)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("what is being removed is still at its place: %v", err)
+			}
+			answered := make(chan error, 1)
+			go func() {
+				s.Close("ath_3")
+				s.Open("ath_3")
+				held, err := s.Hold("ath_2", "lt_2", d)
+				if err == nil && !held {
+					err = errors.New("not held")
+				}
+				answered <- err
+			}()
+			select {
+			case err := <-answered:
+				if err != nil {
+					t.Errorf("another person's hold: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the store answers nobody while a folder is emptied")
+			}
+			close(slow)
+			if err := <-removed; err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries(t, filepath.Dir(s.kept.PacksOf("ath_1"))) {
+				if e != filepath.Base(s.kept.PacksOf("ath_1")) && e != filepath.Base(s.kept.PacksOf("ath_2")) {
+					t.Errorf("left %s", e)
+				}
+			}
+		})
+	}
+}
+
+// Nor does the first put of a home, however long the disk takes over its
+// folder: the keeper closes, opens and lets go of other people's packs under
+// its own lock. The person's place among the puts is taken meanwhile.
+func TestAFirstPutsFolderHoldsUpNobodyElse(t *testing.T) {
+	role := &Owner{}
+	s := newStore(t)
+	d := digestOf("a")
+	if _, _, err := putAll(s, role, "ath_2", "lt_1", d, streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
+		t.Fatal(err)
+	}
+	_, _, release, err := s.Acquire("ath_2", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	making, slow := make(chan struct{}), make(chan struct{})
+	s.preparing = func() { close(making); <-slow }
+	first := make(chan error, 1)
+	athanor := locushomes.In("abcdefghijklmnop", "ath_1")
+	go func() {
+		_, _, err := putAll(s, role, athanor, "lt_1", d, streamOf(t, []file{{path: "p/a", data: []byte("a")}}))
+		first <- err
+	}()
+	<-making
+	answered := make(chan error, 1)
+	go func() {
+		release()
+		s.Close("ath_3")
+		s.Open("ath_3")
+		_, err := s.Put(&Owner{}, athanor, "lt_2", digestOf("b"), 0, false, nil)
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if !errors.Is(err, ErrUnderWay) {
+			t.Errorf("another put of the person's meanwhile: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the store answers nobody while a home's folder is made")
+	}
+	close(slow)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if held, err := s.Hold(athanor, "lt_3", d); err != nil || !held {
+		t.Fatalf("the put's generation: held %t, %v", held, err)
+	}
+}
+
+// A put whose folder is still being made when its role ends, its person's packs
+// are removed, or it is begun again, takes nothing, and leaves nothing that
+// whatever ended it did not wait for.
+func TestAPutEndedAsItsFolderIsMadeLeavesNothing(t *testing.T) {
+	d := digestOf("a")
+	for name, c := range map[string]struct {
+		ends    func(s *Store, role *Owner) error
+		refusal error
+		left    int
+	}{
+		"its role ends":         {func(s *Store, role *Owner) error { s.End(role); return nil }, ErrRefused, 0},
+		"its person's packs go": {func(s *Store, _ *Owner) error { return s.Remove("ath_1") }, ErrClosed, 0},
+		"its start begins it again": {func(s *Store, role *Owner) error {
+			_, err := s.Put(role, "ath_1", "lt_1", d, 0, false, nil)
+			return err
+		}, ErrRefused, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			role := &Owner{}
+			s := newStore(t)
+			making, slow := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			s.preparing = func() { once.Do(func() { close(making); <-slow }) }
+			first := make(chan error, 1)
+			go func() {
+				_, err := s.Put(role, "ath_1", "lt_1", d, 0, false, nil)
+				first <- err
+			}()
+			<-making
+			ended := make(chan error, 1)
+			go func() { ended <- c.ends(s, role) }()
+			eventually(t, "the put to be claimed", func() bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				for p := range s.puts {
+					if p.gone {
+						return true
+					}
+				}
+				return false
+			})
+			select {
+			case err := <-ended:
+				t.Fatalf("it is ended before its folder is made: %v", err)
+			default:
+			}
+			close(slow)
+			if err := <-ended; err != nil {
+				t.Fatal(err)
+			}
+			if es, _ := os.ReadDir(s.kept.PacksOf("ath_1")); len(es) != c.left {
+				t.Errorf("once it was ended the person's folder holds %v", es)
+			}
+			if err := <-first; !errors.Is(err, c.refusal) {
+				t.Errorf("the put answered %v, want %v", err, c.refusal)
+			}
+			s.End(role)
+			if len(s.puts) != 0 {
+				t.Errorf("%d puts stay in the register", len(s.puts))
+			}
+		})
+	}
+}
+
+// eventually waits up to 10 s for what to be.
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !is(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s within 10 s", what)
+		}
+	}
+}
+
+// What is put down for a later removal is there to remove: starts against a
+// store that takes no folder, however many, put down nothing, and a refused
+// put's folder that would not go does, once, and goes with the person's next
+// start.
+func TestOnlyAFolderThatWasMadeIsLeftForTheNextStart(t *testing.T) {
+	role := &Owner{}
+	blocked := New(home.Kept{Root: t.TempDir()})
+	if err := os.WriteFile(filepath.Join(blocked.kept.Root, home.PacksDir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := digestOf("a")
+	for i := range 20 {
+		lifetime := fmt.Sprintf("lt_%d", i)
+		if held, err := blocked.Hold("ath_1", lifetime, d); held || err != nil {
+			t.Fatalf("a hold where no folder can be: held %t, %v", held, err)
+		}
+		if _, err := blocked.Put(role, "ath_1", lifetime, d, 0, false, nil); !errors.Is(err, ErrNoStore) {
+			t.Fatalf("a put where no folder can be: %v", err)
+		}
+	}
+	if len(blocked.left) != 0 || len(blocked.puts) != 0 {
+		t.Errorf("after 20 refused starts the store keeps %v to remove and %d puts", blocked.left, len(blocked.puts))
+	}
+
+	s := newStore(t)
+	if _, err := s.Put(role, "ath_1", "lt_1", d, 0, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.remove = func(string) error { return errors.New("the disk does not answer") }
+	s.End(role)
+	if got := entries(t, s.kept.PacksOf("ath_1")); len(got) != 1 || len(s.left["ath_1"]) != 1 {
+		t.Fatalf("the ended put's folder: %v there, %v to remove", got, s.left["ath_1"])
+	}
+	s.remove = removeTree
+	if _, err := s.Hold("ath_1", "lt_2", d); err != nil {
+		t.Fatal(err)
+	}
+	if got := entries(t, s.kept.PacksOf("ath_1")); len(got) != 0 || len(s.left) != 0 {
+		t.Errorf("after the next start: %v there, %v to remove", got, s.left)
+	}
+}
+
+// A generation the disk would not let go refuses that start, and goes with the
+// person's next: a put under way beside it stays.
+func TestAGenerationThatWouldNotGoGoesWithTheNextStart(t *testing.T) {
+	role := &Owner{}
+	s := newStore(t)
+	clock := time.Unix(1_000_000, 0)
+	s.now = func() time.Time { return clock }
+	old, next := digestOf("old"), digestOf("next")
+	for _, d := range []string{old, next} {
+		if _, _, err := putAll(s, role, "ath_1", d, d, streamOf(t, []file{{path: "p/a", data: []byte(d)}})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock = clock.Add(HoldFor)
+	s.remove = func(string) error { return errors.New("the disk does not answer") }
+	if held, err := s.Hold("ath_1", "lt_1", next); err == nil || held {
+		t.Fatalf("a start whose old packs did not go: held %t, %v", held, err)
+	}
+	s.remove = removeTree
+	if _, err := s.Put(role, "ath_1", "lt_put", digestOf("under way"), 0, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := s.Hold("ath_1", "lt_2", next); err != nil || !held {
+		t.Fatalf("the next start: held %t, %v", held, err)
+	}
+	got := entries(t, s.kept.PacksOf("ath_1"))
+	if len(got) != 2 || !strings.HasPrefix(got[0], "."+digestOf("under way")[7:]+".") || got[1] != next[7:] {
+		t.Fatalf("the person holds %v, want the generation and the put under way", got)
+	}
+	s.End(role)
+}
+
+// What a keeper had taken from its place and died before it removed goes at the
+// next one's start, or at the next removal of that person's packs.
+func TestWhatARemovalLeftGoes(t *testing.T) {
+	for name, goes := range map[string]func(s *Store) error{
+		"at a keeper's start":   func(s *Store) error { return New(s.kept).Sweep() },
+		"at the next's removal": func(s *Store) error { return s.Remove("ath_1") },
+	} {
+		role := &Owner{}
+		s := newStore(t)
+		if _, _, err := putAll(s, role, "ath_1", "lt_1", digestOf("a"), streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
+			t.Fatal(err)
+		}
+		s.remove = func(string) error { return errors.New("the keeper is gone") }
+		if err := s.Remove("ath_1"); err == nil {
+			t.Fatal("a removal that removed nothing is said done")
+		}
+		s.remove = removeTree
+		dir := filepath.Dir(s.kept.PacksOf("ath_1"))
+		if got := entries(t, dir); len(got) != 1 || !partName.MatchString(got[0]) {
+			t.Fatalf("the removal cut short left %v", got)
+		}
+		if err := goes(s); err != nil {
+			t.Fatal(err)
+		}
+		if got := entries(t, dir); len(got) != 0 {
+			t.Errorf("%s: left %v", name, got)
+		}
+	}
+}
+
 func TestAnIdlePutIsDropped(t *testing.T) {
 	role := &Owner{}
 	s := newStore(t)

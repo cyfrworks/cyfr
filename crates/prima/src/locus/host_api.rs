@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::dest::Method;
 use crate::digest::Digest;
-use crate::json::{self, Members, Value, object};
+use crate::json::{self, MAX_VALUES, Members, Value, object};
 use crate::locus::envelope::{self, BodyRefusal, Retry};
 use crate::locus::worker::{Attempt, AttemptKeys, Token};
 use crate::mac::{Envelope, Field, FieldType, InvalidField, Key, Unchecked, Unverified, is_value};
@@ -1104,7 +1104,7 @@ fn two(first: (&str, &Value), second: (&str, &Value)) -> Vec<u8> {
 }
 
 fn read_head(plaintext: &[u8]) -> Option<Frame> {
-    let head = Zeroizing::new(json::read_carried(plaintext).ok()?);
+    let head = Zeroizing::new(json::read_carried(plaintext, MAX_VALUES).ok()?);
     let members = head.as_object()?;
     only(members, ["headers", "status"])?;
     let status = members.get("status")?.as_integer()?;
@@ -1126,7 +1126,7 @@ fn read_head(plaintext: &[u8]) -> Option<Frame> {
 }
 
 fn read_error(plaintext: &[u8]) -> Option<Frame> {
-    let error = Zeroizing::new(json::read_carried(plaintext).ok()?);
+    let error = Zeroizing::new(json::read_carried(plaintext, MAX_VALUES).ok()?);
     let members = error.as_object()?;
     only(members, ["message", "type"])?;
     let (kind, message) = (text(members, "type")?, text(members, "message")?);
@@ -1208,6 +1208,7 @@ mod tests {
                 "retries",
                 "timeouts_ms",
                 "max_body_bytes",
+                "max_body_values",
                 "max_answer_bytes",
                 "outcome_cases",
                 "uncertain_ops",
@@ -1268,6 +1269,10 @@ mod tests {
         let vectors = vectors("host_api");
         assert_eq!(vectors.section("version"), envelope::VERSION);
         assert_eq!(vectors.section("max_body_bytes"), envelope::MAX_BODY_BYTES);
+        assert_eq!(
+            vectors.section("max_body_values"),
+            envelope::MAX_BODY_VALUES
+        );
         assert_eq!(vectors.section("max_answer_bytes"), MAX_ANSWER_BYTES);
         assert_eq!(vectors.section("window_ms"), mac::WINDOW_MS);
         assert_eq!(vectors.texts("uncertain_ops"), UNCERTAIN_OPS);

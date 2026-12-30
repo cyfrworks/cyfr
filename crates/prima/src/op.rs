@@ -10,8 +10,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 
 use crate::id::ThreadRef;
 use crate::json::Document;
@@ -366,22 +367,46 @@ pub struct StreamDecl {
 /// A value outside the bounds its schema declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutOfBounds {
-    /// The member, as the schema names it.
+    /// The argument it is, or is somewhere in, as the schema names it.
+    pub argument: &'static str,
+    /// The member it is, which is the argument itself or one inside of it.
     pub field: &'static str,
+    /// Whether it is only something in the argument: one of its items, or a
+    /// member of what it holds.
+    pub is_inside: bool,
     pub rule: Bound,
 }
 
-/// Which bound a value is outside.
+impl OutOfBounds {
+    const fn of(field: &'static str, rule: Bound) -> Self {
+        Self {
+            argument: field,
+            field,
+            is_inside: false,
+            rule,
+        }
+    }
+}
+
+/// Which bound a value is outside, and what the bound is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bound {
-    /// Fewer characters or items than it may have.
-    TooShort,
-    /// More characters or items than it may have.
-    TooLong,
-    TooSmall,
-    TooLarge,
+    /// It has this many at least.
+    Least(Measure, i128),
+    /// It has this many at most.
+    Most(Measure, i128),
     /// A document that is no object.
     NotObject,
+}
+
+/// What of a value is bounded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    Characters,
+    Items,
+    Bytes,
+    /// The number itself.
+    Number,
 }
 
 /// Arguments that check themselves against every bound of their schema,
@@ -402,21 +427,109 @@ pub fn check_written(
     check_text(field, &value.to_string(), min, max)
 }
 
-/// Why the arguments of a call are none of its operation's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The bounds of what is inside of `argument`.
+pub fn check_within(argument: &'static str, held: &impl Bounded) -> Result<(), OutOfBounds> {
+    held.check().map_err(|out| OutOfBounds {
+        argument,
+        is_inside: true,
+        ..out
+    })
+}
+
+/// The bounds that `check` holds each item of `argument` to.
+pub fn check_each<T>(
+    argument: &'static str,
+    items: &[T],
+    check: impl Fn(&T) -> Result<(), OutOfBounds>,
+) -> Result<(), OutOfBounds> {
+    items.iter().try_for_each(|item| {
+        check(item).map_err(|out| OutOfBounds {
+            argument,
+            is_inside: true,
+            ..out
+        })
+    })
+}
+
+/// Why the arguments of a call are none of its operation's. An argument is
+/// said by its name in the schema, and never by a name that has none there,
+/// which is its caller's own text.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Misread {
-    /// They have another shape: a member is missing, unknown or of another
-    /// kind.
+    /// They are no object, or have an argument there is none of.
     Malformed,
+    /// This argument has to be there.
+    Missing(String),
+    /// This argument is not of the kind it has to be, or something in it.
+    Unreadable(String),
     OutOfBounds(OutOfBounds),
 }
 
 /// The arguments `text` spells, as JSON, held to every bound of their
 /// schema.
 pub fn read<A: DeserializeOwned + Bounded>(text: &str) -> Result<A, Misread> {
-    let args: A = serde_json::from_str(text).map_err(|_| Misread::Malformed)?;
+    let args: A = serde_json::from_str(text).map_err(|why| misread(text, &why))?;
     args.check().map_err(Misread::OutOfBounds)?;
     Ok(args)
+}
+
+/// The members of an object as they stand in a text, in order.
+struct Members<'t>(Vec<(String, &'t RawValue)>);
+
+impl<'de> Deserialize<'de> for Members<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Reads;
+        impl<'de> Visitor<'de> for Reads {
+            type Value = Members<'de>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry()? {
+                    members.push(member);
+                }
+                Ok(Members(members))
+            }
+        }
+        deserializer.deserialize_map(Reads)
+    }
+}
+
+/// Which argument of `text` was not read, by where in it `why` was found.
+fn misread(text: &str, why: &serde_json::Error) -> Misread {
+    let Ok(Members(members)) = serde_json::from_str(text) else {
+        return Misread::Malformed;
+    };
+    let lines = text.split_inclusive('\n').map(str::len);
+    let before: usize = lines.take(why.line().saturating_sub(1)).sum();
+    let found = before + why.column();
+    // Each value is a piece of the text. What is of another kind is found
+    // where it begins, before any of it is read.
+    let begins = |value: &RawValue| value.get().as_ptr().addr() - text.as_ptr().addr();
+    let is_in = |value: &RawValue| {
+        let begins = begins(value);
+        begins <= found && found <= begins + value.get().len()
+    };
+    if let Some((name, _)) = members.iter().find(|(_, value)| is_in(value)) {
+        return Misread::Unreadable(name.clone());
+    }
+    // It is of the object itself.
+    let said = why.to_string();
+    let missing = said.strip_prefix("missing field `");
+    if let Some((name, _)) = missing.and_then(|rest| rest.split_once('`')) {
+        return Misread::Missing(name.to_owned());
+    }
+    if said.starts_with("unknown field") || said.starts_with("duplicate field") {
+        return Misread::Malformed;
+    }
+    // What was read whole and found wrong after is said as the object ends.
+    let last = members.iter().rfind(|(_, value)| begins(value) < found);
+    last.map_or(Misread::Malformed, |(name, _)| {
+        Misread::Unreadable(name.clone())
+    })
 }
 
 /// Characters, as JSON Schema counts a string's length.
@@ -426,26 +539,40 @@ pub fn check_text(
     min: usize,
     max: usize,
 ) -> Result<(), OutOfBounds> {
-    check_len(field, text.chars().count(), min, max)
+    check(
+        field,
+        Measure::Characters,
+        count(text.chars().count()),
+        (count(min), count(max)),
+    )
 }
 
+/// Items, of a list.
 pub fn check_len(
     field: &'static str,
     len: usize,
     min: usize,
     max: usize,
 ) -> Result<(), OutOfBounds> {
-    if len < min {
-        return Err(OutOfBounds {
-            field,
-            rule: Bound::TooShort,
-        });
+    let bounds = (count(min), count(max));
+    check(field, Measure::Items, count(len), bounds)
+}
+
+fn count(of: usize) -> i128 {
+    i128::try_from(of).unwrap_or(i128::MAX)
+}
+
+fn check(
+    field: &'static str,
+    of: Measure,
+    value: i128,
+    (least, most): (i128, i128),
+) -> Result<(), OutOfBounds> {
+    if value < least {
+        return Err(OutOfBounds::of(field, Bound::Least(of, least)));
     }
-    if len > max {
-        return Err(OutOfBounds {
-            field,
-            rule: Bound::TooLong,
-        });
+    if value > most {
+        return Err(OutOfBounds::of(field, Bound::Most(of, most)));
     }
     Ok(())
 }
@@ -457,12 +584,10 @@ pub fn check_document(
     max: usize,
 ) -> Result<(), OutOfBounds> {
     if document.value().as_object().is_none() {
-        return Err(OutOfBounds {
-            field,
-            rule: Bound::NotObject,
-        });
+        return Err(OutOfBounds::of(field, Bound::NotObject));
     }
-    check_len(field, document.bytes(), 0, max)
+    let bounds = (0, count(max));
+    check(field, Measure::Bytes, count(document.bytes()), bounds)
 }
 
 pub fn check_integer(
@@ -471,19 +596,7 @@ pub fn check_integer(
     min: i128,
     max: i128,
 ) -> Result<(), OutOfBounds> {
-    if value < min {
-        return Err(OutOfBounds {
-            field,
-            rule: Bound::TooSmall,
-        });
-    }
-    if value > max {
-        return Err(OutOfBounds {
-            field,
-            rule: Bound::TooLarge,
-        });
-    }
-    Ok(())
+    check(field, Measure::Number, value, (min, max))
 }
 
 /// Reads an optional argument that is present: `null` is no way to omit
@@ -694,10 +807,32 @@ mod tests {
     struct Anything {
         #[serde(default)]
         note: String,
+        #[serde(default)]
+        within: Option<Within>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Within {
+        /// Said to be wrong only once it was read whole.
+        #[serde(default)]
+        #[expect(dead_code, reason = "it is only read")]
+        run: Option<crate::id::RunId>,
+        #[serde(default)]
+        note: String,
+    }
+
+    impl Bounded for Within {
+        fn check(&self) -> Result<(), OutOfBounds> {
+            check_text("note", &self.note, 0, 2)
+        }
     }
 
     impl Bounded for Anything {
         fn check(&self) -> Result<(), OutOfBounds> {
+            if let Some(within) = &self.within {
+                check_within("within", within)?;
+            }
             check_text("note", &self.note, 0, 2)
         }
     }
@@ -761,15 +896,82 @@ mod tests {
         let catalog = Catalog::default().with::<Real>();
         let reads = |args| catalog.reads(&Real::NAME, args);
         assert_eq!(reads(r#"{"note":"ab"}"#), Some(Ok(())));
-        for args in ["", "1", r#"{"other":1}"#, r#"{"note":1}"#] {
+        for args in ["", "1", r#"{"other":1}"#, r#"{"note":"a","other":1}"#] {
             assert_eq!(reads(args), Some(Err(Misread::Malformed)), "{args}");
         }
-        let too_long = Misread::OutOfBounds(OutOfBounds {
-            field: "note",
-            rule: Bound::TooLong,
-        });
-        assert_eq!(reads(r#"{"note":"abc"}"#), Some(Err(too_long)));
+        let too_long = |argument, is_inside| {
+            let (field, rule) = ("note", Bound::Most(Measure::Characters, 2));
+            let out = OutOfBounds {
+                argument,
+                field,
+                is_inside,
+                rule,
+            };
+            Some(Err(Misread::OutOfBounds(out)))
+        };
+        assert_eq!(reads(r#"{"note":"abc"}"#), too_long("note", false));
+        let within = r#"{"within":{"note":"abc"}}"#;
+        assert_eq!(reads(within), too_long("within", true));
         assert_eq!(catalog.reads(&OpName::declared("test.other"), "{}"), None);
+    }
+
+    /// An argument that does not read is said by its name, wherever in it the
+    /// fault is and whatever stands before and after it.
+    #[test]
+    fn what_does_not_read_is_said_by_the_argument_it_is_in() {
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Args {
+            #[expect(dead_code, reason = "it is only read")]
+            run: crate::id::RunId,
+            #[serde(default)]
+            #[expect(dead_code, reason = "it is only read")]
+            within: Option<Within>,
+            #[serde(default)]
+            #[expect(dead_code, reason = "it is only read")]
+            last: Option<u8>,
+        }
+        impl Bounded for Args {
+            fn check(&self) -> Result<(), OutOfBounds> {
+                Ok(())
+            }
+        }
+        let run = crate::id::RunId::mint(1, [1; 10]);
+        let whole = format!(r#""run": "{run}""#);
+        let reads = |args: String| read::<Args>(&args).map(drop).unwrap_err();
+        let unreadable = |name: &str| Misread::Unreadable(name.to_owned());
+        for (args, name) in [
+            (r#"{"run": "@rook"}"#.to_owned(), "run"),
+            (r#"{"run": "@rook", "last": 1}"#.to_owned(), "run"),
+            (r#"{"last": 1, "run": 7}"#.to_owned(), "run"),
+            (format!("{{\n {whole},\n \"last\": \"\u{e9}\"\n}}"), "last"),
+            (format!(r#"{{{whole}, "last": 256}}"#), "last"),
+            (format!(r#"{{{whole}, "within": 7}}"#), "within"),
+            (format!(r#"{{{whole}, "last": [1]}}"#), "last"),
+            (r#"{"last": 1, "run": {}}"#.to_owned(), "run"),
+            (
+                format!(r#"{{{whole}, "within": {{"run": "x"}} }}"#),
+                "within",
+            ),
+            (
+                format!(r#"{{"within": {{"other": 1}}, {whole}}}"#),
+                "within",
+            ),
+        ] {
+            assert_eq!(reads(args.clone()), unreadable(name), "{args}");
+        }
+        let missing = Misread::Missing("run".to_owned());
+        for args in ["{}", r#"{"last": 1}"#, r#"{"within": {} }"#] {
+            assert_eq!(reads(args.to_owned()), missing, "{args}");
+        }
+        // Its caller's own words are none of what is said.
+        for args in [
+            "[]".to_owned(),
+            format!(r#"{{{whole}, "canary": 1}}"#),
+            format!(r#"{{{whole}, {whole}}}"#),
+        ] {
+            assert_eq!(reads(args.clone()), Misread::Malformed, "{args}");
+        }
     }
 
     #[test]
@@ -792,39 +994,46 @@ mod tests {
     }
 
     #[test]
-    fn text_is_bounded_in_characters() {
-        assert_eq!(check_text("a", "éé", 2, 2), Ok(()));
-        assert_eq!(
-            check_text("a", "ééé", 0, 2).unwrap_err().rule,
-            Bound::TooLong
-        );
-        // Two bytes, one character.
-        assert_eq!(
-            check_text("a", "é", 2, 9).unwrap_err().rule,
-            Bound::TooShort
-        );
-        assert_eq!(check_text("a", "", 1, 9).unwrap_err().rule, Bound::TooShort);
+    fn what_is_bounded_is_said_with_its_bound() {
+        use Measure::{Bytes, Characters, Items, Number};
         let id = crate::id::RunId::mint(1, [1; 10]);
+        assert_eq!(check_text("a", "\u{e9}\u{e9}", 2, 2), Ok(()));
         assert_eq!(check_written("a", &id, 41, 41), Ok(()));
-        assert_eq!(
-            check_written("a", &id, 0, 40).unwrap_err().rule,
-            Bound::TooLong
-        );
-        assert_eq!(
-            check_integer("a", -1, 0, 9).unwrap_err().rule,
-            Bound::TooSmall
-        );
-        assert_eq!(
-            check_integer("a", 10, 0, 9).unwrap_err().rule,
-            Bound::TooLarge
-        );
-    }
-
-    #[test]
-    fn a_document_is_an_object_within_its_bytes() {
+        for (checked, rule) in [
+            (
+                check_text("a", "\u{e9}\u{e9}\u{e9}", 0, 2),
+                Bound::Most(Characters, 2),
+            ),
+            // Two bytes, one character.
+            (check_text("a", "\u{e9}", 2, 9), Bound::Least(Characters, 2)),
+            (check_text("a", "", 1, 9), Bound::Least(Characters, 1)),
+            (check_written("a", &id, 0, 40), Bound::Most(Characters, 40)),
+            (check_len("a", 3, 1, 2), Bound::Most(Items, 2)),
+            (check_integer("a", -1, 0, 9), Bound::Least(Number, 0)),
+            (check_integer("a", 10, 0, 9), Bound::Most(Number, 9)),
+        ] {
+            assert_eq!(checked, Err(OutOfBounds::of("a", rule)));
+        }
+        // One item of a list, though it be called as the list is, and beside
+        // one that is as it may be.
+        let each = |items: &[&str]| check_each("a", items, |item| check_text("a", item, 1, 2));
+        assert_eq!(each(&[]), Ok(()));
+        for (items, rule) in [
+            (["ab", ""], Bound::Least(Characters, 1)),
+            (["abc", "a"], Bound::Most(Characters, 2)),
+        ] {
+            let out = OutOfBounds {
+                is_inside: true,
+                ..OutOfBounds::of("a", rule)
+            };
+            assert_eq!(each(&items), Err(out));
+        }
         let check = |text| check_document("a", &Document::parse(text).unwrap(), 8);
         assert_eq!(check(r#"{"a":10}"#), Ok(()));
-        assert_eq!(check(r#"{"a":100}"#).unwrap_err().rule, Bound::TooLong);
+        assert_eq!(
+            check(r#"{"a":100}"#).unwrap_err().rule,
+            Bound::Most(Bytes, 8)
+        );
         for text in ["null", "[]", "1", "\"{}\""] {
             assert_eq!(check(text).unwrap_err().rule, Bound::NotObject, "{text}");
         }

@@ -151,16 +151,15 @@ await proof(async (ctx) => {
   assert.equal(count, 1);
   checkMemory("with every run so far over");
   // A read that stays open: the run reads the value, says once that was
-  // answered, and goes on. It began no sooner than its card was allowed, so
-  // it was not over by when the home had been looked through.
+  // answered, and goes on. The home is looked through then, and says after
+  // it that the run is still going: it was open all the while.
   const reading = await start(ctx, reads(READ_STAYS_OPEN_MS));
   const shows = await reading.pending();
   assert.equal(shows.line, "secret");
-  const allowed = performance.now();
   await settle(alice, shows, "allow_once");
   await reading.said((said) => said.read);
   checkMemory("with a disclosed read open");
-  assert.ok(performance.now() - allowed < READ_STAYS_OPEN_MS, "the read was over before the home had been looked through");
+  assert.equal(await reading.stands(), "running", "the read was over before the home had been looked through");
   // What it answers in the end is the value itself, and has the mask where
   // that would be. On its way to the mask it passes the home, so the home's
   // memory is looked through before this and not after it.

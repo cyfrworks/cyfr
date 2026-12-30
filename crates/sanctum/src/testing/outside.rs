@@ -8,8 +8,9 @@ use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
+use crate::ANSWER_TOO_LARGE;
 use crate::custody::Attached;
-use crate::outward::{CUT, OutwardHttp, TOO_LONG, Unattached};
+use crate::outward::{CUT, OutwardHttp, Unattached};
 use crate::source::{Items, Source};
 
 /// What one request is answered: a status, its headers, its body in pieces,
@@ -52,7 +53,7 @@ impl Items<Result<Vec<u8>, Refusal>> for Pieces {
                 None => {
                     self.to_come.clear();
                     self.breaks_off = false;
-                    Err(TOO_LONG)
+                    Err(ANSWER_TOO_LARGE)
                 }
                 Some(left) => {
                     self.left = left;

@@ -143,7 +143,11 @@ case "$1" in
     # An image named in image.absent is not on this machine.
     if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
   logs) answer container-logs ;;
-  exec) answer schema ;;
+  exec)
+    case " $* " in
+      *" cyfr-locus wall "*) answer wall ;;
+      *) answer schema ;;
+    esac ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi
     answer pull ;;

@@ -213,7 +213,7 @@ fuzz_target!(|bytes: &[u8]| {
             assert_eq!(instance::encode_folder(home, local).as_deref(), Ok(text));
         }
     }
-    if let Ok(document) = json::read_carried(bytes) {
+    if let Ok(document) = json::read_carried(bytes, json::MAX_VALUES) {
         let _ = authority::Authority::read(&document);
         let _ = pool::Held::read(&document);
         let _ = worker::Status::read(&document);

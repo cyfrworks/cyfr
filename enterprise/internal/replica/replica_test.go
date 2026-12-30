@@ -614,6 +614,12 @@ func TestWhatIsNoFrameIsNotWritten(t *testing.T) {
 func TestALongBodyIsRelayedAsItComes(t *testing.T) {
 	bucket := replicatest.New(t)
 	socket := relays(t, groupOf(bucket, t), home)
+	claim := strings.Repeat("a", 64<<10+1)
+	digest := sha256.Sum256([]byte(claim))
+	putClaim := fmt.Sprintf(`{"if":"absent","key":"claim","op":"put","sha256":"%x"}`, digest)
+	if _, _, err := asks(t, socket, framed(putClaim, claim)); err == nil || len(bucket.Keys()) != 0 {
+		t.Fatal("a claim longer than readers accept was relayed")
+	}
 	text := strings.Repeat("0123456789abcdef", 1<<19) // 8 MiB
 	of := sha256.Sum256([]byte(text))
 	key := "log/0000000000000001/0000000000000001"
