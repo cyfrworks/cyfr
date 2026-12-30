@@ -28,7 +28,7 @@ const BLANK: Draft = { text: "", aside: false, files: [] };
 const isBlank = ({ text, aside, files, pointing }: Draft): boolean => text === "" && !aside && files.length === 0 && pointing === undefined;
 const EARLIER = "You wrote this before, and did not send it.";
 
-/** In which order drafts were written, whatever became of them since. */
+/** In which order the words of drafts were written, whatever became of them since. */
 const written = new WeakMap<Draft, number>();
 let writes = 0;
 
@@ -56,7 +56,8 @@ export class Desk {
 
   write(draft: Draft): void {
     if (this.isOver) return;
-    written.set(draft, ++writes);
+    // Only other words make it a newer one: what else goes with them, and that it is sent, does not.
+    written.set(draft, (draft.text === this.draft.text && written.get(this.draft)) || ++writes);
     this.draft = draft;
     this.#changed();
   }
