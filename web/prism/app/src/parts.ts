@@ -279,17 +279,19 @@ export class Page implements View {
     let attempt = 0;
     /** An attempt of this form's own is going on, and it was not closed since. */
     let isLive = false;
-    /** What the last thing said in `late` is of. */
+    /** What the last thing said in `late` is of, and whether that is that it waits. */
     let saidOf = "";
+    let saysWaiting = false;
     /** Shows what is under way for what this form is for by now, or how it ended. */
     const tell = (): Told => {
       const key = keyOf(now());
       const [waiting, ended] = [sent.waiting.get(key), sent.ended.get(key)];
       waiting?.add(tell);
       send.disabled = isLive || waiting !== undefined;
-      // What was said here stays until this form is sent again, closed or for something else.
-      if (isLive || saidOf !== key) late.textContent = "";
-      if (!isLive && waiting) late.textContent = "What was sent for this before is not answered yet. It can be sent again once it is.";
+      // How it ended stays until this form is sent again, closed or for something else. That it waits is over once it does not.
+      if (isLive || saidOf !== key || saysWaiting) late.textContent = "";
+      saysWaiting = !isLive && waiting !== undefined;
+      if (saysWaiting) late.textContent = "What was sent for this before is not answered yet. It can be sent again once it is.";
       else if (!isLive && ended !== undefined) late.textContent = `What was sent for this before: ${ended}`;
       saidOf = key;
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
