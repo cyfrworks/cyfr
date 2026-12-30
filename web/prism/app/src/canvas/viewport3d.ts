@@ -133,6 +133,9 @@ export function panned(look: Look, dx: number, dy: number, height: number): Look
   return { ...look, target: { x: look.target.x + cosA * right - cosP * sinA * up, y: look.target.y + sinP * up, z: look.target.z - sinA * right - cosP * cosA * up } };
 }
 
+/** A part of a side, as a style says it. */
+const share = (part: number): string => `${part * 100}%`;
+
 interface Shown {
   slot: HTMLElement;
   note: HTMLElement;
@@ -145,6 +148,10 @@ interface Shown {
   notes: string;
   /** When its last picture was taken. */
   posterAt: number;
+  /** The part of the scene its last picture is of, in parts of the scene's own sides, while it has one. */
+  crop?: Placed;
+  /** Some of its last picture is on the screen, as the scene stands there now. */
+  isPictured: boolean;
   look?: Look;
   seen?: Seen;
   /** Every node it held when it was last made. */
@@ -237,7 +244,7 @@ export class Viewports {
     return this.#loading !== undefined;
   }
 
-  /** A scene came into view, and is drawn where `slot` is. */
+  /** A scene came into view, and is drawn where `slot` is. Until it is, its place says so. */
   show(scene: NodeId, slot: HTMLElement): void {
     if (this.#shown.get(scene)?.slot === slot) return;
     this.hide(scene);
@@ -249,6 +256,7 @@ export class Viewports {
       poster: el("canvas", { class: "cv-poster", hidden: "" }),
       notes: "",
       posterAt: Number.NEGATIVE_INFINITY,
+      isPictured: false,
       members: new Set(),
       making: 0,
       calls: new AbortController(),
@@ -263,6 +271,7 @@ export class Viewports {
     slot.setAttribute("tabindex", "0");
     slot.append(shown.poster, shown.words, shown.note, shown.views);
     this.#shown.set(scene, shown);
+    this.#stands(shown);
     this.#hands(scene, shown);
     void this.#make(scene);
   }
@@ -332,9 +341,9 @@ export class Viewports {
     return [];
   }
 
-  /** The scenes stand somewhere else on the screen: they are drawn there. */
+  /** The scenes stand somewhere else on the screen: they are drawn there, and where they cannot be, what is seen of each last picture is worked out anew. */
   moved(): void {
-    if (this.#stage && this.#shown.size > 0) this.#ask();
+    if (this.#shown.size > 0) this.#ask();
   }
 
   /** Looks at a scene from a place: a camera of the document, or the whole of it. */
@@ -457,10 +466,10 @@ export class Viewports {
     this.#says(shown);
   }
 
-  /** Says beside a scene why it is not drawn, or what there is to say of it as it is. Where its last picture is to stand in its place and it has none, that is said. */
+  /** Says beside a scene why it is not drawn, or what there is to say of it as it is. Where its last picture is to stand in its place and none of it is on the screen, that is said. */
   #says(shown: Shown): void {
-    const isBlank = !shown.poster.hidden && this.ledger.of(shown.poster) === 0;
-    const says = shown.why ?? (isBlank ? "Not drawn just now, and there is no last picture of it." : shown.notes);
+    const isBlank = !shown.poster.hidden && !shown.isPictured;
+    const says = shown.why ?? (isBlank ? "Not drawn just now, and there is no last picture to show." : shown.notes);
     // What is said already is not said again to whoever listens.
     if (shown.note.textContent !== says) shown.note.textContent = says;
   }
@@ -468,6 +477,8 @@ export class Viewports {
   /** A scene keeps no last picture. */
   #unposter(shown: Shown): void {
     unsurfaced(this.ledger, shown.poster);
+    delete shown.crop;
+    shown.isPictured = false;
     this.#says(shown);
   }
 
@@ -806,16 +817,28 @@ export class Viewports {
     });
   }
 
-  /** Tells the ledger which scenes are looked at, and answers where those that are drawn stand over `over`, and what is seen of each. One that the cards around it cut away whole keeps no last picture. */
+  /**
+   * Tells the ledger which scenes and which last pictures are looked at, puts
+   * what is said of each scene where the scene is seen, and answers where
+   * those that are drawn stand over `over`, and what is seen of each. One that
+   * the cards around it cut away whole keeps no last picture.
+   */
   #looked(over: Placed): (Region & { seen: Placed })[] {
     const regions: (Region & { seen: Placed })[] = [];
     const within = (of: Placed): Placed => ({ ...of, x: of.x - over.x, y: of.y - over.y });
     for (const [scene, shown] of this.#shown) {
-      const left = leftOf(shown.slot);
+      const [rect, left] = [onScreen(shown.slot), leftOf(shown.slot)];
       const seen = left && common(left, over);
       if (!left) this.#unposter(shown);
-      for (const holder of [scene, shown.poster]) this.ledger[seen ? "viewed" : "unseen"](holder);
-      if (seen && shown.seen && shown.look) regions.push({ scene, rect: within(onScreen(shown.slot)), seen: within(seen), look: shown.look });
+      const { crop } = shown;
+      shown.isPictured = !!seen && !!crop && common(seen, { x: rect.x + crop.x * rect.w, y: rect.y + crop.y * rect.h, w: crop.w * rect.w, h: crop.h * rect.h }) !== undefined;
+      this.ledger[seen ? "viewed" : "unseen"](scene);
+      this.ledger[shown.isPictured ? "viewed" : "unseen"](shown.poster);
+      this.#says(shown);
+      if (!seen) continue;
+      const inset = (part: number, whole: number) => `calc(${share(part / whole)} + 8px)`;
+      Object.assign(shown.note.style, { left: inset(seen.x - rect.x, rect.w), right: inset(rect.x + rect.w - seen.x - seen.w, rect.w), bottom: inset(rect.y + rect.h - seen.y - seen.h, rect.h) });
+      if (shown.seen && shown.look) regions.push({ scene, rect: within(rect), seen: within(seen), look: shown.look });
     }
     return regions;
   }
@@ -849,12 +872,13 @@ export class Viewports {
       // Of what is seen of it, as it is drawn there and no larger than the longest side a poster has, or than there is room for, at its own place in the scene.
       const dense = Math.min(ratio, POSTER_EDGE / seen.w, POSTER_EDGE / seen.h);
       const sizes = POSTER_PARTS.map((part) => [Math.max(1, Math.round(seen.w * dense * part)), Math.max(1, Math.round(seen.h * dense * part))] as const);
-      if (!sizes.some(([wide, high]) => surfaced(this.ledger, shown.poster, wide, high, () => this.#says(shown)))) {
+      if (!sizes.some(([wide, high]) => surfaced(this.ledger, shown.poster, wide, high, () => this.#unposter(shown)))) {
         this.#unposter(shown);
         continue;
       }
-      const share = (part: number, whole: number) => `${(part / whole) * 100}%`;
-      Object.assign(shown.poster.style, { left: share(seen.x - rect.x, rect.w), top: share(seen.y - rect.y, rect.h), width: share(seen.w, rect.w), height: share(seen.h, rect.h) });
+      const crop = (shown.crop = { x: (seen.x - rect.x) / rect.w, y: (seen.y - rect.y) / rect.h, w: seen.w / rect.w, h: seen.h / rect.h });
+      shown.isPictured = true;
+      Object.assign(shown.poster.style, { left: share(crop.x), top: share(crop.y), width: share(crop.w), height: share(crop.h) });
       const ink = (shown.poster as Partial<HTMLCanvasElement>).getContext?.("2d");
       const { width, height } = shown.poster;
       ink?.clearRect(0, 0, width, height);

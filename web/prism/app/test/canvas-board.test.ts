@@ -1143,6 +1143,84 @@ test("a list that is scrolled draws the scenes that come onto the screen, and wh
   made.end?.();
 });
 
+/** What the place of a scene says that is not drawn, where none of its last picture is on the screen. */
+const NO_PICTURE = "Not drawn just now, and there is no last picture to show.";
+
+test("a last picture that is moved off the screen gives way to what is on it, and the part of the scene that is seen says there is none to show until it is back", async () => {
+  const { made, node, frame, drawing } = await canvas([view("yard", { scene: { ground: "grid" } }, at(0, 0, 3000, 600))]);
+  await settle(8);
+  const { ledger } = made.viewports;
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  const [poster, note] = [slot.classed("cv-poster")[0] as Page, slot.classed("cv-scene-note")[0] as Page];
+  const pan = (left: number) => {
+    slot.rect = { x: -left, y: 0, width: 3000, height: 600 };
+    made.viewports.moved();
+    frame();
+    return [poster.hidden, ledger.of(poster), note.textContent];
+  };
+  const whole = 1000 * 600 * 4;
+  assert.deepEqual(pan(0), [true, whole, ""]);
+  made.viewports.contextLost();
+  assert.deepEqual(pan(400), [false, whole, ""]);
+  // The picture ends where the screen begins: nothing of it is seen, and it is kept for as long as nothing needs its room.
+  assert.deepEqual(pan(1000), [false, whole, NO_PICTURE]);
+  assert.deepEqual(pan(1500), [false, whole, NO_PICTURE]);
+  // It is said on the screen, not at the edge of the scene.
+  assert.deepEqual([note.style.left, note.style.right, note.style.bottom], ["calc(50% + 8px)", `calc(${(500 / 3000) * 100}% + 8px)`, "calc(0% + 8px)"]);
+  assert.deepEqual(pan(400), [false, whole, ""]);
+  // On the screen it gives way to nothing else that is on it, and off the screen it does.
+  ledger.limit = ledger.total;
+  const other = {};
+  assert.equal(ledger.reserve(other, whole, () => {}, "unseen"), false);
+  pan(1500);
+  assert.equal(ledger.reserve(other, whole, () => {}, "unseen"), true);
+  assert.deepEqual(pan(0), [false, 0, NO_PICTURE]);
+  ledger.release(other);
+  made.viewports.contextRestored();
+  await settle(8);
+  assert.deepEqual([pan(1500), drawing.live.has("yard")], [[true, whole, ""], true]);
+  made.end?.();
+});
+
+test("a scene that comes back into view while it cannot be drawn says so until it is drawn, and so does one whose file was still being read", async () => {
+  for (const [stops, resumes] of [
+    [(made: CanvasView) => made.viewports.contextLost(), (made: CanvasView) => made.viewports.contextRestored()],
+    [(made: CanvasView) => made.reach(false), (made: CanvasView) => made.reach(true)],
+  ] as const) {
+    const { made, node, frame, drawing } = await canvas([view("yard", { scene: { ground: "grid" } }, at(0, 0, 300, 200))]);
+    const slot = () => node("yard").classed("cv-content")[0] as Page;
+    const here = () => {
+      slot().rect = { x: 0, y: 0, width: 300, height: 200 };
+      made.viewports.moved();
+      frame();
+      const poster = slot().classed("cv-poster")[0] as Page;
+      return [drawing.live.has("yard"), poster.hidden, made.viewports.ledger.of(poster), words(slot(), "cv-scene-note")[0]];
+    };
+    await settle(8);
+    assert.deepEqual(here(), [true, true, 300 * 200 * 4, ""]);
+    stops(made);
+    await looksAt(made, 70_000);
+    frame();
+    assert.equal(made.viewports.ledger.total, 0);
+    await looksAt(made, 500);
+    assert.deepEqual(here(), [false, false, 0, NO_PICTURE]);
+    resumes(made);
+    await settle(8);
+    assert.deepEqual(here(), [true, true, 300 * 200 * 4, ""]);
+    made.end?.();
+  }
+
+  // The home goes out of reach before the scene was ever drawn.
+  const asset = (_thread: string, _blob: string, signal?: AbortSignal) => new Promise<never>((_, fail) => signal?.addEventListener("abort", () => fail(new Error("away"))));
+  const { made, node, frame } = await canvas(yard(), { assets: [model()], asset: asset as CanvasPort["asset"] });
+  await settle(8);
+  made.reach(false);
+  await settle(8);
+  frame();
+  assert.deepEqual(words(node("yard"), "cv-scene-note"), [NO_PICTURE]);
+  made.end?.();
+});
+
 test("a scene that cannot be drawn says so where there is no last picture of it, until it is drawn again", async () => {
   const { node, frame, made } = await canvas([view("yard", { scene: { ground: "grid" } }, at(0, 0, 300, 200))]);
   await settle(8);
@@ -1159,7 +1237,6 @@ test("a scene that cannot be drawn says so where there is no last picture of it,
     made.viewports.contextRestored();
     await settle(8);
   };
-  const says = "Not drawn just now, and there is no last picture of it.";
   // The rest of what is on the screen leaves room for a quarter of it, each way.
   const others = {};
   const [whole, quarter, eighth] = [300 * 200 * 4, 75 * 50 * 4, 38 * 25 * 4];
@@ -1171,7 +1248,7 @@ test("a scene that cannot be drawn says so where there is no last picture of it,
   // It is let go of while it stands there: what stands in its place then is why there is nothing.
   ledger.viewed(others);
   assert.ok(ledger.reserve({}, quarter, () => {}, "all"));
-  assert.deepEqual(stands(), [false, [0, 0], 0, says]);
+  assert.deepEqual(stands(), [false, [0, 0], 0, NO_PICTURE]);
   await back();
   assert.deepEqual(stands(), [true, [0, 0], 0, ""]);
 
@@ -1180,7 +1257,7 @@ test("a scene that cannot be drawn says so where there is no last picture of it,
   looks();
   assert.deepEqual(stands(), [true, [0, 0], 0, ""]);
   made.viewports.contextLost();
-  assert.deepEqual(stands(), [false, [0, 0], 0, says]);
+  assert.deepEqual(stands(), [false, [0, 0], 0, NO_PICTURE]);
   await back();
   assert.deepEqual(stands(), [true, [0, 0], 0, ""]);
   // Room that comes is taken for its picture, with nothing else asking for a frame.
