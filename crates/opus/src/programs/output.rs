@@ -22,7 +22,7 @@ use super::sessions::over_by;
 use super::yields::Yields;
 use crate::Opus;
 use crate::core::session::Over;
-use crate::locus::backends::answer::{Ended, Reading};
+use crate::locus::backends::answer::{EndedBy, Reading};
 use crate::locus::backends::client::Undone;
 use crate::locus::backends::message::Mode;
 use crate::locus::backends::{Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
@@ -97,10 +97,11 @@ struct Pulls {
 }
 
 /// How the end of a process that ended reads.
-fn ended_by(ended: Ended) -> Over {
-    match ended.ended_by {
-        Some(_) => Over::MEMORY,
-        None => Over::exited(ended.exit_code),
+pub(super) fn ended_by(cause: Option<EndedBy>, exit_code: Option<u8>) -> Over {
+    match cause {
+        Some(EndedBy::StdinTimeout) => Over::STDIN_TIMEOUT,
+        Some(EndedBy::Cap | EndedBy::Machine | EndedBy::Either) => Over::MEMORY,
+        None => Over::exited(exit_code),
     }
 }
 
@@ -194,7 +195,8 @@ impl Pulls {
         came.next
             .extend(entries.map(|entry| Next::Wrote(bytes(entry.of))));
         if let Some(ended) = reading.ended {
-            came.next.push_back(Next::Over(ended_by(ended)));
+            let over = ended_by(ended.ended_by, ended.exit_code);
+            came.next.push_back(Next::Over(over));
         }
     }
 }
@@ -467,7 +469,7 @@ impl Tail {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::locus::backends::answer::Entry;
+    use crate::locus::backends::answer::{Ended, Entry};
     use crate::places::Place;
 
     /// A mask that says nothing, at its place.
