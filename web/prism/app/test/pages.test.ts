@@ -5,6 +5,7 @@
 // what each button asks the home for, and what is never on a screen.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
@@ -21,6 +22,7 @@ import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
+import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -642,6 +644,125 @@ test("a picture that is closed, or in whose place another file stands, is let go
   } finally {
     Object.assign(URL, { createObjectURL, revokeObjectURL });
   }
+});
+
+/** A home that keeps one source, its builds and its versions. */
+function writes(entry: string, held: Json = {}) {
+  const files = new Map<string, string>();
+  const state: Json = { revision: 0, versions: [], ...held };
+  const answers = {
+    "source.write": ({ at, path, content }: Json) => {
+      if (at !== state.revision) return { changed: { revision: state.revision } };
+      files.set(path, content.text);
+      return { written: { revision: ++state.revision } };
+    },
+    "entry.inspect": () => {
+      const { revision, ...rest } = state;
+      const source = { revision, more: false, files: [...files].map(([path, { length }]) => ({ path, bytes: length })) };
+      return { entry: { entry, ...rest, ...(revision ? { source } : {}) } };
+    },
+    "build.compile": () => ({ build: (state.build = { build: "exec_1", entry: `${entry}:0.1.0`, state: "queued" }) }),
+    "build.validate": () => ({ valid: { entry: `${entry}:0.1.0`, toolchain: "rust" } }),
+  };
+  return { files, state, answers };
+}
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.0.0/skills/builder/${path}`, import.meta.url), "utf8");
+
+test("a person begins an entry of their own with files that build as they are, and never over one they write", async () => {
+  for (const [kind, named, paths] of [["r", "r:local.my-thing", ["cyfr-manifest.json", "wit/world.wit", "src/lib.rs"]], ["s", "s:local.my-thing", ["cyfr-manifest.json", "SKILL.md"]]] as [string, string, string[]][]) {
+    const home = writes(named);
+    const { ground: on, kernel, gone } = await ground(home.answers);
+    const made = await shown(entries(on));
+    await fill(made, "Write your own", { What: kind, Name: "My Thing" });
+    assert.match(form(made, "Write your own").textContent, /lowercase letters, digits and hyphens/);
+    assert.deepEqual(kernel.asked("source.write"), []);
+    await fill(made, "Write your own", { What: kind, Name: "my-thing" });
+    assert.deepEqual([...home.files.keys()], paths);
+    assert.deepEqual(kernel.asked("source.write").map(({ entry, at }) => [entry, at]), paths.map((_, at) => [named, at]));
+    const manifest = JSON.parse(home.files.get("cyfr-manifest.json") ?? "");
+    assert.deepEqual([manifest.name, manifest.publisher, manifest.version, "scroll" in manifest], ["my-thing", "local", "0.1.0", kind === "s"]);
+    assert.deepEqual(gone, [{ page: "entries", entry: named }]);
+
+    const before = new Map(home.files);
+    await fill(made, "Write your own", { What: kind, Name: "my-thing" });
+    assert.ok(made.textContent.includes(`You write ${named} already.`));
+    assert.deepEqual([home.files, gone.length], [before, 1]);
+    // There is nothing to copy before it was built.
+    assert.equal(form(await shown(entry(on, named)), "Make your own"), undefined);
+  }
+  // A reagent's are the first example the guide that ships shows.
+  const guide = read("SKILL.md");
+  assert.ok(guide.includes(WORLD.replace("starter", "my-thing")) && guide.includes(PROGRAM));
+});
+
+test("an entry of one's own that has no source is given one, and none that came from elsewhere is", async () => {
+  const version = (origin: string) => ({ version: "2.3.4", digest: `sha256:${"a".repeat(64)}`, origin, stored_at: 1 });
+  for (const origin of ["seed", "pulled"]) {
+    const { ground: on } = await ground(writes("r:local.http", { origin, versions: [version(origin)] }).answers);
+    const made = await shown(entry(on, "r:local.http"));
+    assert.equal(made.tagged("h2").some(({ textContent }) => textContent === "Source"), false, origin);
+    assert.match(form(made, "Make your own").textContent, /A copy brings no source/);
+  }
+  for (const begins of [true, false]) {
+    const home = writes("r:local.mine", { origin: "forked", versions: [version("forked")] });
+    const { ground: on, kernel } = await ground(home.answers);
+    const made = await shown(entry(on, "r:local.mine:2.3.4"));
+    assert.equal(form(made, "Build this"), undefined);
+    if (begins) {
+      made.button("Begin with an example").click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+      // The version it makes is none that is stored.
+      assert.equal(JSON.parse(home.files.get("cyfr-manifest.json") ?? "").version, "2.4.0");
+    } else await fill(made, "New file", { File: "src/lib.rs", Content: "a" });
+    assert.equal(kernel.asked("source.write")[0]?.at, 0);
+    assert.ok(form(made, "Build this") && !made.textContent.includes("It has no source here"));
+  }
+});
+
+test("a source is built as the version its manifest names, and the page says how that goes without losing what is written", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on, kernel } = await ground({ ...home.answers });
+  const inspects = home.answers["entry.inspect"];
+  kernel.answers["entry.inspect"] = ({ file }: Json) => (file ? { file: { path: file, revision: 3, content: { text: "a" } } } : inspects());
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  made.button("Check this source").click();
+  await settle();
+  assert.match(made.classed("feedback")[0]?.textContent ?? "", /built as r:local\.mine:0\.1\.0/);
+  await fill(made, "Build this", {});
+  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine" }, { entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
+
+  made.button("Edit").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const area = made.classed("source")[0] as Page;
+  area.value = "what I wrote";
+  const last = () => made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Last build") as Page;
+  const wait = async () => {
+    at.mock.timers.tick(3000);
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  assert.match(last().textContent, /Queued/);
+  home.state.build = { ...home.state.build, state: "running" };
+  await wait();
+  assert.match(last().textContent, /Running/);
+  assert.equal(last().button("Show the new version").hidden, true);
+  home.state.build = { ...home.state.build, state: "built" };
+  await wait();
+  assert.match(last().textContent, /Built/);
+  assert.equal(last().button("Show the new version").hidden, false);
+  assert.equal((made.classed("source")[0] as Page).value, "what I wrote");
+  const asked = kernel.asked("entry.inspect").length;
+  await wait();
+  assert.equal(kernel.asked("entry.inspect").length, asked);
+
+  home.state.build = { ...home.state.build, state: "refused", reason: "failed" };
+  last().button("Show the new version").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.match(last().textContent, /does not build\. Its log says why/);
+  view.end?.();
 });
 
 test("a source file that changes while it is read is not opened to be edited", async () => {

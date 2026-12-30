@@ -8,10 +8,13 @@ import { Pictures, fromBase64, joined, textOf } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import { preview } from "./files.ts";
 import type { EntryInspectAnswer } from "./gen/entry.ts";
+import type { SourceWriteAnswer } from "./gen/source.ts";
 import { Refused } from "./kernel.ts";
-import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { type Ground, Missing, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { type Written, raised, starter } from "./starters.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
+type Build = NonNullable<Inspected["build"]>;
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
@@ -23,7 +26,40 @@ const replaced = (error: unknown): "changed" => {
   if (error instanceof Refused && error.refusal.reason === "version_replaced") return "changed";
   throw error;
 };
+/** What a copy of an entry is, by the kind of entry. */
+const COPIED = "It has a name of your own and stays as it is until you change it.";
+const COPIED_REAGENT = "It has a name of your own and does what this one does. A copy brings no source: to change what it does, you write its source.";
+/** Why a build made no version, where it is not the name of what is wrong with the source. */
+const REFUSED: Record<string, string> = {
+  failed: "The source does not build. Its log says why.",
+  abandoned: "It was given up before it ended. Build it again.",
+  capacity: "The builder is busy. Build it again in a while.",
+  no_memory: "The builder is short of memory. Build it again in a while.",
+  memory: "It needed more memory than a build may use.",
+  timeout: "It took longer than a build may.",
+  unavailable: "This CYFR has nothing to build it with just now.",
+  storage_depleted: "This CYFR is almost out of disk space, and has no room for what it made.",
+};
+/** How often a build that goes on is asked about. */
+const ASKED_EVERY = 3000;
+const goesOn = ({ state }: Build) => state === "queued" || state === "running";
+const stands = ({ state, reason }: Build) => (reason === undefined ? state.charAt(0).toUpperCase() + state.slice(1) : (REFUSED[reason] ?? `Refused: ${reason.replaceAll("_", " ")}`));
+
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
+
+/** Writes `files` into the source of `entry`, which is at the revision `seen`. Resolves to whether all of them were written. */
+async function write({ kernel }: Ground, page: Page, entry: string, files: Written[], seen: number): Promise<boolean> {
+  for (const [path, text] of files) {
+    const answer = await page.does(() => kernel.call("source.write", { entry, at: seen, path, content: { text } }));
+    if (!answer) return false;
+    if (!("written" in answer)) {
+      page.say("Its source was changed meanwhile. Look at what it holds now.");
+      return false;
+    }
+    seen = answer.written.revision;
+  }
+  return true;
+}
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
@@ -65,7 +101,28 @@ export function entries(ground: Ground): View {
   );
   const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), () => found.again(), "Get an entry from a registry");
   pull.classList.add("primary");
-  page.actions(pull);
+  let mine = "";
+  const start = page.form(
+    "source.write",
+    [
+      { name: "kind", label: "What", kind: "choice", options: [["r", "A reagent, a small program CYFR runs"], ["s", "A scroll, files a program reads"]] },
+      { name: "name", label: "Name", like: "my-thing" },
+    ],
+    ({ kind, name }) => {
+      if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");
+      mine = `${kind}:local.${name}`;
+      const [[path, text]] = starter(mine);
+      return { entry: mine, at: 0, path, content: { text } };
+    },
+    async (answer: SourceWriteAnswer) => {
+      const entry = mine;
+      if (!("written" in answer)) return page.say(`You write ${entry} already. Find it here, or take another name.`);
+      if (await write(ground, page, entry, starter(entry).slice(1), answer.written.revision)) go({ page: "entries", entry });
+    },
+    "Write your own",
+    "It begins with an example that builds as it is, and you change it from there.",
+  );
+  page.actions(pull, start);
   page.add(
     el(
       "div",
@@ -136,9 +193,11 @@ export function entry(ground: Ground, named: string): View {
       };
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
-    parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: using ?? entry, into }), ({ forked }) => go({ page: "entries", entry: forked.entry })));
-    if (build) parts.push(part("Last build", row(build.entry, [build.state, build.reason].filter(Boolean).join(": "), button("Log", () => log(build.build))), logged));
-    if (source) parts.push(sources(entry, source));
+    const copied = using ?? (versions[0] && at(entry, versions[0].version));
+    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: copied, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT));
+    if (build) parts.push(part("Last build", building(build), logged));
+    // What came from elsewhere is changed where it is from.
+    if (source || origin === "built" || origin === "forked") parts.push(sources(entry, source ?? { files: [], more: false, revision: 0 }, versions[0]?.version));
     parts.push(part("Remove entry", el("p", { class: "quiet" }, "Removes every stored version of this entry."), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
   }
@@ -148,6 +207,8 @@ export function entry(ground: Ground, named: string): View {
   /** The files of one version of a scroll. */
   const reader = el("div", {});
   let over = false;
+  let waits: ReturnType<typeof setTimeout> | undefined;
+  let followed = 0;
   let reading = 0;
   /** The files of `version`, and the one at `again` open, where it was being read as the version became another. */
   function held(version: string, again?: string): HTMLElement {
@@ -219,6 +280,25 @@ export function entry(ground: Ground, named: string): View {
     return { bytes: joined(parts), revision: revision ?? 0 };
   }
 
+  /** How the build stands, asked again until it has ended: what else is on the page stays as it is. */
+  function building(build: Build): HTMLElement {
+    clearTimeout(waits);
+    const mine = ++followed;
+    const state = el("span", { role: "status" }, stands(build));
+    const look = button("Show the new version", read, { hidden: "" });
+    const follow = async () => {
+      const answer = await kernel.call("entry.inspect", { entry: named }).catch(() => undefined);
+      if (over || mine !== followed) return;
+      const now = answer && "entry" in answer ? answer.entry.build : undefined;
+      if (now && now.build !== build.build) return;
+      if (now) state.textContent = stands(now);
+      if (!now || goesOn(now)) waits = setTimeout(follow, ASKED_EVERY);
+      else look.hidden = now.state !== "built";
+    };
+    if (goesOn(build)) waits = setTimeout(follow, ASKED_EVERY);
+    return row(build.entry, state, button("Log", () => log(build.build)), look);
+  }
+
   const logged = el("pre", { class: "log", hidden: "" });
   async function log(build: string): Promise<void> {
     logged.replaceChildren();
@@ -232,14 +312,15 @@ export function entry(ground: Ground, named: string): View {
     }
   }
 
-  function sources(entry: string, { files, more, revision }: NonNullable<Inspected["source"]>): HTMLElement {
-    const open = el("div", {});
+  function sources(entry: string, { files, more, revision }: NonNullable<Inspected["source"]>, latest?: string): HTMLElement {
+    const open = el("div", { class: "editor" });
     const list = el("div", { class: "rows" }, ...files.map((file) => row(file.path, bytes(file.bytes), button("Edit", () => edit(file.path)), page.act("source.write", { entry, path: file.path, at: revision, remove: true }, read, "Remove"))));
     const next = button("More", async () => {
       const after = files.at(-1)?.path;
       const answer = await page.does(() => kernel.call("entry.inspect", { entry, ...(after ? { after } : {}) }));
       if (answer && "entry" in answer && answer.entry.source?.revision !== revision) return read();
       if (answer && "entry" in answer && answer.entry.source) open.parentElement?.replaceWith(sources(entry, { ...answer.entry.source, files: [...files, ...answer.entry.source.files] }));
+      if (answer && "entry" in answer && answer.entry.source) open.parentElement?.replaceWith(sources(entry, { ...answer.entry.source, files: [...files, ...answer.entry.source.files] }, latest));
     });
     next.hidden = !more;
     async function edit(path: string): Promise<void> {
@@ -257,16 +338,24 @@ export function entry(ground: Ground, named: string): View {
         return undefined;
       });
       open.replaceChildren(el("h3", {}, path), area, el("div", { class: "acts" }, save, button("Close", () => open.replaceChildren())));
+      open.scrollIntoView({ block: "nearest" });
+      area.focus({ preventScroll: true });
     }
-    const write = page.form("source.write", [{ name: "path", like: "src/lib.rs" }, { name: "content", kind: "long" }], ({ path, content }) => ({ entry, path, at: revision, content: { text: content } }), read, "New file");
+    const added = page.form("source.write", [{ name: "path", like: "src/lib.rs" }, { name: "content", kind: "long" }], ({ path, content }) => ({ entry, path, at: revision, content: { text: content } }), read, "New file");
     const check = button("Check this source", async () => {
       const answer = await page.does(() => kernel.call("build.validate", { entry }));
       if (!answer) return;
-      if ("valid" in answer) page.feedback(`It can be built, with ${answer.valid.toolchain}.`);
+      if ("valid" in answer) page.feedback(`It can be built as ${answer.valid.entry}. The version is what cyfr-manifest.json says.`);
       else page.say(answer.invalid.message);
     });
-    const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(entry, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read);
-    return part("Source", list, next, open, write, el("div", { class: "acts" }, check), compile);
+    if (revision === 0) {
+      const begin = button("Begin with an example", async () => {
+        if (await write(ground, page, entry, starter(entry, latest && raised(latest)), 0)) await read();
+      });
+      return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !isTincture(entry) && el("div", { class: "acts" }, begin), added);
+    }
+    const compile = page.form("build.compile", isTincture(entry) || isScroll(entry) ? [] : [{ name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ libraries }) => ({ entry, ...(libraries ? { libraries: several(libraries) } : {}) }), read);
+    return part("Source", list, next, open, added, el("div", { class: "acts" }, check), compile);
   }
 
   void read();
@@ -274,6 +363,7 @@ export function entry(ground: Ground, named: string): View {
     element: page.element,
     end() {
       over = true;
+      clearTimeout(waits);
       pictures.end();
     },
   };
