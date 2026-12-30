@@ -367,6 +367,38 @@ func TestACYFRWhoseDiskIsAwayKeepsItsStack(t *testing.T) {
 	}
 }
 
+// Each system cyfr ships for says which directory one is: a rename keeps it, and a
+// copy, one made anew at its path and one beside it have others. The tests above skip
+// where a disk does not say, and this one does not.
+func TestADirectoryIsKnownWhateverItsPath(t *testing.T) {
+	temp := t.TempDir()
+	at := func(name string) string { return filepath.Join(temp, name) }
+	if err := os.MkdirAll(at("home/data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	itself := directoryOf(at("home"))
+	if itself == "" {
+		t.Fatal("this system does not say which directory one is")
+	}
+	if err := os.CopyFS(at("copy"), os.DirFS(at("home"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(at("home"), at("moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(at("home"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := directoryOf(at("moved")); got != itself {
+		t.Errorf("renamed, it is %s and was %s", got, itself)
+	}
+	for _, other := range []string{"copy", "home", "moved/data", "nothing"} {
+		if got := directoryOf(at(other)); got == itself || (got == "") != (other == "nothing") {
+			t.Errorf("%s is %q, and the renamed one %q", other, got, itself)
+		}
+	}
+}
+
 // The refusal beside an original that says nothing any more gives two lines, one
 // for each folder it may be of: either, put where it says, settles it.
 func TestTheLineForAnUntoldStackSettlesIt(t *testing.T) {
