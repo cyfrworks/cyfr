@@ -122,7 +122,7 @@ When the provider gives you a new key, press **Replace** beside the old one ther
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model** and fill **both** **For a model: the reagent that asks it** (`r:local.openrouter`) **and** **Which model** (leaving either blank is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). For a crew member, open it under **With your crew** in the left strip to talk to it.
+For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). For a crew member, open it under **With your crew** in the left strip to talk to it.
 
 ## In Prism
 

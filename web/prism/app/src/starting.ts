@@ -5,10 +5,10 @@
 // theirs and one of its functions, and a time in a clock's words. What there
 // is to choose is the home's to say.
 
-import { el } from "./dom.ts";
+import { button, el } from "./dom.ts";
 import type { Reagent, When } from "./gen/schedule.ts";
 import { type Arguments, type Described, given, labelled } from "./given.ts";
-import { Choices, type Field, type Ground, Missing, picker } from "./parts.ts";
+import { Choices, type Control, type Field, type Ground, Missing, picker } from "./parts.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
 /** The first of what an entry says of itself, as long as a line has room for. */
@@ -36,6 +36,9 @@ export function usedReagents(ground: Ground): Choices {
   return used;
 }
 
+/** What is said of no version by itself, where the one in use is asked each time. */
+const IN_USE = "Whichever is in use";
+
 /** What to choose from for whatever starts a reagent: `used` are the reagents there are, for every form of a page. */
 export interface Starting {
   used: Choices;
@@ -46,6 +49,73 @@ export interface Starting {
   /** It may start something else in its place. */
   optional?: true;
 }
+
+/** Has a few to choose from be `options`, with the one of `value` chosen. */
+const says = (control: HTMLSelectElement, options: Choice[], value = "") => {
+  control.replaceChildren(...options.map(([of, words]) => el("option", { value: of }, words)));
+  control.value = value;
+};
+
+/** A reagent of those there are, and one version of it or whichever is in use, as `is` begins them. What was chosen of one reagent is chosen of no other. `chose` is told of each choice. */
+function versioned(used: Choices, is: string, inUse: string, { optional = false, chose }: { optional?: boolean | undefined; chose(): void }) {
+  const [publisher = "", name = "", began = ""] = is.split(":");
+  const version = el("select", {});
+  const offers = (versions: string[], at = version.value) => says(version, [["", inUse], ...[...new Set([at, ...versions])].filter(Boolean).map((one): Choice => [one, one])], at);
+  const entry = picker("Reagent", used, { value: is && `${publisher}:${name}`, optional, chose: () => {
+    offers([], "");
+    chose();
+  } });
+  version.addEventListener("change", chose);
+  return {
+    entry,
+    version,
+    /** Has the versions there are to choose from, and the one that is chosen. */
+    offers,
+    clear() {
+      entry.clear();
+      offers([], began);
+    },
+  };
+}
+
+/** The versions there are of `entry`, the latest first. */
+async function versionsOf({ kernel }: Ground, entry: string): Promise<string[]> {
+  const answer = await kernel.call("entry.inspect", { entry });
+  if (!("entry" in answer)) throw new Missing(`${entry} could not be read.`);
+  return answer.entry.versions.map(({ version }) => version);
+}
+
+/** What a person chooses of a reagent that is asked by its name: which, and at which version. Reads as that name, and as the very one it `is` while nobody changes it. */
+export const reagentAt = (ground: Ground, is = "") => (): Control => {
+  let isAnew = false;
+  const unread = el("span", { class: "unread", hidden: "" }, el("span", { role: "status" }, "Its versions could not be read."), button("Try again", () => read()));
+  let reading = 0;
+  const read = async () => {
+    const [mine, of] = [++reading, entry.read()];
+    unread.hidden = true;
+    if (of === undefined) return;
+    const found = await versionsOf(ground, of).catch(() => undefined);
+    // What comes late is of what is chosen no more.
+    if (mine !== reading) return;
+    unread.hidden = found !== undefined;
+    if (found) offers(found);
+  };
+  const { entry, version, offers, clear } = versioned(usedReagents(ground), is, IN_USE, { optional: true, chose() {
+    isAnew = true;
+    void read();
+  } });
+  const begins = () => {
+    isAnew = false;
+    clear();
+    void read();
+  };
+  begins();
+  return {
+    element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), unread),
+    read: () => (isAnew ? [entry.read(), version.value].filter(Boolean).join(":") : is) || undefined,
+    clear: begins,
+  };
+};
 
 /** What the home says of a reagent at one version of it. */
 interface Looked {
@@ -96,19 +166,12 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
   label: optional ? "A function of a reagent" : "What it runs",
   ...(optional ? { optional } : {}),
   make() {
-    const [publisher = "", name = "", began = ""] = is?.entry.split(":") ?? [];
-    const base = is ? `${publisher}:${name}` : "";
-    const version = el("select", {});
     const called = el("select", {});
     const args = el("div", { class: "given" });
     /** Whether anything but what it is given was chosen anew. */
     let isAnew = false;
     let looked: Looked | undefined;
     let filled: Arguments | undefined;
-    const says = (control: HTMLSelectElement, options: Choice[], value = "") => {
-      control.replaceChildren(...options.map(([of, words]) => el("option", { value: of }, words)));
-      control.value = value;
-    };
     const fill = () => {
       const chosen = looked?.functions.find((one) => one.name === called.value);
       filled = chosen && given(chosen, isAnew ? undefined : (is?.input as Record<string, unknown> | undefined), looked?.examples[chosen.name]?.[0]?.args, looked?.fills);
@@ -122,40 +185,29 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
       args.replaceChildren();
       const kept = isAnew ? "" : (is?.function ?? "");
       const keeps: Choice[] = kept ? [[kept, kept]] : [];
-      const inUse = pins ? "The one in use now" : "Whichever is in use";
-      if (of === undefined) {
-        says(version, [["", inUse]]);
-        return says(called, [["", "Choose a reagent first"]]);
-      }
+      if (of === undefined) return says(called, [["", "Choose a reagent first"]]);
       says(called, [["", "Loading…"], ...keeps], kept);
       const found = await look(ground, at ? `${of}:${at}` : of, receives).catch(() => undefined);
       // What comes late is of what is chosen no more.
       if (mine !== reading) return;
       looked = found;
-      const versions = [...new Set([...(at ? [at] : []), ...(found?.versions ?? [])])];
-      says(version, [["", inUse], ...versions.map((one): Choice => [one, one])], at);
+      offers(found?.versions ?? []);
       const isThere = found?.functions.some((one) => one.name === kept);
       const none = !found ? "This could not be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has none that takes a webhook's delivery" : "It has none to start";
       says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which is not there any more`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
       fill();
     };
-    const entry = picker("Reagent", used, { value: base, ...(optional ? { optional } : {}), chose: () => {
+    const { entry, version, offers, clear: begins } = versioned(used, is?.entry ?? "", pins ? "The one in use now" : IN_USE, { optional, chose() {
       isAnew = true;
-      says(version, [["", ""]]);
       void read();
     } });
-    version.addEventListener("change", () => {
-      isAnew = true;
-      void read();
-    });
     called.addEventListener("change", () => {
       isAnew = true;
       fill();
     });
     const clear = () => {
       isAnew = false;
-      entry.clear();
-      says(version, [[began, began]], began);
+      begins();
       void read();
     };
     clear();
