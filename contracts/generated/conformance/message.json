@@ -329,7 +329,7 @@
       "calls": [
         {
           "args": {
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "well formed"
@@ -408,7 +408,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "x_unknown": 1
           },
           "expect": "refused",
@@ -488,7 +488,7 @@
         },
         {
           "args": {
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "aside left out"
@@ -496,7 +496,7 @@
         {
           "args": {
             "aside": null,
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "aside null"
@@ -504,14 +504,14 @@
         {
           "args": {
             "aside": "true",
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "aside a text"
         },
         {
           "args": {
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "attachments left out"
@@ -519,7 +519,7 @@
         {
           "args": {
             "attachments": null,
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments null"
@@ -527,7 +527,7 @@
         {
           "args": {
             "attachments": [],
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "attachments empty"
@@ -546,7 +546,7 @@
                 3
               ]
             },
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments one item past its most"
@@ -554,7 +554,7 @@
         {
           "args": {
             "attachments": {},
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments an object"
@@ -569,7 +569,7 @@
                 "x_unknown": 1
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item with a member it does not have"
@@ -588,7 +588,7 @@
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               ]
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item as a list of its members"
@@ -601,7 +601,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item base64 left out"
@@ -615,7 +615,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item base64 null"
@@ -629,7 +629,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item base64 empty"
@@ -648,7 +648,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item base64 one character past its most"
@@ -667,7 +667,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "attachments with an item base64 at its most"
@@ -681,7 +681,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item base64 a number"
@@ -694,7 +694,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item media_type left out"
@@ -708,7 +708,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item media_type null"
@@ -722,7 +722,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item media_type empty"
@@ -736,7 +736,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item media_type one character past its most"
@@ -750,7 +750,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "attachments with an item media_type at its most"
@@ -764,7 +764,7 @@
                 "name": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item media_type a number"
@@ -777,7 +777,7 @@
                 "media_type": "a"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item name left out"
@@ -791,7 +791,7 @@
                 "name": null
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item name null"
@@ -805,7 +805,7 @@
                 "name": ""
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item name empty"
@@ -819,7 +819,7 @@
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item name one character past its most"
@@ -833,7 +833,7 @@
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "attachments with an item name at its most"
@@ -847,7 +847,7 @@
                 "name": 1
               }
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item name a number"
@@ -857,7 +857,7 @@
             "attachments": [
               "x"
             ],
-            "body": ""
+            "body": "a"
           },
           "expect": "refused",
           "why": "attachments with an item a text"
@@ -878,7 +878,7 @@
           "args": {
             "body": ""
           },
-          "expect": "accepted",
+          "expect": "refused",
           "why": "body empty"
         },
         {
@@ -914,14 +914,14 @@
         },
         {
           "args": {
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "pointing left out"
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": null
           },
           "expect": "refused",
@@ -929,7 +929,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -941,7 +941,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": [
               {
                 "$repeat": [
@@ -989,7 +989,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "revision": 0
             }
@@ -999,7 +999,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": null,
               "revision": 0
@@ -1010,7 +1010,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0
@@ -1021,7 +1021,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": {
                 "$repeat": [
@@ -1039,7 +1039,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": {},
               "revision": 0
@@ -1050,7 +1050,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [
                 ""
@@ -1063,7 +1063,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1076,7 +1076,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [
                 "bracketaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -1089,7 +1089,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [
                 1
@@ -1102,7 +1102,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0
@@ -1113,7 +1113,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": null,
@@ -1125,7 +1125,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1139,7 +1139,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": [
@@ -1175,7 +1175,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -1187,7 +1187,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1201,7 +1201,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1215,7 +1215,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1229,7 +1229,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1243,7 +1243,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1257,7 +1257,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -1269,7 +1269,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1283,7 +1283,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1297,7 +1297,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1311,7 +1311,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1325,7 +1325,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1339,7 +1339,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -1351,7 +1351,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1365,7 +1365,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1379,7 +1379,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1393,7 +1393,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1407,7 +1407,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1421,7 +1421,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -1433,7 +1433,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1447,7 +1447,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1466,7 +1466,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1484,7 +1484,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1501,7 +1501,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1519,7 +1519,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1537,7 +1537,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1555,7 +1555,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1573,7 +1573,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1591,7 +1591,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1608,7 +1608,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1626,7 +1626,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1644,7 +1644,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1662,7 +1662,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1680,7 +1680,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1698,7 +1698,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1715,7 +1715,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1733,7 +1733,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1751,7 +1751,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1769,7 +1769,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1787,7 +1787,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1805,7 +1805,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1819,7 +1819,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -1831,7 +1831,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1845,7 +1845,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1859,7 +1859,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1873,7 +1873,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1887,7 +1887,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1901,7 +1901,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -1913,7 +1913,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1927,7 +1927,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1946,7 +1946,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1964,7 +1964,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1981,7 +1981,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -1999,7 +1999,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2017,7 +2017,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2035,7 +2035,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2053,7 +2053,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2071,7 +2071,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2088,7 +2088,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2106,7 +2106,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2124,7 +2124,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2142,7 +2142,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2160,7 +2160,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2178,7 +2178,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2195,7 +2195,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2213,7 +2213,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2231,7 +2231,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2249,7 +2249,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2267,7 +2267,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2285,7 +2285,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2299,7 +2299,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -2311,7 +2311,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2325,7 +2325,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2343,7 +2343,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2360,7 +2360,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2376,7 +2376,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2393,7 +2393,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2410,7 +2410,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2427,7 +2427,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2446,7 +2446,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2462,7 +2462,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2479,7 +2479,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2496,7 +2496,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2513,7 +2513,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2530,7 +2530,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2547,7 +2547,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2561,7 +2561,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {},
@@ -2573,7 +2573,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2587,7 +2587,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2606,7 +2606,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2624,7 +2624,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2641,7 +2641,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2659,7 +2659,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2677,7 +2677,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2695,7 +2695,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2713,7 +2713,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2731,7 +2731,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2748,7 +2748,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2766,7 +2766,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2784,7 +2784,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2802,7 +2802,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2820,7 +2820,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2838,7 +2838,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2855,7 +2855,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2873,7 +2873,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2891,7 +2891,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2909,7 +2909,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2927,7 +2927,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2945,7 +2945,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": {
@@ -2959,7 +2959,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "pick": "x",
@@ -2971,7 +2971,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": []
             }
@@ -2981,7 +2981,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": null
@@ -2992,7 +2992,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": -1
@@ -3003,7 +3003,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 9007199254740992
@@ -3014,7 +3014,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0.5
@@ -3025,7 +3025,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": "0"
@@ -3036,7 +3036,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0
@@ -3047,7 +3047,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3059,7 +3059,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3071,7 +3071,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3083,7 +3083,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3095,7 +3095,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3107,7 +3107,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0
@@ -3118,7 +3118,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3130,7 +3130,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3146,7 +3146,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3161,7 +3161,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3175,7 +3175,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3190,7 +3190,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3205,7 +3205,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3220,7 +3220,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3235,7 +3235,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3250,7 +3250,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3264,7 +3264,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3279,7 +3279,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3294,7 +3294,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3309,7 +3309,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3324,7 +3324,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3339,7 +3339,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": {
               "nodes": [],
               "revision": 0,
@@ -3351,7 +3351,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "pointing": "x"
           },
           "expect": "refused",
@@ -3359,14 +3359,14 @@
         },
         {
           "args": {
-            "body": ""
+            "body": "a"
           },
           "expect": "accepted",
           "why": "thread left out"
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "thread": null
           },
           "expect": "refused",
@@ -3374,7 +3374,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "thread": ""
           },
           "expect": "refused",
@@ -3382,7 +3382,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
@@ -3390,7 +3390,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798a"
           },
           "expect": "refused",
@@ -3398,7 +3398,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "thread": "x"
           },
           "expect": "refused",
@@ -3406,7 +3406,7 @@
         },
         {
           "args": {
-            "body": "",
+            "body": "a",
             "thread": 1
           },
           "expect": "refused",
@@ -3425,6 +3425,42 @@
           },
           "expect": "accepted",
           "why": "a file can be sent without words"
+        },
+        {
+          "args": {
+            "body": "﻿​"
+          },
+          "expect": "refused",
+          "why": "only invisible characters and no attachments"
+        },
+        {
+          "args": {
+            "attachments": [],
+            "body": " \n\t"
+          },
+          "expect": "refused",
+          "why": "only white space and an empty attachment list"
+        },
+        {
+          "args": {
+            "attachments": [
+              {
+                "base64": "aGk=",
+                "media_type": "text/plain",
+                "name": "hello.txt"
+              }
+            ],
+            "body": "﻿"
+          },
+          "expect": "accepted",
+          "why": "invisible characters beside a file are no words"
+        },
+        {
+          "args": {
+            "body": "﻿hello"
+          },
+          "expect": "accepted",
+          "why": "visible words still count between invisible characters"
         },
         {
           "args": {
