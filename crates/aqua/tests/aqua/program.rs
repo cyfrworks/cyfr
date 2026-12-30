@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
@@ -14,7 +15,7 @@ use prima::ScopeSet;
 use sanctum::testing::person;
 use serde_json::{Value, json};
 
-use super::turns::{Home, home_with_programs, lines, me, raw};
+use super::turns::{Home, home_with_programs, lines, me, raw, unanswered};
 
 const COMMAND: &str = "cyfr-claude-code";
 
@@ -185,6 +186,60 @@ fn lists_notes() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'stati
 /// What `me` reads last in `thread`.
 async fn last(home: &Home, thread: prima::ThreadId) -> String {
     home.read(me(), thread).await.pop().unwrap().1
+}
+
+/// A program that cannot answer says why in its driver's own closed words,
+/// and its person is told that, and nothing the program wrote.
+#[tokio::test]
+async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_signed_in() {
+    let refused = |told: &Value, how: &str, is: &str| {
+        let mut refused = FakeBrain::refuses(&told["id"], "not done", "sk-secret");
+        refused[how] = is.into();
+        vec![refused]
+    };
+    let failed = |told: &Value, kind: &str| {
+        let id = &told["id"];
+        vec![
+            json!({ "t": "accepted", "id": id }),
+            json!({ "t": "error", "type": kind, "message": "sk-secret" }),
+            json!({ "t": "idle", "answered": [id], "stop": "error" }),
+        ]
+    };
+    for (how, is, why) in [
+        ("program", "missing", Unanswered::ProgramNotReady),
+        ("account", "signed_out", Unanswered::ProgramSignedOut),
+        ("", "authentication", Unanswered::ProgramSignedOut),
+        ("", "usage_limited", Unanswered::ToldToWait),
+        ("", "unknown_model", Unanswered::ModelUnknown),
+        ("", "provider_error", Unanswered::ProgramFailed),
+    ] {
+        let script = move |told: &Value| {
+            (told["t"] == "post").then(|| match how {
+                "" => failed(told, is),
+                how => refused(told, how, is),
+            })
+        };
+        let (home, _, _service) = thinking(script).await;
+        let thread = home.say("k1", "Hello.").await;
+        home.carry().await;
+        assert_eq!(last(&home, thread).await, "Failed", "{is}");
+        assert_eq!(unanswered(&home, thread).await, Some(why), "{is}");
+    }
+}
+
+/// One that is taken away leaves an Aqua that has nothing to think with.
+#[tokio::test]
+async fn a_program_that_is_not_there_is_said_to_be_missing() {
+    let (home, _, _service) = thinking(|_| None).await;
+    let with = json!({ "name": "aqua", "brain": { "program": { "name": "another" } } });
+    let caller = person(me());
+    let call = home.sanctum.gate();
+    let call = call.admit::<CrewSet>(&caller, raw(&with, "c2")).await;
+    CrewHandlers::set(&*home.aqua, call.unwrap()).await.unwrap();
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::ProgramMissing));
 }
 
 fn card() -> prima::CardId {

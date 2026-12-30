@@ -775,10 +775,15 @@ impl Engine {
             };
             match told {
                 Err(why) => return failed(why),
-                Ok(told) if told.iter().any(|it| matches!(it, BrainPosted::Refused(_))) => {
-                    return failed(UNREADABLE);
+                Ok(told) => {
+                    let no = told.into_iter().find_map(|it| match it {
+                        BrainPosted::Refused(why) => Some(why.how),
+                        BrainPosted::Taken | BrainPosted::Later => None,
+                    });
+                    if let Some(no) = no {
+                        return failed(brain::not_taken(&no));
+                    }
                 }
-                Ok(_) => {}
             }
             mind.began = None;
             mind.at = Some(Thinking {

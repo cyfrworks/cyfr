@@ -321,6 +321,52 @@ $defs:
     properties:
       id: { $ref: "#/$defs/TurnId" }
       state: { type: string, enum: [working, waiting, answered, stopped, failed] }
+      # Of one that failed, and of no other.
+      why: { $ref: "#/$defs/Unanswered" }
+  # Why somebody's Aqua gave no answer. It thinks with a model, asked through
+  # a reagent that sends a provider its key, or with a program.
+  Unanswered:
+    type: string
+    enum:
+      # There is no key here for the model.
+      - key_missing
+      # The provider did not take the key.
+      - key_refused
+      # The provider, or the program, has no such model.
+      - model_unknown
+      # The provider, or the program, did not take what it was asked.
+      - not_taken
+      # Too much was asked of the provider for now.
+      - told_to_wait
+      # The provider did not answer.
+      - provider_silent
+      # The answer was empty, or could not be read.
+      - nothing_said
+      # The reagent that asks the model is not here, or not switched on.
+      - reagent_missing
+      # There is no such program, or it is none to think with.
+      - program_missing
+      # The program is not installed, or not in a version that works.
+      - program_not_ready
+      - program_signed_out
+      # The program could not go on.
+      - program_failed
+      # Nobody knows whether the program was asked.
+      - program_unsure
+      # Something needed leave, and nobody was there to give it.
+      - nobody_allowed
+      # The run that asked the model was stopped.
+      - run_stopped
+      # The home's disk is nearly full.
+      - no_room
+      # The home can run nothing just now.
+      - nothing_runs
+      # It asked its brain, or called tools, as often as one answer may.
+      - spent
+      # It took longer than one answer may.
+      - too_long
+      # It is the home's fault.
+      - fault
   PlacedCard:
     type: object
     additionalProperties: false

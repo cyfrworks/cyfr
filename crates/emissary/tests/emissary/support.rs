@@ -286,6 +286,11 @@ impl Thread {
         self.say(json!({ "turn": { "id": TURN, "state": state } }))
     }
 
+    /// The turn came to no answer, for the reason `why`.
+    pub fn fails(&self, why: &str) -> u64 {
+        self.say(json!({ "turn": { "id": TURN, "state": "failed", "why": why } }))
+    }
+
     /// Sends the first `gone` of what was said no more.
     pub fn forgets(&self, gone: u64) {
         self.gone.store(gone, Ordering::Relaxed);

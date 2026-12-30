@@ -288,6 +288,8 @@ Terminal `Ended(_)` states are absorbing and accept no further transitions. An u
 
 **Ending a turn begins nothing.** `thread.stop` only takes away (`reduces_authority: true`), so neither a spent allowance nor a depleted disk refuses it. It, `aqua.standing`, `aqua.seat`, and the engine giving a turn up all end a turn on Arca's `Control` lane and start none. `aqua.next` then begins what the thread holds next—a turn whose card was settled meanwhile, or what was said and is not answered—on the `Normal` lane, which waits while the disk is depleted. What was said before a person's stop begins no turn; it is told to the turn that answers what they say next. A step that lands an answer begins the next turn in its own commit.
 
+**A turn that fails says why.** `thread.events` carries, with `failed`, one of the closed reasons of `Unanswered` in `contracts/catalog/thread.yaml`. `crates/aqua/src/unanswered.rs` alone reads it from how the turn ended; the words of a provider, a program, or a reagent are in none of them. Prism holds one entry for each, with what its person can do next (`web/prism/app/src/unanswered.ts`), and a chat is told it in the same words.
+
 ### 4.5 Crash recovery
 
 When a home starts up, each own thread whose turn is non-terminal receives `Recovered(steps)`. Any `done` step is replayed into state without re-executing its side effect. Any replay-safe `pending` step—a read, a message post with its idempotency key, or a brain call—is executed again under the same key. Every other `pending` step, except a `canvas.apply` (below), is marked `uncertain`: the brain is told the outcome is unknown, and the action is never repeated silently.

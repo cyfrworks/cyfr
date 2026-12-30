@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
-use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
+use aqua::ops::thread::{Author, ThreadEvent, TurnChange, Unanswered};
 use aqua::ops::{
     MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
     ThreadStopAnswer,
@@ -890,6 +890,23 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     }
 }
 
+/// Why the last turn of `thread` gave no answer, as `me` is told.
+pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswered> {
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let mut last = None;
+    loop {
+        let mut next: BoxFuture<'_, _> = Box::pin(events.next());
+        match until_it_waits(&mut next).await {
+            Some(Some(event)) => {
+                if let ThreadEvent::Turn(turn) = event.data {
+                    last = turn.why;
+                }
+            }
+            Some(None) | None => return last,
+        }
+    }
+}
+
 /// Every turn of `thread`, in the order `me` reads them.
 pub(crate) async fn turns_of(home: &Home, thread: ThreadId) -> Vec<TurnId> {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
@@ -1511,21 +1528,71 @@ async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
 
 #[tokio::test]
 async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
-    const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
-    let declined = json!({ "err": { "kind": "rate-limited", "message": "sk-secret" } });
+    let refused = |class, reason| Refusal::new(class, Reason::new(reason), "sk-secret");
+    let failed = |class, reason| Ok(RunState::Ended(RunEnd::Failed(refused(class, reason))));
+    let declined = |kind: &str| {
+        let declined = json!({ "err": { "kind": kind, "message": "sk-secret" } });
+        ended(&declined)
+    };
     let failures = [
-        ended(&declined),
-        Ok(RunState::Ended(RunEnd::Failed(WHY))),
-        Ok(RunState::Ended(RunEnd::Lapsed)),
-        Err(WHY),
+        (declined("secret-denied"), Unanswered::KeyMissing),
+        (declined("authentication"), Unanswered::KeyRefused),
+        (declined("unknown-model"), Unanswered::ModelUnknown),
+        (declined("invalid-request"), Unanswered::NotTaken),
+        (declined("rate-limited"), Unanswered::ToldToWait),
+        (declined("overloaded"), Unanswered::ProviderSilent),
+        (declined("no such kind"), Unanswered::NothingSaid),
+        (ended(&says(" ")), Unanswered::NothingSaid),
+        (
+            Ok(RunState::Ended(RunEnd::Lapsed)),
+            Unanswered::NobodyAllowed,
+        ),
+        (Ok(RunState::Ended(RunEnd::Stopped)), Unanswered::RunStopped),
+        (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
+        (failed(Class::Internal, "test"), Unanswered::Fault),
+        (
+            Err(refused(Class::NotFound, "entry_not_found")),
+            Unanswered::ReagentMissing,
+        ),
     ];
-    for failure in failures {
+    for (failure, why) in failures {
         let home = home(Scripted::default().then(failure));
         let thread = home.say("k1", "Hi").await;
         home.carry().await;
         let read = lines([(1, "person: Hi"), (3, "Failed")]);
-        assert_eq!(home.read(me(), thread).await, read);
+        assert_eq!(home.read(me(), thread).await, read, "{why:?}");
+        assert_eq!(unanswered(&home, thread).await, Some(why));
     }
+}
+
+/// One answer takes so many steps and so long, and no more: its person is
+/// told which it was. Of a turn that answered no reason is told.
+#[tokio::test]
+async fn a_turn_that_is_spent_or_takes_too_long_says_so() {
+    let mut script = Scripted::default();
+    for _ in 0..16 {
+        script = script.then(ended(&calls("rm-rf", "{}")));
+    }
+    let home = home(script.then(ended(&says("Hello."))));
+    let thread = home.say("k1", "Hi").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::Spent));
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, None);
+
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default(), parts, None);
+    let thread = home.say("k1", "Hi").await;
+    clock.advance_ms(61 * 60 * 1_000);
+    home.carry().await;
+    // Their session is over by then as well, and they read it in this one.
+    clock.set_back_ms(61 * 60 * 1_000);
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooLong));
 }
 
 #[tokio::test]

@@ -100,9 +100,12 @@ export type Title = string;
 export interface TurnChange {
   id: TurnId;
   state: "working" | "waiting" | "answered" | "stopped" | "failed";
+  why?: Unanswered;
 }
 
 export type TurnId = string;
+
+export type Unanswered = "key_missing" | "key_refused" | "model_unknown" | "not_taken" | "told_to_wait" | "provider_silent" | "nothing_said" | "reagent_missing" | "program_missing" | "program_not_ready" | "program_signed_out" | "program_failed" | "program_unsure" | "nobody_allowed" | "run_stopped" | "no_room" | "nothing_runs" | "spent" | "too_long" | "fault";
 
 export interface Operations {
   "thread.create": { args: ThreadCreateArgs; answer: ThreadCreateAnswer };
