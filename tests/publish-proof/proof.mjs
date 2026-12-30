@@ -12,6 +12,7 @@
 // their signing key and runs the lines a page prints.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 
 import { createAccount, passkeys, setUp, usePasskey } from "../browser/account.mjs";
@@ -75,9 +76,9 @@ async function goes(page, ...labels) {
   for (const label of labels) await presses(app(page), label);
 }
 
-/** What the kernel says in its own form, once it says something: its heading and its first sentence. */
+/** What the kernel says in its own form, once it says how something ended, and not that it is at work: its heading and its first sentence. */
 async function said(page, { timeoutMs = 60_000 } = {}) {
-  const form = page.locator("dialog.form[open]");
+  const form = page.locator("dialog.form[open]:not([aria-busy])");
   await form.waitFor({ timeout: timeoutMs });
   const [title, ...rest] = await form.locator("h2, p").allInnerTexts();
   return [title, rest.filter(Boolean)[0] ?? ""];
@@ -130,7 +131,10 @@ async function main(browser) {
     await presses(add, "Use a registry");
     const signed = await signs(page, keys, home, pictured);
     assert.match(signed.shown, /registry\.run\.test/);
-    await goes(page, "Settings", "Registries");
+    // It is said to be done, over the page that was left to sign, which has it by then.
+    assert.deepEqual(await said(page), ["Use a registry", "It is used from now on."]);
+    if (pictured) await pictures(page, `${pictured}-used`);
+    await presses(page.locator("dialog.form[open]"), "Close");
     await app(page).locator(".row").filter({ hasText: REGISTRY }).first().waitFor({ timeout: 30_000 });
   };
   /** Holds the namespace `proof` to the key `signer` at the home `page` shows, or to none. */
@@ -146,10 +150,15 @@ async function main(browser) {
     await fills(place, { Namespace: "proof", Registry: REGISTRY, "Public key that has to have signed it, if any": signer });
     if (pictured) await pictures(page, pictured);
     await presses(place, "Choose where a namespace comes from");
+    // The form closes once the home has it: a namespace that was held to another key reads the same before and after.
+    await waitFor(async () => ((await place.evaluate((made) => made.open).catch(() => false)) ? null : true), { timeoutMs: 30_000, stepMs: 100, what: "the namespace's key at the home" });
     await held.filter({ hasText: "Signed" }).first().waitFor({ timeout: 30_000 });
   };
-  /** What cyfr.run answers anybody who asks for the release `version` of `r:proof.NAME`. */
-  const released = async (name, version) => (await askHome(REG, `/v2/proof/r/${name}/manifests/${version}`, { accept: "application/vnd.oci.image.manifest.v1+json" })).status;
+  /** What cyfr.run answers anybody who asks for the release `version` of `r:proof.NAME`: whether it has one, and the digest of the very bytes it hands out for it. */
+  const released = async (name, version) => {
+    const { status, body } = await askHome(REG, `/v2/proof/r/${name}/manifests/${version}`, { accept: "application/vnd.oci.image.manifest.v1+json" });
+    return status === 200 ? `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}` : status;
+  };
 
   // account
   for (const [who, name] of [[author, "proof"], [reader, "reader"]]) {
@@ -267,17 +276,20 @@ async function main(browser) {
   for (const fact of ["r:proof.http", REGISTRY, digest, "Signed no"]) assert.ok(plain.shown.includes(fact), `${fact} in ${plain.shown}`);
   assert.equal(plain.ended[0], "The version is public");
   assert.ok(plain.ended[1].includes(digest) && plain.ended[1].startsWith("You sent no signature this time."), plain.ended[1]);
-  assert.equal(await released("http", versionOf(plain)), 200);
+  // What anybody gets there is what was signed for, byte for byte.
+  assert.equal(await released("http", versionOf(plain)), digest);
   step("unsigned: a copy of a reagent is published under the name, to the digest the button and the card both said, and the kernel says how it ended");
 
   // signed
-  const { public: signer } = await ask({ op: "signing_key" });
+  const { public: signer } = await ask({ op: "signing_key", whose: "publisher" });
   await holds(page, signer, "namespace-form");
   await copies("openai");
   await presses(app(page), "Publish this");
   const signature = app(page).locator('textarea[aria-label="Signature"]');
   await signature.waitFor({ timeout: 30_000 });
   const lines = (await app(page).locator(".code pre").innerText()).trim();
+  // It says where the tool comes from and how its key is made, for whoever has neither.
+  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub for whoever holds this namespace to it\./);
   await pictures(page, "signing-step");
   const { bundle } = await ask({ op: "sign", lines });
   await signature.fill(bundle);
@@ -285,7 +297,7 @@ async function main(browser) {
   assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with your signature beside it\./);
   assert.ok(sealed.shown.includes("Signed yes"), sealed.shown);
   assert.equal(sealed.ended[0], "Published, signed");
-  assert.equal(await released("openai", versionOf(sealed)), 200);
+  assert.equal(await released("openai", versionOf(sealed)), /as (sha256:[0-9a-f]{64})/.exec(sealed.says)[1]);
   step("signed: the namespace is held to a key, the release is signed with cosign by the two lines the page prints, and it is published with its signature");
 
   // pull
@@ -303,12 +315,21 @@ async function main(browser) {
     await fills(get, { Entry: `r:proof.${name}:${version}` });
     const before = (await get.innerText()).replace(/\s+/g, " ");
     await presses(get, "Get an entry from a registry");
+    // It ends with the page's word that it is there, or with the form's why it is not.
+    const came = app(there).getByText(`You have r:proof.${name} ${version} now.`);
+    const says = async () => ((await get.evaluate((made) => made.open).catch(() => false)) ? (await get.innerText().catch(() => before)).replace(/\s+/g, " ") : before);
+    await waitFor(async () => ((await came.count()) > 0 || (await says()) !== before ? true : null), { timeoutMs: 60_000, stepMs: 200, what: `an answer about r:proof.${name}` });
+    if ((await came.count()) === 0) return { has: false, says: await says() };
     // Among what is installed, and not among what the registry offers.
-    const got = app(there).locator(".row").filter({ hasText: `r:proof.${name}` }).filter({ has: app(there).locator("button", { hasText: exactly("Details") }) });
-    const says = async () => (await get.innerText().catch(() => before)).replace(/\s+/g, " ");
-    await waitFor(async () => ((await got.count()) > 0 || (await says()) !== before ? true : null), { timeoutMs: 60_000, stepMs: 200, what: `an answer about r:proof.${name}` });
-    return { has: (await got.count()) > 0, says: await says() };
+    await app(there).locator(".row").filter({ hasText: `r:proof.${name}` }).filter({ has: app(there).locator("button", { hasText: exactly("Details") }) }).first().waitFor({ timeout: 30_000 });
+    return { has: true, says: await came.innerText() };
   };
+  // Held to somebody else's key: the release is signed, and not by that one.
+  const { public: others } = await ask({ op: "signing_key", whose: "another" });
+  await holds(there, others);
+  const forged = await gets("openai", versionOf(sealed));
+  assert.equal(forged.has, false, forged.says);
+  assert.match(forged.says, /This is not signed by the key its namespace is held to, and was not kept\./);
   // Held to the publisher's key: the signed release is let in, and the unsigned one is not.
   await holds(there, signer);
   const verified = await gets("openai", versionOf(sealed));
@@ -322,7 +343,7 @@ async function main(browser) {
   const fetched = await gets("http", versionOf(plain));
   assert.equal(fetched.has, true, fetched.says);
   await pictures(there, "pulled");
-  step("pull: another home gets the signed release where it holds the namespace to the publisher's key, is refused the unsigned one, and gets that once it holds the namespace to none");
+  step("pull: another home is refused the signed release where it holds the namespace to another key, gets it where it holds it to the publisher's, is refused the unsigned one, and gets that once it holds the namespace to none");
 
   // end
   await page.goto(`${REG.origin}/account/publishing`);
@@ -343,6 +364,8 @@ async function main(browser) {
   await copies("openrouter");
   const late = await publishes("ended");
   assert.equal(late.ended[0], "That was not done", late.ended[1]);
+  // The refusal of a key that is no more, and of nothing else that keeps a release from going out.
+  assert.match(late.ended[1], /^The registry did not let this credential publish this here\. A publishing key is for one namespace and may have been ended/);
   assert.equal(await released("openrouter", versionOf(late)), 404);
   step(`end: the key is ended at /account/publishing, and the next publication is refused: ${JSON.stringify(late.ended[1])}`);
 }

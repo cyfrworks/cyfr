@@ -230,6 +230,7 @@ export function entry(ground: Ground, named: string): View {
       waits = { digest, field };
       signing.replaceChildren(
         el("p", { role: "status" }, says),
+        el("p", {}, el("code", {}, "cosign"), " comes from sigstore.dev, and ", el("code", {}, "cosign generate-key-pair"), " makes cosign.key, and cosign.pub for whoever holds this namespace to it."),
         el("p", {}, "The release’s digest, which is what you sign: ", el("code", {}, digest)),
         el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
         el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),

@@ -125,13 +125,16 @@ for name in a b; do server_start "$WORK/$name"; done
 # line the page printed is this.
 SIGNING="$WORK/signing"
 mkdir -p "$SIGNING"
-cosign() {
+cosign_in() {
+  local folder="$1"
+  shift
   docker run --rm --name "$RUN-cosign" --network none --user "$(id -u):$(id -g)" --env COSIGN_PASSWORD= --env HOME=/tmp \
-    --volume "$SIGNING:/signing" --workdir /signing "$COSIGN_IMAGE" "$@"
+    --volume "$folder:/signing" --workdir /signing "$COSIGN_IMAGE" "$@"
 }
+cosign() { cosign_in "$SIGNING" "$@"; }
 
 answer_ask() {
-  local op cell lines
+  local op cell lines folder
   op="$(asked "$1" op)"
   case "$op" in
     setup_token)
@@ -139,11 +142,18 @@ answer_ask() {
       [[ "$cell" =~ ^[ab]$ ]] || fail "the proof asked for a setup link of no home here"
       proof_setup_token "$WORK/$cell"
       ;;
-    # A key pair of the publisher's own, made outside CYFR. Its public half is
-    # what whoever pulls holds the namespace to.
+    # A key pair made outside CYFR: the publisher's own, whose public half is
+    # what whoever pulls holds the namespace to, or somebody else's, which
+    # signs nothing here.
     signing_key)
-      (cd "$SIGNING" && cosign generate-key-pair >"$WORK/cosign-key.log" 2>&1) || fail "cosign made no key pair: $(tail -n 3 "$WORK/cosign-key.log")"
-      ANSWER="$(python3 -I -c 'import json, sys; print(json.dumps({"public": open(sys.argv[1]).read()}))' "$SIGNING/cosign.pub")"
+      case "$(asked "$1" whose)" in
+        publisher) folder="$SIGNING" ;;
+        another) folder="$WORK/another-key" ;;
+        *) fail "the proof asked for a key of nobody here" ;;
+      esac
+      mkdir -p "$folder"
+      cosign_in "$folder" generate-key-pair >"$WORK/cosign-key.log" 2>&1 || fail "cosign made no key pair: $(tail -n 3 "$WORK/cosign-key.log")"
+      ANSWER="$(python3 -I -c 'import json, sys; print(json.dumps({"public": open(sys.argv[1]).read()}))' "$folder/cosign.pub")"
       ;;
     # The lines the page printed, run as they are.
     sign)

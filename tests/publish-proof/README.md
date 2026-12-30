@@ -39,10 +39,10 @@ not.
 | `account` | `@proof` and `@reader` are made at cyfr.run's pages |
 | `key` | at `/account/publishing`, `@proof`'s person uses their passkey, names a key and makes it. It is shown once, as `cyfr_pt_…` |
 | `settings` | at A, in Settings: the key is stored as a registry login that is a publishing key, for `registry.run.test`, and the registry is used with it. Each is signed for on the kernel's card, with the passkey on the account's page, and back |
-| `unsigned` | a copy of the reagent `http` is made as `r:proof.http`. *Publish this* says where it goes and its digest. The second press raises the card, which says the entry, the registry, that digest and "Signed no". Back from signing, the kernel says "The version is public" and "You sent no signature this time". cyfr.run answers anybody for that version |
-| `signed` | the namespace `proof` is held to a public key that `cosign generate-key-pair` made. A copy of `openai` shows the digest and two lines; `run.sh` runs them, and what `release.sigstore.json` holds is pasted. The card says "Signed yes", and the kernel "Published, signed" |
-| `pull` | at B, held to that key: the signed release is got, and the unsigned one is refused as not signed. Held to no key, B gets the unsigned one too |
-| `end` | at `/account/publishing` the key is ended, with the passkey. A copy of `openrouter` is then signed for at A and refused, in a publisher's words, and cyfr.run has no such version |
+| `unsigned` | a copy of the reagent `http` is made as `r:proof.http`. *Publish this* says where it goes and its digest. The second press raises the card, which says the entry, the registry, that digest and "Signed no". Back from signing, the kernel says "The version is public" and "You sent no signature this time". What cyfr.run hands anybody for that version hashes to that digest |
+| `signed` | the namespace `proof` is held to a public key that `cosign generate-key-pair` made. A copy of `openai` shows the digest, where `cosign` comes from and two lines; `run.sh` runs them, and what `release.sigstore.json` holds is pasted. The card says "Signed yes", and the kernel "Published, signed". What cyfr.run hands out hashes to the digest that was signed |
+| `pull` | at B, held to a key that `cosign` made for somebody else: the signed release is refused as not signed by that key. Held to the publisher's: it is got, the page says so, and the unsigned one is refused as not signed. Held to no key, B gets the unsigned one too |
+| `end` | at `/account/publishing` the key is ended, with the passkey. A copy of `openrouter` is then signed for at A and refused in a publisher's words, as by a key that may have been ended and for no other reason, and cyfr.run has no such version |
 
 ## The pictures
 
