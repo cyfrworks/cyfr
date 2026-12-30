@@ -478,7 +478,7 @@ async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
     let rows = Rows::new().await;
     let gate = rows.sanctum.gate();
     let me = testing::person(rows.owner);
-    let refused = gate.admit::<VaultPut>(&me, raw(put("oauth"))).await;
+    let refused = gate.admit::<VaultPut>(&me, raw(entered("oauth"))).await;
     let refused = refused.map(drop).unwrap_err();
     assert_eq!(refused.stage(), Stage::Shaped);
 }
