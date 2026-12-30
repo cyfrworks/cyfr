@@ -845,6 +845,8 @@ summary::-webkit-details-marker { display: none; }
 .log { max-height: 24rem; }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
+/* A page's head stands over what is brought into view. */
+.file-preview { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
 .file-preview img { display: block; border: 1px solid var(--border-default); }
 .file-preview pre { max-height: 24rem; }
 .back-link { justify-self: start; font-size: 13px; color: var(--ink-secondary); }

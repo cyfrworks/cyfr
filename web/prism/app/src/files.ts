@@ -8,7 +8,7 @@ import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
-import { drawn } from "./markdown.ts";
+import { type Asks, drawn } from "./markdown.ts";
 import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
 
 /** Where a person's files begin. */
@@ -96,6 +96,18 @@ async function write({ kernel }: Ground, path: string, from: ArrayBuffer): Promi
   return true;
 }
 
+/** What `whole`, the bytes of the file at `path`, looks like: its picture, its Markdown or its text. */
+export function preview(whole: Uint8Array<ArrayBuffer>, path: string, pictures: Pictures, asks: Asks): HTMLElement[] {
+  const type = pictureType(path);
+  if (type) return [pictures.show(whole, type, nameOf(path))];
+  const text = textOf(whole);
+  if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows.")];
+  if (!/\.(?:md|markdown)$/i.test(path)) return [el("pre", {}, text)];
+  // What a text says of itself before it begins is settings, and no Markdown.
+  const [head = "", settings] = /^---\r?\n(?=[\w-]+:)([^]*?)\r?\n---(?:\r?\n|$)/.exec(text) ?? [];
+  return [...(settings === undefined ? [] : [el("pre", {}, settings)]), el("div", { class: "markdown" }, ...drawn(text.slice(head.length), asks))];
+}
+
 /** A file on the screen: its picture, its Markdown or its text. */
 function file(ground: Ground, path: string): View {
   const { kernel, go } = ground;
@@ -118,16 +130,8 @@ function file(ground: Ground, path: string): View {
       parts.push("text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64));
       from = next;
     }
-    shown.replaceChildren(...draw(joined(parts)));
+    shown.replaceChildren(...preview(joined(parts), path, pictures, ground.asks));
   };
-  function draw(whole: Uint8Array<ArrayBuffer>): HTMLElement[] {
-    const type = pictureType(path);
-    if (type) return [pictures.show(whole, type, nameOf(path))];
-    const text = textOf(whole);
-    if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows. Download it to open it elsewhere.")];
-    if (/\.(?:md|markdown)$/i.test(path)) return [el("div", { class: "markdown" }, ...drawn(text, ground.asks))];
-    return [el("pre", {}, text)];
-  }
   page.actions(
     button("Its folder", () => go({ page: "files", path: parentOf(path) }), { class: "back-link" }),
     button("Download", () => page.does(() => kernel.download({ kind: "file", path })), { class: "primary" }),
