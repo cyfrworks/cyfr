@@ -749,6 +749,42 @@ mod tests {
         assert_eq!(refused.unwrap_err(), TOO_LONG);
     }
 
+    #[test]
+    fn model_requests_leave_out_the_oldest_home_exchange_when_full() {
+        let (who, model) = aqua();
+        let mut history = Vec::new();
+        for exchange in 1..=5 {
+            history.push(Message::Note {
+                body: format!("Scheduled trigger {exchange}\n{}", "n".repeat(29_000)),
+            });
+            history.push(Message::Aqua {
+                body: format!("Scheduled reply {exchange}\n{}", "a".repeat(29_000)),
+                calls: Vec::new(),
+            });
+        }
+        history.push(Message::Note {
+            body: "Current webhook trigger".to_owned(),
+        });
+        let asked = looks(BrainRequest {
+            transcript: Transcript(history),
+            tools: ToolList::default(),
+        });
+        let run = run(&asked, &model, &who, &[], Err(Sight::Older)).unwrap();
+        assert!(run.check().is_ok());
+        let input = json::write(run.input.value());
+        assert!(!input.contains("Scheduled trigger 1"));
+        assert!(!input.contains("Scheduled reply 1"));
+        for text in [
+            "Scheduled trigger 2",
+            "Scheduled reply 2",
+            "Current webhook trigger",
+            r#""name":"file-look""#,
+            r#""tool-call-id":"c1""#,
+        ] {
+            assert!(input.contains(text), "model request is missing {text}");
+        }
+    }
+
     /// `asked`, whose turn then looked at a picture.
     fn looks(mut asked: BrainRequest) -> BrainRequest {
         let call = CallId("c1".to_owned());
