@@ -232,7 +232,9 @@ func TestANodeWhoseLocusDoesNotRunIsNotMeasured(t *testing.T) {
 	eventually(t, "it is placed once it does", func() bool { return has.places("home.example", asksPlace)["is"] == "placed" })
 	locus(false)
 	unknown("once its Locus has ended")
-	does(t, k, "node", "drain")
+	if _, said, exit := types(t, k, "node", "drain"); exit != operator.Done {
+		t.Errorf("it is drained with %d: %s", exit, said)
+	}
 	refuses(t, k, "no Locus is seen to run", "node", "drained", id)
 	has.ends(has.terminate)
 	if said := runs.ends(runs.terminate); !strings.Contains(said, "no home is placed on this machine before its Locus runs") {

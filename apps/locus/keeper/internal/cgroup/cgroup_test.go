@@ -663,11 +663,11 @@ func TestAMachinesGroupIsWhereWhoeverHostsHomesCountsIt(t *testing.T) {
 	if v.Keeper != "/"+keeperLeaf {
 		t.Errorf("the keeper's own group is %q", v.Keeper)
 	}
-	tree, err := (&Manager{root: t.TempDir()}).NewTree()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, m := range v.Machines {
+		tree, err := (&Manager{root: t.TempDir()}).NewTree()
+		if err != nil {
+			t.Fatal(err)
+		}
 		groups, _, err := tree.Role(m.Role, 0, m.Floor)
 		if err != nil {
 			t.Fatal(err)
