@@ -1325,12 +1325,13 @@ async fn a_home_that_is_closed_loses_nothing_of_what_another_session_wrote_to_a_
     }
 }
 
-/// A program is asked to go on with a session, and before it does it calls a
-/// new one of another thread the same. Which of the two it goes on with then
-/// nobody knows. The turn has nothing of it and says so, and the next in its
-/// thread begins one anew.
+/// A turn goes on from a card in the session it was in. Before its program
+/// does, it calls a new session of another thread the same: which of the two
+/// it goes on with then nobody knows. The turn has nothing of it and says so,
+/// and the next in its thread begins one anew.
 #[tokio::test]
 async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waited_for_it() {
+    use super::assistant::{asked_on, fires, schedule, workspace};
     let (listens, is_slow) = (listens(), Arc::new(AtomicBool::default()));
     let slow = is_slow.clone();
     let (home, program, service) = thinking(move |told| {
@@ -1341,27 +1342,30 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
         listens(told)
     })
     .await;
-    let thread = home.say("k1", "What do I know?").await;
-    let mut carried = home.carried().unwrap();
-    until_told(&mut carried, &program, ("post", 1)).await;
-    home.stop(me(), thread).await.unwrap();
-    assert_eq!(carried.await, Exit::Done);
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "What do I know?").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, thread, 1).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Waiting");
 
     is_slow.store(true, Ordering::Relaxed);
-    let said = json!({ "body": "Go on.", "thread": thread });
-    home.send(&person(me()), "goes", said).await.unwrap();
-    let mut waits = home.carried().unwrap();
-    until_told(&mut waits, &program, ("start", 2)).await;
+    says_yes(&home).await;
+    let mut goes_on = home.carried().unwrap();
+    until_told(&mut goes_on, &program, ("start", 2)).await;
+    assert_eq!(program.heard("start")[1]["session"], "session-1");
     let resumed = service.until_running(1).await[0].0.clone();
-    let other = super::assistant::workspace(&home).await;
+    let other = home.say("k1", "Hello.").await;
+    home.carry().await;
     hears_of_the_studio(&home, &program, other).await;
 
     let started = json!({ "t": "started", "session": "session-1", "fresh": false, "held": [] });
     FakeBrain::says(&service, &resumed, "", vec![started]);
-    assert_eq!(waits.await, Exit::Done);
-    assert_eq!(last(&home, thread).await, "Failed");
+    assert_eq!(goes_on.await, Exit::Done);
     let turn = *turns_of(&home, thread).await.last().unwrap();
     let said = failed_reason(&home, turn).await;
+    assert_eq!(last(&home, thread).await, "Failed", "{said}");
     assert!(said.contains("lost its place in this thread"), "{said}");
     has_read(&home, turn, &[]).await;
 
