@@ -810,6 +810,35 @@ func TestEveryHomeIsBarredUntilItsRestoreIsDeclared(t *testing.T) {
 	})
 }
 
+// A home that is held and on its way stays after all, and is barred: nobody opens it before
+// its restore is declared, and it may be removed. One that is another node's by now is waited
+// for no more, and stays on its way.
+func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		held := store.Home{ID: "one", Host: host, State: store.Moving, Held: true}
+		b := with(t, []store.Home{held}, lives)
+		to := store.State("")
+		if err := b.node.Reclaim(t.Context(), "one", func(is store.State) error { to = is; return nil }); err != nil || to != store.Barred {
+			t.Errorf("it is written down as %q, %v", to, err)
+		}
+		b.is(store.Barred)
+		b.refused()
+		if declared, _, err := b.node.Unbar(t.Context()); err != nil || len(declared) != 1 {
+			t.Errorf("%v are declared, %v", declared, err)
+		}
+		b.is(store.Closed)
+
+		b = with(t, []store.Home{held}, lives)
+		if err := b.node.Waives(t.Context(), "one"); err != nil {
+			t.Error(err)
+		}
+		b.is(store.Moving)
+		if declared, _, err := b.node.Unbar(t.Context()); !errors.Is(err, ErrNoneHeld) || len(declared) != 0 {
+			t.Errorf("%v are declared, %v", declared, err)
+		}
+	})
+}
+
 // That nothing was declared is no restore of the homes there are, which
 // whoever restored them would take it for.
 func TestWhereNoHomeIsBarredNoneIsDeclared(t *testing.T) {
@@ -868,7 +897,7 @@ func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 		if _, _, err := b.node.Unbar(t.Context(), "six"); !errors.Is(err, errMoving) {
 			t.Errorf("it is declared twice: %v", err)
 		}
-		if err := b.node.Reclaim(t.Context(), "six", func() error { return nil }); err != nil {
+		if err := b.node.Reclaim(t.Context(), "six", func(store.State) error { return nil }); err != nil {
 			t.Error(err)
 		}
 		six.mu.Lock()

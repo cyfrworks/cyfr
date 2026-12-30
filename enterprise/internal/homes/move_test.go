@@ -63,7 +63,7 @@ func TestAHomeThatIsHandedOverOpensForNobody(t *testing.T) {
 		time.Sleep(24 * time.Hour)
 		b.is(store.Moving)
 		b.did()
-		if err := b.node.Reclaim(b.Context(), "one", func() error { return b.rows.write("row closed, and its transfer") }); err != nil {
+		if err := b.node.Reclaim(b.Context(), "one", func(to store.State) error { return b.rows.write("row " + string(to) + ", and its transfer") }); err != nil {
 			t.Error(err)
 		}
 		b.enter().Leave()
@@ -82,7 +82,7 @@ func TestAHomeIsWhereItWasWhereAStepIsNotWritten(t *testing.T) {
 		b.enter().Leave()
 	}, lives)
 	goes(t, store.Moving, settled, func(b bench) {
-		if err := b.node.Reclaim(b.Context(), "one", func() error { return broken }); !errors.Is(err, broken) {
+		if err := b.node.Reclaim(b.Context(), "one", func(store.State) error { return broken }); !errors.Is(err, broken) {
 			t.Errorf("it is reclaimed: %v", err)
 		}
 		b.is(store.Moving)

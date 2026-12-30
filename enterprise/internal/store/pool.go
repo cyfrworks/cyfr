@@ -337,14 +337,15 @@ func whose(tx *sql.Tx, home string) (own bool, has string, err error) {
 
 // isNode fails unless the node has a row: its operator trusts it.
 func isNode(tx *sql.Tx, id string) error {
-	var is bool
-	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ?)", id).Scan(&is); err != nil {
-		return err
-	}
-	if !is {
+	var held bool
+	err := tx.QueryRow("SELECT held FROM nodes WHERE id = ?", id).Scan(&held)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrUntrusted
+	case err == nil && held:
+		return ErrHeld
 	}
-	return nil
+	return err
 }
 
 // Drain is whether this node, as one that runs virtual machines for the group's

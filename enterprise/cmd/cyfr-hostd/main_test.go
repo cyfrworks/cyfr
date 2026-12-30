@@ -350,7 +350,8 @@ func types(t *testing.T, root string, args ...string) (out, said string, exit in
 // beside is what a command says beside what it prints, where it is done: the
 // line that writes it down, where no cyfr-hostd serves that would, and what
 // it tells its operator of what cannot be undone.
-var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there"}
+var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home leaves by", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there",
+	"cyfr-hostd: hostd.db was put back", "cyfr-hostd: trusted again", "cyfr-hostd: no other node is trusted yet", "has to do with no other node before it is started again"}
 
 // does is types, of a command that is done, and that says nothing else.
 func does(t *testing.T, root string, args ...string) string {

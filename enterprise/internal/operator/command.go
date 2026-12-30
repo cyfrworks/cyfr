@@ -53,6 +53,9 @@ type Command struct {
 	JSON bool `json:"json,omitempty"`
 	// OnDisk is of what is on the disk, whatever hostd.db says or whether it reads.
 	OnDisk bool `json:"on_disk,omitempty"`
+	// Null is an answer of paths alone, each ended by a NUL: whatever a path has in it, a
+	// shell hands it on whole.
+	Null bool `json:"null,omitempty"`
 	// Yes is the word of whoever has a home deleted that it is meant, and
 	// Confirm the hostname they typed for it when they were asked.
 	Yes     bool   `json:"yes,omitempty"`
@@ -255,16 +258,18 @@ is gone. Where none serves it says so, and changes nothing.`,
 		name: "node bar", typed: "node bar HOME [HOME ...]", least: 1, most: every, changes: true,
 		does: "hold these homes, whose files are to be put back",
 		more: `Closes the homes and holds each for a restore of its files from a snapshot, while
-the others go on. Nobody opens a barred home, it has no setup link, and it is not
-removed. Put back the folders of those homes, and not hostd.db.
+the others go on. Nobody opens a barred home, and it has no setup link. Put back the
+folders of those homes, and not hostd.db.
 
-The only way out is ` + "`node unbar`" + `, which declares a restore. That signs
+The way out is ` + "`node unbar`" + `, which declares a restore. Where a home's files are lost that
+cannot be, and ` + "`home remove`" + ` takes it away instead. A declared restore signs
 every person of the home out, and suspends their credentials, paired chats,
 schedules, webhooks and feeds until each person turns them on again. Bar a
 home only to restore it.
 
 To restore the whole machine nothing is barred first: whichever cyfr-hostd or
-command opens a hostd.db that was put back finds that out, and holds every home.`,
+command opens a hostd.db that was put back finds that out, says so, and holds every home
+and the trust in every other node.`,
 	},
 	{
 		name: "node unbar", typed: "node unbar [HOME ...]", most: every, changes: true,
@@ -272,13 +277,17 @@ command opens a hostd.db that was put back finds that out, and holds every home.
 		more: `Declares that each home that is held, or each one named, was restored, and lets
 it be opened again. It prints the restore's id for each
 (CYFR_RESTORE_ID=home:restore), and last how many were declared
-(CYFR_RESTORE_DECLARED=). Where there are homes and none is held, it fails.
+(CYFR_RESTORE_DECLARED=). Where there are homes and nothing is held, it fails.
 
 Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
 put back, one too that was on its way to another node: it is on it still, and this
-is run if it stays. Before each of those is declared no home is made, and no other
-node has to do with this one's. A cyfr-hostd that started before that has to be
-started again for it.
+is run if it stays. Held too is the trust in every node that such a hostd.db names: one
+of them may have been trusted no more since the backup. ` + "`node list`" + ` shows them, and
+` + "`node untrust`" + ` takes one out. With no home named, this has the others be trusted again once
+every home is declared, and names them.
+
+Before all of that no home is made, and no other node has to do with this one's. A
+cyfr-hostd that started before has to be started again for it.
 
 A declared restore is run as the home opens next. It signs every person out,
 ends their devices, shares, invitations and setup links, and suspends every
@@ -287,7 +296,7 @@ it on again. That is so whether or not the home's files were changed while it
 was barred, which cyfr-hostd cannot know.`,
 	},
 	{
-		name: "node parts", typed: "node parts [--on-disk] [--json]", asked: true, found: true,
+		name: "node parts", typed: "node parts [--on-disk] [--null | --json]", asked: true, found: true,
 		does: "print the paths a snapshot is made of, once nothing serves the homes",
 		more: `Prints the paths a snapshot of the node is made of: hostd.db and, for each
 home, its folder, its teller's, and what its programs kept. It answers only
@@ -298,7 +307,8 @@ first.
 on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
 beside hostd.db as well, and "-" for each hostname. It is no list for a snapshot.
 
---json prints the same for a program.`,
+--null prints the paths alone, each ended by a NUL, as xargs -0 reads them. A path may have a
+space in it, so nothing else is to be cut into words. --json prints the same for a program.`,
 	},
 	{
 		name: "node identity", typed: "node identity",
@@ -373,13 +383,14 @@ is known by, where it is asked, and what it said last of itself, if it has said
 anything.
 
 STATE is ready, draining (nothing new comes to it) or offline, which is also one that
-has said nothing. MEMORY is how much a home could have there now, RUN and ASLEEP how
+has said nothing. It is held where hostd.db was put back: the node is not trusted before
+` + "`node unbar`" + `. MEMORY is how much a home could have there now, RUN and ASLEEP how
 many virtual machines there are, and DISKS how many it keeps. HEARD is how long
 ago it was asked for that, by this machine's own clock: every 5 seconds by a
 cyfr-hostd that was started with --place, and no home is placed on a node that was not
 heard for 15.
 
---json prints the same for a program: id, public_key, at, state, kvm, capacity_bytes,
+--json prints the same for a program: id, public_key, at, held, state, kvm, capacity_bytes,
 available_bytes, reserved_bytes, cpu_capacity, active_vms, hibernated_vms,
 hibernated_bytes, kept_disks, disk_free_bytes, reported_at in Unix milliseconds or
 null, by the node's own clock, and heard_ms or null.`,
@@ -444,7 +455,8 @@ node that the home was to leave.
 TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. Once
 the home was handed over it is refused, whatever became of the other node: that
 node alone may open the home by then. It takes a cyfr-hostd that serves the
-homes, and object storage that answers.`,
+homes, and object storage that answers. While a restore is under way too: the home is held
+as before then, or, where it was handed over, waited for no more.`,
 	},
 	{
 		name: "standby set", typed: "standby set HOME --to NODE", least: 1, most: 1, to: true, changes: true,
@@ -481,7 +493,10 @@ began may still come to something.
 What the home's programs keep on the node that stands by is the home's, which was
 placed there: it stays, and goes with the home.
 
-It takes a cyfr-hostd that serves the homes, and object storage that answers.`,
+It takes a cyfr-hostd that serves the homes, and object storage that answers. It is done
+while a restore is under way too. Where the files of the home are lost here, have the
+other node take it over first: this is over by that then, and ` + "`home remove`" + ` takes away
+what is here.`,
 	},
 	{
 		name: "standby list", typed: "standby list [--json]", asked: true,
@@ -704,6 +719,7 @@ func Read(args []string) (c Command, root string, err error) {
 	}
 	if about.found {
 		flags.BoolVar(&c.OnDisk, "on-disk", false, "")
+		flags.BoolVar(&c.Null, "null", false, "")
 	}
 	if about.sure {
 		flags.BoolVar(&c.Yes, "yes", false, "")
@@ -816,6 +832,9 @@ func (c Command) check() error {
 	}
 	if c.OnDisk && !about.found {
 		return fmt.Errorf("`%s` is not of what is on the disk", c.Do)
+	}
+	if c.Null && (!about.found || c.JSON) {
+		return fmt.Errorf("`%s` prints no paths alone", c.Do)
 	}
 	if (c.Yes || c.Confirm != "") && !about.sure {
 		return fmt.Errorf("`%s` asks for no word that it is meant", c.Do)

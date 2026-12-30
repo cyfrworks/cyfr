@@ -138,7 +138,8 @@ CREATE TABLE nodes (
 	disk_free_bytes INTEGER NOT NULL CHECK (disk_free_bytes >= 0),
 	state TEXT NOT NULL CHECK (state IN ('ready', 'draining', 'offline')),
 	report_epoch INTEGER NOT NULL CHECK (report_epoch >= 0),
-	reported_at INTEGER NOT NULL CHECK (reported_at >= 0)
+	reported_at INTEGER NOT NULL CHECK (reported_at >= 0),
+	held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))
 ) STRICT;
 CREATE TABLE transfers (
 	id TEXT PRIMARY KEY CHECK (id <> ''),
@@ -221,6 +222,8 @@ type Store struct {
 	path   string
 	number string
 	where  int64
+	// found is what was held as it was opened, where it had been put back.
+	found *Found
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
@@ -309,7 +312,7 @@ func begin(path string) (_ *Store, err error) {
 	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
 		return nil, err
 	}
-	return s, s.runs(numbers, said, left)
+	return s, s.runs(numbers, said, left, isNew)
 }
 
 // opens has SQLite open the file at path, by one connection: a lock is a
