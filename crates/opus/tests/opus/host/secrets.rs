@@ -28,7 +28,9 @@ async fn holds_signer(home: &Home) {
         "asks": ["send_it"],
         "caps": {
             "egress": { "domains": ["*.service.test"] },
-            "storage": { "paths": ["data/"], "actions": ["read", "write", "list", "delete"] },
+            "storage": {
+                "paths": ["data/"], "actions": ["read", "write", "append", "list", "delete"],
+            },
         },
         "dependencies": { "static": ["r:local.http:2.0.4"] },
         "needs": {

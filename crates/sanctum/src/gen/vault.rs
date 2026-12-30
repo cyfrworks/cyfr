@@ -14,6 +14,7 @@ pub mod vault {
         pub name: String,
         pub placement: ::prima::placement::Placement,
         pub provider: String,
+        pub returns: Returns,
         pub revision: u64,
         #[serde(
             default,
@@ -30,7 +31,7 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for VaultAuthorizeArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.destination)?;
+            ::prima::op::check_within("destination", &self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             ::prima::op::check_written("placement", &self.placement, 3, 512)?;
@@ -43,9 +44,14 @@ pub mod vault {
             )?;
             if let Some(value) = &self.scopes {
                 ::prima::op::check_len("scopes", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::check_text("scopes", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "scopes",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("scopes", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -354,10 +360,10 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultPutArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.client {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("client", value)?;
             }
             if let Some(value) = &self.destination {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("destination", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
@@ -373,7 +379,7 @@ pub mod vault {
                 1,
                 9007199254740991,
             )?;
-            ::prima::op::Bounded::check(&self.sealed)?;
+            ::prima::op::check_within("sealed", &self.sealed)?;
             Ok(())
         }
     }
@@ -533,7 +539,7 @@ pub mod vault {
     impl ::prima::op::Bounded for VaultUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.destination {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("destination", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             if let Some(value) = &self.name {
@@ -688,10 +694,10 @@ pub mod vault {
     impl ::prima::op::Bounded for Entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.client {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("client", value)?;
             }
             if let Some(value) = &self.destination {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("destination", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
@@ -709,9 +715,14 @@ pub mod vault {
             )?;
             if let Some(value) = &self.scopes {
                 ::prima::op::check_len("scopes", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::check_text("scopes", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "scopes",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("scopes", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -796,9 +807,14 @@ pub mod vault {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_len("hosts", self.hosts.len(), 0, 16)?;
-            for item in &self.hosts {
-                ::prima::op::check_text("hosts", item, 1, 255)?;
-            }
+            ::prima::op::check_each(
+                "hosts",
+                &self.hosts,
+                |item| {
+                    ::prima::op::check_text("hosts", item, 1, 255)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             if let Some(value) = &self.placement {
                 ::prima::op::check_written("placement", value, 3, 512)?;
@@ -832,6 +848,23 @@ pub mod vault {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Returns {
+        #[serde(rename = "browser")]
+        Browser,
+        #[serde(rename = "native")]
+        Native,
+    }
+    ::prima::name_only!(Returns);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Sealed {

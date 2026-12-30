@@ -398,8 +398,11 @@ pub(crate) struct AskedGrant {
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
     /// What their card said of what stands there now, if anything did
-    /// (`instead::Taken`).
+    /// (`instead`).
     pub(crate) instead: Option<Digest>,
+    /// The session that asked, which alone may bring what they come back
+    /// with.
+    pub(crate) session: SessionId,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.
@@ -535,15 +538,6 @@ pub(crate) struct DisclosureRow {
     pub(crate) at: u64,
 }
 
-/// How often a caller did one kind of thing since `began_at`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RateRow {
-    pub(crate) caller: String,
-    pub(crate) bucket: String,
-    pub(crate) began_at: u64,
-    pub(crate) count: u64,
-}
-
 /// How the home is set up, as JSON, and how often that changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SettingsRow {
@@ -590,10 +584,12 @@ pub(crate) struct CardRow {
     /// The code that asks a line, and what a standing answer to it names.
     pub(crate) manifest: Option<Digest>,
     pub(crate) line: Option<String>,
-    /// The credential a line would attach, and how it stood as it was asked
-    /// about (`deck`'s `bound`).
+    /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
-    pub(crate) entry_bound: Option<Digest>,
+    /// How that credential stood as it was asked about (`deck::bound`). Of a
+    /// confirmation, how what it defines stood, and each credential that gives
+    /// (`deck::Stands`).
+    pub(crate) stood: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,
@@ -695,4 +691,8 @@ pub(crate) struct DecisionRow {
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
+    /// How many more calls of its caller it stands for: those of the same
+    /// name that came after it, by `ended_at`, ended in the same class and
+    /// were only counted (`tally`).
+    pub(crate) more: u64,
 }

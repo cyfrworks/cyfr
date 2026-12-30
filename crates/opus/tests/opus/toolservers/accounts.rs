@@ -110,6 +110,7 @@ impl Home {
         let args = json!({
             "entry": ACCOUNT, "revision": revision, "name": "Tools", "provider": "example",
             "destination": only_there(hosts), "placement": "authorization: Bearer {}",
+            "returns": "browser",
         });
         let waits = self.authorizes(who, raw(None, &args)).await;
         let signed = self.signs_for(who, waits, &args).await;

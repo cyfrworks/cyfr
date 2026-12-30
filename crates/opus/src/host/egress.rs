@@ -137,12 +137,6 @@ fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
     Ok(response)
 }
 
-/// What a run is told that was started to use one credential of its person's,
-/// by name. A line cannot say which it is to be, and no other is used in its
-/// place.
-pub(super) const NAMED: &str =
-    "A credential that is named for a child is not used here. Leave the child's connection out.";
-
 /// What a guest is told of an account whose token could not be renewed.
 pub(super) fn unrenewed(why: &Refusal) -> Answer {
     if why.class == Class::SetupRequired {
@@ -407,9 +401,6 @@ impl Opus {
                 let message = "No credential is declared under that name.";
                 return answered(Answer::guest("connection_not_granted", message));
             };
-            if live.run.connection.is_some() {
-                return answered(Answer::guest("connection_not_granted", NAMED));
-            }
             if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
                 return answered(refused);
             }

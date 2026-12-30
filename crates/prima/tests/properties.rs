@@ -78,7 +78,7 @@ fn nearly_a_document() -> impl Strategy<Value = Vec<u8>> {
 /// value or a refusal: reaching the end is the property.
 fn read_by_every_parser(bytes: &[u8]) {
     let _ = json::read(bytes);
-    let _ = json::read_carried(bytes);
+    let _ = json::read_carried(bytes, json::MAX_VALUES);
     let _ = Control::decode(bytes);
     let _ = Frame::read(FrameKind::Control, bytes.to_vec());
     let _ = Frame::read(FrameKind::Data, bytes.to_vec());

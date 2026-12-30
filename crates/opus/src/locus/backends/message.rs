@@ -190,7 +190,7 @@ pub(super) fn document(body: &[u8], most: usize, what: &'static str) -> Read<Val
     if body.len() > most {
         return Err(Unread::new(Why::TooLarge, what));
     }
-    json::read_carried(body).map_err(|_| Unread::new(Why::NotJson, "body"))
+    json::read_carried(body, super::MAX_VALUES).map_err(|_| Unread::new(Why::NotJson, "body"))
 }
 
 pub(super) fn text(value: &Value) -> Option<String> {
@@ -513,10 +513,13 @@ fn env_names(items: &[Value]) -> Read<Vec<String>> {
 /// 1 to `MAX_HOSTS` exact hosts, none twice.
 fn hosts(value: &Value) -> Option<Vec<String>> {
     let items = value.as_list()?;
-    let host = |item: &Value| text(item).filter(|host| is_host(host));
-    let hosts: Vec<String> = items.iter().map(host).collect::<Option<_>>()?;
+    let hosts: Vec<String> = items.iter().map(exact_host).collect::<Option<_>>()?;
     let apart: BTreeSet<&String> = hosts.iter().collect();
     ((1..=MAX_HOSTS).contains(&hosts.len()) && apart.len() == hosts.len()).then_some(hosts)
+}
+
+pub(super) fn exact_host(value: &Value) -> Option<String> {
+    text(value).filter(|host| is_host(host))
 }
 
 /// Members to write, each under its name.

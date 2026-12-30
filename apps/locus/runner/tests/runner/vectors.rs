@@ -32,7 +32,7 @@ use std::time::Duration;
 use prima::b64;
 use prima::digest::Digest;
 use prima::json::MAX_INTEGER_CHARS;
-use prima::locus::envelope::{self, Retry};
+use prima::locus::envelope::{self, MAX_ARGUMENT_DEPTH, Retry};
 use prima::locus::host_api::{self, CallFields, Callback, Half};
 use prima::locus::worker::{
     ASSIGNMENT_VERSION, Assignment, Attempt, AttemptKeys, MAX_LIBRARIES, MAX_NEEDS, Token,
@@ -98,6 +98,16 @@ fn named(name: &str) -> Option<Callback> {
 /// The assignment `token` carries, its MAC unchecked.
 fn assignment(token: &str) -> Result<Assignment, TokenRefusal> {
     Assignment::read(&Token::from_wire(token.to_owned()))
+}
+
+/// `value` as a guest's document.
+fn document(value: &Value) -> wire::Document {
+    wire::Document::of(&value.to_string()).expect("a document")
+}
+
+/// What a close says, as it is written.
+fn as_written(closing: &cyfr_runner::attempt::Closing) -> Value {
+    serde_json::to_value(closing).expect("JSON")
 }
 
 /// A document Prima read, as this file's reader holds one.
@@ -355,9 +365,6 @@ fn control_bounds_are_the_vectors() {
     assert_eq!(control::VERSION, n(&v["version"]));
     assert_eq!(control::MAX_LINE_BYTES as u64, n(&v["max_line_bytes"]));
     assert_eq!(control::MAX_INPUT_BYTES as u64, n(&v["max_input_bytes"]));
-    // The depth an assign's input is read to (`crate::subtree`), which CYFR
-    // admits no input past.
-    assert_eq!(wire::MAX_DEPTH as u64, n(&v["max_input_depth"]));
     assert_eq!(control::MAX_OPEN as u64, n(&v["max_open"]));
 }
 
@@ -1571,7 +1578,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
                 continue;
             }
             for end in [
-                End::Completed(outcome["output"].clone()),
+                End::Completed(document(&outcome["output"])),
                 End::Failed(said()),
                 End::Refused(BoundaryRefusal::InvalidArguments),
                 End::Abandoned(said()),
@@ -1584,7 +1591,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
                     outcome.get("uncertain").unwrap_or(&Value::Array(vec![])),
                 );
                 assert!(
-                    op.name() != s(&case["callback"]) || Value::Object(written) != *outcome,
+                    op.name() != s(&case["callback"]) || as_written(&written) != *outcome,
                     "a runner writes what CYFR refuses: {}",
                     case["why"]
                 );
@@ -1592,7 +1599,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             continue;
         };
         let closing = match end {
-            "completed" => End::Completed(outcome["output"].clone()),
+            "completed" => End::Completed(document(&outcome["output"])),
             "failed" => End::Failed(said()),
             "refused" => End::Refused(BoundaryRefusal::from_name(s(&outcome["reason"])).unwrap()),
             "abandoned" => End::Abandoned(said()),
@@ -1605,7 +1612,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             outcome["fence"].as_u64().expect("a fence"),
             &outcome["uncertain"],
         );
-        assert_eq!(&Value::Object(written), outcome, "{end}");
+        assert_eq!(&as_written(&written), outcome, "{end}");
         ends.push(end);
     }
     assert_eq!(ends, ["completed", "failed", "refused", "abandoned"]);
@@ -1613,7 +1620,9 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
     // A call that left a post uncertain was no call refused unrun: it
     // closes failed, the post with it.
     let post = serde_json::json!([{"op": "storage", "key": "n_storage"}]);
-    let closed = End::Refused(BoundaryRefusal::InvalidArguments).outcome("att", "exec", 2, &post);
+    let closed = as_written(
+        &End::Refused(BoundaryRefusal::InvalidArguments).outcome("att", "exec", 2, &post),
+    );
     assert_eq!(closed["status"], "failed");
     assert_eq!(closed["uncertain"], post);
 }
@@ -1621,7 +1630,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
 // A child's connection crosses as an optional member of its admit_child
 // args: each case's body is the one the runner writes, sealed and signed
 // as the vector does, and its answer reads as what it carries, the child
-// admitted or CYFR's refusal of the connection or of the reused key.
+// admitted or CYFR's refusal of the connection.
 #[test]
 fn host_every_connection_case_crosses_as_the_vectors_write_it() {
     let v = fixture("host_api.json");
@@ -1654,7 +1663,7 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
         let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
-    assert_eq!(names, ["omitted", "named", "entry", "reused"]);
+    assert_eq!(names, ["omitted", "named", "entry"]);
 }
 
 // A question's calls, in the order one attempt asks: each body the one the
@@ -1967,27 +1976,8 @@ fn discloses(v: &Value, name: &str, fields: &CallFields, case: &Value) {
     }
 }
 
-// The cases nest an answer 2,000 arrays deep: read whole, as Prima reads
-// it, on a stack deep enough for it (the crate's `wire` description says
-// what a shallower one meets).
-#[test]
-fn host_every_answer_outcome_is_the_calls() {
-    let outcomes = std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-                .expect("a runtime")
-                .block_on(every_answer_outcome())
-        })
-        .expect("a thread");
-    if let Err(panic) = outcomes.join() {
-        std::panic::resume_unwind(panic);
-    }
-}
-
-async fn every_answer_outcome() {
+#[tokio::test]
+async fn host_every_answer_outcome_is_the_calls() {
     let v = fixture("host_api.json");
     let caller = caller(&v);
     let outcomes = cases(&v["answer_outcomes"], "answer_outcomes");
@@ -1996,7 +1986,13 @@ async fn every_answer_outcome() {
         let why = s(&case["why"]);
         let op = named(s(&case["callback"])).expect("a runner's callback");
         let mut post = Scripted::new(&v, &caller, cases(&case["answers"], "answers").clone());
-        let outcome = host::call(&mut post, &caller, op, &Map::new()).await;
+        let outcome = host::call(
+            &mut post,
+            &caller,
+            op,
+            &wire::request_body(op.name(), &Map::new()),
+        )
+        .await;
         // The outcome, and an answer's reading, as the vectors write them.
         let (name, reading) = match &outcome {
             Outcome::Answered(reading) => ("answer", reading_json(reading)),
@@ -2072,7 +2068,13 @@ async fn host_an_answer_later_than_the_callbacks_timeout_is_lost() {
         let mut post = Silent(0);
         let started = tokio::time::Instant::now();
         assert_eq!(
-            host::call(&mut post, &caller, op, &Map::new()).await,
+            host::call(
+                &mut post,
+                &caller,
+                op,
+                &wire::request_body(op.name(), &Map::new())
+            )
+            .await,
             outcome,
             "{name}"
         );
@@ -2094,7 +2096,13 @@ async fn host_a_body_past_the_hosts_bound_is_too_large_and_never_posted() {
     let mut post = Scripted::new(&v, &caller, Vec::new());
     let op = Callback::PushDeltas;
     assert_eq!(
-        host::call(&mut post, &caller, op, &args).await,
+        host::call(
+            &mut post,
+            &caller,
+            op,
+            &wire::request_body(op.name(), &args)
+        )
+        .await,
         Outcome::TooLarge
     );
     assert!(post.posted.is_empty());
@@ -2267,18 +2275,6 @@ fn reads_as(read: &Value, expected: &Value) -> bool {
     }
 }
 
-#[test]
-fn wire_every_document_reads_as_prima_reads_it_and_every_one_it_refuses_is_refused() {
-    // The vector file holds a value 4,097 arrays deep: it is read, and
-    // dropped, on a stack of its own.
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(every_document_reads_as_prima_reads_it)
-        .expect("a thread")
-        .join()
-        .expect("the test passes");
-}
-
 /// The vector file's value as it is written. serde_json's own `Value`
 /// reads an object whose first member is named
 /// `$serde_json::private::Number`, the name its parser hands a number to a
@@ -2377,7 +2373,8 @@ impl<'de> serde::de::Visitor<'de> for NameVisitor {
     }
 }
 
-fn every_document_reads_as_prima_reads_it() {
+#[test]
+fn wire_every_document_reads_as_prima_reads_it_and_every_one_it_refuses_is_refused() {
     // The one reader of every JSON document the runner takes, a guest's
     // bound for CYFR among them (its output, a child's call, a
     // storage or HTTP request), held to the documents Prima's reader is.
@@ -2419,16 +2416,6 @@ fn every_document_reads_as_prima_reads_it() {
     for case in cases(&v["reads"], "reads") {
         let why = s(&case["why"]);
         let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
-        // The crate's own depth bound, which CYFR's admission holds every
-        // input to: the Go reader's stated difference, the crate's too.
-        if case["go"] == "too_deep" {
-            assert_eq!(
-                wire::read(&document).err(),
-                Some(wire::Unread::TooDeep),
-                "{why}"
-            );
-            continue;
-        }
         let read = wire::read(&document).unwrap_or_else(|why_not| panic!("{why}: {why_not:?}"));
         assert!(
             reads_as(read.value(), &case["value"]),
@@ -2436,19 +2423,45 @@ fn every_document_reads_as_prima_reads_it() {
             read.value(),
             case["value"]
         );
+        // A guest's own is handed on as text, and means the same there.
+        let text = std::str::from_utf8(&document).expect("UTF-8");
+        let kept = wire::Document::of(text).unwrap_or_else(|| panic!("{why}: no document"));
+        let kept = serde_json::to_vec(&kept).expect("JSON");
+        let of_it = wire::read(&kept).unwrap_or_else(|_| panic!("{why}: not read again"));
+        assert!(reads_as(of_it.value(), &case["value"]), "{why}: as text");
+        // The runner counts its values as CYFR's reader does.
+        let values = wire::scan(&document).values;
+        assert!(
+            prima::json::read_carried(&document, values).is_ok(),
+            "{why}"
+        );
+        assert_eq!(
+            prima::json::read_carried(&document, values - 1),
+            Err(prima::json::Unreadable::TooMany),
+            "{why}"
+        );
         // What the crate hands on reads as what it read.
         let handed_on = wire::to_bytes(read.value());
         let again = wire::read(&handed_on).expect("handed on, it reads");
         assert!(reads_as(again.value(), &case["value"]), "{why}: handed on");
     }
-    for case in cases(&v["refused"], "refused") {
-        let why = s(&case["why"]);
+    for (section, refusal) in [
+        ("refused", wire::Unread::Malformed),
+        ("too_deep", wire::Unread::TooDeep),
+    ] {
+        for case in cases(&v[section], section) {
+            let why = s(&case["why"]);
+            let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
+            assert_eq!(wire::read(&document).err(), Some(refusal), "{why}");
+            let text = std::str::from_utf8(&document).ok();
+            let kept = text.and_then(wire::Document::of);
+            assert!(kept.is_none(), "{why}: as text");
+        }
+    }
+    for case in cases(&v["values"], "values") {
         let document = b64::decode_carried(s(&case["doc_b64"])).expect("base64");
-        assert_eq!(
-            wire::read(&document).err(),
-            Some(wire::Unread::Malformed),
-            "{why}"
-        );
+        let values = wire::scan(&document).values as u64;
+        assert_eq!(values, n(&case["values"]), "{}", case["why"]);
     }
     // A raw control byte in a member's name, which the scan refuses and the
     // parser does not.
@@ -2529,22 +2542,18 @@ fn exact(number: &str) -> (bool, String, i64) {
     (negative, trimmed.to_owned(), scale)
 }
 
-/// The deepest body a runner sends is the deepest a service reads: a
-/// guest's document a call carries, a child's or a tool's args, read to
-/// `MAX_DEPTH`, sits two levels into its body (`crate::imports::invoke`);
-/// a reagent's output, the boundary's own text, nests no deeper than the
-/// component model's types, so the relay's bound is the input's and two.
+/// The deepest body a runner sends is the deepest that is read: a guest's
+/// document a call carries, a child's or a tool's args, sits two levels into
+/// its body (`crate::imports::invoke`), and a reagent's output, the
+/// boundary's own text, nests no deeper than the component model's types.
 #[test]
-fn relay_the_deepest_body_a_runner_sends_is_the_services_bound() {
-    let v = fixture("runner_relay.json");
-    let max = n(&v["max_call_depth"]) as usize;
-    assert_eq!(max, wire::MAX_DEPTH + 2);
+fn relay_the_deepest_body_a_runner_sends_is_the_deepest_that_is_read() {
     let mut args = Map::new();
     args.insert("action".to_owned(), serde_json::json!("search"));
     args.insert("args".to_owned(), Value::Object(Map::new()));
     args.insert("name".to_owned(), serde_json::json!("entry"));
     let around = wire::scan(wire::request_body("tool_call", &args).as_bytes()).depth - 1;
-    assert_eq!(wire::MAX_DEPTH + around, max);
+    assert_eq!(MAX_ARGUMENT_DEPTH + around, prima::json::MAX_DEPTH);
 }
 
 #[test]

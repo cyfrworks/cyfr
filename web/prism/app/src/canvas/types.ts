@@ -44,7 +44,7 @@ export type Streams = Streamed;
 /** Who hears a stream. */
 export interface Hears<Item> {
   item(item: Item, seq: string): void;
-  end(reason: string): void;
+  end(reason: string, message?: string): void;
 }
 
 /** The canvas's way to its home: the calls and streams of its family, and its assets. */
@@ -62,8 +62,8 @@ export interface PreflightBudget {
   asset_bytes: number;
   assets: number;
   assets_bytes: number;
-  asset_triangles: number;
-  scene_triangles: number;
+  asset_drawn: number;
+  scene_drawn: number;
   asset_vertices: number;
   gltf_nodes: number;
   morph_targets: number;

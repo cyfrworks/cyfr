@@ -656,7 +656,9 @@ async fn another_request_takes_the_place_of_one_that_is_over() {
 /// kept for it.
 #[tokio::test]
 async fn a_session_ends_what_it_asks_though_nobody_hears_its_program() {
-    const LINES: usize = 9;
+    // Of 8 MiB, beside which the longest line there is, of 2 MiB, no longer
+    // fits past so many.
+    const LINES: usize = 7;
     let line = || json!({ "t": "said", "message": "m", "text": "x".repeat(1_000_000) });
     let next = move |n: usize| [line(), request(&format!("w{n}"), "/", 0)];
     let of = Keyed::new(anywhere(), move |told| match told["t"].as_str()? {

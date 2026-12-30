@@ -11,12 +11,11 @@ use std::fmt::Display;
 
 use prima::confirm::{Detail, MAX_ITEMS};
 use prima::dest::Scheme;
-use prima::digest::Digest;
 use prima::teller::CredentialKind;
 use prima::{Class, Reason, Refusal};
 
-use crate::cards::{Also, Confirmed};
-use crate::deck::{self, Goes, inert};
+use crate::cards::Also;
+use crate::deck::{self, Goes, Stands, inert};
 use crate::grants;
 use crate::handlers::kind_word;
 use crate::rows::{EntryRow, EntryState};
@@ -27,9 +26,6 @@ use crate::tables::Rows;
 pub(crate) const GONE: &str = "What it holds is gone for good once this is done.";
 /// What an account that is connected again does to it.
 pub(crate) const STAYS: &str = "It stays as it is until you have signed in.";
-
-/// What a confirmation calls the digest of what stands there, as it is kept.
-pub(crate) const BOUND: &str = "was_bound";
 
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
@@ -197,23 +193,6 @@ fn cut_off(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<usize
     Ok(accounts.filter(|it| it.oauth.as_ref() == was).count())
 }
 
-/// What a card says of the credential whose place is taken, and the digest of
-/// all that as it is kept. Nothing, where nothing stands there.
-#[derive(Default)]
-pub(crate) struct Taken {
-    pub(crate) shown: Vec<Also>,
-    pub(crate) bound: Option<Digest>,
-}
-
-impl Taken {
-    /// Whether `signed` said just this. What is shown leaves out what nobody
-    /// would see, so it is the digest that is held to.
-    pub(crate) fn is_as_signed(&self, signed: &Confirmed<'_>) -> bool {
-        let bound = self.bound.map(|it| Detail::Text(it.to_string()));
-        signed.details.get(BOUND) == bound.as_ref()
-    }
-}
-
 /// What a card says of `held`, the credential whose place `now` takes, if it
 /// takes any: what it is called and what becomes of it (`fate`), each thing of
 /// it that will be otherwise, and what becomes of whatever has it.
@@ -222,10 +201,10 @@ pub(crate) fn instead(
     held: Option<&EntryRow>,
     now: &EntryRow,
     fate: &str,
-) -> Result<Taken, Refusal> {
+) -> Result<Stands, Refusal> {
     // One whose person has not come back from its provider is none yet.
     let Some(held) = held.filter(|row| row.state != EntryState::Authorizing) else {
-        return Ok(Taken::default());
+        return Ok(Stands::default());
     };
     let both = known(held).into_iter().zip(known(now));
     let mut was: Vec<_> = both
@@ -249,15 +228,10 @@ pub(crate) fn instead(
         let label = "Accounts connected through it";
         was.push(Was::of("was_through", label, [through]));
     }
-    let kept: Vec<_> = was.iter().map(|it| (it.name, &it.items)).collect();
-    let kept = serde_json::to_string(&(held.id, &held.name, kept)).map_err(|_| deck::UNSHOWN)?;
-    let bound = Digest::of(kept.as_bytes());
+    // What is shown leaves out what nobody would see: it is held to as kept.
+    let kept: Vec<_> = was.iter().map(|it| (it.name, it.items.clone())).collect();
     let of = format!("{}. {fate}", inert(&held.name));
     let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
     shown.extend(was.into_iter().map(Was::shown));
-    shown.push(Also::says(BOUND, "As it stands now", bound.to_string()));
-    Ok(Taken {
-        shown,
-        bound: Some(bound),
-    })
+    Stands::of(shown, &(held.id, &held.name, kept))
 }

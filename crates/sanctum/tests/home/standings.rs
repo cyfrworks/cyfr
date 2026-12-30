@@ -488,16 +488,18 @@ async fn a_chats_token_is_said_once_and_kept_as_a_hash() {
         };
         home.creates(&me, raw).await
     };
-    // It is made under a signature, whose card says who reads what is said
-    // there.
+    // It is made under a signature, whose card says what whoever holds the
+    // token can do with it.
     let card = asked(ask(None).await);
     let shown = home.card(&me, card).await;
-    assert_eq!(shown.title, "Connect another chat app");
+    assert_eq!(shown.title, "Connect a script or app of your own");
     let sentence = shown.sentence.unwrap();
-    assert!(sentence.contains("can read every message"), "{sentence}");
+    for can in ["writes as you", "any thread you sit in", "stop", "refuse"] {
+        assert!(sentence.contains(can), "{sentence}");
+    }
     let facts = shown.facts.iter();
     let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
-    assert_eq!(facts, [("Chat app", "WeChat")]);
+    assert_eq!(facts, [("Name", "WeChat")]);
     answer(home.signs(&me, &alice(), card).await);
     let made = answer(ask(Some(card)).await);
     let made = made["created"].as_object().unwrap();

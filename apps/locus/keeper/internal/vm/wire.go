@@ -292,8 +292,8 @@ func ParseHello(line []byte) (Hello, error) {
 //     reboot=k resets the machine through it, which is how Firecracker
 //     learns the guest has ended.
 //   - lsm=landlock,yama: no SELinux or AppArmor label in the guest. The
-//     keeper refuses a label that is not its own profile, and the guest's
-//     wall is its own kernel. Yama is built in (apps/locus/guest).
+//     keeper refuses an AppArmor label that is not its own profile, and the
+//     guest's wall is its own kernel. Yama is built in (apps/locus/guest).
 //   - panic=-1: a guest whose first process dies resets at once, so its
 //     machine ends rather than waits.
 //   - memhp_default_state=online_movable: memory plugged while the guest

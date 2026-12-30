@@ -765,14 +765,14 @@ impl Channels {
     pub async fn token(&self, token: &Secret<String>, ingress: Ingress) -> Result<Caller, Refusal> {
         let given = known_by(token);
         let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Token));
-        let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            core.judge.may(&rows, &tried, tx.now())?;
-            core.judge.token(&rows, &given).map_err(alike)
-        });
+        core.may(&tried)?;
+        let found = self
+            .core
+            .store
+            .read(move |tx| core.judge.token(&core.rows(tx), &given).map_err(alike));
         let (standing, person) = match found.await {
             Err(why) if why.class == Class::Unauthenticated => {
-                self.core.count(vec![tried]).await?;
+                self.core.count(&[tried])?;
                 return Err(why);
             }
             found => found?,
@@ -835,10 +835,9 @@ impl Channels {
     ) -> Result<(), Refusal> {
         let given = Digest::of(token.expose_secret().as_bytes());
         let (core, tried) = (self.core.clone(), Tried::from(self.client, Kind::Token));
+        core.may(&tried)?;
         let found = self.core.store.read(move |tx| {
-            let (rows, now) = (core.rows(tx), tx.now());
-            core.judge.may(&rows, &tried, now)?;
-            let carried = match carried(&rows, channel, now.0) {
+            let carried = match carried(&core.rows(tx), channel, tx.now().0) {
                 // Whose account cannot be read is nobody's to know.
                 Err(why) if why.class == Class::Unavailable => return Err(NOT_ASKED_SO),
                 carried => carried?,
@@ -850,7 +849,7 @@ impl Channels {
         });
         match found.await {
             Err(why) if why.class == Class::Unauthenticated => {
-                self.core.count(vec![tried]).await?;
+                self.core.count(&[tried])?;
                 Err(why)
             }
             found => found,
@@ -933,13 +932,13 @@ impl Channels {
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
             only_a_code(&rows, posted, &written, now)?;
             let tried = Tried::code(&written);
-            if let Err(why) = core.judge.may(&rows, &tried, tx.now()) {
+            if let Err(why) = core.may(&tried) {
                 return Ok(Err(why));
             }
             // Whether or not a code waits, whoever guesses is counted.
             let pairs_nothing = |known: bool| {
                 if !known {
-                    core.judge.counts(&rows, &tried, tx.now())?;
+                    core.count(&[tried])?;
                 }
                 Ok(Err(NOT_PAIRED))
             };

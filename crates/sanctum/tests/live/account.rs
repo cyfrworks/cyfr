@@ -227,7 +227,7 @@ async fn a_home_connects_an_account_attaches_it_and_renews_it() {
     let account = json!({
         "entry": ACCOUNT, "revision": 1, "name": "Mail", "provider": "Example",
         "destination": bound.destination, "placement": "authorization: Bearer {}",
-        "scopes": ["mail.read"],
+        "scopes": ["mail.read"], "returns": "browser",
     });
     let begun = home.signs_for::<VaultAuthorize>(&account, |home, call| {
         Box::pin(async move { home.authorize(call).await })
