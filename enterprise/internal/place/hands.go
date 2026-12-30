@@ -200,7 +200,7 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey) reply {
 	if is := r.heeds(c, public, wrong); is.Is != done {
 		return is
 	}
-	if err := r.forgets(c.Home); err != nil {
+	if err := r.Take(c.Home); err != nil {
 		return wrong(err)
 	}
 	// Since when that is so is counted from when this process first knew it, by a clock
@@ -270,7 +270,7 @@ func (r *runs) binds(c store.Credential, public ed25519.PublicKey, to string) re
 	// The same may be said again, and the other node have the home be known by then.
 	now, _, err := r.Rows.Known(c.Home, r.self)
 	if err == nil && !now.Live {
-		err = r.forgets(c.Home)
+		err = r.Take(c.Home)
 	}
 	if err != nil {
 		return wrong(err)
@@ -325,7 +325,7 @@ func (p *Pool) Rebind(ctx context.Context, home, to string) error {
 	if err != nil || is && known.Live {
 		return err
 	}
-	return p.runs.forgets(home)
+	return p.runs.Take(home)
 }
 
 // opened are the openings of homes that may ask now.

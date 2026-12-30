@@ -36,6 +36,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -853,8 +854,9 @@ func (p *Pool) seals(ctx context.Context) error {
 // Untrust has nothing be heeded any more that the node says, none of its homes be known
 // to the Locus here, and nothing be known of it: trusted again it is as a new one.
 func (p *Pool) Untrust(ctx context.Context, node string) error {
-	if err := p.untrusts(ctx, node); err != nil {
-		return err
+	left := p.untrusts(ctx, node)
+	if left != nil && !errors.As(left, new(*Left)) {
+		return left
 	}
 	p.mu.Lock()
 	delete(p.fresh, node)
@@ -866,19 +868,19 @@ func (p *Pool) Untrust(ctx context.Context, node string) error {
 	for _, o := range p.opened() {
 		p.knows(o, o.loci.Leave(node))
 	}
-	return nil
+	return left
 }
 
 func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if p.runs == nil {
-		return Untrust(p.Rows, p.self, node, p.Locus.Take)
+		return Untrust(p.Rows, p.Locus, p.self, node)
 	}
 	gives, err := p.runs.takes(ctx)
 	if err != nil {
 		return err
 	}
 	defer gives()
-	return Untrust(p.Rows, p.self, node, p.runs.forgets)
+	return Untrust(p.Rows, p.runs, p.self, node)
 }
 
 // Trusting is what is written down of who is trusted, and of what is known here by whose
@@ -889,22 +891,63 @@ type Trusting interface {
 	Untrust(node string) error
 }
 
+// Knowing is what the Locus knows homes by.
+type Knowing interface {
+	Knows() (homes []string, err error)
+	Take(home string) error
+}
+
+// Left is of a node that is trusted no more, homes of which are known to the Locus here
+// still.
+type Left struct {
+	Node string
+	// Homes are those, and Why is why each is, in the same order.
+	Homes []string
+	Why   []error
+}
+
+func (l *Left) Error() string {
+	each := make([]string, len(l.Homes))
+	for i, home := range l.Homes {
+		each[i] = fmt.Sprintf("%s (%v)", home, l.Why[i])
+	}
+	return "the node " + l.Node + " is trusted no more, and homes of its are known to this node's Locus still. The same command, typed again, goes on with them: " + strings.Join(each, ", ")
+}
+
 // Untrust has nothing be heeded any more that the node says, and takes from the Locus of
 // this one, self, each home that is known there by its word. It is done home by home:
 // others may be opening meanwhile, and are left as they are.
-func Untrust(rows Trusting, self, node string, take func(home string) error) error {
-	known, err := theirs(rows, self, func(c store.Credential) bool { return c.By == node })
+//
+// It is *Left where a home cannot be taken. Asked again it goes on with those, though the
+// node is trusted no more by then, and is store.ErrUntrusted once there is none.
+func Untrust(rows Trusting, locus Knowing, self, node string) error {
+	// Also those that are live no more: that is written down before they are taken.
+	its, err := theirs(rows, self, func(c store.Credential) bool { return c.By == node })
 	if err != nil {
 		return err
 	}
-	// With the node's row each of these is live no more.
-	if err := rows.Untrust(node); err != nil {
-		return err
+	if gone := rows.Untrust(node); errors.Is(gone, store.ErrUntrusted) {
+		known, err := locus.Knows()
+		if err != nil {
+			return fmt.Errorf("%w; what its homes are known to this node's Locus by is not to be looked at: %w", gone, err)
+		}
+		its = slices.DeleteFunc(its, func(home string) bool { return !slices.Contains(known, home) })
+		if len(its) == 0 {
+			return gone
+		}
+	} else if gone != nil {
+		return gone
 	}
-	for _, home := range known {
-		err = errors.Join(err, take(home))
+	left := &Left{Node: node}
+	for _, home := range its {
+		if err := locus.Take(home); err != nil {
+			left.Homes, left.Why = append(left.Homes, home), append(left.Why, err)
+		}
 	}
-	return err
+	if len(left.Homes) > 0 {
+		return left
+	}
+	return nil
 }
 
 // Listed is a node that is trusted, for an operator.

@@ -135,7 +135,7 @@ func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 // Untrust takes the row of a node away that is of the group no more. It is
 // ErrMoves while a home is on its way to the node or from it, and ErrStands while
 // one of the two stands by for a home of the other's: each has yet to hear from the
-// other then.
+// other then. It is ErrUntrusted for one that has no row.
 //
 // Each credential that a home of this node's had there, or that a home had here by
 // that node's word, is live no more: whoever calls this takes away what is here. Where
@@ -148,6 +148,9 @@ func (s *Store) Untrust(id string) error {
 		}
 		if err := isNone(tx, ErrStands, "SELECT 1 FROM standbys WHERE ? IN (primary_node, standby_node) AND state NOT IN ('taken', 'cleared')", id); err != nil {
 			return err
+		}
+		if err := isNode(tx, id); err != nil {
+			return fmt.Errorf("the node %s: %w", id, err)
 		}
 		if _, err := tx.Exec("UPDATE credentials SET live = 0 WHERE ? IN (node_id, by_node)", id); err != nil {
 			return err

@@ -374,7 +374,7 @@ func (h *hosting) Untrust(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return place.Untrust(h.rows, own.ID, id, h.locus.Take)
+	return place.Untrust(h.rows, h.locus, own.ID, id)
 }
 
 func (h *hosting) Rebind(ctx context.Context, home, node string) error {

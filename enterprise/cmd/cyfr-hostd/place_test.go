@@ -171,8 +171,8 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 
 // While a restore is under way a node places nobody, and has the homes of others be
 // known to its Locus as they were. One that is trusted no more has none there from that
-// moment, and nothing else goes: neither what is another's nor what is being written for
-// a home that opens.
+// moment, not even one that was to be known no more before and could not be taken. Nothing
+// else goes: neither what is another's nor what is being written for a home that opens.
 func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 	machine(t)
 	root := daemons(t)
@@ -180,7 +180,7 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 	d := must(t, root, with...)
 	own, _ := creates(t, root, "own.example")
 	self, _ := identityOf(t, root)
-	const first, second, others = "abcdefghijklmnop", "bcdefghijklmnopq", "qrstuvwxyz234567"
+	const first, second, ended, others = "abcdefghijklmnop", "bcdefghijklmnopq", "defghijklmnopqrs", "qrstuvwxyz234567"
 	var nodes []*identity.Key
 	for range 2 {
 		node, err := identity.Load(t.TempDir())
@@ -196,12 +196,12 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for home, by := range map[string]*identity.Key{first: nodes[0], second: nodes[0], others: nodes[1]} {
+	for home, by := range map[string]*identity.Key{first: nodes[0], second: nodes[0], ended: nodes[0], others: nodes[1]} {
 		if err := errors.Join(rows.Heed(store.Credential{Home: home, Node: self, By: by.ID(), Epoch: 1, Live: true}, by.Public()), os.WriteFile(at(home+".json"), []byte("{}"), 0o400)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Ended(ended, self), rows.Close()); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
@@ -211,7 +211,10 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 		t.Fatalf("its own home answered %d", status)
 	}
 	half := "cdefghijklmnopqr.json.new"
-	if err := os.WriteFile(at(half), []byte("{"), 0o400); err != nil {
+	// It could not be taken when it ended: a node that starts takes it.
+	stays, kept := at(first+".json"), filepath.Join(root, "kept")
+	if err := errors.Join(os.WriteFile(at(half), []byte("{"), 0o400), os.WriteFile(at(ended+".json"), []byte("{}"), 0o400),
+		os.Rename(stays, kept), os.MkdirAll(filepath.Join(stays, "x"), 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	knows := func(when string, names ...string) {
@@ -225,9 +228,17 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 			t.Errorf("%s its Locus knows %q, %v", when, is, err)
 		}
 	}
-	knows("before that", first+".json", second+".json", others+".json", own+".json", half)
+	knows("before that", first+".json", second+".json", ended+".json", others+".json", own+".json", half)
+	for range 2 {
+		refuses(t, root, first+" (", "node", "untrust", nodes[0].ID())
+		knows("while one cannot be taken", first+".json", others+".json", own+".json", half)
+	}
+	if err := errors.Join(os.RemoveAll(stays), os.Rename(kept, stays)); err != nil {
+		t.Fatal(err)
+	}
 	does(t, root, "node", "untrust", nodes[0].ID())
 	knows("after that", others+".json", own+".json", half)
+	refuses(t, root, "does not trust it", "node", "untrust", nodes[0].ID())
 	d.ends(d.terminate)
 }
 
