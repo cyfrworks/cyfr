@@ -450,11 +450,10 @@ impl Schedules<'_> {
             if args.schedule.is_some() != args.seen.is_some() {
                 return Err(UNSEEN);
             }
-            let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
-            let before = before.transpose()?;
-            let before = before.map(|it| {
-                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
-                Ok::<_, Refusal>((it, stands))
+            let before = args.schedule.map(|id| {
+                find(&rows, id)?.ok_or(NOT_FOUND)?;
+                let stands = triggers::stands_now(&opus, tx, &grant, id)?;
+                Ok::<_, Refusal>((find(&rows, id)?.ok_or(NOT_FOUND)?, stands))
             });
             let before = before.transpose()?;
             if let Some((it, stands)) = before.as_ref().filter(|(it, now)| it.is_so(args, *now)) {

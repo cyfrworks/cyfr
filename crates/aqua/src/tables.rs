@@ -126,6 +126,11 @@ arca::statements! { AquaTables;
             began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
+    // What was asked by `:standing` before its revision was kept beside it.
+    LOST_MESSAGES = update aqua_messages set "standing_rev = :gone"
+        where "standing_id = :standing AND standing_rev IS NULL";
+    LOST_TURNS = update aqua_turns set "standing_rev = :gone"
+        where "standing_id = :standing AND standing_rev IS NULL";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
@@ -436,13 +441,19 @@ impl Record for MessageRow {
 }
 
 /// What acts for a person when they are not there, by the revision of it that
-/// did (`Standings::acting`): what that asked for is of no later one.
-pub(crate) type Via = (StandingId, Revision);
+/// did (`Standings::acting`): what that asked for is of no later one. None
+/// where it asked before that was kept, and nothing became of its right that
+/// was heard of since.
+pub(crate) type Via = (StandingId, Option<Revision>);
+
+/// By which revision a standing asked once the right it asked by is gone, where
+/// which one that was is not known: a standing's own begin at 1.
+pub(crate) const GONE: Revision = Revision(0);
 
 fn via(row: &Row<'_>) -> Result<Option<Via>, StoreError> {
     let of = || {
-        let by = Revision(number(row, "standing_rev")?);
-        Ok((parsed(row, "standing_id")?, by))
+        let by = unless_null(row, "standing_rev", || number(row, "standing_rev"))?;
+        Ok((parsed(row, "standing_id")?, by.map(Revision)))
     };
     unless_null(row, "standing_id", of)
 }

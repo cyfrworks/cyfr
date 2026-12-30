@@ -101,14 +101,19 @@ impl Record for Told {
     }
 }
 
-/// The place of the last call that took a chat somewhere.
-struct Said(Seq);
+/// The place of the last call that took a chat somewhere. None where that was
+/// before it was kept.
+struct Said(Option<Seq>);
 
 impl Record for Said {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let said = u64::try_from(row.integer("said")?);
-        let said = said.map_err(|_| corrupt("emissary_bridge_cursors"))?;
-        Ok(Self(Seq(said)))
+        let said = match row.get("said")? {
+            Value::Null => return Ok(Self(None)),
+            Value::Integer(said) => u64::try_from(said).ok(),
+            _ => None,
+        };
+        let said = said.ok_or(corrupt("emissary_bridge_cursors"))?;
+        Ok(Self(Some(Seq(said))))
     }
 }
 
@@ -148,25 +153,36 @@ pub(crate) async fn told(store: &Store, channel: StandingId) -> Result<Option<To
 /// Has the chat of `channel` go on in `on`, where its person wrote, unless
 /// that is the thread it is in: how far it was told of one stays as it is.
 ///
-/// `said` is the place of the call that sent it (`Answered::place`). What was
-/// sent before the last that took the chat somewhere, and comes again, takes it
-/// nowhere. What the home stopped before it was followed still does.
+/// `said` is the place of the call that sent it (`Answered::place`), and
+/// whether that repeats one before (`Answered::is_repeat`). What was sent before
+/// the last that took the chat somewhere, and comes again, takes it nowhere.
+/// What the home stopped before it was followed still does. Where the place of
+/// that last one was not kept, what comes again is told by its thread: a chat
+/// is in the thread of a day, and those of later days are named later.
 pub(crate) async fn follows(
     store: &Store,
     channel: StandingId,
     on: Told,
-    said: Seq,
+    (said, is_repeat): (Seq, bool),
 ) -> Result<(), StoreError> {
     let follows = store.write(Lane::Normal, move |tx| {
         let rows = tx.home::<EmissaryTables>();
         let (channel, thread) = (channel.to_string(), on.thread.to_string());
         let of = ("channel", Value::Text(&channel));
         let last: Option<Said> = rows.one(SAID, [of])?;
-        if last.is_some_and(|last| last.0 >= said) {
+        let there: Option<Told> = rows.one(TOLD, [of])?;
+        let is_before = match last {
+            Some(Said(Some(last))) => last >= said,
+            Some(Said(None)) => {
+                let there = there.map(|there| there.thread.to_string());
+                is_repeat && there.is_some_and(|there| there > thread)
+            }
+            None => false,
+        };
+        if is_before {
             return Ok(());
         }
         let said = ("said", Value::Integer(number(said)?));
-        let there: Option<Told> = rows.one(TOLD, [of])?;
         if there.is_some_and(|there| there.thread == on.thread) {
             return rows.run(SAYS, [said, of]).map(drop);
         }
@@ -278,13 +294,17 @@ mod tests {
             rose
         };
 
-        follows(&store, one, at("8798", 4), Seq(1)).await.unwrap();
+        follows(&store, one, at("8798", 4), (Seq(1), false))
+            .await
+            .unwrap();
         assert!(rose());
         tells(&store, one, at("8798", 9), Seq(4)).await.unwrap();
         // Neither whoever read it from where it was before, nor what is
         // written there again, takes it back.
         tells(&store, one, at("8798", 7), Seq(4)).await.unwrap();
-        follows(&store, one, at("8798", 5), Seq(2)).await.unwrap();
+        follows(&store, one, at("8798", 5), (Seq(2), false))
+            .await
+            .unwrap();
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 9))));
 
@@ -298,7 +318,9 @@ mod tests {
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 6))));
 
         // Another thread counts anew, and the last one is told of no more.
-        follows(&store, one, at("8799", 1), Seq(4)).await.unwrap();
+        follows(&store, one, at("8799", 1), (Seq(4), false))
+            .await
+            .unwrap();
         assert!(rose());
         tells(&store, one, at("8798", 12), Seq(6)).await.unwrap();
         untells(&store, one, at("8798", 0)).await.unwrap();
@@ -308,15 +330,74 @@ mod tests {
         // What was sent before, and comes again, takes it back to no earlier
         // one, followed at the time or not. What is sent there now does.
         for earlier in [2, 3] {
-            follows(&store, one, at("8798", 5), Seq(earlier))
+            follows(&store, one, at("8798", 5), (Seq(earlier), false))
                 .await
                 .unwrap();
         }
         assert!(!rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8799", 1))));
-        follows(&store, one, at("8798", 13), Seq(5)).await.unwrap();
+        follows(&store, one, at("8798", 13), (Seq(5), false))
+            .await
+            .unwrap();
         assert!(rose());
         assert_eq!(told(&store, one).await, Ok(Some(at("8798", 13))));
+    }
+
+    /// A chat of a home that is updated is where its person wrote last. What they
+    /// wrote on an earlier day, and comes again, takes it back nowhere. What the
+    /// home had taken and not followed yet does, and so does what they write.
+    #[tokio::test]
+    async fn a_chat_of_an_older_home_goes_back_nowhere() {
+        const OLDER: &str = "ALTER TABLE emissary_bridge_cursors DROP COLUMN said;
+            DELETE FROM migrations WHERE domain = 'emissary_' AND number >= 2;";
+        struct Folder(std::path::PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let named = format!("cyfr-emissary-{}", std::process::id());
+        let folder = Folder(std::env::temp_dir().join(named));
+        let clock = arca::testkit::clock();
+        let opens = || {
+            let domains = [sanctum::DOMAIN, crate::DOMAIN];
+            arca::testkit::opening_in(&folder.0, None, &domains, &clock).unwrap()
+        };
+        let channel = StandingId::mint(1, [1; 10]);
+        let day = |n: u8| Told {
+            thread: ThreadRef::Own(prima::ThreadId::mint(u64::from(n) * 86_400_000, [1; 10])),
+            seq: Seq(1),
+        };
+        let opening = opens();
+        follows(&opening.store, channel, day(1), (Seq(1), false))
+            .await
+            .unwrap();
+        follows(&opening.store, channel, day(2), (Seq(2), false))
+            .await
+            .unwrap();
+        opening.lease.release().await.unwrap();
+        drop(opening.store);
+        arca::testkit::by_hand(&folder.0, OLDER);
+
+        let store = opens().store;
+        let at = async || told(&store, channel).await.unwrap().unwrap();
+        follows(&store, channel, day(1), (Seq(1), true))
+            .await
+            .unwrap();
+        assert_eq!(at().await, day(2));
+        follows(&store, channel, day(3), (Seq(3), true))
+            .await
+            .unwrap();
+        assert_eq!(at().await, day(3));
+        follows(&store, channel, day(2), (Seq(2), true))
+            .await
+            .unwrap();
+        assert_eq!(at().await, day(3));
+        // What is written now is where they are, whatever the day is called.
+        follows(&store, channel, day(2), (Seq(4), false))
+            .await
+            .unwrap();
+        assert_eq!(at().await, day(2));
     }
 
     #[tokio::test]
@@ -334,7 +415,7 @@ mod tests {
                 takes(&store, of, offset.to_owned()).await.unwrap();
             }
         }
-        follows(&store, channel, on, Seq(1)).await.unwrap();
+        follows(&store, channel, on, (Seq(1), false)).await.unwrap();
 
         forget_all_but(&store, vec![bot], vec![channel])
             .await

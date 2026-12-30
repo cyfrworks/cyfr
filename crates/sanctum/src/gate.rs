@@ -394,6 +394,8 @@ pub struct Answered {
     /// that repeats another under its key has that one's. None of a call that
     /// was not written down.
     pub place: Option<Seq>,
+    /// Whether it repeats another under its key, and did nothing new.
+    pub is_repeat: bool,
 }
 
 impl Answered {
@@ -410,6 +412,7 @@ impl From<Box<RawValue>> for Answered {
             answer,
             read: ScopeSet::new(),
             place: None,
+            is_repeat: false,
         }
     }
 }
@@ -1344,6 +1347,7 @@ impl Gate {
                     answer,
                     read,
                     place,
+                    is_repeat: true,
                 });
             }
         };
@@ -1370,6 +1374,7 @@ impl Gate {
             answer: outcome?,
             read,
             place: working.as_ref().map(|it| Seq(it.record.0)),
+            is_repeat: false,
         })
     }
 

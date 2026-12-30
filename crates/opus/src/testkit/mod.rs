@@ -37,6 +37,20 @@ pub use outside::Outside;
 /// and in order: Opus's own, and the one below it that its tables name.
 pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
+/// What makes the file of a closed home one that was left before what is due,
+/// and what is said, was kept with the right it is by: a record names the
+/// thread itself then.
+pub const BEFORE_RIGHTS: &str = "
+    UPDATE outbox SET payload = json_set(payload, '$.thread', (
+        SELECT n.thread_id FROM opus_notes n WHERE n.source_id = outbox.source_id
+    )) WHERE source_id IN (SELECT n.source_id FROM opus_notes n);
+    DROP TABLE opus_notes;
+    DROP TABLE opus_armed;
+    ALTER TABLE opus_runs DROP COLUMN began_after;
+    ALTER TABLE opus_attached DROP COLUMN began_after;
+    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 9;
+";
+
 /// Has `schedule`, which starts a note, say it as at `due_at`, whether or not
 /// it is due.
 pub fn fires(

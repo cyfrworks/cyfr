@@ -12,7 +12,7 @@ mod next;
 mod pressed;
 mod purge;
 mod seat;
-mod standing;
+pub(crate) mod standing;
 mod wake;
 mod work;
 

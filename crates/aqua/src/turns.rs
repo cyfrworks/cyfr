@@ -29,16 +29,18 @@ use sanctum::{Execution, GoOn, IDEMPOTENCY_RETENTION_MS, Sanctum, TurnClaim, Wid
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
+use crate::consumers::standing::Changes;
 use crate::crew::Crew;
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, DROP_ALL_SETTLED,
-    DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER,
-    MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE,
-    SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN,
-    ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
+    DROP_LIVE, DROP_SETTLED, EVENTS, GONE, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS,
+    LOST_MESSAGES, LOST_TURNS, MESSAGES_AFTER, MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN,
+    PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD,
+    STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, Via, integer,
+    json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -425,7 +427,7 @@ impl Turns<'_, '_, '_> {
         };
         let goes = self
             .sanctum
-            .may_go_on(self.tx, question.person, question.via)?;
+            .may_go_on(self.tx, question.person, self.right(question.via)?)?;
         if goes == GoOn::Later {
             return Ok(None);
         }
@@ -649,10 +651,38 @@ impl Turns<'_, '_, '_> {
         Ok(turn)
     }
 
+    /// What `via` is held to. Where it asked before that was kept, its right is
+    /// the one that acts now, unless `aqua.standing` is still to hear of
+    /// anything that became of it: what that hears of marks it as gone.
+    fn right(&self, via: Option<Via>) -> Result<Option<(StandingId, Revision)>, Refusal> {
+        let Some((id, by)) = via else {
+            return Ok(None);
+        };
+        if let Some(by) = by {
+            return Ok(Some((id, by)));
+        }
+        let told = self.tx.last_told::<Changes>(&id.to_string())?;
+        let is_told = told.is_none_or(|told| told.is_passed);
+        let acting = self.sanctum.standings().acting(self.tx, id)?;
+        Ok(Some((id, acting.filter(|_| is_told).unwrap_or(GONE))))
+    }
+
+    /// Takes the right away from what `standing` asked for before it was kept
+    /// by which revision it did, now that something became of it.
+    pub(crate) fn loses(&self, standing: StandingId) -> Result<(), Refusal> {
+        let id = standing.to_string();
+        let of = [("standing", Value::Text(&id)), ("gone", integer(GONE.0))];
+        for lost in [LOST_MESSAGES, LOST_TURNS] {
+            self.rows.run(lost, of)?;
+        }
+        Ok(())
+    }
+
     /// Whether `turn` may go on just now, for its person and what asked for
     /// them.
     fn may_go_on(&self, turn: &TurnRow) -> Result<GoOn, Refusal> {
-        self.sanctum.may_go_on(self.tx, turn.person, turn.via)
+        let via = self.right(turn.via)?;
+        self.sanctum.may_go_on(self.tx, turn.person, via)
     }
 
     /// Says what the step `of` came to, and begins the next turn if this
@@ -1374,7 +1404,8 @@ impl Turns<'_, '_, '_> {
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
         let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
         let standing = turn.standing().map(|id| id.to_string());
-        let standing_rev = turn.via.map_or(Value::Null, |(_, by)| integer(by.0));
+        let standing_rev = turn.via.and_then(|(_, by)| by);
+        let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
         let beside = turn.state.beside.map(|id| id.to_string());
         let row = [
             ("turn_id", Value::Text(&id)),

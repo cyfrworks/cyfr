@@ -68,7 +68,7 @@ impl Consumer for Wake {
         // What it says is its person's own words, written from nothing else.
         let by = By::Home {
             person: live.person(),
-            via: Some((standing, live.revision())),
+            via: Some((standing, Some(live.revision()))),
             surface,
             key: &key,
             read: &ScopeSet::new(),

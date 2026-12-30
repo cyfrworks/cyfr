@@ -347,8 +347,8 @@ impl Feeds<'_> {
             let (version, _) = function?;
             let name = binding.name.clone();
             let before = named(&rows, &name)?.map(|it| {
-                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
-                Ok::<_, Refusal>((it, stands))
+                let stands = triggers::stands_now(&opus, tx, &grant, it.id)?;
+                Ok::<_, Refusal>((find(&rows, it.id)?.ok_or(NOT_FOUND)?, stands))
             });
             let before = before.transpose()?;
             let same = |it: &Feed| it.binding == binding && it.version == version;
