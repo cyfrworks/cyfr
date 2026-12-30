@@ -250,6 +250,11 @@ impl Runner {
         self.opus.nonces.fills((run, fence));
     }
 
+    /// Its home has as many runs as it keeps the calls of.
+    pub fn is_among_all_the_home_can_have(&self) {
+        self.opus.nonces.has_no_share_left();
+    }
+
     /// How many calls its home keeps in mind, of every attempt's.
     pub fn calls_kept(&self) -> usize {
         self.opus.nonces.held()

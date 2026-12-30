@@ -140,15 +140,6 @@ impl Callback {
     pub const fn is_report(self) -> bool {
         matches!(self, Self::RunnerExited | Self::ReportEvents)
     }
-
-    /// Whether it is of the attempt's own life, from its claim to its close, and
-    /// nothing its guest asked for.
-    pub const fn is_of_life(self) -> bool {
-        matches!(
-            self,
-            Self::Attach | Self::Renew | Self::FetchArtifact | Self::Complete | Self::Fail
-        )
-    }
 }
 
 /// Who makes a call, and which.
