@@ -17,7 +17,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 **Owns**
 
-- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines and shell window/command boundaries are built; platform key stores, lock watch, user presence, live transport wiring, embedded documents, mobile targets, packaging, and updater are Not built yet)*.
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, packaging, and updater are Not built yet)*.
 - **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
 - **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
 - **The `HostBridge` seam** between them (§3.1).
@@ -47,8 +47,9 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 ```
 apps/prism/
-  host/        prism-host   Rust library. /sync, homes, device channel, sign-in, key holder and presence
-                            traits, intake sealing, presentation ledger, asset broker, bridge router.
+  host/        prism-host   Rust library. /sync, homes, device-proof helpers, sign-in, key holder and presence
+                            traits, intake sealing, presentation ledger, asset broker, bridge router
+                            (client /device/websocket and unlock-ticket flow: Not built yet).
                             No Tauri type, no window.
   shell/       prism        The Tauri 2 program: desktop windows, capability files, commands (starts with
                             refusing stubs in `absent::parts()`; updater, sidecar, and mobile
@@ -247,11 +248,11 @@ A `submit` that is not its page's shape, names another page than the one present
 3. Sign-in runs on the account pages. Only the kernel reads the return fragment and exchanges it for an `HttpOnly`, `SameSite=Strict`, host-only cookie.
 4. Once `ready` agrees (§4.4), the kernel subscribes to `system.cards`, loads `/_app/<app>/` into its sandboxed frame, and transfers the port. A later `ready` naming a new `app` hash reloads the frame once nothing is presented.
 
-**Native host.** One app holds one account, for every home it enrolls. Nothing below happens while the app is signed out (§4.2).
+**Native host.** *(Live native boot is Not built yet: `prism-host` holds the sign-in state machine, `cyfr-device-proof/v1` challenge/proof helpers, and per-home `/sync` and session state, while the client flow for `/device/websocket` and redeeming an unlock ticket at `POST /auth/device/complete`, live `Transport` wiring, and the embedded bundle are Not built yet.)* One app holds one account, for every home it enrolls. Nothing below happens while the app is signed out (§4.2).
 
 1. **Account.** With no account, or signed out, the host shows sign-in on the system surface and runs §4.2. It goes on only once that ends signed in.
-2. **A home.** The host reads `data-account-directory` from the home's `GET /login` without running script and refuses a home whose directory is not the account's. It dials `/device/websocket`: a first `hello` brings the key, its `holder_kind`, and any setup token or invitation code, the device signs the home's sign-in request, and admission issues its certificate. Later connections present the certificate and a proof.
-3. **A session.** Over the device channel the host calls `session.unlock`, posts the one-use ticket to `POST /auth/device/complete` itself, and keeps the resulting session in process memory. It dials `/sync` under that session with the home's exact `Origin`. The session lasts while the channel is held and refreshed, and lapses within 60 s of the key becoming unavailable (§4.9).
+2. **A home** *(client `/device/websocket` flow: Not built yet; `prism-host` provides `cyfr-device-proof/v1` challenge/proof helpers)*. The host reads `data-account-directory` from the home's `GET /login` without running script and refuses a home whose directory is not the account's. It dials `/device/websocket`: a first `hello` brings the key, its `holder_kind`, and any setup token or invitation code, the device signs the home's sign-in request, and admission issues its certificate. Later connections present the certificate and a proof.
+3. **A session** *(client `session.unlock` and `POST /auth/device/complete` redemption: Not built yet)*. Over the device channel the host calls `session.unlock`, posts the one-use ticket to `POST /auth/device/complete` itself, and keeps the resulting session in process memory. It dials `/sync` under that session with the home's exact `Origin`. The session lasts while the channel is held and refreshed, and lapses within 60 s of the key becoming unavailable (§4.9).
 4. **The application.** Steps 2 and 3 run for every enrolled home, and each home's `/sync` and `system.cards` stay up whichever home is shown. The host creates the `main` WebView for one of them, the home last shown, loads the embedded bundle, sends `home`, and enables the bridge once that home's `ready` agrees (§4.12).
 
 ### 4.2 Native account sign-in
@@ -299,8 +300,8 @@ No pending key outlives its attempt except while its directory is unreachable, n
 
 A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links; platform scheme registration, `deep-link`/`single-instance` plugins, and OS browser session delivery below are Not built yet.)*
 
-- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for two paths alone: `/account/…` (§4.2) and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
-- **Parsing.** The host parses a link in Rust, accepts only those two shapes with their exact parameter names and lengths, and never hands a link to the application.
+- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
+- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application.
 
 | Platform | Opened in | An existing process | A cold start | Cancellation |
 |---|---|---|---|---|
@@ -569,7 +570,7 @@ The application implements the workspace on the generated client: the thread lis
 
 **One generation, one home.** A native client enrolls several homes and shows one. Each showing is a **generation** of the `main` WebView, and a generation serves the home it was created for and no other, as a browser page serves its origin.
 
-- **The host keeps every home live.** `prism-host` models each enrolled home's device channel, session, `/sync`, and `system.cards` whichever home is shown *(live network transport wiring is Not built yet — `apps/prism/shell` starts with stub `Transport` in `absent::parts()`)*. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
+- **The host keeps every home live.** `prism-host` holds each enrolled home's `/sync` state machine, session ID, and `system.cards` state whichever home is shown, along with `cyfr-device-proof/v1` challenge/proof helpers (`apps/prism/host/src/proof.rs`) and a `/sync` and HTTP-door `Transport` trait; the client flow for `/device/websocket` and redeeming an unlock ticket at `POST /auth/device/complete`, and live `Transport` wiring (`apps/prism/shell` starts with stub `Transport` in `absent::parts()`), are *(Not built yet)*. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
 - **The host owns the switcher.** It is the `homes` page of the system surface, also opened from the desktop app's own menu and by the application's `host {act: "homes"}`. It lists each home's name, origin, connection state, and waiting cards, and no application code draws or reads it. No third WebView exists for it.
 - **Switching destroys before it creates.** The host closes the bridge, ends the realm's streams and waiting requests, empties its byte cache and grants, and asks the platform to destroy the non-persistent `main` WebView window. On desktop, `apps/prism/shell` waits for window destruction (`WindowEvent::Destroyed`) before raising the generation and creating the next `main` WebView under the same label and capability; independent verification of underlying web-content process termination (`tests/prism-app-proof`), live transport, and the embedded application bundle are *(Not built yet)*.
 - **Android switches by restarting** *(Not built yet — mobile builds are refused at compile time)*. One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
