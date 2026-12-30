@@ -23,6 +23,7 @@ func TestRevertEnvTakesBackTheEditAlone(t *testing.T) {
 		kept       []string
 	}{
 		"saved beside it": {"# mine\nA=9\nSET=new\nTWICE=2\nADDED=3\nMORE=1\n", "# mine\nA=9\nSET='old one' # said\nTWICE=1\nMORE=1\nGONE=\"two\nlines\"\n", nil},
+		"other line ends": {"A=9\r\nSET=new\r\nTWICE=2\r\nADDED=3\r\n", "A=9\r\nSET='old one' # said\nTWICE=1\nGONE=\"two\nlines\"\n", nil},
 		"each set since":  {"SET=mine\nGONE=back\nADDED=4\n", "SET=mine\nGONE=back\nADDED=4\n", []string{"ADDED", "GONE", "SET", "TWICE"}},
 		"one set twice":   {"SET=new\nSET=new\nTWICE=2\nADDED=3\n", "SET=new\nSET=new\nTWICE=1\nGONE=\"two\nlines\"\n", []string{"SET"}},
 	} {

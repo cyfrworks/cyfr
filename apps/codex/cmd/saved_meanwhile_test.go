@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/apparmor"
 )
 
 // savedAsLooked saves text over the file name as an editor does, by a rename, once,
@@ -255,9 +256,79 @@ func TestAnUpdateLeavesACaddyfileSavedMeanwhile(t *testing.T) {
 	}
 }
 
-// An update that is taken back leaves what somebody saved in .env since: before the
-// switch wrote its settings there, or after, where those alone are as they were, by
-// the lines as they were written, and one that somebody set since is as they set it.
+// The switch is for the .env that the plan was made from and the snapshot holds. One
+// that was saved since, or taken away, whatever is in it, refuses the switch: it
+// stays as it is, and the old stack starts again.
+func TestAnEnvSavedBeforeTheSwitchRefusesIt(t *testing.T) {
+	const now = "LOCUS_TEST=old\n"
+	for name, c := range map[string]struct{ start, next, mine string }{
+		"a comment":                      {now, "LOCUS_TEST=new\n", now + "# mine\n"},
+		"a default assigned twice":       {now, "LOCUS_TEST=new\n", "LOCUS_TEST=mine\n" + now},
+		"both of two removed":            {"LOCUS_TEST=mine\n" + now, "LOCUS_TEST=new\n", "# removed both\n"},
+		"an empty default removed":       {"LOCUS_TEST=\n", "LOCUS_TEST=new\n", "# removed\n"},
+		"a retired setting changed":      {now, "", "LOCUS_TEST=mine\n"},
+		"a default changed":              {now, "LOCUS_TEST=new\n", "LOCUS_TEST=mine\n"},
+		"its line ends":                  {now, "LOCUS_TEST=new\n", "LOCUS_TEST=old\r\n"},
+		"with nothing to change in it":   {appArmorEnv + "=" + apparmor.ProfileName + "\n", "", appArmorEnv + "=" + apparmor.ProfileName + "\n# mine\n"},
+		"the file taken away":            {now, "LOCUS_TEST=new\n", ""},
+		"as the changed one takes place": {now, "LOCUS_TEST=new\n", now + "# mine\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.examples = map[string]string{"0.8.0": c.start, "0.9.0": c.next}
+			if strings.HasPrefix(c.start, appArmorEnv) {
+				s.examples["0.8.0"], s.examples["0.9.0"] = now, now
+			}
+			s.edit(".env", scenarioEnv+c.start)
+			s.chmod(".env", 0o600)
+			save := func() {
+				if s.edit(".env", scenarioEnv+c.mine); c.mine == "" {
+					s.lose(".env")
+				}
+			}
+			if s.onScaffold = save; strings.HasPrefix(name, "as the changed") {
+				s.onScaffold = nil
+				asLooked(t, ".env", save)
+			}
+			askWith(t, false, strings.NewReader(""))
+			out, err := s.run(context.Background())
+			if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again; the scaffold files were put back") {
+				t.Fatalf("the update answered %v\n%s", err, out)
+			}
+			want := scenarioEnv + c.mine
+			if c.mine == "" {
+				want = "<absent>"
+			} else if !strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+				t.Errorf("the update answered %v", err)
+			}
+			if got := read(t, ".env"); got != want {
+				t.Errorf(".env holds\n%s\nwant\n%s", got, want)
+			}
+			if got := read(t, filepath.Join(s.snapshotDir(), ".env")); got != scenarioEnv+c.start {
+				t.Errorf("the snapshot's .env holds\n%s", got)
+			}
+			s.composeUnchanged()
+			if !s.hasCall("ENGINE start") {
+				t.Error("the old stack was not started again")
+			}
+			if c.mine == "" {
+				return
+			}
+			// Typed again it is for the file as it was saved.
+			looking, s.onScaffold = func(string) {}, nil
+			if err := os.RemoveAll(s.snapshotDir()); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := s.run(context.Background()); err != nil || read(t, filepath.Join(s.snapshotDir(), ".env")) != want {
+				t.Errorf("typed again, the update answered %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// An update that is taken back leaves what somebody saved in .env once the switch had
+// written its settings there: those alone are as they were, by the lines as they were
+// written, and one that somebody set since is as they set it.
 func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 	const theirs = "# saved while the update ran\nLOCUS_MINE=5\n"
 	lines := "LOCUS_RETIRED=\"${LOCUS_MINE}/was\" # mine\nLOCUS_DEFAULTED=old\nLOCUS_LATER=old\nLOCUS_MINE=4\n"
@@ -278,6 +349,9 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 		}
 		return read(t, ".env"), out
 	}
+	crlf := func(text string) string {
+		return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
+	}
 	composeSaved := func(s *updateScenario, more func()) {
 		asLooked(s.t, composeName, func() {
 			s.edit(composeName, read(s.t, composeName)+"\n# saved while the update ran\n")
@@ -285,29 +359,6 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 		})
 	}
 
-	t.Run("before the switch", func(t *testing.T) {
-		env, _ := back(t, func(s *updateScenario) {
-			s.onScaffold = func() { s.edit(".env", scenarioEnv+lines+theirs) }
-			composeSaved(s, func() {})
-		})
-		if env != scenarioEnv+lines+theirs {
-			t.Errorf(".env holds\n%s", env)
-		}
-	})
-	t.Run("a default before the switch", func(t *testing.T) {
-		env, _ := back(t, func(s *updateScenario) {
-			mine := strings.Replace(scenarioEnv+lines, "LOCUS_LATER=old", "LOCUS_LATER=mine", 1)
-			s.onScaffold = func() { s.edit(".env", mine) }
-			composeSaved(s, func() {
-				if now := read(t, ".env"); !strings.Contains(now, "LOCUS_LATER=mine\n") || !strings.Contains(now, "LOCUS_DEFAULTED=new\n") {
-					t.Errorf("the switch made .env\n%s", now)
-				}
-			})
-		})
-		if !strings.Contains(env, "LOCUS_LATER=mine\n") || !strings.Contains(env, "LOCUS_DEFAULTED=old\n") {
-			t.Errorf(".env holds\n%s", env)
-		}
-	})
 	t.Run("after it", func(t *testing.T) {
 		env, out := back(t, func(s *updateScenario) {
 			composeSaved(s, func() {
@@ -330,6 +381,26 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 			t.Errorf("it does not say %q:\n%s", said, out)
 		}
 	})
+	for name, was := range map[string]func(string) string{"with other line ends": func(text string) string { return text }, "all of it with those": crlf} {
+		t.Run(name, func(t *testing.T) {
+			env, out := back(t, func(s *updateScenario) {
+				s.edit(".env", was(scenarioEnv+lines))
+				composeSaved(s, func() { s.edit(".env", crlf(read(t, ".env")+theirs)) })
+			})
+			if !strings.Contains(env, crlf(theirs)) || strings.Contains(env, "=new") || strings.Contains(env, appArmorEnv) != strings.Contains(scenarioEnv, appArmorEnv) ||
+				!strings.Contains(env, "\nLOCUS_DEFAULTED=old") || !strings.Contains(env, "\nLOCUS_RETIRED=\"${LOCUS_MINE}/was\" # mine") {
+				t.Errorf(".env holds %q", env)
+			}
+			for _, line := range strings.SplitAfter(crlf(scenarioEnv), "\n") {
+				if !strings.Contains(env, line) {
+					t.Errorf(".env has no %q as it was saved", line)
+				}
+			}
+			if !strings.Contains(out, "are as they were before.\n") {
+				t.Errorf("it says that a setting is somebody's:\n%s", out)
+			}
+		})
+	}
 	t.Run("and once more as it is put back", func(t *testing.T) {
 		env, _ := back(t, func(s *updateScenario) {
 			composeSaved(s, func() {

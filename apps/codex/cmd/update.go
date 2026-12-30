@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"maps"
 	"os"
@@ -513,17 +514,18 @@ type updater struct {
 	// holds every file of it that it manages.
 	scaffold scaffoldRelease
 	// retired are the settings .env loses at the switch, defaults the
-	// lines that held the old release's shipped value (outdated) and take the
-	// new one's, stale the lines the person set that name a service the
+	// lines that held the old release's shipped value and take the new
+	// one's, stale the lines the person set that name a service the
 	// release no longer runs and twice the names assigned more than once
 	// that either would have changed, both reported and left (planEnv);
-	// env is the change the switch made of .env, nil for none, which a revert
-	// takes back.
+	// envSeen is .env as that was planned from it, which the switch is for, and
+	// env the change the switch made of it, nil for none, which a revert takes
+	// back.
 	retired  []string
 	defaults map[string]string
-	outdated map[string]string
 	stale    []staleLine
 	twice    []twiceLine
+	envSeen  folderFile
 	env      *fileChange
 	// oldAppArmor is the AppArmor profile .env named before the switch,
 	// which the machine loses once the release runs (retireAppArmor).
@@ -1878,7 +1880,7 @@ func (u *updater) writeScaffold() error {
 	}
 	fmt.Fprintf(u.out, "Scaffold files updated (%s).\n", strings.Join(shipped, ", "))
 	if err := u.switchEnv(); err != nil {
-		return fmt.Errorf("Changing .env for release %s failed (%v)", u.version, err)
+		return err
 	}
 	if len(u.retired) > 0 {
 		fmt.Fprintf(u.out, "Removed from .env the settings release %s shipped and release %s no longer reads: %s.\n",
@@ -1895,13 +1897,13 @@ func (u *updater) writeScaffold() error {
 	if len(u.stale) == 0 && len(u.twice) == 0 {
 		return nil
 	}
-	// The lines are said as .env holds them now: a line the edit removed
+	// The lines are said as the switch left .env: a line the edit removed
 	// moves every line after it.
-	text, err := os.ReadFile(".env")
-	if err != nil {
-		return fmt.Errorf("Reading .env failed (%v)", err)
+	left := u.envSeen
+	if u.env != nil {
+		left = u.env.left
 	}
-	lines, err := access.EnvLines(text)
+	lines, err := access.EnvLines(left.data)
 	if err != nil {
 		return fmt.Errorf("Reading .env failed (%v)", err)
 	}
@@ -1947,20 +1949,31 @@ func (u *updater) writeScaffold() error {
 }
 
 // switchEnv changes .env for the release and notes it: the settings the release
-// retired and the defaults planEnv planned, one that somebody set to another value
-// since excepted; the AppArmor profile, which the release's compose file names
-// through .env; and the devices as this machine had them when the update read them
-// (u.devices).
+// retired and the defaults, as planEnv planned them; the AppArmor profile, which
+// the release's compose file names through .env; and the devices as this machine had
+// them when the update read them (u.devices). It is for the very file that the plan
+// was made from and the snapshot holds: any other is somebody's since, and refuses
+// the switch, which would lose what no snapshot has.
 func (u *updater) switchEnv() error {
-	now, err := folderFile{name: ".env", linked: true}.read()
+	saved := errors.New(".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again")
+	kept, err := os.ReadFile(filepath.Join(u.snapshot, ".env"))
 	if err != nil {
-		return err
+		return fmt.Errorf("The snapshot's .env could not be read (%v)", err)
+	}
+	now, err := u.envSeen.read()
+	if err != nil {
+		return fmt.Errorf(".env could not be read (%v)", err)
+	}
+	if !u.envSeen.same(now) || !bytes.Equal(kept, now.data) {
+		return saved
+	}
+	failed := func(err error) error {
+		return fmt.Errorf("Changing .env for release %s failed (%v)", u.version, err)
 	}
 	held, err := access.EnvValues(now.data)
 	if err != nil {
-		return engineFailure(err)
+		return failed(engineFailure(err))
 	}
-	maps.DeleteFunc(u.defaults, func(name, _ string) bool { return held[name] != u.outdated[name] })
 	set := map[string]string{}
 	maps.Copy(set, u.defaults)
 	maps.Copy(set, deviceEdits(held, u.devices))
@@ -1971,14 +1984,15 @@ func (u *updater) switchEnv() error {
 		return nil
 	}
 	f := now
-	if now.gone {
-		f.gone, f.mode = false, 0o600
-	}
 	if f.data, err = access.EditEnv(now.data, set, u.retired); err != nil {
-		return engineFailure(err)
+		return failed(engineFailure(err))
 	}
-	u.env, err = f.replace(now)
-	return err
+	if u.env, err = f.replace(now); errors.Is(err, errAnother) {
+		return saved
+	} else if err != nil {
+		return failed(err)
+	}
+	return nil
 }
 
 // putEnvBack takes back what the switch changed in .env: whole while it is as the
@@ -2020,11 +2034,16 @@ func (u *updater) putEnvBack() error {
 // planEnv checks .env and plans its change at the switch. It only accepts
 // unknown settings the plan removes.
 func (u *updater) planEnv(from string) error {
-	text, err := os.ReadFile(".env")
+	seen, err := folderFile{name: ".env", linked: true}.read()
+	if err == nil && seen.gone {
+		err = fs.ErrNotExist
+	}
 	if err != nil {
 		return fmt.Errorf("cyfr update could not read .env (%v)", err)
 	}
-	u.retired, u.defaults, u.outdated, u.stale, u.twice = nil, nil, nil, nil, nil
+	u.envSeen = seen
+	text := seen.data
+	u.retired, u.defaults, u.stale, u.twice = nil, nil, nil, nil
 	if release.IsVersion(from) && from != u.version {
 		if err := u.planEnvEdits(from, text); err != nil {
 			return err
@@ -2121,9 +2140,9 @@ func (u *updater) planEnvEdits(from string, text []byte) error {
 			continue
 		case defaulted:
 			if u.defaults == nil {
-				u.defaults, u.outdated = map[string]string{}, map[string]string{}
+				u.defaults = map[string]string{}
 			}
-			u.defaults[name], u.outdated[name] = next, value
+			u.defaults[name] = next
 			continue
 		case shippedOK && value == shippedValue:
 			continue

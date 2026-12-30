@@ -204,7 +204,8 @@ func (d *dotenv) edit(set map[string]string, unset []string) ([]byte, error) {
 
 // RevertEnv is text, a .env file, with an edit taken back that made left of
 // before: each setting the edit changed is as before has it, by the lines as they
-// were written, where text still has it as left does. kept names, sorted, those
+// were written, where text still has it as left does, however its lines end: a text
+// saved with other line ends has changed no setting by that. kept names, sorted, those
 // that text has otherwise, which stay; so does every other line.
 func RevertEnv(text, before, left []byte) (out []byte, kept []string, err error) {
 	d, err := readDotenv(text, composeEnv)
@@ -229,7 +230,7 @@ func RevertEnv(text, before, left []byte) (out []byte, kept []string, err error)
 		old, new := was.written(key), made.written(key)
 		switch {
 		case slices.Equal(old, new):
-		case !slices.Equal(d.written(key), new):
+		case !slices.EqualFunc(d.written(key), new, func(a, b string) bool { return endless(a) == endless(b) }):
 			kept = append(kept, key)
 		case len(old) == 0:
 			unset = append(unset, key)
@@ -250,6 +251,11 @@ func (d *dotenv) written(key string) []string {
 		all = append(all, strings.Join(d.lines[first:last+1], "\n"))
 	}
 	return all
+}
+
+// endless are lines without the carriage return that each may end in.
+func endless(lines string) string {
+	return strings.TrimSuffix(strings.ReplaceAll(lines, "\r\n", "\n"), "\r")
 }
 
 // relay is the text with each key of lines assigned by its one statement there and
