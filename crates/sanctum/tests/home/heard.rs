@@ -70,6 +70,7 @@ impl Consumer for Ear {
         subscribes: &[ATHANOR_MADE, CARD_SETTLED],
         cursors: "heard_cursors",
         parked: "heard_parked",
+        undone: "It is not heard.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

@@ -32,6 +32,7 @@ impl Consumer for Changes {
         subscribes: &[STANDING_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What went on by a right that changed was not stopped, or not taken up again.",
     };
     const REDUCES_AUTHORITY: bool = true;
 
@@ -104,6 +105,7 @@ impl Consumer for Endings {
         subscribes: &[STANDING_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What is left of a schedule, a webhook or a feed that was ended is still stored.",
     };
     const REDUCES_AUTHORITY: bool = true;
 

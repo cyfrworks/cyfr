@@ -6,6 +6,7 @@
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 
+use arca::{Became, SeenTo};
 use prima::task::Tasks as _;
 use sanctum::testing::{Account, AllowGate, Directory, Parts, alice, bob};
 use sanctum::{Sanctum, SignInAnswer};
@@ -73,7 +74,8 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     assert_eq!(asked(&at, b"roster\n").await, as_said("opening"));
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
     let (notes, notices) = watch::channel(None);
-    view.opens(sanctum.link(), notices);
+    let (gives_up, given_up) = watch::channel(GivenUp::default());
+    view.opens(sanctum.link(), notices, given_up);
     // The link lets whoever has it reach the home: it is told by itself, for
     // as long as there is one, and in nothing else.
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
@@ -112,11 +114,109 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     }));
     let told: Value = serde_json::from_str(&asked(&at, b"dump\n").await).unwrap();
     assert_eq!(told["unwitnessed_since"], "2026-09-13T13:14:09.602Z");
+    // What was given up on is listed so far, and all of it counted.
+    assert_eq!(
+        (&told["given_up"], &told["seen_to"]),
+        (&json!([]), &json!([]))
+    );
+    let parked = |seq| Parked {
+        consumer: "a.card".to_owned(),
+        seq: Seq(seq),
+        scope: None,
+        kind: "a.settled".to_owned(),
+        at: since,
+        reason: Some("store_corrupt".to_owned()),
+        undone: Some("It was not told."),
+    };
+    gives_up.send_replace(GivenUp {
+        parked: (1..=21).map(parked).collect(),
+        seen_to: vec![SeenTo {
+            consumer: "a.card".to_owned(),
+            seq: Seq(9),
+            scope: None,
+            kind: "a.settled".to_owned(),
+            what: Became::Dismissed,
+            at: since,
+        }],
+    });
+    let told: Value = serde_json::from_str(&asked(&at, b"dump\n").await).unwrap();
+    let [of] = &told["given_up"].as_array().unwrap()[..] else {
+        panic!("{told}")
+    };
+    assert_eq!(
+        (&of["consumer"], &of["records"]),
+        (&json!("a.card"), &json!(21))
+    );
+    assert_eq!(of["since"], "2026-09-13T13:14:09.602Z");
+    assert_eq!(of["undone"], "It was not told.");
+    assert_eq!(of["first"].as_array().unwrap().len(), LISTED);
+    let first = json!({ "record": 1, "kind": "a.settled", "scope": null,
+        "at": "2026-09-13T13:14:09.602Z", "reason": "store_corrupt" });
+    assert_eq!(of["first"][0], first);
+    let done = json!([{ "record": 9, "consumer": "a.card", "kind": "a.settled", "scope": null,
+        "what": "dismissed", "at": "2026-09-13T13:14:09.602Z" }]);
+    assert_eq!(told["seen_to"], done);
+    // Of a record that nobody gave up on there is nothing to do.
+    let none = json!({ "refused": "nobody has given up on that record" }).to_string();
+    for what in [&b"retry 1\n"[..], b"dismiss 18446744073709551615\n"] {
+        assert_eq!(asked(&at, what).await, none);
+    }
     // Nothing else is anything it is asked, and it goes on.
-    for unknown in [&b"\n"[..], b"erase\n", b"roster of others\n", &[0xff; 64]] {
+    for unknown in [
+        &b"\n"[..],
+        b"erase\n",
+        b"erase 1\n",
+        b"retry\n",
+        b"retry all\n",
+        b"retry 01\n",
+        b"dismiss 1 2\n",
+        b"roster of others\n",
+        &[0xff; 64],
+    ] {
         assert_eq!(asked(&at, unknown).await, "");
     }
     assert_eq!(asked(&at, b"roster\n").await, as_said("closing"));
+}
+
+/// A line for each consumer, once: with how many, since when, why and what that
+/// leaves undone. One that was tried again and given up on again is news.
+#[test]
+fn what_a_consumer_gave_up_on_is_said_once() {
+    let parked = |consumer: &str, seq, at, known: bool| Parked {
+        consumer: consumer.to_owned(),
+        seq: Seq(seq),
+        scope: None,
+        kind: "a.kind".to_owned(),
+        at: arca::WallTime(at),
+        reason: known.then(|| "store_corrupt".to_owned()),
+        undone: known.then_some("It was not told."),
+    };
+    let of = |parked: Vec<Parked>| GivenUp {
+        parked,
+        seen_to: Vec::new(),
+    };
+    let (one, two) = (parked("a.card", 1, 0, true), parked("a.card", 2, 9, true));
+    let gone = parked("b.gone", 1, 0, false);
+    let none = GivenUp::default();
+    let all = of(vec![one.clone(), two.clone(), gone]);
+    let lists = "`cyfrd admin dump` lists what was given up on, to be tried again or let go of";
+    let both = [
+        format!(
+            "a.card gave up on 2 records at 1970-01-01T00:00:00.000Z, for store_corrupt. It was \
+             not told. {lists}"
+        ),
+        format!(
+            "b.gone gave up on a record at 1970-01-01T00:00:00.000Z, for a reason nobody wrote \
+             down. This release does not say what that leaves undone. {lists}"
+        ),
+    ];
+    assert_eq!(all.since(&none), both);
+    assert_eq!(all.since(&all), Vec::<String>::new());
+    assert_eq!(none.since(&all), Vec::<String>::new());
+    let again = parked("a.card", 1, 50, true);
+    let said = of(vec![again, two]).since(&all);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].starts_with("a.card gave up on a record at 1970-01-01T00:00:00.050Z"));
 }
 
 /// What `setup-link` has of a home that nobody serves.

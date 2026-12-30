@@ -16,7 +16,7 @@
 - Listeners and sealing each accepted connection with its ingress identity.
 - Process supervision: `Scope`, the reserved runtime, and the stall watchdog.
 - Graceful shutdown: draining connections, settling in-flight work, and releasing the lease.
-- `cyfrd admin` commands invoked by the local `cyfr` CLI, plus the local admin socket queried by three of them (`roster`, `dump`, `link-text`).
+- `cyfrd admin` commands invoked by the local `cyfr` CLI, plus the local admin socket that five of them ask (`roster`, `dump`, `link-text`, `retry`, `dismiss`).
 - Lifecycle status lines read by a hosting supervisor.
 
 **Never owns**
@@ -55,7 +55,9 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 | `cyfrd admin schema` | None (no home, file, or lock) | Prints two compile-time lines: this release's migration fingerprint (`CYFR_SCHEMA=`) and release identifier (`CYFR_RELEASE=`) |
 | `cyfrd admin holders` | Database file (read-only, without a lock) | Prints the active lease holder as `CYFR_LIVE_SLOTS=<json>` |
 | `cyfrd admin roster` | Running home via its admin socket | Prints open state and activation ID as `CYFR_ROSTER=<json>` |
-| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, lane waits, and home notices |
+| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, lane waits, and what whoever looks after the home is to know of it: whether its disk is nearly full, since when its rollback witness has not answered (`unwitnessed_since`), and what consumers of the outbox gave up on (`given_up`). Each has a line there with how many records, since when, what that leaves undone, and the first 20 by their number, kind, scope, time and reason. `seen_to` has the last 20 things that were done about such records and what came of them |
+| `cyfrd admin retry --record <number>` | Running home via its admin socket | Has a record that was given up on tried again, by every consumer that gave up on it ([arca.md](arca.md) §4.4), and prints which. Refused (`78`) where nobody gave up on it, or no consumer in this release takes it |
+| `cyfrd admin dismiss --record <number>` | Running home via its admin socket | Lets go of such a record for good and prints, for each consumer, what stays undone. Refused (`78`) where nobody gave up on it, or while another consumer still has it |
 | `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
 | `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
 | `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller and its witness, which say the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage, Teller, or witness does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
@@ -63,7 +65,7 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 
 `schema`, `holders`, `roster`, `link-text`, and `restore-declare` serve the local `cyfr` CLI's lifecycle and update workflows using stable `CYFR_*=` line prefixes. Because `cyfr update` queries a *running* container for its schema before stopping anything, `schema` must require no database file or lock.
 
-**The admin socket** is `run/admin.sock` (§4.1), mode `0600`, owned by the home's user. `cyfrd` serves it and `cyfrd admin` calls it inside the same container or, on a hosting machine, under the same user. It answers only `roster`, `dump`, and `link-text` (`roster` and `dump` with counts, IDs, and timestamps; `link-text` with the live link credential held in memory, which is never logged and rejects embedded control characters). It verifies the caller's UID, accepts no arguments, reaches no Gate, and speaks no HTTP—so it needs no network listener, behaves identically for self-hosted and hosted homes, and exposes nothing outside the machine.
+**The admin socket** is `run/admin.sock` (§4.1), mode `0600`, owned by the home's user. `cyfrd` serves it and `cyfrd admin` calls it inside the same container or, on a hosting machine, under the same user. It answers only `roster`, `dump`, `link-text`, `retry`, and `dismiss` (`roster` and `dump` with counts, IDs, timestamps, and the home's own names and sentences for what failed; `link-text` with the live link credential held in memory, which is never logged and rejects embedded control characters). `retry` and `dismiss` take one argument, the number of a record, and nothing else is ever read from whoever asks. They are an operator's power over the home's own bookkeeping: neither names a person, reads what a record carries, or gives anybody a right. The socket verifies the caller's UID, reaches no Gate, and speaks no HTTP—so it needs no network listener, behaves identically for self-hosted and hosted homes, and exposes nothing outside the machine.
 
 ### 3.2 The description
 

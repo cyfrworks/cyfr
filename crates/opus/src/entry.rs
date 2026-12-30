@@ -26,6 +26,7 @@ impl Consumer for Removals {
         subscribes: &[ENTRY_DEACTIVATED, ENTRY_REMOVED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What starts an entry that was switched off or removed was not paused.",
     };
     const REDUCES_AUTHORITY: bool = true;
 

@@ -27,6 +27,7 @@ impl Consumer for Wake {
         subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED, ACTED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What a schedule, a webhook or a control on a canvas said is not in its thread.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

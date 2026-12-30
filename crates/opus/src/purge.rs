@@ -30,6 +30,7 @@ impl Consumer for Purge {
         subscribes: &[ATHANOR_PURGING, SHARED_THREAD_PURGING],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "The runs and the files of something that is being erased are still stored.",
     };
     /// It deletes what is being erased, which gives back what the disk has too
     /// little of.

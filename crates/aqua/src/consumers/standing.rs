@@ -21,6 +21,7 @@ impl Consumer for Changes {
         subscribes: &[STANDING_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "Turns that went on by a right that is gone were not stopped by this.",
     };
     /// It ends what a right that is gone had going.
     const REDUCES_AUTHORITY: bool = true;

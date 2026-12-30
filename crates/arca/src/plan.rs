@@ -35,7 +35,9 @@ pub(crate) struct Owed {
     pub(crate) spec: ConsumerSpec,
     /// The first record of its kinds after its cursor.
     pub(crate) next: String,
-    /// Whether there is one.
+    /// The first that it is to be handed again.
+    pub(crate) again: String,
+    /// Whether there is one of either.
     pub(crate) behind: String,
     /// Moves its cursor to `?2`, and never back.
     pub(crate) pass: String,
@@ -68,8 +70,10 @@ pub(crate) struct Purge {
 #[derive(Debug)]
 pub(crate) struct Kept {
     pub(crate) table: &'static str,
-    /// Every record in it, by who gave up on it.
+    /// Every record in it, by who gave up on it, and why each did.
     pub(crate) sql: String,
+    /// Takes the record `?2` that `?1` gave up on out of it.
+    pub(crate) drop: String,
 }
 
 /// Deletes the records that nobody is owed any more.
@@ -78,9 +82,12 @@ pub(crate) struct Prune {
     /// Every kind there is a record of, whoever hears it.
     pub(crate) kinds: String,
     /// Up to `?4` of the kind `?1`, no later than the record `?2` and no
-    /// younger than `?3`, the oldest first. One that any consumer ever gave
-    /// up on stays.
+    /// younger than `?3`, the oldest first. One that a consumer gave up on
+    /// stays until somebody has seen to it.
     pub(crate) sql: String,
+    /// Up to `?2` lines of what became of such records, no younger than `?1`,
+    /// the oldest first: not of one that is still there to be seen to.
+    pub(crate) log: String,
 }
 
 #[derive(Debug, Default)]
@@ -461,15 +468,23 @@ fn kept(db: &Db, domain: &DomainSpec) -> Result<Option<Kept>, Problem> {
         return Ok(None);
     };
     let sql = format!(
-        "SELECT given.consumer, given.seq, had.scope_id, had.kind, given.at \
+        "SELECT given.consumer, given.seq, had.scope_id, had.kind, given.at, \
+         (SELECT log.reason FROM main.outbox_log AS log WHERE log.consumer = given.consumer \
+         AND log.seq = given.seq AND log.what = 'parked' ORDER BY log.id DESC LIMIT 1) \
          FROM main.{} AS given JOIN main.outbox AS had ON had.seq = given.seq \
          ORDER BY given.consumer, given.seq",
         sql::name(table.name)
     );
-    db.judge(Mode::Own, &sql, |_| ())
-        .map_err(|why| Problem::new(table.name, why))?;
+    let drop = format!(
+        "DELETE FROM main.{} WHERE consumer = ?1 AND seq = ?2",
+        sql::name(table.name)
+    );
+    for sql in [&sql, &drop] {
+        db.judge(Mode::Own, sql, |_| ())
+            .map_err(|why| Problem::new(table.name, why))?;
+    }
     let table = table.name;
-    Ok(Some(Kept { table, sql }))
+    Ok(Some(Kept { table, sql, drop }))
 }
 
 /// What runs a consumer, once its two tables are found to be as Arca
@@ -492,6 +507,10 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
         return Err("it hears nothing".to_owned());
     }
     let cursor = format!("coalesce((SELECT seq FROM main.{cursors} WHERE consumer = ?1), 0)");
+    let again = format!(
+        "FROM main.outbox_again AS again JOIN main.outbox AS had ON had.seq = again.seq \
+         WHERE again.consumer = ?1 AND had.kind IN ({kinds})"
+    );
     let owed = Owed {
         spec: *spec,
         next: format!(
@@ -499,7 +518,12 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
              FROM main.outbox WHERE kind IN ({kinds}) AND seq > {cursor} ORDER BY seq LIMIT 1"
         ),
         behind: format!(
-            "SELECT EXISTS (SELECT 1 FROM main.outbox WHERE kind IN ({kinds}) AND seq > {cursor})"
+            "SELECT EXISTS (SELECT 1 FROM main.outbox WHERE kind IN ({kinds}) AND seq > {cursor}) \
+             OR EXISTS (SELECT 1 {again})"
+        ),
+        again: format!(
+            "SELECT had.seq, had.scope_id, had.kind, had.source_id, had.source_revision, \
+             had.payload, had.at {again} ORDER BY again.seq LIMIT 1"
         ),
         pass: format!(
             "INSERT INTO main.{cursors} (consumer, seq) VALUES (?1, ?2) \
@@ -513,6 +537,7 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
     };
     let Owed {
         next,
+        again,
         behind,
         pass,
         park,
@@ -520,7 +545,7 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
         gave_up,
         ..
     } = &owed;
-    for sql in [next, behind, pass, park, place, gave_up] {
+    for sql in [next, again, behind, pass, park, place, gave_up] {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| why.to_string())?;
     }
@@ -528,12 +553,12 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
 }
 
 /// What deletes the records that are owed to nobody and in no table of
-/// `kept`.
+/// `kept`, and what is written down of those.
 fn prune(db: &Db, kept: &[Kept]) -> Result<Prune, String> {
-    let kept = kept.iter().map(|kept| {
-        let table = sql::name(kept.table);
-        format!(" AND seq NOT IN (SELECT seq FROM main.{table})")
-    });
+    let kept = kept.iter().map(|kept| sql::name(kept.table));
+    let kept = kept.chain(std::iter::once("outbox_again".to_owned()));
+    let kept = kept.map(|table| format!(" AND seq NOT IN (SELECT seq FROM main.{table})"));
+    let kept = kept.collect::<String>();
     let prune = Prune {
         kinds: "WITH RECURSIVE kinds (kind) AS (SELECT min(kind) FROM main.outbox UNION ALL \
                 SELECT (SELECT min(kind) FROM main.outbox WHERE kind > kinds.kind) FROM kinds \
@@ -542,11 +567,14 @@ fn prune(db: &Db, kept: &[Kept]) -> Result<Prune, String> {
         sql: format!(
             "DELETE FROM main.outbox WHERE seq IN (SELECT seq \
              FROM main.outbox INDEXED BY outbox_age \
-             WHERE kind = ?1 AND at <= ?3 AND seq <= ?2{} ORDER BY at, seq LIMIT ?4)",
-            kept.collect::<String>()
+             WHERE kind = ?1 AND at <= ?3 AND seq <= ?2{kept} ORDER BY at, seq LIMIT ?4)"
+        ),
+        log: format!(
+            "DELETE FROM main.outbox_log WHERE id IN (SELECT id FROM main.outbox_log \
+             INDEXED BY outbox_log_age WHERE at <= ?1{kept} ORDER BY at, id LIMIT ?2)"
         ),
     };
-    for sql in [&prune.kinds, &prune.sql] {
+    for sql in [&prune.kinds, &prune.sql, &prune.log] {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| why.to_string())?;
     }

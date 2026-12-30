@@ -228,6 +228,7 @@ impl Consumer for Purge {
         subscribes: &[ATHANOR_PURGING, SHARED_THREAD_PURGING],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
+        undone: "Something that is being erased is still stored.",
     };
     /// It deletes, and does nothing else.
     const REDUCES_AUTHORITY: bool = true;

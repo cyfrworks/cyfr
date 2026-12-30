@@ -75,6 +75,7 @@ impl Consumer for Counted {
         subscribes: &[ATHANOR_MADE],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "The runs of a new athanor are not counted, and none is let go of in its time.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

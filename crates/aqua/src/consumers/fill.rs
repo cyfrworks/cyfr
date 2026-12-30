@@ -71,6 +71,7 @@ impl Consumer for Fill {
         subscribes: &[ATHANOR_MADE, ATHANOR_FOLLOW],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "An athanor does not have what this release brings of Aqua.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

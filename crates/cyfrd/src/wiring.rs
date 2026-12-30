@@ -4,6 +4,7 @@
 //! A home's parts, each made from those before it. Nothing is made later,
 //! and a part that lacks one it needs does not compile.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use std::time::Duration;
 use aqua::Aqua;
 use aqua::seed::Shipped as OfAqua;
 use aqua_memory::AquaMemory;
-use arca::{Store, StoreError, WallTime};
+use arca::{Head, Parked, SeenTo, Store, StoreError, WallTime};
 use bridge_discord::Discord;
 use bridge_slack::Slack;
 use bridge_telegram::Telegram;
@@ -143,6 +144,8 @@ pub(crate) struct Home {
     aqua_memory: Arc<AquaMemory>,
     emissary: Arc<Emissary>,
     scopes: Scopes,
+    /// What consumers of the home's records gave up on.
+    given_up: watch::Sender<GivenUp>,
     /// How much the domains had begun once each had started what it does by
     /// itself. All they begin after that is work.
     began: OnceLock<u64>,
@@ -289,6 +292,7 @@ pub(crate) fn home(
         aqua_memory,
         emissary,
         scopes,
+        given_up: watch::Sender::default(),
         began: OnceLock::new(),
     }
 }
@@ -349,6 +353,87 @@ async fn notes(mut notices: watch::Receiver<Option<Notice>>, token: Token) -> Ex
                 }
             ),
             None => eprintln!("cyfrd: the home's rollback witness has all that was taken away"),
+        }
+    }
+}
+
+/// What consumers of the home's records gave up on and nobody has seen to yet,
+/// and the last that was done about any.
+#[derive(Debug, Default)]
+pub(crate) struct GivenUp {
+    pub(crate) parked: Vec<Parked>,
+    pub(crate) seen_to: Vec<SeenTo>,
+}
+
+/// How much is told of what was done about them.
+const SEEN_TO: u32 = 20;
+
+/// How long after the home's file could not be read it is read again.
+const READ_AGAIN: Duration = Duration::from_secs(1);
+
+impl GivenUp {
+    async fn of(store: &Store) -> Result<Self, StoreError> {
+        Ok(Self {
+            parked: store.parked().await?,
+            seen_to: store.seen_to(SEEN_TO).await?,
+        })
+    }
+
+    /// A line for each consumer that gave up on any that `before` does not
+    /// have. It names no record and nobody: `cyfrd admin dump` lists them.
+    pub(crate) fn since(&self, before: &Self) -> Vec<String> {
+        let mut new = BTreeMap::<&str, Vec<&Parked>>::new();
+        for parked in self.parked.iter().filter(|it| !before.parked.contains(it)) {
+            new.entry(&parked.consumer).or_default().push(parked);
+        }
+        let lines = new.into_iter().filter_map(|(consumer, new)| {
+            let (first, last) = (new.first()?, new.last()?);
+            let records = match new.len() {
+                1 => "a record".to_owned(),
+                many => format!("{many} records"),
+            };
+            Some(format!(
+                "{consumer} gave up on {records} at {}, for {}. {} `cyfrd admin dump` lists what \
+                 was given up on, to be tried again or let go of",
+                opus::utc(first.at.0),
+                last.reason
+                    .as_deref()
+                    .unwrap_or("a reason nobody wrote down"),
+                last.undone
+                    .unwrap_or("This release does not say what that leaves undone."),
+            ))
+        });
+        lines.collect()
+    }
+}
+
+/// Says once of each record that a consumer gives up on that it did, of those
+/// from before the home opened too, and has whoever asks told what there is.
+async fn tells((store, told): (Store, watch::Sender<GivenUp>), token: Token) -> Exit {
+    let mut rises = store.signal(Head::PARKED);
+    loop {
+        rises.mark_unchanged();
+        let read = tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            read = GivenUp::of(&store) => read,
+        };
+        let is_read = match read {
+            Ok(now) => {
+                for line in now.since(&told.borrow()) {
+                    eprintln!("cyfrd: {line}");
+                }
+                told.send_replace(now);
+                true
+            }
+            Err(StoreError::NotOwner) => return Exit::Done,
+            Err(_) => false,
+        };
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            risen = rises.changed(), if is_read => if risen.is_err() {
+                return Exit::Done;
+            },
+            () = sleep(READ_AGAIN), if !is_read => {}
         }
     }
 }
@@ -420,6 +505,8 @@ impl Home {
         self.scopes.files.run("blobs", work(store, collects));
         let notices = self.sanctum.notices();
         self.scopes.files.run("notices", work(notices, notes));
+        let given_up = (self.sanctum.store().clone(), self.given_up.clone());
+        self.scopes.files.run("given-up", work(given_up, tells));
         let emissary = self.emissary.clone();
         self.scopes.chat.run("gateway", work(emissary, carries));
     }
@@ -454,6 +541,11 @@ impl Home {
     /// What whoever looks after the home is to know of it.
     pub(crate) fn notices(&self) -> watch::Receiver<Option<Notice>> {
         self.sanctum.notices()
+    }
+
+    /// What consumers gave up on, for whoever looks after the home to see to.
+    pub(crate) fn given_up(&self) -> watch::Receiver<GivenUp> {
+        self.given_up.subscribe()
     }
 
     /// Who may reach the home through the link, and what link that is.

@@ -249,6 +249,7 @@ impl Consumer for Results {
         subscribes: &[RUN_ENDS],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What a feed's run returned is not what the feed says last.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

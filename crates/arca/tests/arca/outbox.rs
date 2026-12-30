@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use arca::{Delivery, MAX_FAILURES, Parked, RECORDS_KEPT};
+use arca::{Delivery, MAX_FAILURES, Parked, RECORDS_KEPT, Unseen};
 use prima::Seq;
 use prima::task::Token;
 
@@ -42,7 +42,11 @@ pub(super) fn copy<'x>(tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<React
 }
 
 /// Emits `payload` in the scope of `ids()`.
-async fn owe(store: &Store, source: &str, payload: serde_json::Value) -> Result<Seq, StoreError> {
+pub(super) async fn owe(
+    store: &Store,
+    source: &str,
+    payload: serde_json::Value,
+) -> Result<Seq, StoreError> {
     let record = changed(source, payload);
     let owed = store.write(Lane::Normal, move |tx| {
         tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)
@@ -429,7 +433,7 @@ async fn a_revision_that_cannot_be_kept_is_refused() {
 }
 
 /// Passes whatever it is handed.
-struct Other;
+pub(super) struct Other;
 
 impl Consumer for Other {
     type Domain = NoteTables;
@@ -446,7 +450,7 @@ impl Consumer for Other {
 /// The last of them: it ends once the others did. It counts how often it is
 /// asked, which is once for each transaction.
 #[derive(Default)]
-struct Last(AtomicU64);
+pub(super) struct Last(AtomicU64);
 
 impl Last {
     fn asked(&self) -> u64 {
@@ -473,7 +477,7 @@ impl Consumer for Last {
 }
 
 /// `NOTES` with all three of them.
-const THREE: &[DomainSpec] = &[
+pub(super) const THREE: &[DomainSpec] = &[
     PEOPLE,
     DomainSpec::of::<NoteTables>()
         .emitting(&[CHANGED])
@@ -575,14 +579,19 @@ async fn whoever_waits_for_one_that_gave_up_gives_up_too() {
         tokio::task::yield_now().await;
     }
     assert_eq!(store.deliver(&copier).await, Ok(Delivery::Parked(lost)));
-    let of = |consumer: &str| Parked {
+    let of = |consumer: &str, why: &str| Parked {
         consumer: consumer.to_owned(),
         seq: lost,
         scope: Some(athanor_scope()),
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
+        reason: Some(why.to_owned()),
+        undone: Some(Copier::SPEC.undone),
     };
-    let both = vec![of("note.copier"), of("note.last")];
+    let both = vec![
+        of("note.copier", "store_failed"),
+        of("note.last", "another_gave_up"),
+    ];
     // Whoever is told so finds it there.
     soon(async {
         while store.parked().await != Ok(both.clone()) {
@@ -891,6 +900,8 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
         scope: Some(athanor_scope()),
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
+        reason: Some("store_failed".to_owned()),
+        undone: Some(Copier::SPEC.undone),
     }];
     assert_eq!(store.parked().await, Ok(given_up.clone()));
     let well = owe(&store, "b", serde_json::json!({})).await.unwrap();
@@ -911,7 +922,15 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     };
     soon(pruned()).await;
     assert_eq!(kept(&folder), [lost.0 as i64]);
-    assert_eq!(later.store.parked().await, Ok(given_up));
+    // Nobody here can say what it had to do, or do it. It can be let go of.
+    let unknown = Parked {
+        undone: None,
+        ..given_up[0].clone()
+    };
+    assert_eq!(later.store.parked().await, Ok(vec![unknown.clone()]));
+    assert_eq!(later.store.retry(lost).await, Err(Unseen::Unheard));
+    assert_eq!(later.store.dismiss(lost).await, Ok(vec![unknown]));
+    assert_eq!(later.store.parked().await, Ok(vec![]));
 }
 
 #[tokio::test]
