@@ -49,6 +49,9 @@
 # for is nobody else's, so that the same check can run twice at once. A check
 # that still waits here is over with whoever asked for it.
 #
+# What is kept of a run lies where TMPDIR says, or in /var/tmp: it is found
+# again, and stopped, from the same TMPDIR alone.
+#
 # --stop stops the runs of this worktree: of the command, if one is given, on
 # REF, and else all of them. Whoever waits for one gets 125. Nothing else stops
 # a run that GitHub has; and a pattern for pkill(1) finds everybody's checks on

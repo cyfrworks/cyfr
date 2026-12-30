@@ -16,10 +16,10 @@
 set -uo pipefail
 
 at=$1
-# How many run at once from this machine. In a busy quarter of an hour
-# (2026-12-30) GitHub ran between 80 and 187 of the repository's jobs on
-# standard machines at a time, with over 500 waiting: this is under a third of
-# the fewest, so that the pull requests keep more than half on a worse day too.
+# How many run at once from this machine. GitHub gives the account 180 jobs at
+# once, arm64's not among them, and in a busy quarter of an hour (2026-12-30)
+# ran as few as 80 with over 500 waiting: this is under a third of those, so
+# that the pull requests keep more than half on a worse day too.
 MACHINE_RUNS=24
 # And from one worktree: a mend, the same without it, and one thing more. With
 # all it may have, a worktree leaves room for seven others.
@@ -146,7 +146,7 @@ for wait in 0 2 5 10; do
   run=$(gh api "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
     -q '.workflow_runs[0]|select(.)|"\(.id) \(.html_url)"' 2>"$at/heard") || run=''
   [ -n "$run" ] || run=$({ git push --quiet origin "$own:refs/heads/$branch" &&
-    gh api -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" "${machine[@]}" \
+    gh api -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" ${machine[@]+"${machine[@]}"} \
       -F return_run_details=true -q '"\(.workflow_run_id) \(.html_url)"'; } 2>"$at/heard") || run=''
   [[ $run =~ ^[0-9]+\ http ]] || { run=''; continue; }
   tell "$ref ($commit) runs at ${run#* }"
