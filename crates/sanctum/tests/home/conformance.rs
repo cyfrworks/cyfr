@@ -20,7 +20,7 @@ use prima::confirm::{Record, Reference};
 use prima::identity::sign_in::Purpose;
 use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
 use prima::teller::CredentialKind;
-use prima::{RestoreId, ShareId, SharedThreadId, StreamName};
+use prima::{RestoreId, SessionId, ShareId, SharedThreadId, StreamName};
 use sanctum::Greeted;
 use sanctum::authority::{self, StandingKind};
 use sanctum::cards::Withdrawal;
@@ -431,8 +431,8 @@ fn args(name: &str, of: &Things) -> Value {
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        // Whoever ends one says which it is (`asker`).
-        "session.end" => json!({}),
+        // Nobody's: whoever ends one says which it is (`asker`).
+        "session.end" => json!({ "session": SessionId::mint(1, [9; 10]) }),
         "athanor.get" | "channel.list" | "pairing.waiting" | "session.list" | "session.unlock"
         | "settings.get" | "share.list" | "shared_thread.list" | "system.answers"
         | "vault.intake" | "vault.list" => json!({}),
@@ -1993,13 +1993,13 @@ impl Bobs {
             let_on!(home, caller, PairingSettle, PairingHandlers::settle, admit),
             let_on!(home, caller, PairingSettle, PairingHandlers::settle, refuse),
         ];
-        if caller.session().is_some() {
+        if let Some(session) = caller.session() {
             all.push(let_on!(
                 home,
                 caller,
                 SessionEnd,
                 SessionHandlers::end,
-                raw(json!({}))
+                raw(json!({ "session": session.id() }))
             ));
         }
         all
