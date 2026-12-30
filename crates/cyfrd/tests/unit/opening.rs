@@ -49,6 +49,7 @@ const HEARD: &[(&str, &[&str])] = &[
         &["aqua.standing", "opus.standing", "opus.trigger"],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
+    ("sanctum.person.resumed", &["aqua.next"]),
     ("sanctum.authority.reduced", &["sanctum.witness"]),
     ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
@@ -77,7 +78,12 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "aqua.turn.ended",
-        &["aqua.memory", "aqua.memory.publish", "sanctum.run"],
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "aqua.next",
+            "sanctum.run",
+        ],
     ),
 ];
 

@@ -199,20 +199,19 @@ arca::statements! { Older;
     ADD_BYTES = insert aqua_crew_revisions (name, revision, digest, holder, size, content, at);
 }
 
-/// This crate's domain as those migrations leave it, where no turn begins: what
-/// writes one names a column that came later.
+/// This crate's domain as those migrations leave it.
 pub fn older() -> arca::DomainSpec {
-    let mut now = crate::DOMAIN;
-    let later = ["ADD_TURN", "SAVE_TURN"];
-    let runs = now.statements.iter().copied();
-    let runs = runs.filter(|statement| !later.contains(&statement.name));
-    now.statements = runs.collect::<Vec<_>>().leak();
+    let now = crate::DOMAIN;
+    // Its threads do not say where they were stopped, nor its turns after what
+    // they began.
+    let later = ["ADD_TURN", "SAVE_TURN", "STOP_THREAD", "WAITING_THREADS"];
+    let is_later = |it: &&arca::Statement| later.contains(&it.name);
+    let fits = now.statements.iter().filter(|it| !is_later(it));
+    let fits: Vec<_> = fits.copied().collect();
     arca::DomainSpec {
         migrations: &now.migrations[..4],
         blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
-        statements: [now.statements, <Older as arca::Statements>::ALL]
-            .concat()
-            .leak(),
+        statements: [&fits, <Older as arca::Statements>::ALL].concat().leak(),
         ..now
     }
 }

@@ -83,6 +83,7 @@ impl Aloud {
             standing: step.standing,
             member: step.member.as_deref(),
             read: &of_thread(thread),
+            key: None,
         };
         messages::add(tx, ThreadRef::Shared(thread), &by, &line)
     }

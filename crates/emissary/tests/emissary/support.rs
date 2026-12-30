@@ -196,7 +196,11 @@ impl Operation for Send {
 
 impl Operation for Stop {
     const NAME: OpName = OpName::declared("thread.stop");
-    const DECL: &'static OpDecl = &declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, ScopeClass::Athanor, Replay::Safe);
+        decl.reduces_authority = Reduces::Yes;
+        decl
+    };
     type Args = OfThread;
     type Answer = Value;
 

@@ -816,6 +816,16 @@ use crate::shares::Sharing;
 use crate::standings::Acting;
 use crate::vault::Keeping;
 
+/// Whether work of a person's may begin or go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoOn {
+    Now,
+    /// Once their account is read again (`PERSON_RESUMED`).
+    Later,
+    /// What started it acts no more, or the home lets them in no more.
+    Never,
+}
+
 pub(crate) trait Judge:
     Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Counting + Send + Sync
 {
@@ -910,6 +920,15 @@ pub(crate) trait Judge:
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
+
+    /// Whether work of `person`'s, started by the standing `via` if it was by
+    /// one, may begin or go on as `rows` have both now.
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<GoOn, Refusal>;
 
     /// Whether whoever was `found` is let ask for what is the home's own
     /// (`Admitted::administers`): their person, and the standing they act
@@ -1038,6 +1057,25 @@ impl Core {
             execution: Some(claim),
             reduces: false,
         })
+    }
+
+    /// `person`'s athanor for whoever looks after the work `claim`, which is
+    /// still open: to end it, or to ask whether it may go on. It is no right
+    /// to go on with it: neither what started it nor whether their account was
+    /// read is asked.
+    pub(crate) fn looks_after<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        person: PersonId,
+        claim: Execution,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        let found = self.judge.whose(&self.rows(tx), person, None)?;
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, found.standing);
+        if self.fences.holds(&tx.read_athanor(&grant), claim)? {
+            Ok(grant)
+        } else {
+            Err(NOT_OPEN)
+        }
     }
 
     /// The rows of `reach`, and never the right to them.

@@ -40,13 +40,13 @@ use crate::cards::{
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
-    Reader, Reply, Rest, SOCKET_OVER, Said,
+    Reader, Renewal, Reply, Rest, SOCKET_OVER, Said,
 };
 use crate::events::StandingChange;
 use crate::gate::{
-    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS,
-    Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
-    STILL_AT_WORK, Session, StandingCaller,
+    Admission, Basis, Caller, Decided, Ended, Execution, Found, GoOn, Going,
+    IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall,
+    Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
 use crate::people::Freshness;
@@ -97,7 +97,7 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, resident, seat, unseat};
+pub use shares::{lend, let_in, pauses, read_before, resident, resumes, seat, unseat};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -761,6 +761,27 @@ impl Judge for Allow {
         })
     }
 
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<GoOn, Refusal> {
+        let is_over = via.is_some_and(|via| {
+            let taken = lock(&self.rights.0);
+            taken
+                .standings
+                .get(&via)
+                .is_some_and(standings::Stood::is_over)
+        });
+        let found = if is_over {
+            Err(NOBODY.at(Stage::Whose))
+        } else {
+            self.whose(rows, person, via)
+        };
+        crate::live::go_on(found, rows, person, via)
+    }
+
     /// The one of `people()` who does, and nothing that stands for them.
     fn administers(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {
         Ok(found.person == self.people.administrator && found.via.is_none())
@@ -820,6 +841,7 @@ fn allow(core: &Core, line: Line) -> Allowed {
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     match line.kind {
@@ -917,6 +939,15 @@ impl Judge for Refuse {
         _person: PersonId,
         _via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn may_go_on(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _via: Option<StandingId>,
+    ) -> Result<GoOn, Refusal> {
         Err(self.why.clone())
     }
 
@@ -1729,8 +1760,13 @@ impl Kept for FakeKept {
         })
     }
 
-    fn account(&self, _of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>> {
-        Box::pin(async { Ok(self.account.clone()) })
+    fn renewal(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
+        Box::pin(async {
+            Ok(Renewal {
+                client: self.client.clone(),
+                account: self.account.clone(),
+            })
+        })
     }
 }
 
@@ -1753,6 +1789,7 @@ pub mod custody {
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
+            lent: None,
             disclosure: None,
         }
     }
@@ -1789,6 +1826,7 @@ pub mod custody {
         Allowed {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(leave)),
         }
     }

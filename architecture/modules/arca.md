@@ -339,6 +339,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `sanctum.shared_thread.purging` | Erasure of a shared thread with no remaining members begins | `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` do the same for that shared thread, where Compendium keeps nothing · `sanctum.purge` waits until all four pass the record, then deletes its own rows and the thread last |
 | `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops the runs and sessions that had begun by it, and arms again the schedule or feed of one given back · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops the turns that had begun by it |
 | `sanctum.seat.changed` | A seat in a shared thread is granted or removed | `aqua.seat` ends the turns that person had begun beside the thread · `opus.offer` closes open file offers between people who no longer share a thread |
+| `sanctum.person.resumed` | The account of a person who was paused is read again | `aqua.next` begins and takes up what waited of theirs |
 | `sanctum.card.settled` | A card is settled, expires, or is withdrawn | `opus.card` resumes or ends the waiting attempt · `aqua.card` resumes the waiting turn, or starts one for a left card |
 | `compendium.entry.activated` | Another entry version becomes active | `sanctum.entry` withdraws open cards and drops standing answers issued under another digest |
 | `compendium.entry.deactivated` | An entry is switched off and keeps its versions | `sanctum.entry` performs the same cleanup for the digest that was active · `opus.entry` suspends schedules, webhooks, and feeds running it |
@@ -350,7 +351,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `opus.webhook.received` | A webhook bound to a thread receives a delivery | `aqua.wake` posts the note and starts the turn |
 | `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
 | `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
-| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
 **Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
