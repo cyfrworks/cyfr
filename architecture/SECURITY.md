@@ -350,6 +350,7 @@ Egress rules:
   - The guard reads the name a connection asks for, never the requests inside it. A server that answers for another of its names inside a connection made for an allowed one (domain fronting) is not caught by the guard: only that server can refuse it.
   - A route passes at most 96 connections at once and the guard 240 together, each with buffers of a set size, so no program that stops reading ends the guard. One past either bound is reset.
   - A private host the operator allowlists is reached directly, by address and at any port, whatever hosts a session names.
+- A release is published to a registry of one's own, with a credential chosen for it. CYFR's own registry takes no signature beside a release, so a home refuses to publish there before anything is sent. Publishing there is *(Not built yet)*.
 - URL userinfo and guest-supplied framing, routing, or method-override headers are rejected.
 
 ## 9. Browser and client host
