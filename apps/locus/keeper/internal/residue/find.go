@@ -20,9 +20,10 @@ const (
 	MaxPaths = 1024
 	// maxDepth is the deepest directory level a walk descends to.
 	maxDepth = 64
-	// maxVisited is the most entries a walk examines.
-	maxVisited = 200_000
 )
+
+// MaxVisited is the most entries a walk examines: a variable a test shortens.
+var MaxVisited = 200_000
 
 // Found is what a uid has left behind.
 type Found struct {
@@ -46,7 +47,7 @@ func (f Found) Empty() bool {
 // reads with the calling process's permissions
 // and never follows a symbolic link or leaves the mount it walks; a
 // directory it cannot open is not searched, and a pooled uid cannot search
-// it either.
+// it either; nor is another account's, or the keeper's own (Roots).
 func Find(roots Roots, uid int) (Found, error) {
 	return FindExcept(roots, uid, "")
 }
@@ -56,7 +57,7 @@ func Find(roots Roots, uid int) (Found, error) {
 // homes and its work folder are its uid's for the disk's life.
 func FindExcept(roots Roots, uid int, except string) (Found, error) {
 	var found Found
-	w := &walker{uid: uid, found: &found, except: except}
+	w := &walker{roots: roots, uid: uid, found: &found, except: except}
 	for _, dir := range roots.Dirs {
 		if err := w.root(dir); err != nil {
 			return Found{}, err
@@ -95,6 +96,7 @@ func FindQueues(dir string, uid int) ([]string, error) {
 }
 
 type walker struct {
+	roots   Roots
 	uid     int
 	found   *Found
 	visited int
@@ -128,7 +130,7 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 		return fmt.Errorf("list %s: %w", path, err)
 	}
 	for _, name := range names {
-		if len(w.found.Paths) >= MaxPaths || w.visited >= maxVisited {
+		if len(w.found.Paths) >= MaxPaths || w.visited >= MaxVisited {
 			w.found.Truncated = true
 			return nil
 		}
@@ -151,7 +153,7 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 			w.found.Paths = append(w.found.Paths, child)
 			continue
 		}
-		if uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR {
+		if uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR || w.elsewhere(child, int(st.Uid)) {
 			continue
 		}
 		if depth+1 >= maxDepth {
@@ -172,6 +174,12 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 		}
 	}
 	return nil
+}
+
+// elsewhere is whether the folder at path, which owner owns, is one that no
+// space of the uid's has any part of.
+func (w *walker) elsewhere(path string, owner int) bool {
+	return w.roots.Lent != nil && w.roots.Lent(owner) || w.roots.Keepers != nil && w.roots.Keepers(path)
 }
 
 // readNames lists the directory open as fd, once.

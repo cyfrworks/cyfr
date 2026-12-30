@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"syscall"
 	"testing"
 )
 
@@ -79,6 +80,47 @@ func TestFindExceptSkipsAKeptHomeButFindsTheRest(t *testing.T) {
 	sort.Strings(all.Paths)
 	if !reflect.DeepEqual(all.Paths, []string{filepath.Join(root, "kept", "stray"), home}) {
 		t.Fatalf("without an exception the home is found: %+v", all)
+	}
+}
+
+// What a uid left is found, or that it left nothing, however many files
+// another uid or the keeper has in folders that no space of the uid's has any
+// part of.
+func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
+	bound := MaxVisited
+	MaxVisited = 100
+	t.Cleanup(func() { MaxVisited = bound })
+	root := realTempDir(t)
+	many := filepath.Join(root, "many")
+	if err := os.Mkdir(many, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= MaxVisited; i++ {
+		if err := syscall.Mknod(filepath.Join(many, strconv.Itoa(i)), syscall.S_IFREG|0o644, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	me := os.Getuid()
+	for name, c := range map[string]struct {
+		roots Roots
+		whole bool
+	}{
+		"a folder of another uid the keeper lends": {Roots{Lent: func(uid int) bool { return uid == me }}, true},
+		"a folder the keeper alone writes":         {Roots{Keepers: func(path string) bool { return path == many }}, true},
+		"any other folder is searched":             {Roots{Lent: func(uid int) bool { return uid != me }, Keepers: func(path string) bool { return path == root }}, false},
+	} {
+		c.roots.Dirs = []string{root}
+		found, err := Find(c.roots, me+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found.Empty() != c.whole || found.Truncated == c.whole {
+			t.Errorf("%s: found %+v", name, found)
+		}
+	}
+	found, err := Find(Roots{Dirs: []string{root}, Lent: func(uid int) bool { return uid == me }}, me)
+	if err != nil || !reflect.DeepEqual(found.Paths, []string{many}) {
+		t.Errorf("the uid's own folder: %+v %v", found, err)
 	}
 }
 

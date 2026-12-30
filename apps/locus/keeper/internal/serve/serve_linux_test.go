@@ -417,6 +417,7 @@ func newKeeperOfPool(t *testing.T, poolName, reach string) *keeper {
 		ledger:    admission.New(testWork, true),
 		runner:    admission.Processors[admission.Runner],
 	}
+	s.roots = searched(s.roots, s.cfg, s.accounts)
 	c := testClient(os.NewFile(uintptr(fds[0]), "channel"), spec, Account{UID: 65534, GID: 65534, Name: "nobody"})
 	c.role.homeRoot = homes
 	k := &keeper{s: s, c: c, channel: protocol.NewLineReader(theirs), ln: ln, attach: attach, homes: homes, helper: helper}
@@ -803,6 +804,69 @@ sleep 60`
 	k.release(t, spawnID)
 	if again := k.reply(t); again["type"] != protocol.TypeError || again["code"] != protocol.CodeUnknownSpawn || again["spawn_id"] != spawnID {
 		t.Fatalf("second release: %v", again)
+	}
+}
+
+// A spawn that lets everyone read its home, and keeps more files there than
+// a look for what a uid left goes through, keeps no other from starting.
+func TestOneSpawnsManyFilesKeepNoOtherFromStarting(t *testing.T) {
+	bound := residue.MaxVisited
+	residue.MaxVisited = 1000
+	t.Cleanup(func() { residue.MaxVisited = bound })
+	k := boundedKeeper(t)
+	theirs := filepath.Join(k.homes, "many")
+	if err := os.Mkdir(theirs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= residue.MaxVisited; i++ {
+		if err := unix.Mknod(filepath.Join(theirs, strconv.Itoa(i)), unix.S_IFREG|0o644, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chown(theirs, testPoolLast, testPoolLast); err != nil {
+		t.Fatal(err)
+	}
+	spawnID, uid, _ := k.spawn(t, "1", "sleep 60", map[string]string{}, true)
+	if uid != testPoolFirst {
+		t.Errorf("uid %d was drawn: the look before it set others aside", uid)
+	}
+	k.release(t, spawnID)
+	k.reply(t)
+	if released := k.reply(t); released["type"] != protocol.TypeReleased {
+		t.Fatalf("after its release: %v", released)
+	}
+	if st := k.s.pools["runner"].Stats(); st.Quarantined != 0 {
+		t.Fatalf("%d uids are set aside: %+v", st.Quarantined, st)
+	}
+}
+
+// The keeper answers its roles while it looks for what a uid left, however
+// long that takes.
+func TestTheKeeperAnswersWhileItLooksAtAUID(t *testing.T) {
+	k := boundedKeeper(t)
+	looked := false
+	k.s.onStep = func(step string) {
+		if step != "looking" {
+			return
+		}
+		looked = true
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			k.s.handlePool(k.c, &protocol.Request{ID: "p", Pool: "runner"})
+		}()
+		select {
+		case <-answered:
+		case <-time.After(5 * time.Second):
+			t.Error("the pool's state is not answered while a uid is looked at")
+		}
+	}
+	k.handleSpawn(t, spawnRequest(t, k.attach, "1", "sleep 60", map[string]string{}, true, 64<<20))
+	if state := k.reply(t); !looked || state["id"] != "p" {
+		t.Fatalf("looked %t, and the first answer is %v", looked, state)
+	}
+	if spawned := k.reply(t); spawned["type"] != protocol.TypeSpawned {
+		t.Fatalf("the spawn is answered %v", spawned)
 	}
 }
 

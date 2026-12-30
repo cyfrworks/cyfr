@@ -340,3 +340,22 @@ func TestARecordOfNoDiskIsOnlyEverAMark(t *testing.T) {
 		}
 	}
 }
+
+// The keeper's own folders are its records' and its packs', in the root and in
+// each home's folder there: nothing of that name elsewhere, and no disk.
+func TestTheKeepersOwnFoldersOfAKeptRoot(t *testing.T) {
+	const theirs = "abcdefghijklmnop"
+	k := Kept{Root: "/kept", First: 1, Last: 2}
+	of := k.Of(theirs)
+	if !k.Holds(of.Root) {
+		t.Fatalf("%s is no home's folder", of.Root)
+	}
+	for path, want := range map[string]bool{
+		k.Root + "/.packs": true, k.Root + "/.disks": true, of.Root + "/.packs": true, of.Root + "/.disks": true,
+		of.Root: false, k.DiskPath("ath_a"): false, k.DiskPath("ath_a") + "/.packs": false, of.Root + "/.packs/.packs": false, "/other/.packs": false,
+	} {
+		if k.Keepers(path) != want {
+			t.Errorf("%s is the keeper's own folder: %v, want %v", path, !want, want)
+		}
+	}
+}
