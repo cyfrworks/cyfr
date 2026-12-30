@@ -117,7 +117,7 @@ func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
 		return err
 	}
 	var is bool
-	err := tx.QueryRow("SELECT public_key = ? FROM nodes WHERE id = ?", []byte(public), id).Scan(&is)
+	err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND public_key = ?)", id, []byte(public)).Scan(&is)
 	if err == nil && !is {
 		err = ErrUntrusted
 	}

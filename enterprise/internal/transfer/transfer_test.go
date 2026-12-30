@@ -443,8 +443,9 @@ func TestAHomeStaysThatTheOtherNodeDoesNotTake(t *testing.T) {
 			}
 			b.starts()
 		}, "the home is on this node by now"},
-		"a restore is under way there": {nil, func(t *testing.T, _ *replicatest.Bucket, _, b *side, _ string) {
-			// It has a home of its own, and all that it knows was put back.
+		"a restore is under way there": {nil, func(t *testing.T, _ *replicatest.Bucket, a, b *side, _ string) {
+			// It has a home of its own, and all that it knows was put back. Its operator has
+			// said of the other node alone that it is trusted again.
 			if _, err := b.Create(t.Context(), "own.example"); err != nil {
 				t.Fatal(err)
 			}
@@ -453,6 +454,9 @@ func TestAHomeStaysThatTheOtherNodeDoesNotTake(t *testing.T) {
 				t.Fatal(err)
 			}
 			b.starts()
+			if err := b.rows.Trust(a.key.ID(), a.key.Public()); err != nil {
+				t.Fatal(err)
+			}
 		}, "a restore is under way"},
 		"there are no users for it": {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
 	} {
