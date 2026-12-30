@@ -89,10 +89,11 @@ jobs:
 
   workspace-advisories:
     name: Rust workspace advisories
-    # Each week, and for every release, whose tag's run calls this workflow. One
-    # that is published reddens no pull request: what else cargo deny holds the
-    # workspace to, fast-product.yml checks on each.
-    if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/')
+    # Each week, and for every release and every candidate of one, whose run
+    # (release.yml) is a tag's or is started by hand. One that is published
+    # reddens no pull request: what else cargo deny holds the workspace to,
+    # fast-product.yml checks on each.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
