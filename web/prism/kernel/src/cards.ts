@@ -194,16 +194,14 @@ export class Guard {
       this.#away = away();
       if (was || this.#away) this.arm();
     };
-    // An element's losing or getting the focus is told on its way down from the window too: only the window's own is meant.
-    const own = (event: Event) => event.target === (page as unknown);
-    page.addEventListener("blur", (event) => {
-      if (!own(event)) return;
-      // A window that took the focus ends the press. The page's own frame taking it ends none: a script there keeps nobody from pressing.
+    page.addEventListener("blur", () => {
+      // A key comes up where the focus went, so its press is over. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
+      if (this.#press?.button === undefined) this.#press = undefined;
       look();
-      // Where it went is known a moment later in every browser.
+      // Where the focus went is known a moment later in every browser.
       page.setTimeout(look, 0);
     });
-    page.addEventListener("focus", (event) => void (own(event) && look()));
+    page.addEventListener("focus", look);
     page.setInterval(look, LOOK_MS);
   }
 

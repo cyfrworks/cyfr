@@ -843,6 +843,12 @@ test("a pointer's click is the press of the pointer that came up, by the button 
     hand.release(button("Allow once"), key);
   }
   assert.deepEqual(asked(), []);
+  // A key held while the focus goes to the application's frame and back chooses nothing: it may have come up there.
+  hand.enter(button("Allow once"));
+  window.blur();
+  window.focus();
+  hand.release(button("Allow once"), "Enter");
+  assert.deepEqual(asked(), []);
   // A button held while a script of the application moves the focus to its frame and back, with the window never without it, is a press as ever.
   hand.down(button("Allow once"));
   window.blur();
