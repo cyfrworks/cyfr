@@ -317,6 +317,29 @@ test("what is typed while a note is on its way is kept whole, whatever it begins
   }
 });
 
+test("what Undo or Redo brings back while a note is on its way stays in the field", async () => {
+  const cases: [what: string, before: (field: Page) => void, edits: (field: Page) => void, left: string][] = [
+    ["what the note was written over, which begins the same", (field) => (field.types("Planet"), field.selects(0, 6)), (field) => field.brings("historyUndo", "Planet", 0, 6), "Planet"],
+    ["the same words the note was written over", (field) => (field.types("Plan"), field.selects(0, 4)), (field) => field.brings("historyUndo", "Plan", 0, 4), "Plan"],
+    ["what was brought back, and typed on", (field) => (field.types("Planet"), field.selects(0, 6)), (field) => (field.brings("historyUndo", "Planet", 0, 6), field.selects(6), field.types("s")), "Planets"],
+    ["what had been undone before the note was sent", () => {}, (field) => field.brings("historyRedo", "Planet", 6), "Planet"],
+    ["the note as it was before more was typed", () => {}, (field) => (field.types(" B"), field.brings("historyUndo", "Plan", 4)), "Plan"],
+  ];
+  for (const [what, before, edits, left] of cases) {
+    const written = later<unknown>();
+    const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+    before(adder(root).field);
+    const { adding, field, add, why } = await adds(root, "Plan");
+    assert.deepEqual([field.value, add.disabled], ["Plan", true], what);
+    field.focus();
+    edits(field);
+    written.resolve(APPLIED);
+    await settle(8);
+    assert.deepEqual([field.value, why(), adding.open, add.disabled], [left, "", true, false], what);
+    assert.equal(document.activeElement, field as unknown as Element, what);
+  }
+});
+
 test("a note that was written is not taken out of its field under an input method that is composing", async () => {
   const written = later<unknown>();
   const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });

@@ -21,7 +21,7 @@ export class Sent {
       const { selectionStart: from, selectionEnd: to } = field;
       this.#selected = from < to ? { from, to } : undefined;
     });
-    field.addEventListener("input", () => this.#edited());
+    field.addEventListener("input", (event) => this.#edited((event as InputEvent).inputType));
     field.addEventListener("compositionstart", () => void (this.#composing = true));
     field.addEventListener("compositionend", () => void (this.#composing = false));
   }
@@ -49,12 +49,17 @@ export class Sent {
     field.setRangeText("", stands.from, to, "preserve");
   }
 
-  /** Finds what the last edit replaced, and with it whether what was sent still stands, and where. */
-  #edited(): void {
+  /**
+   * Finds what the last edit replaced, and with it whether what was sent
+   * still stands, and where. An Undo or a Redo can put back what stood there
+   * before it, and the field does not tell: after one it stands no more.
+   */
+  #edited(how: string): void {
     const [was, now, selected, stands] = [this.#was, this.#field.value, this.#selected, this.#stands];
     this.#was = now;
     this.#selected = undefined;
     if (!stands) return;
+    if (how === "historyUndo" || how === "historyRedo") return void (this.#stands = undefined);
     // An edit leaves the caret at its end: what follows the caret was there before.
     const behind = Math.min(was.length, now.length - this.#field.selectionEnd);
     let after = 0;

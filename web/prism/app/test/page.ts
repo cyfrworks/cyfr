@@ -57,19 +57,28 @@ export class Page {
   }
   /** A person puts `text` where the caret is, over what is selected. */
   types(text: string): void {
-    this.dispatch("beforeinput");
+    const how = { inputType: text === "" ? "deleteContentBackward" : "insertText" };
+    this.dispatch("beforeinput", how);
     const [from, to] = [this.selectionStart, this.selectionEnd];
     this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
     this.selects(from + text.length);
-    this.dispatch("input");
+    this.dispatch("input", how);
   }
   /** A person deletes the letter before the caret. */
   deletes(): void {
-    this.dispatch("beforeinput");
+    const how = { inputType: "deleteContentBackward" };
+    this.dispatch("beforeinput", how);
     const at = this.selectionStart;
     this.#value = this.#value.slice(0, Math.max(0, at - 1)) + this.#value.slice(at);
     this.selects(Math.max(0, at - 1));
-    this.dispatch("input");
+    this.dispatch("input", how);
+  }
+  /** A person presses Undo or Redo: the field says `text` again, with what came back selected or the caret behind it. */
+  brings(back: "historyUndo" | "historyRedo", text: string, from: number, to = from): void {
+    this.dispatch("beforeinput", { inputType: back });
+    this.#value = text;
+    this.selects(from, to);
+    this.dispatch("input", { inputType: back });
   }
 
   setAttribute(name: string, value: string): void {
