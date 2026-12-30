@@ -197,7 +197,7 @@ func TestAnUpdateOfACopyAsksTheOriginalNothing(t *testing.T) {
 func quietDocker(t *testing.T, networks ...string) {
 	t.Helper()
 	bin := t.TempDir()
-	name, script := "docker", "#!/bin/sh\ncase \"$1 $2\" in\n\"network ls\") echo '"+strings.Repeat("n ", len(networks))+"' ;;\n\"network inspect\") printf '%s\\n' '"+strings.Join(networks, "' '")+"' ;;\nesac\n"
+	name, script := "docker", "#!/bin/sh\ncase \"$1 $2 $3\" in\n\"network ls -q\") echo '"+strings.Repeat("n ", len(networks))+"' ;;\n\"network inspect --format\") printf '%s\\n' '"+strings.Join(networks, "' '")+"' ;;\nesac\n"
 	if runtime.GOOS == "windows" {
 		if len(networks) > 0 {
 			t.Skip("the stand-in that names networks is a shell script")
@@ -364,12 +364,21 @@ func TestACopyOfARestoredFolderTakesNothing(t *testing.T) {
 // What a person declines has changed nothing: not .env, which states no project
 // yet, nor whose Docker says the stack is.
 func TestADeclinedChangeTakesNothing(t *testing.T) {
-	for _, args := range [][]string{{"restore", "SNAPSHOT", "--no-start"}, {"access", "browser", "domain", "--domain", "home.example.com"}} {
+	for _, args := range [][]string{{"restore", "SNAPSHOT", "--no-start"}, {"access", "browser", "none", "--yes=false"}} {
 		t.Run(args[0], func(t *testing.T) {
 			dir, _, snap, docker := emptyFolder(t)
 			quietDocker(t)
-			for file, text := range map[string]string{".env": strings.Replace(scenarioEnv, "CYFR_BROWSER=domain", "CYFR_BROWSER=none", 1), "docker-compose.yml": string(shippedCompose(t))} {
+			for file, text := range map[string]string{".env": scenarioEnv, "docker-compose.yml": string(shippedCompose(t))} {
 				if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if args[0] == "access" {
+				// Of a CYFR that has started before, a change is asked about.
+				if err := os.MkdirAll(filepath.Join(dir, "data", "home"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, databaseAt), []byte("db"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

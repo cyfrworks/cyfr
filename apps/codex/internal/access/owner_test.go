@@ -304,12 +304,13 @@ func TestAFolderWithNoEnvFindsItsProject(t *testing.T) {
 	}{
 		{"its record", nil, "home"},
 		{"a mark of its path and a home", []func(*testHome){bare, keeps}, "refused"},
-		{"containers of its path and a home", []func(*testHome){bare, keeps, func(h *testHome) { h.fake.startStack(t, h.head()); clear(h.fake.st.Marks) }}, "refused"},
+		{"containers of its path and a home", []func(*testHome){bare, keeps, func(h *testHome) { clear(h.fake.st.Marks) }}, "refused"},
 		{"a mark of its path alone", []func(*testHome){bare}, "new"},
-		{"a home, and Docker's of another path", []func(*testHome){bare, keeps, func(h *testHome) { h.fake.st.Marks["home"] = "/somewhere/home" }}, "new"},
+		{"a home, and Docker's of another path", []func(*testHome){bare, keeps, func(h *testHome) { clear(h.fake.st.Containers); h.fake.st.Marks["home"] = "/somewhere/home" }}, "new"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
+			h.fake.startStack(t, h.head())
 			h.unlock()
 			if err := os.Remove(filepath.Join(h.dir, ".env")); err != nil {
 				t.Fatal(err)
@@ -381,7 +382,8 @@ func TestAnEnvThatLostItsLineKeepsItsProject(t *testing.T) {
 // A path that is used again is not the folder that moved away from it: neither a
 // folder that is not there yet, nor an empty one, nor another CYFR that says no
 // name is given the stack, and the moved one has it whichever of them runs
-// first.
+// first: beside another CYFR once that one says a name of its own, as the refusal
+// has it.
 func TestAUsedPathIsNotTheFolderThatMovedAway(t *testing.T) {
 	for _, at := range []string{"nothing", "an empty folder", "another CYFR"} {
 		t.Run(at, func(t *testing.T) {
@@ -409,6 +411,14 @@ func TestAUsedPathIsNotTheFolderThatMovedAway(t *testing.T) {
 			err = e.CheckOwner(bg)
 			if refused := err != nil; refused != (at == "another CYFR") || !refused && e.Project() == "home" {
 				t.Errorf("at the old path the project is %q (%v)", e.Project(), err)
+			}
+			if at == "another CYFR" {
+				if _, err := locks(t, moved, h.fake.beside(moved, "home")); err == nil || !strings.Contains(err.Error(), "put a line like that into the .env of "+h.dir+" instead") {
+					t.Errorf("the moved folder answered %v", err)
+				}
+				if err := EditEnvFile(filepath.Join(h.dir, ".env"), map[string]string{ProjectVar: "cyfr-bbbbbbbbbbbb"}, nil); err != nil {
+					t.Fatal(err)
+				}
 			}
 			e, err = locks(t, moved, h.fake.beside(moved, "home"))
 			if err != nil || e.Project() != "home" || !sameDir(h.fake.st.Marks["home"], moved) {

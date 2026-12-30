@@ -377,6 +377,8 @@ cyfr_cli up --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail
 [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
 [ -z "$(env_value CYFR_LINK)" ] || fail "cyfr up's first run turned the link on: CYFR_LINK=$(env_value CYFR_LINK)"
 [ -n "$(env_value COMPOSE_PROJECT_NAME)" ] || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
+# The first run took the name it wrote; the project is the run's own instead.
+docker volume rm "$(env_value COMPOSE_PROJECT_NAME)_cyfr-folder" >/dev/null || fail "cyfr up's first run did not mark its project as the folder's"
 env_set COMPOSE_PROJECT_NAME "$RUN"
 # docker-compose.yml as scripts/release/scaffold.sh lays it down: the seccomp
 # profiles beside it, no project name of a checkout's, Locus in no profile.

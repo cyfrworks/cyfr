@@ -1063,10 +1063,12 @@ project_new() {
   fi
   cli_ok init up --no-interactive --no-pull
   [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
-  if ! update_case; then
-    [ -n "$(env_value COMPOSE_PROJECT_NAME)" ] || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
-    env_set COMPOSE_PROJECT_NAME "$RUN"
-  elif [ -n "$(env_value COMPOSE_PROJECT_NAME)" ]; then
+  local named
+  named="$(env_value COMPOSE_PROJECT_NAME)"
+  [ -n "$named" ] || update_case || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
+  if [ -n "$named" ]; then
+    # The first run took the name it wrote; the project is the run's own instead.
+    docker volume rm "${named}_cyfr-folder" >/dev/null || fail "cyfr up's first run did not mark its project as the folder's"
     env_set COMPOSE_PROJECT_NAME "$RUN"
   fi
 

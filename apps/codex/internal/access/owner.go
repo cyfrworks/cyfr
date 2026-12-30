@@ -353,15 +353,17 @@ func rivalOf(dir, other, name string) error {
 	case n.name != name, !n.said && !HasComposeFile(other):
 		return nil
 	}
-	return errCopy{dir: dir, other: other, name: name}
+	return errCopy{dir: dir, other: other, name: name, unsaid: !n.said}
 }
 
 // errCopy is the refusal of the folder dir whose project's name, name, the
 // folder other has as well, or may have, being one that does not read for
-// unread.
+// unread. unsaid is that the other has it as its folder's name alone, which may be
+// another CYFR's by now that was put there.
 type errCopy struct {
 	dir, other, name string
 	unread           error
+	unsaid           bool
 }
 
 func (e errCopy) Error() string {
@@ -369,9 +371,13 @@ func (e errCopy) Error() string {
 	if e.unread != nil {
 		same = "may still have it (" + e.unread.Error() + ")"
 	}
+	moved := ""
+	if e.unsaid {
+		moved = fmt.Sprintf(". If this folder is the one, moved, and the other is another CYFR by now, put a line like that into the .env of %s instead", e.other)
+	}
 	return fmt.Sprintf("What Docker holds as %s is of the CYFR in %s, and that folder %s, so one of the two is a copy of the other. Nothing was started or changed. "+
-		"To act on that CYFR, set CYFR_FOLDER to %s. To make this folder, %s, a CYFR of its own, put the line %s=%s into its .env: it then has nothing of what Docker holds of the other",
-		e.name, e.other, same, e.other, e.dir, ProjectVar, newName())
+		"To act on that CYFR, set CYFR_FOLDER to %s. To make this folder, %s, a CYFR of its own, put the line %s=%s into its .env: it then has nothing of what Docker holds of the other%s",
+		e.name, e.other, same, e.other, e.dir, ProjectVar, newName(), moved)
 }
 
 // isOwn is whether path, as Docker holds it, is this folder, by whatever link
