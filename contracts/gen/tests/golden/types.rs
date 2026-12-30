@@ -120,6 +120,10 @@ pub mod note {
         };
         type Args = NoteEraseArgs;
         type Answer = NoteEraseAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -184,6 +188,15 @@ pub mod note {
         };
         type Args = NoteGatherArgs;
         type Answer = NoteGatherAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteGatherAnswer::Asked(..) => ::prima::op::CameTo::Asked,
+                    NoteGatherAnswer::Gathered { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -212,7 +225,7 @@ pub mod note {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum NotePublishAnswer {
         #[serde(rename = "published")]
-        Published { note: Note },
+        Published { r#match: bool, note: Note },
     }
     ::prima::object_only!(NotePublishAnswer);
     impl ::std::fmt::Debug for NotePublishAnswer {
@@ -250,6 +263,16 @@ pub mod note {
         };
         type Args = NotePublishArgs;
         type Answer = NotePublishAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NotePublishAnswer::Published { r#match, .. } if *r#match => {
+                        ::prima::op::CameTo::Failed
+                    }
+                    NotePublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -318,6 +341,10 @@ pub mod note {
         };
         type Args = NoteShowArgs;
         type Answer = NoteShowAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -551,6 +578,17 @@ pub mod note {
         };
         type Args = NoteWriteArgs;
         type Answer = NoteWriteAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    NoteWriteAnswer::Asked(..) => ::prima::op::CameTo::Asked,
+                    NoteWriteAnswer::Kept(..) => ::prima::op::CameTo::Done,
+                    NoteWriteAnswer::Sent(..) => ::prima::op::CameTo::Begun,
+                    NoteWriteAnswer::Unchanged { .. } => ::prima::op::CameTo::Nothing,
+                    NoteWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
         }

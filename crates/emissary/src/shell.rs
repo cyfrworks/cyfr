@@ -233,20 +233,20 @@ mod tests {
         assert!(!document.contains("{{"));
         assert!(bundle.script("/_k/404fabe7b6d099cf.js").is_some());
         assert!(bundle.script("/_k/0000000000000000.js").is_none());
-        assert_eq!(bundle.app_hash(), "cbda3d0c2aa0939b");
-        let page = bundle.app_file("cbda3d0c2aa0939b", "index.html").unwrap();
+        assert_eq!(bundle.app_hash(), "d5f8d387d67793f9");
+        let page = bundle.app_file("d5f8d387d67793f9", "index.html").unwrap();
         assert_eq!(page.content_type, "text/html; charset=utf-8");
         assert!(bundle.app_file("another", "index.html").is_none());
         assert!(
             bundle
-                .app_file("cbda3d0c2aa0939b", "manifest.json")
+                .app_file("d5f8d387d67793f9", "manifest.json")
                 .is_none()
         );
     }
 
     #[test]
     fn changed_bytes_are_refused_under_the_original_browser_hash() {
-        for path in ["_k/404fabe7b6d099cf.js", "_app/cbda3d0c2aa0939b/app.js"] {
+        for path in ["_k/404fabe7b6d099cf.js", "_app/d5f8d387d67793f9/app.js"] {
             let folder = prism();
             std::fs::write(folder.path().join(path), "changed").unwrap();
             let why = ShellBundle::read(folder.path()).map(drop).unwrap_err();
@@ -266,7 +266,7 @@ mod tests {
             ("_k/404fabe7b6d099cf.js", "_k/../manifest.json"),
             ("\"app.js\"", "\"../manifest.json\""),
             ("\"app.js\"", "\"app.exe\""),
-            ("_app/cbda3d0c2aa0939b/", "_app/"),
+            ("_app/d5f8d387d67793f9/", "_app/"),
             ("{{account_directory}}", "{{nothing}}"),
             ("{{account_directory}}", ""),
             ("_k/404fabe7b6d099cf.js", "_k/kernel.min.js"),

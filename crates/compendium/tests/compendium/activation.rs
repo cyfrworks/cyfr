@@ -23,7 +23,8 @@ use sanctum::cards::{Checked, Line, LineKind};
 use sanctum::ops::system::Verdict;
 use sanctum::ops::{SystemSettle, SystemSettleArgs};
 use sanctum::testing::{
-    Directory, LiveGate, NoQuota, Parts, alice, athanor_kept, card_state, entry_changed, numbered,
+    Directory, LiveGate, NoQuota, Outside, Parts, alice, athanor_kept, card_state, entry_changed,
+    numbered,
 };
 use sanctum::{Admitted, Caller, EntryFacts, Execution, ExecutionFences, RawCall, Sanctum};
 use serde::Serialize;
@@ -103,7 +104,13 @@ impl Live {
         };
         let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let alice = signs_in(&sanctum, &alice()).await;
         Self {
             sanctum,

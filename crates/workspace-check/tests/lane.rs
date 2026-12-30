@@ -34,6 +34,7 @@ operations:
         body: { type: string, minLength: 1, maxLength: 40 }
     answers:
       sent: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { sent: done }
     words:
       title: Send
       labels: { body: Message }
