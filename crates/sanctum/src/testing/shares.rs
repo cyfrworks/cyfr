@@ -53,6 +53,10 @@ impl Sharing for Allow {
         Ok(())
     }
 
+    fn end_with(&self, _rows: &RowsMut<'_, '_>, _person: PersonId) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn offered(
         &self,
         _rows: &Rows<'_, '_>,
@@ -94,6 +98,10 @@ impl Sharing for Refuse {
     }
 
     fn end_all(&self, _rows: &RowsMut<'_, '_>, _athanor: AthanorId) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn end_with(&self, _rows: &RowsMut<'_, '_>, _person: PersonId) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
 

@@ -792,10 +792,11 @@ pub(crate) fn keep(
     Ok(state.clone())
 }
 
-/// Ends, in `tx`, what goes on for `person` here and what they gave: every
-/// session and every device of theirs, and whatever they started. What others
-/// have of them ends with it: every share they made, and the invitations they
-/// gave that nobody has used. So does what they said yes to that was not done
+/// Ends, in `tx`, what goes on for `person` here, and what they gave and were
+/// given: every session and every device of theirs, and whatever they started.
+/// What others have of them ends with it: every share they made, and the
+/// invitations they gave that nobody has used. So does what others shared with
+/// them by name, for good. So does what they said yes to that was not done
 /// yet: each call they signed for or allowed once, and each account they are at
 /// a provider's page for.
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
@@ -803,6 +804,7 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     end_sessions(core, tx, person)?;
     devices::end_where(core, tx, person, |_| true)?;
     rows.drop_invitations_of(person)?;
+    shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
         shares::revoke_all(core, tx, athanor.id)?;
         deck::lapse_all(&rows, athanor.id)?;

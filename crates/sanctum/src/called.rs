@@ -141,21 +141,13 @@ pub(crate) fn has_title(words: &str) -> bool {
 
 /// What `person` is called to `reader`, who is taken for nobody else. The name
 /// of somebody the home lets in no more is told to nobody here.
-fn called(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
+pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
     let name = rows.named(person)?.and_then(|row| row.name);
     let alike = rows.people_called(name.as_ref())?.into_iter();
     let alike = alike.filter(|other| *other != person && *other != reader);
     let alike: Vec<_> = alike.map(|other| other.to_string()).collect();
     let name = name.map(|name| name.to_string());
     Ok(whom(&person.to_string(), name.as_deref(), &alike))
-}
-
-/// The same of somebody by themselves, who may be here no more.
-pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
-    match rows.named(person)? {
-        Some(_) => called(rows, person, reader),
-        None => Ok("Somebody who is not here any more".to_owned()),
-    }
 }
 
 /// What a thread is told from another by: what it is, its title as it is read,
@@ -190,7 +182,7 @@ pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) 
         return Ok("A thread you are not in".to_owned());
     };
     let (kind, title, few, all) = &this;
-    let few = few.iter().map(|other| called(rows, *other, reader));
+    let few = few.iter().map(|other| person(rows, *other, reader));
     let words = sitting(
         *kind,
         &few.collect::<Kept<Vec<_>>>()?,
