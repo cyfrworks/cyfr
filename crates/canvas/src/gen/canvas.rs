@@ -76,6 +76,15 @@ pub mod canvas {
         };
         type Args = CanvasActArgs;
         type Answer = CanvasActAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CanvasActAnswer::Acted { .. } => ::prima::op::CameTo::Done,
+                    CanvasActAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
         }
@@ -163,6 +172,16 @@ pub mod canvas {
         };
         type Args = CanvasApplyArgs;
         type Answer = CanvasApplyAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CanvasApplyAnswer::Applied { .. } => ::prima::op::CameTo::Done,
+                    CanvasApplyAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    CanvasApplyAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
         }

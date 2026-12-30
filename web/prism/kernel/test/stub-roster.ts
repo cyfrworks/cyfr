@@ -9,7 +9,7 @@ type Json = Record<string, any>;
 
 export const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
 export const OTHER_PERSON = "usr_01a09fee-045b-770b-b745-a62792bb8702";
-const RUN = "run_01a09fee-045b-770b-b745-a62792bb8798";
+export const RUN = "exec_01a09fee-045b-770b-b745-a62792bb8798";
 const STANDING = "std_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARE = "shr_01a09fee-045b-770b-b745-a62792bb8798";
 const DIGEST = `sha256:${"ab".repeat(32)}`;
@@ -32,7 +32,7 @@ const ENTRY: Json = {
   follows: "release",
   offered: "0.6.0",
   versions: [{ version: "0.5.0", digest: DIGEST, origin: "seed", stored_at: AT }],
-  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
+  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE, defaults: { days: 3 } } },
   source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
 };
 const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };
@@ -109,16 +109,18 @@ export function reads(op: string, args: Json): Json | undefined {
       return args.server ? { tools: { state: "connected", count: 1, tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
     case "toolserver.check":
       return { checked: { server: args.server, state: "connected" } };
+    case "registry.search":
+      return { published: { registry: "https://registry.example", entries: [{ entry: "r:alice.weather:1.0.0", description: HOSTILE, deprecated: HOSTILE }] } };
+    case "registry.inspect":
+      return { registries: { revision: 0, registries: [], namespaces: [], defaults: { revision: 0, registries: ["https://registry.example"], namespaces: [] } } };
     case "toolserver.inspect":
       return { server: { server: args.server, revision: 1, at: { url: { url: "https://mcp.example/mcp" } } } };
-    case "registry.set":
-      return { registries: { registries: [], namespaces: [], defaults: { registries: ["https://registry.example"], namespaces: [] } } };
     case "usage.read":
       return { usage: { others: [], yours: [{ day: 20_800, kind: "run", amount: 7_200_000 }] } };
     case "settings.get":
       return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
     case "decision.list":
-      return { decisions: { decisions: [{ decision: 1, operation: "message.send", actor: "person", admitted: true, at: AT }] } };
+      return { decisions: { decisions: [{ decision: 1, operation: "message.send", title: "Send a message", actor: "person", admitted: true, came_to: "done", at: AT, ended_at: AT }] } };
     case "shared_thread.people":
       return { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
     default:

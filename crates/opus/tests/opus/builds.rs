@@ -28,7 +28,7 @@ use prima::entry::EntryKind;
 use prima::locus::worker::Root;
 use prima::testkit::vectors;
 use prima::{Catalog, EntryRef, HomeId, Operation, RunId, Secret};
-use sanctum::testing::{AllowGate, Inline, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{AllowGate, Inline, NoQuota, Outside, Parts, athanor_of, people, person};
 use sanctum::{Admitted, RawCall, Sanctum};
 use serde::Serialize;
 use tokio::time::Instant;
@@ -440,7 +440,13 @@ impl Builds {
     fn compendium(sanctum: &Arc<Sanctum>, role: &BuildsRole) -> Arc<Compendium> {
         let builds = role.client(sanctum.store().home());
         let quota = Arc::new(NoQuota);
-        Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()))
+        Arc::new(Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        ))
     }
 
     async fn admit<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
@@ -498,7 +504,11 @@ impl Builds {
             State::Built => "built",
             State::Refused => "refused",
         };
-        (state, build.reason, versions.len())
+        let why = build.reason.map(|why| {
+            let named = serde_json::to_value(why).unwrap();
+            named.as_str().unwrap().to_owned()
+        });
+        (state, why, versions.len())
     }
 
     async fn log(&self, build: RunId) -> String {
@@ -598,6 +608,16 @@ async fn an_order_that_makes_nothing_says_why() {
     }
 }
 
+/// Starts the home's Compendium, which looks once for what was left. Answers
+/// what it ran for that.
+async fn opens(home: &Builds) -> Vec<&'static str> {
+    home.compendium.start();
+    let (stops, looks) = home.tasks.take("compendium.builds").unwrap();
+    stops.cancel();
+    looks.await;
+    home.tasks.settle().await
+}
+
 /// The home ends while its build runs. Its row says so, and the next opening
 /// orders the same again.
 #[tokio::test]
@@ -615,9 +635,7 @@ async fn an_order_the_last_opening_left_running_is_run_again() {
 
     home.compendium = Builds::compendium(&home.sanctum, &home.role);
     home.role.replies(Reply::built(made()));
-    home.compendium.start();
-    let ran = home.tasks.settle().await;
-    assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+    assert_eq!(opens(&home).await, ["compendium.build"]);
     assert_eq!(home.stands().await, ("built", None, 1));
     let again = home.role.ordered().await.unwrap();
     assert_eq!(again.athanor, first.athanor);
@@ -625,6 +643,5 @@ async fn an_order_the_last_opening_left_running_is_run_again() {
 
     // Nothing is left for the opening after it.
     home.compendium = Builds::compendium(&home.sanctum, &home.role);
-    home.compendium.start();
-    assert_eq!(home.tasks.settle().await, ["compendium.recover"]);
+    assert!(opens(&home).await.is_empty());
 }

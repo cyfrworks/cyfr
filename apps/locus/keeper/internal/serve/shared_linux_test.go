@@ -608,7 +608,7 @@ func TestWhatIsSharedLastsUntilTheLastSessionEnds(t *testing.T) {
 // The last to end may be one that waits, and it leaves nothing.
 func TestASessionThatWaitsSharesUntilItGivesItsPlace(t *testing.T) {
 	p := twoPeople(t)
-	p.s.ledger = admission.New(2*admission.Allowance(admission.Session), false)
+	p.s.ledger = admission.New(2*(admission.Allowance(admission.Session)+admission.RelayBytes), false)
 	waits := func(place string) {
 		t.Helper()
 		p.s.handle(p.c, parsed(t, `{"v":19,"type":"rest","place":"`+place+`","rests":true}`))

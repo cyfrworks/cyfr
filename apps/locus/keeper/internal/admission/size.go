@@ -9,8 +9,9 @@
 package admission
 
 // FloorBytes is F, the memory the warm floor keeps from builds and
-// programs: its one runner's allowance, 40 MiB.
-const FloorBytes uint64 = 40 << 20
+// programs: its one runner's allowance, 40 MiB, and that one's relay
+// (RelayBytes).
+const FloorBytes uint64 = 40<<20 + RelayBytes
 
 // Sizes are the pool's bounds on one machine.
 type Sizes struct {
