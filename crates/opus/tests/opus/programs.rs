@@ -26,6 +26,8 @@ mod looped;
 mod packs;
 #[path = "programs/placed.rs"]
 mod placed;
+#[path = "programs/refused_hosts.rs"]
+mod refused_hosts;
 #[path = "programs/resumed.rs"]
 mod resumed;
 #[path = "programs/server.rs"]
@@ -50,8 +52,8 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
-    ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramRefusals,
+    ProgramSession, ProgramUpdate, program::Written,
 };
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};

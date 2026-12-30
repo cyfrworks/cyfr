@@ -506,10 +506,10 @@ test("the third layer is loaded when the first scene comes into view, and a mode
 });
 
 test("a model whose facts do not fit this screen is a placeholder that says why, and no byte of it is asked for", async () => {
-  const { home, drawing, node } = await canvas(yard(), { assets: [model({}, { triangles: 600_000 })], files: { [BLOB]: plate() } });
+  const { home, drawing, node } = await canvas(yard(), { assets: [model({}, { drawn: 1_200_000 })], files: { [BLOB]: plate() } });
   await settle(8);
   assert.deepEqual([home.asked("asset"), drawing.did.find(([what]) => what === "set")], [[], ["set", "yard", ["bracket"], ["bracket"]]]);
-  assert.equal(words(node("yard"), "cv-scene-note")[0], "Bracket is not drawn: It has 600,000 triangles, and this screen draws 500,000.");
+  assert.equal(words(node("yard"), "cv-scene-note")[0], "Bracket is not drawn: This screen draws at most 500,000 triangles or 1,000,000 points or line indices per model. Triangles count twice toward the combined limit.");
 });
 
 test("a model that fits is read from its bytes, held to its own header, and counted in the ledger until its scene leaves the view", async () => {
