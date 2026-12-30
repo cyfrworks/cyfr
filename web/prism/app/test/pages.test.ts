@@ -280,6 +280,33 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
 });
 
+test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
+  let digest = "sha256:one";
+  const { ground: on, kernel } = await ground({
+    "file.list": ({ folder, whole }: Json) => (whole ? { files: { files: [], whole: { files: 14, size: 1, digest } } } : { files: { files: folder === "data/" ? [{ folder: "notes" }] : [] } }),
+    "file.delete": ({ whole }: Json) => (whole === digest ? { deleted: { files: 14 } } : refusal("folder_changed", "What is in this folder changed since. Look at it again.", "stale")),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const press = async (label: string) => (made.button(label).click(), shown(view));
+  await press("Delete this");
+  const asked = "Delete 14 files in notes/: press again";
+  assert.deepEqual([kernel.asked("file.list").at(-1), kernel.asked("file.delete"), made.button(asked) !== undefined], [{ folder: "data/notes/", whole: true }, [], true]);
+
+  // Whoever turns away while it is counted, or after, is asked anew.
+  made.button(asked).dispatch("blur");
+  made.button("Delete this").click();
+  made.button("Delete this").dispatch("blur");
+  await shown(view);
+  await press("Delete this");
+  digest = "sha256:another";
+  await press(asked);
+  assert.deepEqual([kernel.asked("file.delete"), made.classed("trouble")[0]?.textContent], [[{ path: "data/notes/", whole: "sha256:one" }], "What is in this folder changed since. Look at it again."]);
+  await press("Delete this");
+  await press(asked);
+  assert.equal(kernel.asked("file.delete").at(-1)?.whole, "sha256:another");
+});
+
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
   const { ground: on, kernel } = await ground(sent);

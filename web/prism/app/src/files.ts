@@ -5,7 +5,8 @@
 // the screen, and copies offered to someone in a shared thread.
 
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
-import { type View, button, el } from "./dom.ts";
+import { words } from "./catalog.ts";
+import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
 import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
@@ -33,7 +34,18 @@ function folder(ground: Ground, at: string): View {
       return { items: files.files, next: files.next };
     },
     (listed, again) => {
-      if ("folder" in listed) return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: `${at}${listed.folder}/` })), page.act("file.delete", { path: `${at}${listed.folder}/` }, again));
+      if ("folder" in listed) {
+        const inner = `${at}${listed.folder}/`;
+        // Everything in it goes: how much that is is said first, and only that goes.
+        const look = async () => {
+          const whole = (await page.does(() => kernel.call("file.list", { folder: inner, whole: true })))?.files.whole;
+          return whole && { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
+        };
+        const remove = async (whole: string) => {
+          if (await page.does(() => kernel.call("file.delete", { path: inner, whole }))) again();
+        };
+        return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: inner })), sure(words("file.delete").title, remove, look));
+      }
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;
       return row(
