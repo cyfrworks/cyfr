@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Why a person's Aqua gave no answer, in words, and what they can do next.
+// The reasons are the catalog's, and each has one entry here.
+
+import type { Unanswered } from "./gen/thread.ts";
+import type { Place } from "./places.ts";
+
+interface Told {
+  /** What happened, and what its person can do about it. */
+  says: string;
+  /** Where they do it: a page, or the kernel's form for a credential. */
+  way?: [label: string, to: Place | "credential"];
+}
+
+const THE_CREW: Told["way"] = ["Open Your Aqua", { page: "settings", section: "aqua" }];
+const PROGRAMS: Told["way"] = ["Open your programs", { page: "automation" }];
+
+export const UNANSWERED: Record<Unanswered, Told> = {
+  key_missing: { says: "There is no key here for its model. Add one from the model’s provider, then ask again.", way: ["Add a credential", "credential"] },
+  key_elsewhere: { says: "No key fits where this model is asked. You changed base_url: add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
+  key_refused: { says: "The model’s provider did not take the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
+  model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: THE_CREW },
+  not_taken: { says: "Its model did not take what it was asked. Ask in fewer words or without a file, or choose another model.", way: THE_CREW },
+  too_much: { says: "What it was asked, with all it has looked at, is more than its model takes at once. Ask for less at once." },
+  model_unsure: { says: "It is not known whether its model was asked this: the request may have gone through. Look at the run under Automation before you ask again.", way: ["Open Automation", { page: "automation" }] },
+  told_to_wait: { says: "The model’s provider asks to wait: too much was asked of it, or a plan is used up. Ask again later." },
+  provider_silent: { says: "The model’s provider did not answer. Ask again in a few minutes." },
+  nothing_said: { says: "Its model gave no answer that could be read. Ask again, or choose another model.", way: THE_CREW },
+  reagent_missing: { says: "The reagent that asks its model is not here, or is switched off. Switch it on, or choose another.", way: ["Open Entries", { page: "entries" }] },
+  program_missing: { says: "There is no program here that it can think with under the name chosen. Add that program, or choose another.", way: PROGRAMS },
+  program_not_ready: { says: "The program it thinks with is not installed, does not start, or is too old to be used here. Install it or bring it up to date, or have it think with something else until then.", way: THE_CREW },
+  program_signed_out: { says: "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have your Aqua think with something else.", way: PROGRAMS },
+  program_denied: { says: "The program it thinks with asked for leave that nobody can give while it answers, and went no further. Ask for it another way, or have your Aqua think with something else.", way: THE_CREW },
+  folder_full: { says: "The folder of the program it thinks with is full. Give it more room under Programs, then ask again.", way: PROGRAMS },
+  program_failed: { says: "The program it thinks with could not go on. Ask again. If that does not help, see how it stands under Programs.", way: PROGRAMS },
+  program_unsure: { says: "It is not known whether the program it thinks with was asked this: it may have done it already. Look at what it has changed before you ask again." },
+  nobody_allowed: { says: "It needed your leave, and you were not there to give it. Ask again, and answer the card that comes." },
+  run_stopped: { says: "The run that asked its model was stopped. Ask again if you like." },
+  no_room: { says: "The disk of this CYFR is nearly full. Delete files that are not needed, then ask again.", way: ["Open Files", { page: "files" }] },
+  nothing_runs: { says: "This CYFR cannot run anything just now. Ask again in a few minutes. If that does not help, tell whoever looks after it." },
+  spent: { says: "It took as many steps as one answer may. Ask it to go on from here." },
+  too_long: { says: "It took longer than one answer may. Ask it to go on, or for less at once." },
+  fault: { says: "Something went wrong in this CYFR. Ask again. If that does not help, tell whoever looks after it." },
+};

@@ -5,18 +5,57 @@
 
 import { words } from "../catalog.ts";
 import { button, el } from "../dom.ts";
-import type { Member } from "../gen/crew.ts";
-import { type Ground, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
+import type { Brain, Member } from "../gen/crew.ts";
+import { type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
 import { byWords } from "../../../shared/src/lists.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 
-const thinksWith = ({ brain }: Member) => ("model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`);
+/** What stands in the place of what nobody chose for one who is added. */
+const NOBODYS = "As CYFR comes with it";
+/** What becomes of the rest once someone is made to think with something else. */
+const LETS_GO = "They think with the one you choose here, and with the other no more. Another program begins with a model, an effort and an access of its own.";
+
+/** What someone thinks with, field by field: a model or a program, and never both. */
+const thinking = (brain?: Brain): Field[] => [
+  { name: "thinks", kind: "choice", label: "Thinks with", options: [...(brain ? [] : [["", NOBODYS] as [string, string]]), ["model", "A model"], ["program", "A program of yours"]], value: brain ? ("model" in brain ? "model" : "program") : "", optional: true },
+  { name: "reagent", label: "For a model: the reagent that asks it", optional: true, like: "r:local.openai:2.0.3", ...(brain && "model" in brain ? { value: brain.model.reagent } : {}) },
+  { name: "model", label: "Which model", optional: true, ...(brain ? { value: ("model" in brain ? brain.model.model : brain.program.model) ?? "" } : {}) },
+  { name: "program", label: "For a program: its name", optional: true, like: "claude", ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
+];
+/** What was filled in of that, unless it is what is there: nobody chooses it by changing something else. What was filled in for the one that is not chosen is asked about, and never dropped. */
+function chosen({ thinks, reagent, model, program }: Record<string, any>, is?: Brain, now = is): { brain?: Brain } {
+  if (!thinks) {
+    if (reagent || model || program) throw new Missing("Say whether they think with a model or with a program of yours.");
+    return {};
+  }
+  const [wasModel, wasProgram] = [is && "model" in is ? is.model : undefined, is && "program" in is ? is.program : undefined];
+  if (thinks === "model") {
+    if (!(reagent && model)) throw new Missing("Say which model it is, and which reagent asks it.");
+    if (program && program !== wasProgram?.name) throw new Missing("You named a program, and chose a model. Choose the program, or take its name out.");
+    return wasModel?.reagent === reagent && wasModel?.model === model ? {} : { brain: { model: { reagent, model } } };
+  }
+  if (!program) throw new Missing("Say which program of yours it is.");
+  if (reagent && reagent !== wasModel?.reagent) throw new Missing("You named a reagent, and chose a program. Choose the model, or take the reagent out.");
+  // How hard a program thinks and what it may do go with that program, and no form asks for them: they are as they stand `now`.
+  const same = wasProgram?.name === program ? wasProgram : undefined;
+  const { effort, access } = (now && "program" in now && now.program.name === program ? now.program : undefined) ?? { effort: undefined, access: undefined };
+  // The model that is written there still is that of what was chosen before, and goes with it.
+  const its = same || (wasModel ?? wasProgram)?.model !== model ? model : undefined;
+  return same && same.model === its ? {} : { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
+}
+const thinksWith = (brain: Brain) => ("model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`);
+/** The same, with all that was chosen of a program. */
+const thinksWhole = (brain: Brain) => {
+  if ("model" in brain) return thinksWith(brain);
+  const { model, effort, access } = brain.program;
+  return [thinksWith(brain), model && `model ${model}`, effort && `effort ${effort}`, access && `access ${access}`].filter(Boolean).join(", ");
+};
 /** What a member is, by the words of the form that changes them. */
 const told = (member: Member): [label: string, value: string][] => {
   const { labels } = words("crew.set");
-  return [[labels.text ?? "", member.text], [labels.tools ?? "", member.tools.join(", ")], [labels.brain ?? "", thinksWith(member)], [labels.retired ?? "", member.retired ? "Yes" : "No"]];
+  return [[labels.text ?? "", member.text], [labels.tools ?? "", member.tools.join(", ")], [labels.brain ?? "", thinksWhole(member.brain)], [labels.retired ?? "", member.retired ? "Yes" : "No"]];
 };
 
 export function aqua(ground: Ground, page: Page): void {
@@ -31,6 +70,7 @@ export function aqua(ground: Ground, page: Page): void {
         const others = told(now).filter(([label, value]) => before.get(label) !== value);
         return {
           revision: now.revision,
+          is: now,
           now: {
             says: was ? `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.` : `There is already someone called ${name} in your crew. Nothing was saved, and what you filled in is still here.`,
             shown: [el("p", { class: "quiet" }, others.length > 0 ? `${name} as they are now${was ? ", where that is another" : ""}:` : `${name} reads as they did when you opened this.`), facts(Object.fromEntries(others))],
@@ -49,27 +89,27 @@ export function aqua(ground: Ground, page: Page): void {
       return { items: crew.members, next: crew.next };
     },
     (member, again) => {
-      const { name, retired, revision, text, tools } = member;
+      const { name, brain, retired, revision, text, tools } = member;
       /** What was typed of tools, unless it is what they are: a member who has the ones everyone begins with keeps those as they come to be. */
       const changed = (typed: string[]) => (typed.join() === tools.join() ? {} : { tools: typed });
       const change = () => {
         const form = page.form(
           "crew.set",
-          [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, { name: "retired", kind: "check", value: retired }],
-          (filled, over = revision) => ({ name, seen: over, text: filled.text, ...changed(byWords.read(filled.tools ?? "")), retired: filled.retired }),
+          [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, ...thinking(brain), { name: "retired", kind: "check", value: retired }],
+          (filled, over = revision, now: Member = member) => ({ name, seen: over, text: filled.text, ...changed(byWords.read(filled.tools ?? "")), ...chosen(filled, brain, now.brain), retired: filled.retired }),
           () => (changing.replaceChildren(), again()),
           `Change ${name}`,
-          undefined,
+          LETS_GO,
           { of: () => name, over: { there: () => there(name, member) } },
         );
         form.setAttribute("open", "");
         changing.replaceChildren(form);
       };
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(member)), button("Change", change));
+      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(brain)), button("Change", change));
     },
     "There is no crew.",
   );
-  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }, over = 0) => ({ name, seen: over, text, ...(tools ? { tools: byWords.read(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, ...thinking()], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}), ...chosen(filled) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});

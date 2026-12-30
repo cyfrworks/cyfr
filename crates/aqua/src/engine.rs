@@ -238,7 +238,9 @@ impl Engine {
         let over = loop {
             let why = match self.goes(turn, &stops, mind).await {
                 Ok(_) if token.is_cancelled() => return Err(Exit::Done),
-                Ok(_) if revoked.is_cancelled() => break StopReason::StandingEnded,
+                Ok(_) if revoked.is_cancelled() => {
+                    break TurnEvent::Stop(StopReason::StandingEnded);
+                }
                 Ok(Left::Over) => return Err(Exit::Done),
                 Ok(Left::Idle) => return Ok(()),
                 // Nothing of it has failed: it is taken up again once its
@@ -249,8 +251,8 @@ impl Engine {
             match why.class {
                 // Whoever has the home now ends what this one left.
                 Class::NotOwner => return Err(Exit::Done),
-                Class::Unauthenticated => break StopReason::StandingEnded,
-                _ if !may_pass(&why) => break StopReason::Abandoned,
+                Class::Unauthenticated => break TurnEvent::Stop(StopReason::StandingEnded),
+                _ if !may_pass(&why) => break TurnEvent::Failed(why),
                 _ => {}
             }
             // One that has come further since has not failed at that yet.
@@ -258,7 +260,7 @@ impl Engine {
                 (failures, at) = (0, landed());
             }
             let Some(wait) = retry(failures) else {
-                break StopReason::Abandoned;
+                break TurnEvent::Failed(why);
             };
             failures += 1;
             either(sleep(wait), stops.cancelled()).await;
@@ -272,9 +274,9 @@ impl Engine {
     /// Ends `turn` for `why`, as soon as that can be written. One of which it
     /// cannot for so long is left as one is that the home was closed on: the
     /// next message in its thread ends it, or the next stop of it.
-    async fn ends(&self, turn: &Arc<Carrying>, why: StopReason, token: &Token) -> Exit {
+    async fn ends(&self, turn: &Arc<Carrying>, why: TurnEvent, token: &Token) -> Exit {
         let mut failures = 0;
-        while let Err(why) = self.gives_up(turn, why).await {
+        while let Err(why) = self.gives_up(turn, why.clone()).await {
             if why.class == Class::NotOwner {
                 return Exit::Done;
             }
@@ -296,7 +298,7 @@ impl Engine {
     /// Ends `turn`, which may go on no more, and what it had going. One that
     /// has ended stays as it did. The rows of somebody the home has let go
     /// are opened by nothing, and stay as they are.
-    async fn gives_up(&self, turn: &Arc<Carrying>, why: StopReason) -> Result<(), Refusal> {
+    async fn gives_up(&self, turn: &Arc<Carrying>, why: TurnEvent) -> Result<(), Refusal> {
         let id = turn.turn;
         let ended = self.end(turn, move |turns| turns.give_up(id, why));
         match ended.await {
@@ -869,10 +871,15 @@ impl Engine {
             };
             match told {
                 Err(why) => return failed(why).await,
-                Ok(told) if told.iter().any(|it| matches!(it, BrainPosted::Refused(_))) => {
-                    return failed(UNREADABLE).await;
+                Ok(told) => {
+                    let no = told.into_iter().find_map(|it| match it {
+                        BrainPosted::Refused(why) => Some(why.how),
+                        BrainPosted::Taken | BrainPosted::Later => None,
+                    });
+                    if let Some(no) = no {
+                        return failed(brain::not_taken(&no)).await;
+                    }
                 }
-                Ok(_) => {}
             }
             mind.began = None;
             mind.at = Some(Thinking {

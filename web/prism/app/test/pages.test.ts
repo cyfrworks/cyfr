@@ -1257,6 +1257,29 @@ test("a thread is said in, its cards read and answered where they were put, its 
   assert.equal(kernel.reading.size, 0);
 });
 
+test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
+  const { ground: on, kernel, gone } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const told = () => (made.classed("turn")[0] as Page).textContent;
+  const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
+  ends("key_missing", 1);
+  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  made.button("Add a credential").click();
+  await settle();
+  assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
+  ends("model_unknown", 2);
+  assert.ok(!told().includes("Add a credential"));
+  made.button("Open Your Aqua").click();
+  assert.deepEqual(gone, [{ page: "settings", section: "aqua" }]);
+  // What passes by itself leads nowhere, and what goes on again says nothing of the last one.
+  kernel.says(THREAD, { turn: { id: "t", state: "failed" } }, 2);
+  assert.equal(told(), "Your Aqua could not answer.");
+  ends("provider_silent", 3);
+  assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 4);
+  assert.equal(told(), "Your Aqua is working…");
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
@@ -1349,6 +1372,62 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   await press(1, "Save");
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   view.end?.();
+});
+
+test("whoever changes what an Aqua thinks with is sent as they chose, and nothing of the other is kept or dropped unsaid", async () => {
+  const model = { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } };
+  const program = { program: { name: "claude", model: "opus", effort: "high", access: "full" } };
+  const [Thinks, Reagent, Model, Program] = ["Thinks with", "For a model: the reagent that asks it", "Which model", "For a program: its name"] as const;
+  /** What is sent of what an Aqua thinks with, or why nothing is and the form stays. */
+  const changes = async (brain: Json, values: Record<string, string>) => {
+    const member = { name: "aqua", brain, retired: false, revision: 2, shipped: true, text: "You are Aqua.", tools: [] };
+    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member] } }, "crew.set": { set: { member } } });
+    const made = await shown(settings(on, "aqua"));
+    made.button("Change").click();
+    assert.match(form(made, "Change aqua").textContent, /with the one you choose here, and with the other no more/);
+    await fill(made, "Change aqua", values);
+    const [sent] = kernel.asked("crew.set");
+    if (!sent) return form(made, "Change aqua").classed("trouble")[0]?.textContent;
+    const { brain: chosen, ...rest } = sent;
+    assert.deepEqual(rest, { name: "aqua", seen: 2, text: "You are Aqua.", retired: false });
+    return chosen;
+  };
+  for (const brain of [model, program]) assert.equal(await changes(brain, {}), undefined);
+  assert.deepEqual(await changes(model, { [Model]: "gpt-5.2" }), { model: { ...model.model, model: "gpt-5.2" } });
+  assert.deepEqual(await changes(model, { [Thinks]: "program", [Program]: "claude" }), { program: { name: "claude" } });
+  assert.deepEqual(await changes(program, { [Model]: "sonnet" }), { program: { ...program.program, model: "sonnet" } });
+  assert.deepEqual(await changes(program, { [Program]: "codex" }), { program: { name: "codex" } });
+  assert.deepEqual(await changes(program, { [Program]: "codex", [Model]: "gpt-5.2" }), { program: { name: "codex", model: "gpt-5.2" } });
+  assert.deepEqual(await changes(program, { [Thinks]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), model);
+  // What was filled in for the one that is not chosen is asked about.
+  assert.equal(await changes(program, { [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), "You named a reagent, and chose a program. Choose the model, or take the reagent out.");
+  assert.equal(await changes(model, { [Program]: "claude" }), "You named a program, and chose a model. Choose the program, or take its name out.");
+  assert.equal(await changes(program, { [Thinks]: "model" }), "Say which model it is, and which reagent asks it.");
+  assert.equal(await changes(model, { [Thinks]: "program" }), "Say which program of yours it is.");
+});
+
+test("what was changed elsewhere of a program is shown whole before it is written over, and what no form asks for stays as it is now", async () => {
+  const at = (revision: number, program: Json) => ({ name: "Ada", brain: { program: { name: "claude", ...program } }, retired: false, revision, shipped: false, text: "Be brief.", tools: ["file.read"] });
+  /** What is sent over what is there by then, once `values` were filled in. */
+  const saves = async (values: Json) => {
+    let held = at(3, { model: "opus", effort: "low" });
+    const { ground: on, kernel } = await ground({
+      "crew.list": () => ({ crew: { members: [held] } }),
+      "crew.set": ({ seen }: Json) => (seen === held.revision ? { set: { member: held } } : { changed: { revision: held.revision } }),
+    });
+    const made = await shown(settings(on, "aqua"));
+    made.button("Change").click();
+    held = at(4, { model: "sonnet", effort: "high", access: "plan" });
+    await fill(made, "Change Ada", values);
+    const open = form(made, "Change Ada");
+    assert.deepEqual(open.tagged("dd").map((of) => of.textContent), ["the program claude, model sonnet, effort high, access plan"]);
+    open.button("Save mine over it").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return kernel.asked("crew.set").at(-1);
+  };
+  const as = { name: "Ada", seen: 4, text: "Be brief.", retired: false };
+  assert.deepEqual(await saves({ [words("crew.set").labels.text as string]: "Be kind." }), { ...as, text: "Be kind." });
+  assert.deepEqual(await saves({ "Which model": "haiku" }), { ...as, brain: { program: { name: "claude", model: "haiku", effort: "high", access: "plan" } } });
 });
 
 test("a crew member's tools are sent only where they were changed, and one who is added is given none unless some are named", async () => {
