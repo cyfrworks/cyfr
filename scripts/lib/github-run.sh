@@ -17,9 +17,9 @@ set -uo pipefail
 
 at=$1
 # How many run at once from this machine. GitHub gives the account 180 jobs at
-# once, arm64's not among them, and in a busy quarter of an hour (2026-12-30)
-# ran as few as 80 with over 500 waiting: this is under a third of those, so
-# that the pull requests keep more than half on a worse day too.
+# once, arm64's among them, and in a busy quarter of an hour (2026-12-30) ran as
+# few as 80 of the others with over 500 waiting: this is under a third of those,
+# so that the pull requests keep more than half on a worse day too.
 MACHINE_RUNS=24
 # And with -a. Of that kind GitHub ran 88 at once with others waiting
 # (2026-12-30), and the pull requests' lanes and verdicts need them: this is
