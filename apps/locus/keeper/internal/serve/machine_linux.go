@@ -1088,9 +1088,8 @@ func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, 
 		return sp, code
 	}
 	s.log.Info("spawn %s: in the VM of kept uid %d, its spawn %s there", sp.id, at.uid, logx.Untrusted(sp.guest))
-	s.send(c, protocol.NewSpawned(req.ID, sp.id, at.uid, sp.guestPID))
+	s.announce(sp, protocol.NewSpawned(req.ID, sp.id, at.uid, sp.guestPID))
 	close(sp.announced)
-	s.tellRefused(sp)
 	return sp, ""
 }
 
@@ -1852,11 +1851,11 @@ type guestAnswer struct {
 	Raw     json.RawMessage `json:"code"`
 	PID     int             `json:"pid"`
 	Place   string          `json:"place"`
-	Host    string          `json:"host"`
-	State   string          `json:"state"`
-	Bytes   uint64          `json:"bytes"`
-	Lesser  bool            `json:"lesser"`
-	CPUUs   uint64          `json:"cpu_us"`
+	protocol.RefusedHost
+	State  string `json:"state"`
+	Bytes  uint64 `json:"bytes"`
+	Lesser bool   `json:"lesser"`
+	CPUUs  uint64 `json:"cpu_us"`
 	// Code is a refusal's word, read from Raw; Held a refusal for room's
 	// account, read as every reader of the keeper's replies reads one
 	// (protocol.ParseReply), nil for any line that reader refuses.
@@ -2053,7 +2052,7 @@ func (l *guestLink) dispatch(line []byte) bool {
 	case a.Type == protocol.TypeGiveWay:
 		l.s.guestGivesWay(l, a.Place)
 	case sp != nil && a.Type == protocol.TypeHostRefused:
-		l.s.refusedHost(sp, a.Host)
+		l.s.refusedHost(sp, a.RefusedHost)
 	case sp != nil && (a.Type == "exited" || a.Type == "released"):
 		select {
 		case sp.guestEvents <- bytes.Clone(line):

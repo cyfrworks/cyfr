@@ -27,9 +27,9 @@ use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
     Attested, Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer,
-    HomeState, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken,
-    ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal,
-    Reported, Statuses, Synced, Uids, Written,
+    HomeState, HostReason, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld,
+    PacksTaken, ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, RefusedHost,
+    Released, Renewal, Reported, Statuses, Synced, Uids, Written,
 };
 use crate::locus::backends::message::{
     Close, Control, Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process,
@@ -37,8 +37,8 @@ use crate::locus::backends::message::{
 };
 use crate::locus::backends::{
     BackendsKey, CLOSE_WAIT_MS, CONTROL, Code, ControlHeader, INVOKE, InvokeHeader,
-    LITERAL_ENV_NAMES, MAX_STATUS_ANSWER_BYTES, NO_BOOT, Operation, OwnerVersion,
-    REMOVE_DISK_WAIT_MS, Route, TERMINAL_TYPE,
+    LITERAL_ENV_NAMES, MAX_REFUSED_HOSTS, MAX_STATUS_ANSWER_BYTES, NO_BOOT, Operation,
+    OwnerVersion, REMOVE_DISK_WAIT_MS, Route, TERMINAL_TYPE,
 };
 
 /// The most processes of one owner, running or ended.
@@ -321,7 +321,7 @@ struct Running {
     /// Since when its program has waited for its next work.
     rests: Option<u64>,
     /// The hosts it asked for and was not let reach.
-    refused_hosts: Vec<String>,
+    refused_hosts: Vec<RefusedHost>,
     /// It wrote a line past its bound.
     too_long: bool,
     /// No message reaches it any more.
@@ -661,7 +661,15 @@ impl State {
                     continue;
                 }
                 Does::IsRefused(host) => {
-                    self.running[at].refused_hosts.push(host.to_owned());
+                    // Each once and so many of them, as the keeper says them.
+                    let hosts = &mut self.running[at].refused_hosts;
+                    let is_new = hosts.iter().all(|it| it.host != host);
+                    if is_new && hosts.len() < MAX_REFUSED_HOSTS {
+                        hosts.push(RefusedHost {
+                            host: host.to_owned(),
+                            reason: HostReason::NotNamed,
+                        });
+                    }
                     continue;
                 }
                 Does::Exits(code) => Exit {

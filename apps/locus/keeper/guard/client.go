@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 const (
@@ -25,6 +27,8 @@ const (
 	// replyTimeout bounds one request's answer: the guard's bound on one
 	// change of a route's rules and a margin.
 	replyTimeout = applyTimeout + 5*time.Second
+	// heardBound bounds a wait for what the guard has said already (Heard).
+	heardBound = time.Second
 )
 
 // ErrConnectionGone is a clear's answer when the route was made over a
@@ -51,10 +55,10 @@ type Client struct {
 	path  string
 	netns string
 	lost  func(conn uint64)
-	// unnamed takes what the guard says by itself: a name spawnID's space
-	// asked for that its route does not hold. The reader calls it, so it
-	// waits for nothing.
-	unnamed func(spawnID, name string)
+	// unreached takes what the guard says by itself: a host spawnID's space
+	// asked for by name and does not reach. The reader calls it, so it waits
+	// for nothing.
+	unreached func(spawnID string, refused protocol.RefusedHost)
 
 	mu   sync.Mutex
 	link *link
@@ -79,6 +83,8 @@ type link struct {
 	// reader reads while it is not set ends the connection.
 	mu      sync.Mutex
 	waiting bool
+	// taking is held from a packet's reading until it was handed on.
+	taking sync.Mutex
 }
 
 // Machines is why the guard routes no person's machine, as its last hello
@@ -91,9 +97,10 @@ func (c *Client) Machines() string {
 
 // NewClient is a client of the guard serving path, for a keeper in the
 // network namespace netns (what /proc/self/ns/net links to), calling lost
-// at each connection's end and unnamed for each name a space is refused.
-func NewClient(path, netns string, lost func(conn uint64), unnamed func(spawnID, name string)) *Client {
-	return &Client{path: path, netns: netns, lost: lost, unnamed: unnamed}
+// at each connection's end and unreached, where it is given, for each host a
+// space asks for by name and does not reach.
+func NewClient(path, netns string, lost func(conn uint64), unreached func(spawnID string, refused protocol.RefusedHost)) *Client {
+	return &Client{path: path, netns: netns, lost: lost, unreached: unreached}
 }
 
 // Admit asks the guard for a space's route: whose it is, "" for nobody's, its
@@ -296,18 +303,7 @@ func (c *Client) Live(r Route) bool {
 		return false
 	default:
 	}
-	raw, err := l.conn.SyscallConn()
-	if err != nil {
-		return false
-	}
-	pending := true
-	if cerr := raw.Control(func(fd uintptr) {
-		_, _, rerr := unix.Recvfrom(int(fd), make([]byte, 1), unix.MSG_PEEK|unix.MSG_DONTWAIT)
-		pending = !errors.Is(rerr, unix.EAGAIN)
-	}); cerr != nil {
-		return false
-	}
-	return !pending
+	return l.isQuiet()
 }
 
 // end closes l and waits for its reader to have handled the end; c.mu is
@@ -392,10 +388,10 @@ func Greets(ctx context.Context, path string) (string, error) {
 }
 
 // read holds l from its hello to its end, passing each answer to the
-// request awaiting it and what the guard says by itself to unnamed. Any other
-// packet, a read that fails and the guard's
-// end of the socket end the connection; lost is called, and only then is
-// the end seen by anything that would dial again.
+// request awaiting it and what the guard says by itself to unreached. Any other
+// packet, a read that fails and the guard's end of the socket end the
+// connection; lost is called, and only then is the end seen by anything that
+// would dial again.
 func (c *Client) read(l *link) {
 	defer close(l.ended)
 	defer c.live.CompareAndSwap(l, nil)
@@ -405,28 +401,71 @@ func (c *Client) read(l *link) {
 		}
 	}()
 	defer l.conn.Close()
-	for {
-		packet, err := readPacket(l.conn, nil)
-		if err != nil {
+	for l.await() && c.take(l) {
+	}
+}
+
+// take reads l's next packet and hands it on, and answers whether l goes on.
+func (c *Client) take(l *link) bool {
+	l.taking.Lock()
+	defer l.taking.Unlock()
+	packet, err := readPacket(l.conn, nil)
+	if err != nil {
+		return false
+	}
+	if m, err := Decode(packet); err == nil && m.Type == TypeUnreached {
+		if checkUnreached(m) != nil {
+			return false
+		}
+		if c.unreached != nil {
+			c.unreached(m.SpawnID, protocol.RefusedHost{Host: m.Name, Reason: m.Reason})
+		}
+		return true
+	}
+	l.mu.Lock()
+	waiting := l.waiting
+	l.waiting = false
+	l.mu.Unlock()
+	if !waiting {
+		return false
+	}
+	l.answers <- packet
+	if c.answered != nil {
+		c.answered()
+	}
+	return true
+}
+
+// await waits until something is there to read of l, and answers whether it
+// can be waited for.
+func (l *link) await() bool {
+	raw, err := l.conn.SyscallConn()
+	return err == nil && raw.Read(func(uintptr) bool { return !l.isQuiet() }) == nil
+}
+
+// isQuiet is whether nothing waits on l unread, its end among it.
+func (l *link) isQuiet() bool {
+	quiet := false
+	if raw, err := l.conn.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) {
+			_, _, err := unix.Recvfrom(int(fd), make([]byte, 1), unix.MSG_PEEK|unix.MSG_DONTWAIT)
+			quiet = errors.Is(err, unix.EAGAIN)
+		})
+	}
+	return quiet
+}
+
+// Heard returns once everything the guard has said until now was handed on, or
+// heardBound has passed: the guard says what a space does not reach before it
+// answers the space, so of one whose process has ended nothing is left unsaid.
+func (c *Client) Heard() {
+	l := c.live.Load()
+	for by := time.Now().Add(heardBound); l != nil && time.Now().Before(by); time.Sleep(time.Millisecond) {
+		l.taking.Lock()
+		quiet := l.isQuiet()
+		l.taking.Unlock()
+		if quiet {
 			return
-		}
-		if m, err := Decode(packet); err == nil && m.Type == TypeUnnamed {
-			if checkUnnamed(m) != nil {
-				return
-			}
-			c.unnamed(m.SpawnID, m.Name)
-			continue
-		}
-		l.mu.Lock()
-		waiting := l.waiting
-		l.waiting = false
-		l.mu.Unlock()
-		if !waiting {
-			return
-		}
-		l.answers <- packet
-		if c.answered != nil {
-			c.answered()
 		}
 	}
 }

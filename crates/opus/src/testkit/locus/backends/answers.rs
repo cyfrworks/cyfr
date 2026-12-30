@@ -223,7 +223,12 @@ fn reading<T>(
         ("running", Value::Bool(reading.ended.is_none())),
     ];
     if !reading.refused_hosts.is_empty() {
-        let hosts = list(&reading.refused_hosts, |host| host.as_str().into());
+        let hosts = list(&reading.refused_hosts, |it| {
+            object([
+                ("host", it.host.as_str().into()),
+                ("reason", it.reason.name().into()),
+            ])
+        });
         members.push(("refused_hosts", hosts));
     }
     if let Some(Ended {

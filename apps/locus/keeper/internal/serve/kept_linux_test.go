@@ -232,6 +232,22 @@ func TestAKeptHomeLivesUnderItsOwnUID(t *testing.T) {
 	}
 }
 
+// A kept spawn's role hears what it was refused as any other's does, before the
+// exit of one that ends at once.
+func TestAKeptSpawnsRoleHearsWhatItWasRefusedBeforeItsExit(t *testing.T) {
+	k := keptKeeper(t)
+	path := k.keptPath("vlt_home-a")
+	if made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, testKeptFirst); made["type"] != protocol.TypeHomeMade {
+		t.Fatalf("home_make: %v", made)
+	}
+	k.guard.before = func(spawnID string) { k.s.hostRefused(spawnID, notNamed("raw.githubusercontent.com")) }
+	id, _ := k.spawnKept(t, "k1", "true", path, testKeptFirst)
+	if m := k.reply(t); m["type"] != protocol.TypeHostRefused || m["spawn_id"] != id || m["host"] != "raw.githubusercontent.com" {
+		t.Fatalf("after its spawned comes %v", m)
+	}
+	k.releasedPair(t, id)
+}
+
 // A pooled uid's spawn is refused the kept home: the home is 0700 and its
 // uid's.
 func TestAPooledUIDCannotReadAKeptHome(t *testing.T) {

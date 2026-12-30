@@ -53,6 +53,7 @@ const (
 	kSignature
 	kAttestedVM
 	kHost
+	kHostReason
 )
 
 // replyMember is one member of a reply: its name, its kind, whether null
@@ -73,7 +74,7 @@ var replyMembers = map[string][]replyMember{
 	TypeError: {{name: "id", kind: kID, nullable: true, optional: true}, {name: "spawn_id", kind: kSpawnID, nullable: true, optional: true},
 		{name: "code", kind: kCode}, {name: "held", kind: kHeld, optional: true}},
 	TypeGiveWay:     {{name: "place", kind: kID}},
-	TypeHostRefused: {{name: "spawn_id", kind: kSpawnID}, {name: "host", kind: kHost}},
+	TypeHostRefused: {{name: "spawn_id", kind: kSpawnID}, {name: "host", kind: kHost}, {name: "reason", kind: kHostReason}},
 	TypeExited:      {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}},
 	TypeReleased:    {{name: "spawn_id", kind: kSpawnID}},
 	TypeMeasured: {{name: "id", kind: kID}, {name: "kind", kind: kKind}, {name: "athanor", kind: kAthanor, optional: true}, {name: "subject", kind: kID, optional: true},
@@ -106,6 +107,7 @@ var (
 	memoryEnds    = []string{MemoryCap, MemoryMachine, MemoryEither}
 	packsStates   = []string{PacksHeld, PacksMissing, PacksTaken}
 	diskStates    = []string{DiskRemoved, DiskRemoving}
+	hostReasons   = []string{ReasonNotNamed, ReasonNoIPv4}
 	// locusNamePattern is the name a Locus is known by to its homes.
 	locusNamePattern = regexp.MustCompile(`^loc_[a-z0-9_-]{1,64}$`)
 )
@@ -245,6 +247,9 @@ func readValue(kind valueKind, v any) (any, bool) {
 	case kHost:
 		host, isText := v.(string)
 		return host, isText && ValidHost(host)
+	case kHostReason:
+		reason, isText := v.(string)
+		return reason, isText && slices.Contains(hostReasons, reason)
 	}
 	return nil, false
 }
@@ -372,7 +377,7 @@ func reply(typ string, read map[string]any) (any, error) {
 	case TypeGiveWay:
 		return NewGiveWay(text("place")), nil
 	case TypeHostRefused:
-		return NewHostRefused(text("spawn_id"), text("host")), nil
+		return NewHostRefused(text("spawn_id"), RefusedHost{Host: text("host"), Reason: text("reason")}), nil
 	case TypeExited:
 		code, hasCode := read["code"].(int)
 		signal, hasSignal := read["signal"].(string)

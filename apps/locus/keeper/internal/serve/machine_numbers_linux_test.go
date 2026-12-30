@@ -190,6 +190,41 @@ func TestAGuestsExitIsReadAsAnExitCanBe(t *testing.T) {
 	}
 }
 
+// What a guest says was refused to a session comes to its role before the exit of
+// one that has ended by the time its spawn is answered.
+func TestAQuickSessionsRefusalsComeBeforeItsExit(t *testing.T) {
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	code := 6
+	k.guest.mu.Lock()
+	k.guest.answer = func(_ *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] != protocol.TypeSpawn {
+			return nil, false
+		}
+		id, _ := req["id"].(string)
+		spawnID := fmt.Sprintf("%032x", 100)
+		k.guest.mu.Lock()
+		k.guest.spawns[spawnID] = true
+		k.guest.mu.Unlock()
+		return []any{protocol.NewSpawned(id, spawnID, 40001, 77), protocol.NewHostRefused(spawnID, notNamed("a.example.com")),
+			protocol.NewHostRefused(spawnID, protocol.RefusedHost{Host: "six.example.com", Reason: protocol.ReasonNoIPv4}),
+			protocol.NewExited(spawnID, &code, nil, nil)}, true
+	}
+	k.guest.mu.Unlock()
+	k.place(t, "p-1", "ath_a")
+	k.s.handleSpawn(k.c, k.spawnReq("s1", "p-1", "vlt_a1", nil))
+	id := k.expect(t, "spawned")["spawn_id"].(string)
+	for _, want := range []string{"host_refused a.example.com not_named", "host_refused six.example.com no_ipv4", "exited <nil> <nil>"} {
+		m := k.next(t)
+		if got := fmt.Sprint(m["type"], " ", m["host"], " ", m["reason"]); got != want || m["spawn_id"] != id {
+			t.Errorf("its role hears %q, want %q", got, want)
+		}
+	}
+	ms := int64(0)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+	k.expect(t, "released")
+}
+
 // A guest's words reach the keeper's log quoted and bounded, never raw
 // (5444's note): a refusal whose code holds a newline and a forged line
 // leaves one line of the keeper's, its code quoted in it.

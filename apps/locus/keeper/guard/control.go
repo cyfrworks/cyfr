@@ -31,7 +31,7 @@
 //	{"v":6,"type":"cleared","spawn_id":…}                                       guard
 //	{"v":6,"type":"refused","spawn_id":…,"reason":…}                            guard
 //	{"v":6,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
-//	{"v":6,"type":"unnamed","spawn_id":…,"name":…}                              guard, by itself
+//	{"v":6,"type":"unreached","spawn_id":…,"name":…,"reason":…}                guard, by itself
 //
 // The hello names the network namespace the guard's rules judge, as
 // /proc/self/ns/net links to it; a keeper whose own differs is not behind
@@ -102,13 +102,13 @@
 // not be removed. Requests are answered one at a time, in the order they
 // arrive.
 //
-// An `unnamed` answers no request: it says that the space of a route held to
-// its hosts asked for `name`, a hostname that is none of them, in a query or
-// in a TLS connection, and was refused it. It is said once for each name, for
-// the first MaxUnnamed of a route, and before the space is answered, so it
-// comes before whatever the space makes of that. A name below one already
-// said is a resolver's next try, under a search domain of its own, and is not
-// said.
+// An `unreached` answers no request: it says that the space of a route held to
+// its hosts asked for `name`, a hostname, in a query or in a TLS connection, and
+// does not reach it, and why (`reason`): it is none of them (`not_named`), or
+// one that has no IPv4 address (`no_ipv4`). It is said once for each name, for
+// the first MaxUnreached of a route, and before the space is answered, so it
+// comes before whatever the space makes of that. What a resolver tries next, a
+// name it was refused below a search domain of its own, is not said.
 //
 // A connection that ends withdraws every route made over it and not
 // cleared since, established connections with them: the keeper that spoke
@@ -137,15 +137,15 @@ const Version = 6
 
 // Message types.
 const (
-	TypeHello    = "hello"
-	TypeAdmit    = "admit"
-	TypeChange   = "change"
-	TypeClear    = "clear"
-	TypeAdmitted = "admitted"
-	TypeChanged  = "changed"
-	TypeCleared  = "cleared"
-	TypeRefused  = "refused"
-	TypeUnnamed  = "unnamed"
+	TypeHello     = "hello"
+	TypeAdmit     = "admit"
+	TypeChange    = "change"
+	TypeClear     = "clear"
+	TypeAdmitted  = "admitted"
+	TypeChanged   = "changed"
+	TypeCleared   = "cleared"
+	TypeRefused   = "refused"
+	TypeUnreached = "unreached"
 )
 
 // An admit's reach.
@@ -180,8 +180,9 @@ const (
 	// have together.
 	MaxHosts     = 256
 	MaxAddresses = 1024
-	// MaxUnnamed is the most names of one route the guard says it refused.
-	MaxUnnamed = 16
+	// MaxUnreached is the most names of one route the guard says it did not
+	// reach.
+	MaxUnreached = 16
 	// MaxMessageBytes is the largest message either side reads: an admit
 	// of MaxHosts of the longest names with MaxAddresses IPv6 addresses
 	// fits.
@@ -229,7 +230,7 @@ type Message struct {
 	Inner   string `json:"inner,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
 	Reason  string `json:"reason,omitempty"`
-	// Name is an unnamed's: the hostname the route does not hold.
+	// Name is an unreached's: the hostname asked for.
 	Name string `json:"name,omitempty"`
 	// Withdrawn is a refused change's: the route is withdrawn, its rules in
 	// no known state, where without it the old reach stands.
@@ -433,14 +434,14 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 	return m, nil
 }
 
-// checkUnnamed checks what the guard says by itself: a spawn and a hostname,
-// and nothing else.
-func checkUnnamed(m Message) error {
-	if !reflect.DeepEqual(m, Message{V: Version, Type: TypeUnnamed, SpawnID: m.SpawnID, Name: m.Name}) {
-		return errors.New("an unnamed names a spawn_id and a name alone")
+// checkUnreached checks what the guard says by itself: a spawn, a hostname and
+// a reason, and nothing else.
+func checkUnreached(m Message) error {
+	if !reflect.DeepEqual(m, Message{V: Version, Type: TypeUnreached, SpawnID: m.SpawnID, Name: m.Name, Reason: m.Reason}) {
+		return errors.New("an unreached names a spawn_id, a name and a reason alone")
 	}
-	if !spawnIDPattern.MatchString(m.SpawnID) || !protocol.ValidHost(m.Name) {
-		return errors.New("an unnamed's spawn_id or name is none")
+	if !spawnIDPattern.MatchString(m.SpawnID) || !(protocol.RefusedHost{Host: m.Name, Reason: m.Reason}).Valid() {
+		return errors.New("an unreached's spawn_id, name or reason is none")
 	}
 	return nil
 }

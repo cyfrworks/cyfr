@@ -20,6 +20,7 @@ use super::sessions::{MAX_OVER, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
+use crate::locus::backends::answer::HostReason;
 use crate::locus::random;
 use crate::ops::program::{self, Made, SessionState};
 use crate::ops::{
@@ -250,7 +251,7 @@ impl Programs<'_> {
     }
 
     /// The hosts the program `name` of `rows` asked for by name, as it is now,
-    /// and was not let reach: those this opening of the home heard of.
+    /// and did not reach: those this opening of the home heard of.
     pub(crate) fn refusals(
         &self,
         rows: &impl ScopedRead,
@@ -259,8 +260,11 @@ impl Programs<'_> {
         let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
         let refused = self.opus.held.refused(&program.server, program.epoch);
         let told = refused.into_iter().map(|it| program::Refusal {
-            host: it.host,
-            reason: program::RefusalReason::NotNamed,
+            host: it.of.host,
+            reason: match it.of.reason {
+                HostReason::NotNamed => program::RefusalReason::NotNamed,
+                HostReason::NoIpv4 => program::RefusalReason::NoIpv4,
+            },
             at: it.at,
         });
         Ok(told.collect())

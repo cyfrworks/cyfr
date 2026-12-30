@@ -536,6 +536,8 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 		NewNoMemory("pl-4", Held{Need: 800 << 20}),
 		vmNoMemory,
 		NewGiveWay("pl-2"),
+		NewHostRefused("00112233445566778899aabbccddeeff", RefusedHost{Host: "raw.githubusercontent.com", Reason: ReasonNotNamed}),
+		NewHostRefused("00112233445566778899aabbccddeeff", RefusedHost{Host: "six.example.com", Reason: ReasonNoIPv4}),
 		NewIdentified("60", "loc_c56becd6b425f543725007c8c3d3440c", "8c8c196285b4e61cb38cc4e715e6026f9f770712a1fcb1bd8abf5b2a338a496f"),
 		NewHomeKeyed("61", "6f57f476c56fa5b23d3b6002a8d59c7866659a80e942550a69fe97f962822799"),
 		NewError("62", "", CodeUnknownHome),

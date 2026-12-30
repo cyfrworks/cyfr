@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 17` and a `type`.
+// one JSON object per line, each carrying `"v": 18` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -47,7 +47,7 @@
 //	{"v":18,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
 //	{"v":18,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
 //	{"v":18,"type":"give_way","place":…}
-//	{"v":18,"type":"host_refused","spawn_id":…,"host":…}
+//	{"v":18,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
 //	{"v":18,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
 //	{"v":18,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
 //	{"v":18,"type":"released","spawn_id":…}
@@ -1594,18 +1594,37 @@ func NewGiveWay(place string) GiveWay {
 	return GiveWay{V: Version, Type: TypeGiveWay, Place: place}
 }
 
-// HostRefused says that a spawn held to its hosts asked for Host by name and
-// was refused it: it is none of them.
+// Why a spawn held to its hosts did not reach one it asked for by name.
+const (
+	// ReasonNotNamed: it is none of them.
+	ReasonNotNamed = "not_named"
+	// ReasonNoIPv4: it is one of them, and has no IPv4 address, which is all
+	// that a space reaches.
+	ReasonNoIPv4 = "no_ipv4"
+)
+
+// RefusedHost is a host such a spawn asked for, and why it did not reach it.
+type RefusedHost struct {
+	Host   string `json:"host"`
+	Reason string `json:"reason"`
+}
+
+// Valid is whether r is an exact hostname and one of the reasons.
+func (r RefusedHost) Valid() bool {
+	return ValidHost(r.Host) && (r.Reason == ReasonNotNamed || r.Reason == ReasonNoIPv4)
+}
+
+// HostRefused says that the spawn asked for a host by name and did not reach it.
 type HostRefused struct {
 	V       int    `json:"v"`
 	Type    string `json:"type"`
 	SpawnID string `json:"spawn_id"`
-	Host    string `json:"host"`
+	RefusedHost
 }
 
 // NewHostRefused builds a `host_refused` message.
-func NewHostRefused(spawnID, host string) HostRefused {
-	return HostRefused{V: Version, Type: TypeHostRefused, SpawnID: spawnID, Host: host}
+func NewHostRefused(spawnID string, refused RefusedHost) HostRefused {
+	return HostRefused{V: Version, Type: TypeHostRefused, SpawnID: spawnID, RefusedHost: refused}
 }
 
 // Exited reports a leader's end: its exit code, or the signal that ended it,

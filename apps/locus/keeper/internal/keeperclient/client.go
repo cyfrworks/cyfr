@@ -442,7 +442,7 @@ func (c *Client) route(reply any) {
 		}
 	case protocol.HostRefused:
 		if sp := c.spawnOf(r.SpawnID); sp != nil {
-			sp.push(Event{Kind: EventHostRefused, SpawnID: r.SpawnID, Host: r.Host})
+			sp.push(Event{Kind: EventHostRefused, SpawnID: r.SpawnID, Refused: r.RefusedHost})
 		}
 	case protocol.Exited:
 		if sp := c.spawnOf(r.SpawnID); sp != nil {
