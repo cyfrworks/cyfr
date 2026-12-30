@@ -1,74 +1,197 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What a person has written and not sent, for each thread apart: another
-// thread, another page, and the application's next realm lose none of it.
+// What a person has written and not sent, for each thread apart. A draft is
+// one thing: its words, its files, what it points at, and whom it is for. It
+// is written, sent, given back and dropped whole, and nothing of one is ever
+// part of another. So what was meant for a person's own Aqua goes nowhere else.
 
-import type { Attachment } from "./gen/message.ts";
+import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Kernel } from "./kernel.ts";
 
-/** What stands in a thread's composer: the words, whether they are for the person's own Aqua alone, and the files that go with them. */
 export interface Draft {
-  text: string;
-  aside: boolean;
-  files: Attachment[];
+  readonly text: string;
+  /** It is for the person's own Aqua alone, and not for everyone in the thread. */
+  readonly aside: boolean;
+  readonly files: readonly Attachment[];
+  readonly pointing?: Pointing | undefined;
+}
+/** What became of one that was sent: the message it is, and whether that went to another thread than this, or why it did not go. */
+export type Outcome = { message: string; elsewhere?: true } | { why: string };
+/** One that is not sent and is not what is being written: it went and came back, or was written before that. */
+export interface Unsent {
+  draft: Draft;
+  why: string;
 }
 
-/** One thread's draft, for the composer that writes it. */
-export interface Desk {
-  /** What was written and is not sent. What is on its way is not: it was sent, unless it comes back. */
-  read(): Draft | undefined;
-  keep(draft: Draft): void;
-  /** What is kept is being sent. The answer is told whether it was said. What was written since is another draft, and stays. */
-  sends(): (said: boolean) => void;
+const BLANK: Draft = { text: "", aside: false, files: [] };
+const isBlank = ({ text, aside, files, pointing }: Draft): boolean => text === "" && !aside && files.length === 0 && pointing === undefined;
+const EARLIER = "You wrote this before, and did not send it.";
+
+/** Where one thread's drafts lie. The page of that thread shows it, whichever page of it is open. */
+export class Desk {
+  /** What is being written. */
+  draft: Draft = BLANK;
+  /** What is on its way. */
+  sending: Draft | undefined;
+  /** What did not go, while something else was being written. */
+  unsent: Unsent[] = [];
+  /** What became of the last one, until the next is sent: where it went, or why it is written again. */
+  last: Outcome | undefined;
+  /** Its person sits in the thread no more: nothing is written there. */
+  isOver = false;
+  /** The page that shows it, told whenever anything lies here otherwise than it wrote itself. */
+  shows: (() => void) | undefined;
+  readonly #changed: (how?: "written") => void;
+
+  constructor(changed: (how?: "written") => void) {
+    this.#changed = changed;
+  }
+
+  write(draft: Draft): void {
+    if (this.isOver) return;
+    this.draft = draft;
+    this.#changed("written");
+  }
+
+  /**
+   * Sends what is written, or `again` one that did not go. It is off the desk at once, and what is written from then on is
+   * another draft. One that does not go is given back whole: to be written on where nothing was begun since, and else apart.
+   */
+  async send(say: (draft: Draft) => Promise<Outcome>, again?: Unsent): Promise<Outcome | undefined> {
+    if (this.sending || this.isOver) return undefined;
+    const draft = again?.draft ?? this.draft;
+    if (again) this.unsent = this.unsent.filter((one) => one !== again);
+    else this.draft = BLANK;
+    [this.sending, this.last] = [draft, undefined];
+    this.#tells();
+    const outcome = await say(draft);
+    this.sending = undefined;
+    if (this.isOver) return outcome;
+    if (!("why" in outcome) || this.gives({ draft, why: outcome.why })) this.last = outcome;
+    this.#tells();
+    return outcome;
+  }
+
+  /** Its page is closed: what it said of the last one was read. */
+  closes(): void {
+    [this.shows, this.last] = [undefined, undefined];
+  }
+
+  drop(unsent: Unsent): void {
+    this.unsent = this.unsent.filter((one) => one !== unsent);
+    this.#tells();
+  }
+
+  /** Gives one back, and says whether it is what is being written now. */
+  gives(unsent: Unsent): boolean {
+    const isFree = isBlank(this.draft);
+    if (isFree) this.draft = unsent.draft;
+    else this.unsent = [...this.unsent, unsent];
+    return isFree;
+  }
+
+  /** Takes over what lies on `other`, which is the same thread's. */
+  takes(other: Desk): void {
+    for (const unsent of other.held()) this.gives(unsent);
+    this.#tells();
+  }
+
+  /** Nothing lies here any more, and nothing will. */
+  ends(): void {
+    [this.isOver, this.draft, this.unsent, this.last] = [true, BLANK, [], undefined];
+    this.#tells();
+  }
+
+  /** All that is not said yet. */
+  held(): Unsent[] {
+    const lies = [this.sending, this.draft].filter((draft) => draft !== undefined && !isBlank(draft)) as Draft[];
+    return [...lies.map((draft) => ({ draft, why: EARLIER })), ...this.unsent];
+  }
+
+  #tells(): void {
+    this.#changed();
+    this.shows?.();
+  }
 }
 
+/** The desks of all the threads. The host holds their words, for the application that is loaded next in this session. */
 export class Drafts {
-  /** By their threads, the one written last at the end. */
-  readonly #kept = new Map<string, Draft>();
-  readonly #sent = new Set<Draft>();
+  /** By their threads, the one written at last at the end. */
+  readonly #desks = new Map<string, Desk>();
   readonly #kernel: Pick<Kernel, "draft">;
+  /** What the host was given last. */
+  #given = "";
 
   constructor(kernel: Pick<Kernel, "draft">) {
     this.#kernel = kernel;
   }
 
-  /** Takes up the words that the host held for this home. Another release of the application may have written them, in a way this one does not read. */
+  /** Takes up what the host held. Another release of the application may have written it, in a way this one does not read. */
   restore(held: string): void {
-    for (const [thread, text, aside] of read(held)) this.#kept.set(thread, { text, aside, files: [] });
+    this.#given = held;
+    for (const [thread, text, aside] of read(held)) this.at(thread).gives({ draft: { text, aside, files: [] }, why: EARLIER });
   }
 
-  of(thread: string): Desk {
-    return {
-      read: () => {
-        const draft = this.#kept.get(thread);
-        return draft && this.#sent.has(draft) ? undefined : draft;
-      },
-      keep: (draft) => {
-        this.#kept.delete(thread);
-        if (draft.text !== "" || draft.files.length > 0) this.#kept.set(thread, draft);
-        this.#hold();
-      },
-      sends: () => {
-        const sent = this.#kept.get(thread);
-        if (sent) this.#sent.add(sent);
-        return (said) => {
-          if (!sent) return;
-          this.#sent.delete(sent);
-          if (!said || this.#kept.get(thread) !== sent) return;
-          this.#kept.delete(thread);
-          this.#hold();
-        };
-      },
-    };
+  /** The desk of `thread`. */
+  at(thread: string): Desk {
+    const desk = this.#desks.get(thread) ?? new Desk((how) => {
+      if (how) this.#last(desk);
+      this.#hold();
+    });
+    if (!this.#desks.has(thread)) this.#desks.set(thread, desk);
+    return desk;
+  }
+
+  /** The days whose thread was written in before it was known which it is. */
+  days(): number[] {
+    return [...this.#desks.keys()].filter((name) => name.startsWith(DAY)).map((name) => Number(name.slice(DAY.length)));
+  }
+
+  /** What lies at `from` is `to`'s. */
+  binds(from: string, to: string): void {
+    const [one, other] = [this.#desks.get(from), this.#desks.get(to)];
+    if (!one || one === other) return;
+    this.#desks.delete(from);
+    // The one that is on the screen stays there.
+    const [stays, goes] = other?.shows ? [other, one] : [one, other];
+    this.#desks.set(to, stays);
+    if (goes) stays.takes(goes);
+    else this.#hold();
+  }
+
+  /** Lets go of the threads that are not `kept`: their person sits there no more. */
+  keeps(kept: (thread: string) => boolean): void {
+    for (const [thread, desk] of this.#desks) {
+      if (kept(thread)) continue;
+      this.#desks.delete(thread);
+      desk.ends();
+    }
+  }
+
+  /** `desk` was written at last. */
+  #last(desk: Desk): void {
+    for (const [thread, one] of this.#desks) {
+      if (one !== desk) continue;
+      this.#desks.delete(thread);
+      return void this.#desks.set(thread, desk);
+    }
   }
 
   /** Has the host hold the words of all of them, or as many as it holds: the oldest give way. */
   #hold(): void {
-    const held = [...this.#kept].filter(([, { text }]) => text !== "").map(([thread, { text, aside }]): Held => [thread, text, aside]);
-    while (!this.#kernel.draft(held.length > 0 ? JSON.stringify(held) : "")) held.shift();
+    const held = [...this.#desks].flatMap(([thread, desk]) => desk.held().flatMap(({ draft: { text, aside } }): Held[] => (text === "" ? [] : [[thread, text, aside]])));
+    for (;;) {
+      const words = held.length > 0 ? JSON.stringify(held) : "";
+      if (words === this.#given || this.#kernel.draft(words)) return void (this.#given = words);
+      held.shift();
+    }
   }
 }
+
+const DAY = "today ";
+/** The name of the desk of the thread of `day`, until it is known which that is. */
+export const dayOf = (day: number): string => `${DAY}${day}`;
 
 /** A draft as the host holds it: its thread, its words, and whether they are for the person's own Aqua alone. */
 type Held = [thread: string, text: string, aside: boolean];
