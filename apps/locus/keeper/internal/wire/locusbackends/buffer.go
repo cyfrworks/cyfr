@@ -341,22 +341,12 @@ func (b *Buffer) StderrSnapshot() StderrSnapshot {
 // StderrTailBytes and made text.
 func (s StderrSnapshot) Tail(secrets []string) string {
 	values := Masked(secrets)
-	masked := Mask(string(s.kept), values)
-	end := len(masked)
-	if len(values) > 0 {
-		// Only the suffix that survived whole-value masking can still
-		// continue. A replacement marker is not part of the raw stderr.
-		start := end
-		for i := len(s.kept); i > 0 && start > 0 && s.kept[i-1] == masked[start-1]; i-- {
-			start--
-		}
-		end -= unfinishedSuffix([]byte(masked[start:]), values)
-	}
-	begin := 0
+	end := len(s.kept) - unfinishedSuffix(s.kept, values)
+	masked := maskBefore(string(s.kept), values, end)
 	if s.written > uint64(len(s.kept)) {
-		begin = min(end, leftOut(values))
+		masked = masked[min(len(masked), leftOut(values)):]
 	}
-	return ValidText(last([]byte(masked[begin:end]), StderrTailBytes))
+	return ValidText(last([]byte(masked), StderrTailBytes))
 }
 
 // leftOut is how much of a cut stream's masked front a tail leaves out:

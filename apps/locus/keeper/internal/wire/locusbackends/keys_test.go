@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -485,6 +486,58 @@ func TestTerminalMaskingExtendsAHeldPrefixWithoutRebuildingIt(t *testing.T) {
 	if got := string(m.Chunk([]byte(value[held+pieces:]))); got != maskMarker {
 		t.Fatalf("completing the value released %q", got)
 	}
+}
+
+func TestTerminalMaskingBoundsByteComparisons(t *testing.T) {
+	const longest = 32 << 10
+	longValues := make([]string, 30)
+	common := strings.Repeat("a", longest-2)
+	for i := range longValues {
+		longValues[i] = common + strconv.Itoa(10+i)
+	}
+
+	counted := func(values []string, comparisons *int) *Masker {
+		m := NewMasker(values)
+		for i := range m.matches {
+			m.matches[i].comparisons = comparisons
+		}
+		return m
+	}
+
+	t.Run("many replacements in one write", func(t *testing.T) {
+		short := strings.Repeat("a", minMaskedBytes)
+		values := append(append([]string(nil), longValues...), short)
+		piece := strings.Repeat("a", 4<<10) + "!"
+		compared := 0
+		m := counted(values, &compared)
+		want := strings.Repeat(maskMarker, (len(piece)-1)/len(short)) + "!"
+		if got := string(m.Chunk([]byte(piece))); got != want {
+			t.Fatalf("the write released %d bytes, want %d", len(got), len(want))
+		}
+		// Count both matching and failure-table comparisons. A fresh
+		// pass over the suffix after every replacement cannot fit.
+		bound := 6 * len(values) * len(piece)
+		if compared == 0 || compared > bound {
+			t.Fatalf("the write compared %d bytes, budget %d", compared, bound)
+		}
+	})
+
+	t.Run("one byte after a long held prefix", func(t *testing.T) {
+		compared := 0
+		m := counted(longValues, &compared)
+		if got := m.Chunk([]byte(common[:31<<10])); len(got) != 0 {
+			t.Fatalf("the unfinished value released %d bytes", len(got))
+		}
+		before := compared
+		if got := m.Chunk([]byte("a")); len(got) != 0 {
+			t.Fatalf("the unfinished value released %d bytes", len(got))
+		}
+		// Each candidate can compare the new byte and learn one more
+		// failure-table entry. None visits the held bytes again.
+		if work, bound := compared-before, 3*len(longValues); work == 0 || work > bound {
+			t.Fatalf("one byte used %d comparisons, budget %d", work, bound)
+		}
+	})
 }
 
 // maskTree is a JSON value with every string in it masked, an object's

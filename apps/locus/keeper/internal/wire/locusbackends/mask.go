@@ -37,10 +37,37 @@ func Masked(secrets []string) []string {
 // value in Masked's order (Prima's mask/2 of a string). A run's lines and a
 // status's stderr tail pass through it.
 func Mask(text string, values []string) string {
-	for _, v := range values {
-		text = strings.ReplaceAll(text, v, maskMarker)
+	return maskBefore(text, values, len(text))
+}
+
+// maskBefore carries the end of the bytes that may be shown through whole
+// replacements. A replacement across the end is left out whole.
+func maskBefore(text string, values []string, end int) string {
+	for _, value := range values {
+		whole := end == len(text)
+		if !whole {
+			visible := end
+			for from := 0; from < end; {
+				at := strings.Index(text[from:], value)
+				if at < 0 || from+at >= end {
+					break
+				}
+				start := from + at
+				from = start + len(value)
+				if from > end {
+					visible -= end - start
+					break
+				}
+				visible = visible - len(value) + len(maskMarker)
+			}
+			end = visible
+		}
+		text = strings.ReplaceAll(text, value, maskMarker)
+		if whole {
+			end = len(text)
+		}
 	}
-	return text
+	return text[:end]
 }
 
 // Masker masks a terminal's output as a stream (Prima's masker/1): a value
@@ -209,19 +236,20 @@ func unfinishedSuffix(buf []byte, values []string) int {
 // shorter is learned as far as needed: for each prefix it holds the length
 // of the longest shorter prefix it ends with.
 type prefixMatch struct {
-	value   string
-	seen    int
-	shorter []int
+	value       string
+	seen        int
+	shorter     []int
+	comparisons *int // counts byte comparisons when a test asks for them
 }
 
 // take accepts one byte and reports a complete match, keeping its longest
 // proper prefix that could be the beginning of a later match.
 func (m *prefixMatch) take(c byte) bool {
-	for m.seen > 0 && m.value[m.seen] != c {
+	for !m.equal(m.value[m.seen], c) {
+		if m.seen == 0 {
+			return false
+		}
 		m.seen = m.shorter[m.seen-1]
-	}
-	if m.value[m.seen] != c {
-		return false
 	}
 	if m.seen == len(m.shorter) {
 		m.learn()
@@ -236,15 +264,24 @@ func (m *prefixMatch) take(c byte) bool {
 
 func (m *prefixMatch) learn() {
 	at := len(m.shorter)
-	n := 0
-	if at > 0 {
-		n = m.shorter[at-1]
-		for n > 0 && m.value[at] != m.value[n] {
-			n = m.shorter[n-1]
-		}
-		if m.value[at] == m.value[n] {
-			n++
-		}
+	if at == 0 {
+		m.shorter = append(m.shorter, 0)
+		return
 	}
-	m.shorter = append(m.shorter, n)
+	n := m.shorter[at-1]
+	for !m.equal(m.value[at], m.value[n]) {
+		if n == 0 {
+			m.shorter = append(m.shorter, 0)
+			return
+		}
+		n = m.shorter[n-1]
+	}
+	m.shorter = append(m.shorter, n+1)
+}
+
+func (m *prefixMatch) equal(a, b byte) bool {
+	if m.comparisons != nil {
+		*m.comparisons += 1
+	}
+	return a == b
 }

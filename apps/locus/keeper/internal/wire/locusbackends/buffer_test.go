@@ -60,3 +60,19 @@ func TestScratchStderrKeepsWholeMatchOrderAndHoldsBackTheRightEdge(t *testing.T)
 		t.Fatalf("scratch stderr reported %q", got)
 	}
 }
+
+func TestScratchStderrHoldsBackEverySplitOfALongerValue(t *testing.T) {
+	const shorter, longer = "abcdefgh", "abcdefghijk"
+	values := []string{shorter, longer}
+	for cut := 0; cut < len(longer); cut++ {
+		b := NewBuffer(false)
+		b.Stderr([]byte("before " + longer[:cut]))
+		if got := b.StderrSnapshot().Tail(values); got != "before " {
+			t.Errorf("cut %d: scratch stderr reported %q", cut, got)
+		}
+		b.Stderr([]byte(longer[cut:] + " after"))
+		if got := b.StderrSnapshot().Tail(values); got != "before "+maskMarker+" after" {
+			t.Errorf("after cut %d: scratch stderr reported %q", cut, got)
+		}
+	}
+}
