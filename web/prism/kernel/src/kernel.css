@@ -60,6 +60,8 @@ dd { margin: 0; }
 pre { margin: 12px 0; max-height: 14rem; overflow: auto; }
 dialog.secret { border: 2px solid var(--accent); }
 label { display: grid; gap: 2px; margin: 8px 0; }
+/* What a field does stands under it, and close to it. */
+.told small { display: block; margin: -4px 0 12px; color: var(--quiet); font-size: 0.85rem; line-height: 1.4; }
 label.check { display: flex; align-items: baseline; gap: 8px; }
 input, select, textarea, button { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
 button { cursor: pointer; }

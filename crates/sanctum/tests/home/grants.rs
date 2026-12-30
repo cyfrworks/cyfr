@@ -1044,11 +1044,37 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
     assert_eq!(known_as.unwrap().value, "client-2");
     let expected = [
         stays,
-        of("Until now: client", "client-1"),
-        of("Until now: sent to", hosts[0].as_str().unwrap()),
-        of("Until now: what it asked for", "mail.read, mail.send"),
+        of("Until now: known there as", "client-1"),
+        of(
+            "Until now: CYFR sent it only to",
+            hosts[0].as_str().unwrap(),
+        ),
+        of("Until now: the access on file", "mail.read, mail.send"),
     ];
     assert_eq!(says(other).await, expected);
+}
+
+/// What an account may do is what its provider allowed, which may be less than
+/// it was asked for: that is what stands there before it is connected again.
+#[tokio::test]
+async fn an_account_connected_again_shows_what_it_was_allowed_and_not_what_was_asked() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let mut args = an_account(ACCOUNT, 1);
+    let state = home.sent(&me, args.clone()).await;
+    home.tells(tokens("tokens 1", None, Some(&["mail.read"])));
+    home.back(&me, &state).await.unwrap();
+    args["revision"] = json!(2);
+    let card = asked(home.authorize(&me, raw(args)).await);
+    let facts = home.card(&me, card).await.facts;
+    let said = |label: &str| {
+        let fact = facts.iter().find(|fact| fact.label == label);
+        fact.map(|fact| fact.value.as_str())
+    };
+    let asks = "What it asks the provider for";
+    assert_eq!(said(asks), Some("mail.read, mail.send"));
+    assert_eq!(said("Until now: the access on file"), Some("mail.read"));
 }
 
 /// When an account is called otherwise, of its person's way to the provider's
@@ -1296,7 +1322,7 @@ async fn an_account_may_be_asked_for_with_any_other_scopes() {
         };
         let all = |scopes: Vec<String>| scopes.into_iter().collect::<BTreeSet<_>>();
         assert_eq!(said("What it asks the provider for"), all(asks), "{nth}");
-        assert_eq!(said("Until now: what it asked for"), all(had), "{nth}");
+        assert_eq!(said("Until now: the access on file"), all(had), "{nth}");
     }
 }
 
@@ -1920,4 +1946,97 @@ async fn an_account_says_when_its_person_last_authorized_it() {
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 2)).await;
     let known = home.known(&me, KEY).await.1.unwrap();
     assert_eq!((known.revision, known.entered), (2, 2));
+}
+
+/// What a card says of paths, of the credential that is stored and of the one
+/// whose place it takes.
+fn paths_on(facts: Vec<system::Fact>) -> [Vec<String>; 2] {
+    [
+        "At these paths, and all below them",
+        "Until now: at these paths, and all below them",
+    ]
+    .map(|label| {
+        let of = facts.iter().filter(|fact| fact.label == label);
+        of.map(|fact| fact.value.clone()).collect()
+    })
+}
+
+/// The paths of a credential are said as they are matched, however they were
+/// spelled, and as every one where one of them lets every path through.
+#[tokio::test]
+async fn a_card_says_the_paths_of_a_credential_as_they_are_matched() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    let every = ["Every path"].as_slice();
+    for (nth, (paths, said)) in [
+        (json!([]), every),
+        (json!(["/"]), every),
+        (json!(["/v1", "/"]), every),
+        (json!(["/v1/"]), &["/v1"]),
+        (json!(["/v1"]), &["/v1"]),
+        (json!(["/v1/", "/v2"]), &["/v1, /v2"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let of = |more: u8| EntryId::mint(1, [nth as u8 * 2 + more; 10]).to_string();
+        let mut key = a_key(&format!("Key {nth}"), "api_key", &of(100), 1);
+        key["destination"]["paths"] = paths.clone();
+        let card = asked(home.put(&me, raw(key.clone())).await);
+        let [now, before] = paths_on(home.card(&me, card).await.facts);
+        assert_eq!(
+            (now.as_slice(), before.len()),
+            (
+                &said.iter().map(ToString::to_string).collect::<Vec<_>>()[..],
+                0
+            ),
+            "{paths}"
+        );
+        answer(home.says(&me, card, "cancel").await);
+        home.stores(&me, key.clone()).await;
+        key["revision"] = json!(2);
+        key["destination"]["paths"] = json!(["/other"]);
+        let card = asked(home.put(&me, raw(key)).await);
+        let [now, before] = paths_on(home.card(&me, card).await.facts);
+        assert_eq!(
+            (now, before),
+            (
+                vec!["/other".to_owned()],
+                said.iter().map(ToString::to_string).collect()
+            ),
+            "{paths}"
+        );
+        answer(home.says(&me, card, "cancel").await);
+
+        let mut account = an_account_called(&of(101), &format!("Mail {nth}"));
+        account["destination"]["paths"] = paths.clone();
+        let card = asked(home.authorize(&me, raw(account)).await);
+        let [now, _] = paths_on(home.card(&me, card).await.facts);
+        assert_eq!(now, said, "{paths}");
+        answer(home.says(&me, card, "cancel").await);
+    }
+}
+
+/// The last fact of a credential is the digest of what its secret is sealed
+/// with, and of nothing else that its card says.
+#[tokio::test]
+async fn the_fingerprint_on_a_card_is_of_what_is_sealed_with_the_secret() {
+    let home = home();
+    let me = home.alice().await;
+    let mut facts = Vec::new();
+    for page in ["https://id.example/authorize", "https://id.example/other"] {
+        let mut client = a_client(1);
+        client["client"]["sign_in_url"] = json!(page);
+        let card = asked(home.put(&me, raw(client)).await);
+        let shown = home.card(&me, card).await.facts;
+        let of = |label: &str| {
+            let fact = shown.iter().find(|fact| fact.label == label);
+            fact.unwrap().value.clone()
+        };
+        assert_eq!(of("People sign in at"), page);
+        facts.push(of("Fingerprint of the limits sealed with this secret"));
+        answer(home.says(&me, card, "cancel").await);
+    }
+    assert_eq!(facts[0], facts[1]);
 }

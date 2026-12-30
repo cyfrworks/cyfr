@@ -676,6 +676,8 @@ pub(crate) enum Says {
     Name(String),
     /// By its name, and its id after that.
     NameAndId(String),
+    /// Each by itself.
+    Each(Vec<String>),
 }
 
 /// Something a card shows of a change that no argument of the call spells:
@@ -743,14 +745,12 @@ pub(crate) fn preview(
     } = asked;
     let mut details = BTreeMap::new();
     let mut labels = Vec::new();
-    let named = |arg: &str| {
-        let (value, name) = (args.get(arg)?, called.get(arg));
-        Some(match name {
-            Some(Says::Name(name)) => Value::Text(name.clone()),
-            Some(Says::NameAndId(name)) => Value::Text(format!("{name} ({})", said(value)?)),
-            None => value.clone(),
-        })
+    let words = Words {
+        labels: decl.labels,
+        as_written: decl.as_written,
+        called,
     };
+    let named = |arg: &str| words.says(arg, args.get(arg)?);
     let says = |said: Vec<Also>, details: &mut BTreeMap<_, _>, labels: &mut Vec<_>| {
         for Also { name, label, value } in said {
             details.insert(name.to_owned(), value);
@@ -759,8 +759,13 @@ pub(crate) fn preview(
     };
     says(first, &mut details, &mut labels);
     for (name, label) in decl.labels {
-        if let Some(value) = named(name).filter(|_| !details.contains_key(*name)) {
-            show(name, label, &value, &mut details, &mut labels);
+        let value = args.get(name).filter(|_| !details.contains_key(*name));
+        if let Some(value) = value {
+            let at = At {
+                path: (*name).to_owned(),
+                label: (*label).to_owned(),
+            };
+            words.show(&at, value, &mut details, &mut labels);
         }
     }
     says(also, &mut details, &mut labels);
@@ -793,42 +798,134 @@ fn said(value: &Value) -> Option<String> {
     }
 }
 
-fn show(
-    name: &str,
-    label: &str,
+/// What a card says the arguments of its call in.
+struct Words<'a> {
+    /// The catalog's label of each argument, and of what one holds by its path:
+    /// `destination.paths`.
+    labels: &'a [(&'static str, &'static str)],
+    /// What is said as JSON writes it, by its path.
+    as_written: &'a [&'static str],
+    called: &'a Called,
+}
+
+/// Something a call says: its path from the argument that holds it, and what a
+/// card calls it.
+struct At {
+    path: String,
+    label: String,
+}
+
+impl Words<'_> {
+    /// `value`, which stands at `path`, as its person calls it.
+    fn says(&self, path: &str, value: &Value) -> Option<Value> {
+        Some(match self.called.get(path) {
+            Some(Says::Name(name)) => Value::Text(name.clone()),
+            Some(Says::NameAndId(name)) => Value::Text(format!("{name} ({})", said(value)?)),
+            Some(Says::Each(each)) => {
+                Value::List(each.iter().map(|it| it.as_str().into()).collect())
+            }
+            None => value.clone(),
+        })
+    }
+
+    /// The member of what is `at`. One that has no label of its own is called
+    /// by its name, after what holds it.
+    fn within(&self, at: &At, member: &str) -> At {
+        let path = format!("{}.{member}", at.path);
+        let mut labels = self.labels.iter();
+        let own = labels.find(|(named, _)| *named == path);
+        let label = own.map_or_else(
+            || format!("{}: {member}", at.label),
+            |(_, label)| (*label).to_owned(),
+        );
+        At { path, label }
+    }
+
+    fn show(
+        &self,
+        at: &At,
+        value: &Value,
+        details: &mut BTreeMap<String, Detail>,
+        labels: &mut Vec<(String, String)>,
+    ) {
+        if self.as_written.contains(&at.path.as_str()) {
+            return written(at, value, details, labels);
+        }
+        let Some(value) = self.says(&at.path, value) else {
+            return;
+        };
+        let detail = match &value {
+            // Left out, as far as anyone can tell.
+            Value::Null => return,
+            Value::Object(members) => {
+                for (member, value) in members.iter() {
+                    let held = self.within(at, member);
+                    let is_written = self.as_written.contains(&held.path.as_str());
+                    match value {
+                        // A case that holds nothing says all it has to by its
+                        // name: `everyone`.
+                        Value::Object(nothing)
+                            if !is_written && nothing.iter().next().is_none() =>
+                        {
+                            details.insert(held.name(), Detail::Text(member.to_owned()));
+                            labels.push((held.name(), at.label.clone()));
+                        }
+                        _ => self.show(&held, value, details, labels),
+                    }
+                }
+                return;
+            }
+            // An item that is no line of its own is shown as it is written.
+            Value::List(items) => {
+                let line = |item: &Value| said(item).unwrap_or_else(|| json::write(item));
+                Detail::List(items.iter().map(line).collect())
+            }
+            Value::Text(_) | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {
+                Detail::Text(said(&value).unwrap_or_default())
+            }
+        };
+        details.insert(at.name(), detail);
+        labels.push((at.name(), at.label.clone()));
+    }
+}
+
+/// Shows `value`, which stands `at`, as it is written: every member under its name
+/// after what holds it, and whatever holds no other as JSON writes it, so that
+/// nothing at all, an empty one, a yes and the text of one each read as what
+/// they are. Two that a card could not tell apart have one name in its preview,
+/// which does not read.
+fn written(
+    at: &At,
     value: &Value,
     details: &mut BTreeMap<String, Detail>,
     labels: &mut Vec<(String, String)>,
 ) {
-    let detail = match value {
-        // Left out, as far as anyone can tell.
-        Value::Null => return,
-        Value::Object(members) => {
-            for (member, value) in members.iter() {
-                let held = format!("{name}_{member}");
-                match value {
-                    // A case that holds nothing says all it has to by its
-                    // name: `everyone`.
-                    Value::Object(nothing) if nothing.iter().next().is_none() => {
-                        details.insert(held.clone(), Detail::Text(member.to_owned()));
-                        labels.push((held, label.to_owned()));
-                    }
-                    _ => show(&held, &format!("{label}: {member}"), value, details, labels),
-                }
-            }
-            return;
-        }
-        // An item that is no line of its own is shown as it is written.
-        Value::List(items) => {
-            let line = |item: &Value| said(item).unwrap_or_else(|| json::write(item));
-            Detail::List(items.iter().map(line).collect())
-        }
-        Value::Text(_) | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {
-            Detail::Text(said(value).unwrap_or_default())
-        }
-    };
-    details.insert(name.to_owned(), detail);
-    labels.push((name.to_owned(), label.to_owned()));
+    let members = value.as_object().map(|members| members.iter());
+    let mut members = members.into_iter().flatten().peekable();
+    if members.peek().is_none() {
+        details.insert(at.name(), Detail::Text(json::write(value)));
+        labels.push((at.name(), at.label.clone()));
+    }
+    for (member, value) in members {
+        let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+        let name = if !member.is_empty() && member.bytes().all(is_plain) {
+            member.to_owned()
+        } else {
+            json::write(&member.into())
+        };
+        let held = At {
+            path: format!("{}.{member}", at.path),
+            label: format!("{}: {name}", at.label),
+        };
+        written(&held, value, details, labels);
+    }
+}
+
+impl At {
+    /// What the detail of it is named in a preview.
+    fn name(&self) -> String {
+        self.path.replace(['.', '-'], "_")
+    }
 }
 
 /// What a call is answered whose card could not show it: nobody is asked to
