@@ -93,7 +93,7 @@ const TAKES_NONE: Refusal = Refusal::new(
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_changed"),
-    "Another version of this reagent is in use than was looked at. Look at it again.",
+    "This reagent is another than was looked at. Look at it again.",
 );
 const TAKEN_BY_IT: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -480,10 +480,10 @@ impl Webhooks<'_> {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
             let starts = starts(&args.starts);
-            if let (Some(seen), Starts::Reagent(reagent)) = (&args.version, &starts) {
+            if let (Some(seen), Starts::Reagent(reagent)) = (&args.digest, &starts) {
                 let entries = opus.compendium.entries();
-                match entries.version(&rows, &reagent.entry) {
-                    Ok(now) if now.version() != seen => return Err(CHANGED_SINCE),
+                match entries.content(&rows, &reagent.entry) {
+                    Ok(now) if now.to_string() != *seen => return Err(CHANGED_SINCE),
                     // What is wrong with it is said below.
                     Ok(_) | Err(_) => {}
                 }

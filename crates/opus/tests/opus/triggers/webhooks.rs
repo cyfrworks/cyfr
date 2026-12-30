@@ -4,7 +4,9 @@
 //! A webhook as whoever sends to it meets one.
 
 use compendium::ops::entry::EntryInspectWebhookIs;
-use compendium::ops::{EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer};
+use compendium::ops::{
+    EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer, EntryRemoveAnswer,
+};
 use opus::WEBHOOK_RECEIVED;
 use prima::EntryId;
 use prima::teller::Job;
@@ -33,7 +35,7 @@ fn pushing(function: &str, input: Value) -> Value {
 }
 
 /// What `entry.inspect` says of a webhook that is to start `function` of
-/// `entry`: whether it may, and which may.
+/// `entry`: whether it may, what was looked at, and which may.
 async fn told(
     home: &Home,
     entry: &str,
@@ -46,14 +48,14 @@ async fn told(
     let EntryInspectAnswer::Webhook {
         fills,
         is,
-        version,
+        digest,
         others,
     } = answer.unwrap()
     else {
         panic!("of a webhook")
     };
     assert_eq!(fills, "webhook");
-    (is, version, others)
+    (is, digest, others)
 }
 
 /// Its person is told before they sign what the home would say after.
@@ -109,21 +111,54 @@ async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
     }
 }
 
-/// The version that was looked at is the one that is asked for: another that is
-/// in use by the time it is made is one nobody looked at, though it would do.
+/// What was looked at is what is asked for: another that is in use by the time
+/// it is made is one nobody looked at, though it would do. So is one that was
+/// removed and made again under the same version.
 #[tokio::test]
-async fn a_webhook_is_not_made_of_another_version_than_was_looked_at() {
+async fn a_webhook_is_not_made_of_another_reagent_than_was_looked_at() {
     let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
-    hook::held(&home, hook::LEAST).await;
     let push = "local:hook/api#push";
-    let (_, version, _) = told(&home, "r:local.hook", push).await;
-    let mut args = pushing(push, json!({}));
-    args["version"] = json!("0.9.0");
-    let refused = creates(&home, None, args.clone()).await.unwrap_err();
-    assert_eq!(refused.refusal().reason.as_str(), "entry_changed");
-    assert_eq!(webhooks_of(&home, json!({})).await.0, []);
-    args["version"] = json!(version);
-    creates(&home, None, args).await.unwrap();
+    let looks = async || {
+        let (is, digest, _) = told(&home, "r:local.hook", push).await;
+        assert_eq!(is, EntryInspectWebhookIs::Takes);
+        digest.unwrap()
+    };
+    let makes = async |digest: &str| {
+        let mut args = pushing(push, json!({}));
+        args["digest"] = json!(digest);
+        creates(&home, None, args).await.map(drop)
+    };
+    hook::held(&home, hook::LEAST).await;
+    let first = looks().await;
+    makes(&first).await.unwrap();
+    for (manifest, wit) in [
+        (hook::most(), hook::WIT.to_owned()),
+        (
+            hook::LEAST.to_owned(),
+            hook::WIT.replace("branch: string", "branch: u32"),
+        ),
+    ] {
+        removes_hook(&home).await;
+        home.holds_component("hook", &manifest, &wit).await;
+        let now = looks().await;
+        assert_ne!(now, first);
+        let refused = makes(&first).await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), "entry_changed");
+        makes(&now).await.unwrap();
+    }
+    // The very same, made again, is what was looked at.
+    removes_hook(&home).await;
+    hook::held(&home, hook::LEAST).await;
+    makes(&first).await.unwrap();
+}
+
+/// Removes every version of the reagent, as its person does.
+async fn removes_hook(home: &Home) {
+    let args = to_raw_value(&json!({ "entry": "r:local.hook" })).unwrap();
+    let (me, gate) = (me(home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let gone = EntryHandlers::remove(&*home.compendium, call.await.unwrap()).await;
+    assert!(matches!(gone, Ok(EntryRemoveAnswer::Removed { .. })));
 }
 
 /// What GitHub sends beside a body, and what it never should.

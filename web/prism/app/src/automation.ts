@@ -21,18 +21,18 @@ function time(typed = ""): number {
   return at;
 }
 
-/** The version of `entry` that was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
-async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<{ version?: string }> {
+/** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<{ digest?: string }> {
   if (!called) throw new Missing("Which function it starts is missing.");
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
   if (!("webhook" in answer)) return {};
-  const { is, version, fills, others } = answer.webhook;
+  const { is, digest, fills, others } = answer.webhook;
   const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
   if (Object.hasOwn(input ?? {}, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
-  return version === undefined ? {} : { version };
+  return digest === undefined ? {} : { digest };
 }
 
 export function automation(ground: Ground): View {

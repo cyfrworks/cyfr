@@ -259,7 +259,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
 test("nobody is asked to sign for a webhook the home would not make, and the form says why and what would do", async () => {
   const others = ["api#push"];
   const said: Record<string, Json> = {
-    "r:local.hook api#push": { is: "takes", version: "1.2.0", others },
+    "r:local.hook api#push": { is: "takes", digest: "sha256:hook", others },
     "r:local.hook api#text": { is: "takes_none", others },
     "r:local.hook push": { is: "unknown", others },
     "r:local.http api#fetch": { is: "takes_none", others: [] },
@@ -288,7 +288,7 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
   assert.equal(await tries({ Reagent: "r:local.hook", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
   assert.deepEqual(kernel.asked("webhook.create"), []);
   await tries({ With: '{"branch":"main"}' });
-  assert.deepEqual(kernel.asked("webhook.create").map(({ starts, version }) => ({ starts, version })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, version: "1.2.0" }]);
+  assert.deepEqual(kernel.asked("webhook.create").map(({ starts, digest }) => ({ starts, digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest: "sha256:hook" }]);
 });
 
 /** Chooses between every one there is and only those named, in the field `legend` of a form. */
