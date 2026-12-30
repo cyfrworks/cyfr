@@ -781,6 +781,31 @@ test("what is attached is read here, no more and no larger than a message carrie
   assert.deepEqual(kernel.asked("message.attachment"), []);
 });
 
+test("blank words and an empty file cannot make a message", async () => {
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const body = made.tagged("textarea")[0] as Page;
+  body.value = "\uFEFF\u0085\u200B";
+  body.dispatch("input");
+  assert.equal(made.button("Send").disabled, true);
+  const empty = { name: "empty.txt", media: "text/plain", size: 0, bytes: new ArrayBuffer(0) };
+  kernel.picked = [empty];
+  made.button("Attach files").click();
+  await settle();
+  assert.match(threadTrouble(made), /empty\.txt is empty/);
+  assert.equal(made.button("Send").disabled, true);
+  assert.deepEqual(kernel.asked("message.send"), []);
+
+  kernel.picked = [empty, { name: "photo.png", media: "image/png", size: 2, bytes: new Uint8Array([1, 2]).buffer }];
+  made.button("Attach files").click();
+  await settle();
+  assert.match(threadTrouble(made), /empty\.txt is empty/);
+  assert.equal(made.button("Send").disabled, false);
+  made.button("Send").click();
+  await settle();
+  assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "\uFEFF\u0085\u200B", attachments: [{ name: "photo.png", media_type: "image/png", base64: "AQI=" }] }]);
+});
+
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {
   const drawn: Blob[] = [];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), "blob:null/1"));

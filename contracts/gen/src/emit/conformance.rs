@@ -126,7 +126,12 @@ fn cases(family: &Family, args: &Object, by_hand: &[Case]) -> Vec<Value> {
         .chain(of_object(family, args, &mut Told::new()))
         .chain(by_hand)
         .map(|edge| {
-            let expect = if edge.accepted { "accepted" } else { "refused" };
+            let accepted = edge.accepted
+                && args
+                    .message_content
+                    .as_ref()
+                    .is_none_or(|rule| rule.holds(&crate::stub_home::spelled(&edge.value)));
+            let expect = if accepted { "accepted" } else { "refused" };
             json!({ "why": edge.why, "args": edge.value, "expect": expect })
         })
         .collect()
@@ -330,9 +335,18 @@ fn repeat(text: &str, times: u64) -> Value {
 fn object(family: &Family, object: &Object, size: Size) -> Value {
     let whole = matches!(size, Size::Most);
     let fields = object.fields.iter().filter(|field| field.required || whole);
-    let members: Map<String, Value> = fields
+    let mut members: Map<String, Value> = fields
         .map(|field| (field.name.clone(), sample(family, &field.kind, size)))
         .collect();
+    if !whole
+        && let Some(rule) = &object.message_content
+        && members
+            .get(&rule.words)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !rule.has_words(text))
+    {
+        members.insert(rule.words.clone(), json!("a"));
+    }
     Value::Object(members)
 }
 

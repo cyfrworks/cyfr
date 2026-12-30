@@ -1435,7 +1435,7 @@ fn model_body(
     message: prima::MessageId,
     body: String,
 ) -> Result<String, Refusal> {
-    if !body.trim().is_empty() {
+    if crate::ops::MessageSendArgs::has_words(&body) {
         return Ok(body);
     }
     let files = messages::attached(rows, message)?;

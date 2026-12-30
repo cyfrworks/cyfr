@@ -19,6 +19,7 @@ import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
 import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
+import { messageSendHasWords } from "../../app/src/gen/message.ts";
 import { ME, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
@@ -415,7 +416,6 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
       }
       case "message.send": {
-        if (!args.body.trim() && !args.attachments?.length) return { refusal: refusal("invalid_argument", "message_empty", "Write a message or attach a file.", "handler") };
         const message = id("msg");
         const of = args.thread ?? thread;
         if (args.attachments) attached.set(message, args.attachments);
@@ -502,7 +502,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     if (turn !== mine) return;
     turn = undefined;
     if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } }, of);
-    const reply = body.trim() ? `You said: ${body}` : "You sent an attachment.";
+    const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
     say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
     say({ turn: { id: mine.id, state: "answered" } }, of);
   }

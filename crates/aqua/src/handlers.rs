@@ -222,7 +222,6 @@ impl MessageHandlers for Aqua {
         call: Admitted<MessageSend>,
     ) -> BoxFuture<'_, Result<MessageSendAnswer, Refusal>> {
         Box::pin(async move {
-            messages::has_content(&call)?;
             let call = Arc::new(call);
             let files = self.stages(&call).await?;
             let engine = self.engine.clone();

@@ -390,15 +390,18 @@ async fn a_message_needs_words_or_an_attachment() {
     for (key, args) in [
         ("empty", json!({ "body": "" })),
         ("blank", json!({ "body": " \n\t", "attachments": [] })),
+        ("invisible", json!({ "body": "\u{feff}\u{85}\u{200b}" })),
     ] {
         let why = home.send(&caller, key, args).await.unwrap_err();
         assert_eq!(why.refusal().reason.as_str(), "message_empty");
+        assert_eq!(why.stage(), prima::Stage::Shaped);
     }
     assert!(home.begun().is_none());
 
     let png = include_bytes!("../../../../tests/fixtures/canvas_assets/orange.png");
     let attachment = json!({ "name": "orange.png", "media_type": "image/png", "base64": prima::b64::encode(png) });
-    let args = json!({ "body": "", "attachments": [attachment] });
+    let invisible = "\u{feff}\u{85}";
+    let args = json!({ "body": invisible, "attachments": [attachment] });
     let MessageSendAnswer::Sent {
         thread, message, ..
     } = home.send(&caller, "picture", args).await.unwrap();
@@ -406,7 +409,7 @@ async fn a_message_needs_words_or_an_attachment() {
     let aqua::ops::thread::ThreadEvent::Message(posted) = events.next().await.unwrap().data else {
         panic!("a message")
     };
-    assert!(posted.body.is_empty());
+    assert_eq!(posted.body, invisible);
     assert_eq!(posted.attachments.unwrap()[0].name, "orange.png");
     assert_eq!(
         pieces(&home, &caller, (thread, message, 0)).await[0]

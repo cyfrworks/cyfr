@@ -1125,6 +1125,7 @@ pub(crate) const NOBODY: Refusal = Refusal::new(
 .at(Stage::Who);
 const MALFORMED: Reason = Reason::new("arguments_malformed");
 const OUT_OF_BOUNDS: Reason = Reason::new("argument_out_of_bounds");
+const MESSAGE_EMPTY: Reason = Reason::new("message_empty");
 
 pub(crate) const fn malformed() -> Refusal {
     Refusal::new(
@@ -1138,7 +1139,7 @@ pub(crate) const fn malformed() -> Refusal {
 /// What a call is refused with whose arguments are none of its operation's:
 /// it says which argument, by its label among `labels` or else by its name,
 /// and what it may be, and never what it is.
-pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
+fn misread(labels: &[(&str, &str)], why: &Misread, chat: bool) -> Refusal {
     let called = |argument: &str| {
         let label = labels.iter().find(|(name, _)| *name == argument);
         format!("“{}”", label.map_or(argument, |(_, label)| label))
@@ -1150,6 +1151,14 @@ pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
             let message = format!("{} is not written as it has to be.", called(argument));
             (MALFORMED, message)
         }
+        Misread::OutOfBounds(out) if out.rule == Bound::MessageEmpty => (
+            MESSAGE_EMPTY,
+            if chat {
+                "Write something to send in this chat.".to_owned()
+            } else {
+                bounded(&called(out.argument), out)
+            },
+        ),
         Misread::OutOfBounds(out) => (OUT_OF_BOUNDS, bounded(&called(out.argument), out)),
     };
     Refusal {
@@ -1182,6 +1191,7 @@ fn bounded(argument: &str, out: &OutOfBounds) -> String {
         Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
         Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
         Bound::NotObject => format!("{what} is no JSON object."),
+        Bound::MessageEmpty => "Write a message or attach a file.".to_owned(),
     }
 }
 
@@ -1197,7 +1207,8 @@ fn shaped<A: DeserializeOwned + Bounded>(
         Plane::External => labels,
         Plane::Run | Plane::Turn => &[],
     };
-    prima::op::read(text.get()).map_err(|why| misread(labels, &why))
+    prima::op::read(text.get())
+        .map_err(|why| misread(labels, &why, matches!(caller, Caller::Standing(_))))
 }
 
 /// Whether the home's catalog has it, answers it, and offers it where the

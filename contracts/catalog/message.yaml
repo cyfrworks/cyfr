@@ -15,6 +15,40 @@ operations:
     replay: keyed
     reduces_authority: false
     recorded: true
+    message_content:
+      words: body
+      attachments: attachments
+      # Unicode whitespace, controls, formatting, and default-ignorable code points.
+      blank_ranges:
+        - [0x0, 0x20]
+        - [0x7f, 0xa0]
+        - [0xad, 0xad]
+        - [0x34f, 0x34f]
+        - [0x600, 0x605]
+        - [0x61c, 0x61c]
+        - [0x6dd, 0x6dd]
+        - [0x70f, 0x70f]
+        - [0x890, 0x891]
+        - [0x8e2, 0x8e2]
+        - [0x115f, 0x1160]
+        - [0x1680, 0x1680]
+        - [0x17b4, 0x17b5]
+        - [0x180b, 0x180f]
+        - [0x2000, 0x200f]
+        - [0x2028, 0x202f]
+        - [0x205f, 0x206f]
+        - [0x3000, 0x3000]
+        - [0x3164, 0x3164]
+        - [0xfe00, 0xfe0f]
+        - [0xfeff, 0xfeff]
+        - [0xffa0, 0xffa0]
+        - [0xfff0, 0xfffb]
+        - [0x110bd, 0x110bd]
+        - [0x110cd, 0x110cd]
+        - [0x13430, 0x1343f]
+        - [0x1bca0, 0x1bca3]
+        - [0x1d173, 0x1d17a]
+        - [0xe0000, 0xe0fff]
     args:
       type: object
       additionalProperties: false
@@ -49,6 +83,18 @@ operations:
       - why: a file can be sent without words
         expect: accepted
         args: { body: "", attachments: [{ name: hello.txt, media_type: text/plain, base64: aGk= }] }
+      - why: only invisible characters and no attachments
+        expect: refused
+        args: { body: "\uFEFF\u0085\u200B" }
+      - why: only white space and an empty attachment list
+        expect: refused
+        args: { body: " \n\t", attachments: [] }
+      - why: invisible characters beside a file are no words
+        expect: accepted
+        args: { body: "\uFEFF\u0085", attachments: [{ name: hello.txt, media_type: text/plain, base64: aGk= }] }
+      - why: visible words still count between invisible characters
+        expect: accepted
+        args: { body: "\uFEFFhello\u0085" }
       - why: pointing at a node by no name a node has
         expect: refused
         args: { body: a, pointing: { revision: 0, nodes: [Hut] } }

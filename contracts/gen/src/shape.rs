@@ -84,6 +84,7 @@ pub enum Fault {
     Malformed,
     /// It is, and this member of it is past a bound.
     OutOfBounds(String),
+    MessageEmpty,
 }
 
 /// Holds `value` to `object`, the arguments of a call or the subject of a
@@ -94,6 +95,13 @@ pub fn read(family: &Family, object: &Object, value: &Value) -> Result<(), Fault
     }
     match past_in(family, object, value) {
         Some(field) => Err(Fault::OutOfBounds(field)),
+        None if object
+            .message_content
+            .as_ref()
+            .is_some_and(|rule| !rule.holds(value)) =>
+        {
+            Err(Fault::MessageEmpty)
+        }
         None => Ok(()),
     }
 }
