@@ -613,11 +613,12 @@ test("a program is changed from how it is, and what was read of it goes back to 
     { command: "bash", environment: [], keys: [], folder: { scratch: {} } },
     {
       command: " cyfr-claude-code claude ",
-      environment: [{ name: "TZ", is: { text: " a, b " } }, { name: "PASSWORD", is: { credential: { entry: ENTRY, field: "the password" } } }, { name: "LANG", is: { text: ENTRY } }, { name: "DEBUG", is: { text: "" } }, { name: "LC_ALL", is: { text: "two\nlines" } }],
+      environment: [{ name: "TZ", is: { text: " a, b " } }, { name: "PASSWORD", is: { credential: { entry: ENTRY, field: "the password" } } }, { name: "LANG", is: { text: ENTRY } }, { name: "DEBUG", is: { text: "" } }, { name: "NODE_ENV", is: { text: "a\r\nb\rc" } }, { name: "LC_ALL", is: { text: "two\nlines" } }],
       keys: [{ provider: "anthropic", entry: ENTRY, url: "https://gateway.example/v1" }],
       folder: { kept: { megabytes: 64 } },
       hosts: ["a.example", "b.example"],
     },
+    { command: "cd work &&\r\n  make", environment: [], keys: [], folder: { scratch: {} } },
   ];
   let is: Json = {};
   const { made, kernel, end } = await programming(() => is);
@@ -632,6 +633,7 @@ test("a program is changed from how it is, and what was read of it goes back to 
     assert.deepEqual(kernel.asked("program.update").at(-1), { program: "shell", seen: 7, ...is });
   }
   // What else is changed leaves the others as they were.
+  is = cases[1] as Json;
   const changing = await opens();
   // A field of one line would lose the second.
   assert.equal(changing.tagged("textarea").at(-1)?.value, "two\nlines");
@@ -640,6 +642,19 @@ test("a program is changed from how it is, and what was read of it goes back to 
   await fill(made, "Change shell", {});
   const { hosts: _, ...rest } = is;
   assert.deepEqual(kernel.asked("program.update").at(-1), { program: "shell", seen: 7, ...rest, environment: is.environment.slice(1) });
+  end();
+});
+
+test("the id of a credential, and an address, are read without what was pasted around them", async () => {
+  const { made, kernel, end } = await programming();
+  const adding = form(made, "Add this program");
+  chooses(adding, "May reach", "all");
+  rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", "What it is": "entry", "Text or credential": ` ${ENTRY}\n` }, { Variable: "TZ", "Text or credential": " UTC " }]);
+  rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", Credential: ` ${ENTRY} `, "Its address": " https://gateway.example/v1 " }, { Provider: "xai", Credential: ENTRY, "Its address": " " }]);
+  await fill(made, "Add this program", { Called: "claude", Command: "bash" });
+  const [asked] = kernel.asked("program.create") as Json[];
+  assert.deepEqual(asked?.environment, [{ name: "TOKEN", is: { credential: { entry: ENTRY } } }, { name: "TZ", is: { text: " UTC " } }]);
+  assert.deepEqual(asked?.keys, [{ provider: "openai", entry: ENTRY, url: "https://gateway.example/v1" }, { provider: "xai", entry: ENTRY, url: "https://api.x.ai/v1" }]);
   end();
 });
 

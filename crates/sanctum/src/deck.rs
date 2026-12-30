@@ -538,23 +538,26 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 
 /// The details of `preview` that `labels` name, each under its label.
 fn details(preview: &Preview, labels: &[&(String, String)]) -> Vec<system::Fact> {
-    let mut facts = Vec::new();
-    for (name, label) in labels {
-        match preview.details.get(name) {
-            Some(Detail::Text(text)) => facts.push(fact(label, text.clone())),
-            Some(Detail::List(items)) => {
-                let joined = items.join(", ");
-                let is_quoted = items.iter().any(|item| item.starts_with('“'));
-                if !is_quoted && joined.chars().count() <= MAX_VALUE_CHARS {
-                    facts.push(fact(label, joined));
-                } else {
-                    facts.extend(items.iter().map(|item| fact(label, item.clone())));
-                }
-            }
-            None => {}
-        }
+    let labelled = labels.iter().filter_map(|(name, label)| {
+        let values = values(preview.details.get(name)?).into_iter();
+        Some(values.map(move |value| fact(label, value)))
+    });
+    labelled.flatten().collect()
+}
+
+/// The value of each fact that shows `detail`.
+pub(crate) fn values(detail: &Detail) -> Vec<String> {
+    let items = match detail {
+        Detail::Text(text) => return vec![text.clone()],
+        Detail::List(items) => items,
+    };
+    let joined = items.join(", ");
+    let is_quoted = items.iter().any(|item| item.starts_with('“'));
+    if !is_quoted && joined.chars().count() <= MAX_VALUE_CHARS {
+        vec![joined]
+    } else {
+        items.clone()
     }
-    facts
 }
 
 /// Whether a card can show `facts`: no more of them, and none longer, than
@@ -2605,11 +2608,12 @@ fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str)
 }
 
 /// Whether any item of the list `signed` shows as `argument`, or one within
-/// it, `is_it`, those that are new of it among them. What is shown under
-/// another argument was signed for as that.
+/// it, `is_it`, those among them that are new of it or given again. What is
+/// shown under another argument was signed for as that.
 fn shows_an_item(signed: &Confirmed<'_>, argument: &str, is_it: impl Fn(&Members) -> bool) -> bool {
-    let shown = [argument.to_owned(), format!("new_{argument}")];
-    let lists = shown.iter().filter_map(|name| signed.details.get(name));
+    let apart = ["new", "again"].map(|how| format!("{how}_{argument}"));
+    let shown = [argument.to_owned()].into_iter().chain(apart);
+    let lists = shown.filter_map(|name| signed.details.get(&name));
     let items = lists.flat_map(|detail| match detail {
         Detail::List(items) => items.as_slice(),
         Detail::Text(_) => &[],

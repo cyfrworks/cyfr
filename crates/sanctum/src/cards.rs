@@ -585,6 +585,16 @@ pub struct Also {
     pub value: Detail,
 }
 
+/// The most facts a card shows.
+pub const MAX_FACTS: usize = deck::MAX_FACTS;
+
+impl Also {
+    /// How many facts of its card it takes.
+    pub fn facts(&self) -> usize {
+        deck::values(&self.value).len()
+    }
+}
+
 /// What the owner of the thing a change defines says of that change.
 #[derive(Default)]
 pub struct Defining {

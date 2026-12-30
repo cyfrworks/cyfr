@@ -40,7 +40,7 @@ use sanctum::cards::{self, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
-use crate::card::{Listed, said, text};
+use crate::card::{Listed, Stands, said, text};
 use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
@@ -270,15 +270,22 @@ pub(crate) fn shows(
     let named = Listed {
         name: "tools",
         label: "Tool",
-        new_name: "new_tools",
-        new_label: "New tool",
+        new: ("new_tools", "New tool"),
+        again: None,
+    };
+    let tools = |patterns: &[String], let_in: &dyn Fn(&String) -> bool| -> Vec<_> {
+        let stands = |it: &String| match let_in(it) {
+            true => Stands::Before,
+            false => Stands::New,
+        };
+        let shown = named.apart(patterns, stands, |it| tools::quoted(it));
+        shown.into_iter().map(|(_, also)| also).collect()
     };
     let gives = |at: &At, first| Defining {
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
     let every = || text("tools", "Tools", "Every tool it offers");
-    let written = |pattern: &String| tools::quoted(pattern);
     // One that is written as it stands is shown so with the other arguments.
     let alone = |at: &At| {
         let (_, attached) = reached(at);
@@ -295,7 +302,7 @@ pub(crate) fn shows(
         let args: ToolserverCreateArgs = said(args)?;
         let mut shown = match &args.tools {
             None => vec![every()],
-            Some(patterns) => named.apart(patterns, |_| true, written),
+            Some(patterns) => tools(patterns, &|_| true),
         };
         shown.extend(alone(&args.at));
         return Ok(Some(gives(&args.at, shown)));
@@ -312,7 +319,7 @@ pub(crate) fn shows(
         |it: &String| tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(it)));
     let mut shown = match &args.tools {
         None => vec![every()],
-        Some(patterns) => named.apart(patterns, let_in, written),
+        Some(patterns) => tools(patterns, &let_in),
     };
     if args.tools != was.patterns {
         let was = was.patterns.as_deref();

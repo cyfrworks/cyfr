@@ -31,10 +31,10 @@ const FIELDS_OF_A_KEY: Column[] = [
 const environmentOf = (filled: Record<string, string>[]) =>
   filled.map(({ name = "", kind, value = "", field }) => {
     if (kind === "text" && field) throw new Missing(`${name} is a text, and has no field.`);
-    return { name, is: kind === "text" ? { text: value } : { credential: { entry: value, ...(field && { field }) } } };
+    return { name, is: kind === "text" ? { text: value } : { credential: { entry: value.trim(), ...(field && { field }) } } };
   });
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", value: is.text } : { name, kind: "entry", value: is.credential.entry, field: is.credential.field ?? "" }));
-const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url }) => ({ provider, entry, url: url || (PROVIDERS[provider] ?? "") }) as Keys[number]);
+const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url = "" }) => ({ provider, entry: entry.trim(), url: url.trim() || (PROVIDERS[provider] ?? "") }) as Keys[number]);
 
 /** The programs a person added, and the terminal of each. */
 export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {
@@ -60,7 +60,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   );
   const size = { columns: 100, rows: 30 };
   const fields = (is?: Inspected): Field[] => [
-    { name: "command", exact: true, value: is?.command ?? "" },
+    { name: "command", exact: true, kind: /[\r\n]/.test(is?.command ?? "") ? "long" : "text", value: is?.command ?? "" },
     { name: "environment", make: () => rows(FIELDS_OF_A_VARIABLE, environmentIs(is?.environment ?? []), "Add a variable") },
     { name: "keys", label: "Provider keys, which the program never sees", make: () => rows(FIELDS_OF_A_KEY, is?.keys.map((key) => ({ ...key })) ?? [], "Add a key") },
     { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
