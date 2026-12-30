@@ -201,7 +201,7 @@ type FromSystem =
 
 | `page` | `Page`, from the host | `Submit`, from the document |
 |---|---|---|
-| `secret` | `kinds: CredentialKind[]`, `providers: string[]` | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
+| `secret` | `kinds: CredentialKind[]` | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
 | `pair` | `platforms: string[]`, `credentials: {entry, name, platform}[]` | `platform`, `entry`, `opened_with?`, `signed_with?` |
 | `share` | `subject: {kind, ref, name}`, `people: {person, name}[]`, `threads: {thread, title}[]` | `audience`: `{person}`, `{thread}`, or `{everyone: {}}` |
 | `security` | `devices`, `answers`, `suspended`: each `{id, name, facts: Fact[]}[]`; `may_invite: boolean` | `act`: `{settle_device: {id, verdict}}`, `{readmit: {id}}`, `{forget: {id}}`, `{broaden: {id}}`, `{reenable: {id}}`, `{invite: {}}`, or `{sign_out: {}}` |
@@ -398,7 +398,7 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
 | Associated data | The canonical JSON of the `Binding` (`prima::teller`): `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -408,8 +408,10 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.8).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
-- **Rotation.** A `vault.put` refused because its key is not the teller's intake key any more is sealed again under a fresh `vault.intake`, once, while the page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
+- **The page asks for what the home uses of a kind**, and says what becomes of it ([sanctum.md](sanctum.md) §4.9): no addresses for a `bundle` or a `signing` secret, whether code may see it for an `api_key` alone, and whom an `oauth_client` serves. What the kind's document cannot hold (a space in a key) is said before anything is sent.
+- **One submission is of one moment.** Nothing on the page can be changed while its call is on its way, and only Cancel can be pressed. A `vault.put` refused before a card is raised leaves the page open with what was typed. Once there is a card, what was typed is gone, also where the host could not keep the call the card is for.
+- **Rotation.** A message is sealed once, to the key asked for as the page is sent. [Teller](teller.md) §4.3 says how long it opens and what becomes of one that comes too late.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.
 
@@ -427,7 +429,7 @@ A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider
  POST /auth/oauth/callback ─► Sanctum checks the grant ─► Teller redeems the code with the verifier
 ```
 
-- **What Sanctum binds.** The pending grant holds its person, the `session_id` that asked, the entry, the provider client, `returns` (`browser` or `native`), and its expiry, 10 minutes. `state` is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once. The prefix tells the static callback page which way to return without its reading anything else.
+- **What Sanctum binds.** The pending grant holds its person, the `session_id` that asked, the entry, the provider client, and its expiry, 10 minutes. `returns` (`browser` or `native`) is said by `state`, which is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once. The prefix tells the static callback page which way to return without its reading anything else.
 - **PKCE.** Teller makes the verifier and never releases it; the provider URL carries only the challenge. A code brought by anyone else, for any other request, fails the exchange.
 - **The callback page** clears its own address at once. For `b.` it posts `state` and `code` itself, under the session cookie. For `n.` it shows one button, because a browser opens a private-use link only after a press, and the link carries `state` and `code` and nothing else.
 - **The answer** is `authorizing {entry, url, expires_at}`: the entry being connected, the provider's page, and when the grant lapses.
@@ -589,6 +591,7 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 - **One rule merges them.** For each node ID the reducer keeps the highest revision it was told anything at: the `changed` of a `NodeView`, or the revision a `gone` carries. It takes a view or a `gone` only at a higher revision than that, whichever way it came, page or item.
 - **A removal leaves its revision behind.** A page that was on its way when a node was removed therefore cannot bring it back. The reducer forgets those revisions once the reading's last page is in.
 - **A reused ID.** A node's `made` says which node an ID names. A view with a later `made` is a new node under the same rule, and nothing local—selection, draft, or pick—carries over to it.
+- **A reused asset ID.** An asset's ID is free again once the home releases its file ([canvas.md](canvas.md) §4.7), and may name another later. The facts of a file are kept with the node whose view brought them. Whatever is made of a file, and why one is not drawn, is kept by its `blob` and never by its ID, a material's picture included.
 - **Attribution is the node's.** A node's own `changed` and `by` say who wrote it last. A batch's `by` says only who made that revision.
 - **Every page makes progress.** The home bounds each node together with the asset facts it names, so that any one node fits a page ([canvas.md](canvas.md) §3.7, §4.4). A page that brings no node and no end is a fault of the home: the renderer shows it and does not ask again in a loop.
 - **A reading starts over**, from the first page and with nothing kept, on `gap`, on `{reread: true}`, when a stream that ended is opened again without a cursor, and when the home's activation changed, which the host reports by ending the stream as `activation_changed` (§3.1). Each reading has its own number, and an answer an earlier reading asked for is dropped.
@@ -647,9 +650,10 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 | Checked | Desk: the home's bound | Hand |
 |---|---|---|
 | One asset's bytes; assets of a canvas; their bytes together | 20 MB; 64; 200 MB | The same |
-| Triangles per asset; per scene | 500,000; 1,500,000 | 200,000; 400,000 |
+| Rendering cost per asset; per scene ([canvas.md](canvas.md) §4.4) | 1,000,000; 3,000,000 | 400,000; 800,000 |
 | Vertices per asset | 1,000,000 | 400,000 |
 | glTF nodes; morph targets of a mesh | 4,096; 128 | The same |
+| Adjustments to starting positions per model file ([canvas.md](canvas.md) §4.11) | 8,000,000 | The same |
 | Movements; joints per skin | 64; 256 | 32; 128 |
 | Scenes; nodes in one; lights in one | 8; 1,000; 8 | The same |
 | Copies by one `again`; by one scene | 10,000; 50,000 | 2,000; 10,000 |
@@ -858,7 +862,7 @@ The application has no legitimate network path. `web/prism/test/isolation.mjs` (
 
 | Level | Scope | Command | Budget |
 |---|---|---|---|
-| Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing and a reseal's new key; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
+| Host rules | Frame codec, lanes, credit, cursor resume; catalog agreement and its ordering; both generated lists; the presentation state machine with every transition of §4.6, a sign's pending decision consumed once and each way it is cancelled; tokens; grants with and without a covering stream; the lock watch failing closed; request numbers; link parsing; every `Page` and `Submit` with its bounds and refusals; per-kind sealing; HPKE against `teller_intake.json`; device proofs, `native_sign_in.json`, `oauth_return.json`, and both sets of pairs in `catalog_digest.json` | `cargo test -p prism-host --lib` | Under 1 s |
 | Host crate | Sign-in (done, `known`, none, cancel, expiry, each outcome of a log read, confirmation asked after both successful outcomes, a lost first return, a return that starts the app, a pending key at start, and a signed-out device with a listed key that stays signed out through each of them); homes (every home's cards arriving while another is shown, a switch that ends one realm before the next, a draft returned to its own home alone, a message under an earlier generation); unlock, lock and suspend, reconnect, mismatch, a new activation, revoke, epoch change, a grant's return (existing process, cold start, cancel, wrong session), and asset reads (HTTP only, four outstanding across threads, a wrong hash, a seat lost midway, a cached blob asked from another thread, a stream that ends under a grant) against an in-process stub home and `FakeHolder` | `cargo test -p prism-host` | Under 10 s |
 | Kernel rules | The same rules in the browser host, including that nothing is resent before agreement and that a redirect's pending call is recovered only under its session; card and page rendering for both entries (plain Node) | `npm test --prefix web/prism/kernel` | Under 1 s |
 | Bridge and port conformance | `host_bridge.json` replayed through both hosts, refusals included; `system_port.json` replayed through the native host | In the runs above | — |

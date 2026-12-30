@@ -45,12 +45,14 @@ description: Say here when a program should read this.
 Write here what it should know or do.
 `;
 
+/** The file of a source that says what it makes. */
+export const MANIFEST = "cyfr-manifest.json";
 /** The files the reagent or the scroll `entry` begins with, its manifest first. */
 export function starter(entry: string, version = "0.1.0"): [Written, ...Written[]] {
   const [kind, named = ""] = entry.split(":");
   const dot = named.lastIndexOf(".");
   const name = named.slice(dot + 1);
-  const manifest = (more: object): Written => ["cyfr-manifest.json", `${JSON.stringify({ name, publisher: named.slice(0, dot), version, ...more }, null, 2)}\n`];
+  const manifest = (more: object): Written => [MANIFEST, `${JSON.stringify({ name, publisher: named.slice(0, dot), version, ...more }, null, 2)}\n`];
   return kind === "s"
     ? [manifest({ description: `What ${name} is for`, scroll: {} }), ["SKILL.md", skill(name)]]
     : [manifest({ description: "Greets someone by name" }), ["wit/world.wit", WORLD], ["src/lib.rs", PROGRAM]];

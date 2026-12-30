@@ -17,6 +17,7 @@
 mod asks;
 mod mind;
 mod rests;
+mod size;
 mod words;
 
 use std::sync::atomic::Ordering;
@@ -24,7 +25,6 @@ use std::sync::atomic::Ordering;
 use prima::{Class, Reason, Refusal, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
-pub use rests::BrainWoke;
 pub(super) use rests::Rests;
 pub use words::*;
 
@@ -187,13 +187,6 @@ impl Programs<'_> {
             }
         };
         opus.works(mind, turn, &enter, began).await
-    }
-
-    /// The next brain that began something by itself while it rested, once
-    /// there is one. It is told of once, and holds what it began unread
-    /// until a turn goes on with it.
-    pub async fn woke(&self) -> BrainWoke {
-        self.opus.held.rests.woke().await
     }
 }
 

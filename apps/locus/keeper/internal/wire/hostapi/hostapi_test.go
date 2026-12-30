@@ -24,6 +24,7 @@ type hostSections struct {
 	Retries         map[string]string `json:"retries"`
 	TimeoutsMs      map[string]int    `json:"timeouts_ms"`
 	MaxBodyBytes    int               `json:"max_body_bytes"`
+	MaxBodyValues   int               `json:"max_body_values"`
 	MaxAnswerBytes  int               `json:"max_answer_bytes"`
 	MaxReportEvents int               `json:"max_report_events"`
 	UncertainOps    []string          `json:"uncertain_ops"`
@@ -86,7 +87,7 @@ func TestEveryCallbacksRetryAndTimeoutAreTheVectors(t *testing.T) {
 			t.Errorf("%s: known %v, timeout %d", callback, Known(callback), timeouts[callback])
 		}
 	}
-	if maxBody != MaxBodyBytes || maxAnswer != MaxAnswerBytes || top.MaxReportEvents != MaxReportEvents {
+	if maxBody != MaxBodyBytes || top.MaxBodyValues != MaxBodyValues || maxAnswer != MaxAnswerBytes || top.MaxReportEvents != MaxReportEvents {
 		t.Errorf("bounds %d, %d and %d", maxBody, maxAnswer, top.MaxReportEvents)
 	}
 	Retries()["renew"] = "never"

@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use arca::testkit::{self, Clock};
-use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota};
+use arca::{AthanorRead, DomainSpec, FileStanding, LeaseKeeper, Opening, Quota, StorageCeiling};
 use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{
@@ -66,10 +66,10 @@ impl Rooms {
 }
 
 impl Quota for Rooms {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let most = self.0.lock().unwrap().get(&payer).copied();
         let ceiling = most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At);
-        Box::pin(async move { Ok(ceiling) })
+        Box::pin(async move { Ok(ceiling.into()) })
     }
 }
 
@@ -243,7 +243,7 @@ impl Home {
 
     async fn writes(&self, who: PersonId, path: &str, text: &str) {
         // However often a test does.
-        unhurried(&self.sanctum).await;
+        unhurried(&self.sanctum);
         let args = json!({ "path": path, "content": { "text": text } });
         let wrote = self.ask(who, "write", args).await;
         assert!(wrote.get("written").is_some(), "{wrote}");

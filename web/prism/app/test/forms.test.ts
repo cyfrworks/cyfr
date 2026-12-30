@@ -9,7 +9,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { entry } from "../src/entries.ts";
+import { BUILT_NOTHING } from "../src/reasons.ts";
+import { files } from "../src/files.ts";
 import { Page as AppPage, type Ground } from "../src/parts.ts";
+import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -44,7 +47,7 @@ function noted(answer: () => unknown) {
   const typed = made.tagged("textarea")[0] as Page;
   made.open = true;
   typed.value = "One note.";
-  return { kernel, made, typed, done, send: made.classed("send")[0] as Page };
+  return { kernel, ground, made, typed, done, send: made.classed("send")[0] as Page };
 }
 
 test("a form that waits is not sent a second time, nor filled in meanwhile", async () => {
@@ -84,7 +87,7 @@ for (const [way, close] of WAYS) {
       note.resolve(answer);
       await rest();
       assert.deepEqual([done, made.open, typed.value, said(made), send.disabled], [[], true, "Another note.", "", false]);
-      assert.equal(late(made), `What you sent before you closed this: ${says}`);
+      assert.equal(late(made), `What was sent for this before: ${says}`);
       // It is one attempt after the other: the next is sent, and what was said of the last goes.
       send.click();
       assert.deepEqual([kernel.asked("note.add").length, late(made)], [2, ""]);
@@ -102,7 +105,7 @@ test("an answer that comes between a form's closing and the browser's word of it
   note.resolve({ added: { note: "one" } });
   await rest();
   made.dispatch("toggle");
-  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What you sent before you closed this: It is done."]);
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What was sent for this before: It is done."]);
 });
 
 test("a form closed and opened again before the browser says either has ended its attempt", async () => {
@@ -117,13 +120,13 @@ test("a form closed and opened again before the browser says either has ended it
   await rest();
   note.resolve({ added: { note: "one" } });
   await rest();
-  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What you sent before you closed this: It is done."]);
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What was sent for this before: It is done."]);
 });
 
 test("a form closed while it looks at what is there sends nothing", async () => {
   const looks = later();
   const { kernel, ground } = setup({ "source.write": { written: { revision: 5 } } });
-  const made = new AppPage(ground, "Example").form("source.write", [{ name: "path" }], ({ path }, at = 0) => ({ entry: ENTRY, path, at }), undefined, "Write", undefined, { there: () => looks.promise as never, looksFirst: true }) as unknown as Page;
+  const made = new AppPage(ground, "Example").form("source.write", [{ name: "path" }], ({ path }, at = 0) => ({ entry: ENTRY, path, at }), undefined, "Write", undefined, { over: { there: () => looks.promise as never, looksFirst: true } }) as unknown as Page;
   made.open = true;
   (made.tagged("input")[0] as Page).value = "a.txt";
   made.classed("send")[0]?.click();
@@ -256,7 +259,8 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
         const [piece, next] = [whole.slice(from, from + PIECE), from + PIECE < whole.length ? { next: from + PIECE } : {}];
         return { file: { content: typeof piece === "string" ? { text: piece } : { base64: piece.toString("base64") }, path: file, revision: held.revision, ...next } };
       }
-      const { entry: of } = reads("entry.inspect", { entry: named }) as Json;
+      // It names the entry, and not the version it was asked for by.
+      const { entry: of } = reads("entry.inspect", { entry: named.split(":").slice(0, 2).join(":") }) as Json;
       const later = Object.keys(held.files).filter((path) => after === undefined || path > after);
       return { entry: { ...of, source: { revision: held.revision, more: later.length > 1, files: later.slice(0, 1).map((path) => ({ path, bytes: held.files[path]?.length })) } } };
     },
@@ -268,8 +272,13 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
     },
     ...more,
   });
-  const view = entry(ground, ENTRY).element as unknown as Page;
-  await rest();
+  /** The entry's page, come to by `named`: the entry itself, or a version of it. */
+  const opens = async (named = ENTRY) => {
+    const view = entry(ground, named).element as unknown as Page;
+    await rest();
+    return view;
+  };
+  const view = await opens();
   const makes = async (path: string, text: string) => {
     const open = form(view, "New file");
     open.open = true;
@@ -279,7 +288,7 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
     return open;
   };
   const elsewhere = (path: string, text: string) => void ((held.files[path] = text), held.revision++);
-  return { kernel, held, view, makes, elsewhere };
+  return { kernel, held, view, opens, makes, elsewhere };
 }
 
 test("a new file of a source whose name was taken meanwhile is written over it only once what is there was shown", async () => {
@@ -367,19 +376,275 @@ test("a draft and what stands in its way outlast the rows around them being read
   assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
 });
 
-test("a file that is edited is saved once however often that is pressed, and one that was closed closes no other", async () => {
+test("a file that is edited is saved once, though its editor is closed and opened again meanwhile", async () => {
   const write = later();
   const { kernel, view } = await sourced({ "a.txt": "a" }, { "source.write": () => write.promise });
-  view.button("Edit").click();
-  await rest();
-  const save = view.button("Save");
-  save.click();
-  save.click();
-  assert.equal(kernel.asked("source.write").length, 1);
-  view.button("Close").click();
-  view.button("Edit").click();
-  await rest();
+  const edits = async () => {
+    view.button("Edit").click();
+    await rest();
+    return form(view, "Edit a.txt");
+  };
+  const first = await edits();
+  (first.tagged("textarea")[0] as Page).value = "mine";
+  first.button("Save").click();
+  first.button("Save").click();
+  first.button("Cancel").click();
+  const next = await edits();
+  next.button("Save").click();
+  assert.deepEqual([next === first, kernel.asked("source.write").length, next.classed("send")[0]?.disabled, next.open], [false, 1, true, true]);
+  assert.match(late(next), /not answered yet/);
   write.resolve({ written: { revision: 5 } });
   await rest();
-  assert.equal(view.classed("source")[0]?.value, "a");
+  assert.deepEqual([late(next), next.classed("send")[0]?.disabled, next.tagged("textarea")[0]?.value], ["What was sent for this before: It is done.", false, "a"]);
+});
+
+test("a file has one write under way, by whichever way its entry was come to and from whichever form", async () => {
+  const writes: { resolve(answer: unknown): void }[] = [];
+  const { kernel, opens } = await sourced({ "a.txt": "a", "b.txt": "b" }, {
+    "source.write": () => {
+      const write = later();
+      writes.push(write);
+      return write.promise;
+    },
+  });
+  const edits = async (view: Page) => {
+    view.button("Edit").click();
+    await rest();
+    return form(view, "Edit a.txt");
+  };
+  const forked = await opens(`${ENTRY}:0.5.0`);
+  (await edits(forked)).button("Save").click();
+  assert.equal(kernel.asked("source.write")[0]?.entry, ENTRY);
+
+  forked.remove();
+  const installed = await opens();
+  const again = await edits(installed);
+  assert.deepEqual([again.classed("send")[0]?.disabled, late(again)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
+  // A new file of that name is the same file: it is asked as the name is typed, and once more as it is sent.
+  const fresh = form(installed, "New file");
+  fresh.open = true;
+  const [path, content] = [fresh.tagged("input")[0], fresh.tagged("textarea")[0]] as [Page, Page];
+  [path.value, content.value] = ["b.txt", "mine"];
+  path.dispatch("input");
+  assert.equal(fresh.classed("send")[0]?.disabled, false);
+  path.value = "a.txt";
+  fresh.classed("send")[0]?.click();
+  await rest();
+  fresh.classed("send")[0]?.click();
+  await rest();
+  path.dispatch("input");
+  assert.deepEqual([kernel.asked("source.write").length, fresh.classed("send")[0]?.disabled], [1, true]);
+
+  writes[0]?.resolve({ written: { revision: 5 } });
+  await rest();
+  for (const made of [again, fresh]) assert.deepEqual([made.classed("send")[0]?.disabled, late(made)], [false, "What was sent for this before: It is done."]);
+
+  // Where the form it was sent from is still there and shows how it went, the other only stops waiting.
+  again.button("Save").click();
+  path.dispatch("input");
+  assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
+  writes[1]?.resolve({ written: { revision: 6 } });
+  await rest();
+  assert.deepEqual([fresh.classed("send")[0]?.disabled, late(fresh)], [false, ""]);
+});
+
+test("a source file that begins with a byte order mark has it still once it was saved", async () => {
+  const text = "\uFEFF<b>é</b>";
+  const { held, view } = await sourced({ "a.html": text });
+  view.button("Edit").click();
+  await rest();
+  form(view, "Edit a.html").button("Save").click();
+  await rest();
+  assert.equal(held.files["a.html"], text);
+});
+
+test("how a file of one's own was written is said of that file, and not of another name", async () => {
+  const written = later();
+  const { ground } = setup({ "file.list": { files: { files: [] } }, "file.write": () => written.promise });
+  const view = files(ground).element as unknown as Page;
+  await rest();
+  const open = form(view, "New text file");
+  const [path, content] = [open.tagged("input")[0], open.tagged("textarea")[0]] as [Page, Page];
+  open.open = true;
+  [path.value, content.value] = ["first.txt", "One"];
+  open.button("New text file").click();
+  open.button("Cancel").click();
+  open.open = true;
+  written.resolve({ written: { revision: 4, size: 3 } });
+  await rest();
+  assert.equal(late(open), "What was sent for this before: It is done.");
+  path.value = "second.txt";
+  path.dispatch("input");
+  assert.equal(late(open), "");
+});
+
+test("what is kept of what ended unread is how, and of the last ones alone", async () => {
+  const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { member: member(1, "", name) } }) });
+  const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
+  for (let nth = 0; nth < 60; nth++) {
+    const made = makes(`n${nth}`);
+    made.open = true;
+    (made.tagged("input")[0] as Page).value = "x";
+    made.classed("send")[0]?.click();
+    made.button("Cancel").click();
+    await rest();
+  }
+  const known = Array.from({ length: 60 }, (_, nth) => late(makes(`n${nth}`)) !== "");
+  assert.deepEqual(known, Array.from({ length: 60 }, (_, nth) => nth >= 10));
+});
+
+test("a file is edited as it stood at one revision, and only the last that was asked for", async () => {
+  const long = "0123456789".repeat(7);
+  const { held, view, kernel } = await sourced({ "a.txt": long });
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  let changes = 1;
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    if (args.from === 2 * PIECE && changes > 0) {
+      changes--;
+      held.files["a.txt"] = `${held.revision}${long.slice(1)}`;
+      held.revision++;
+    }
+    return reads(args);
+  };
+  view.button("Edit").click();
+  await rest();
+  const editor = form(view, "Edit a.txt");
+  assert.equal(editor.tagged("textarea")[0]?.value, held.files["a.txt"]);
+  editor.button("Save").click();
+  await rest();
+  assert.equal(kernel.asked("source.write").at(-1)?.at, 5);
+
+  // One that is written again and again is not offered to be saved over in parts.
+  changes = 9;
+  view.button("Edit").click();
+  await rest();
+  assert.equal(form(view, "Edit a.txt"), undefined);
+  assert.match(said(view), /changed while it was read/);
+});
+
+for (const [what, answer] of [
+  ["the pieces that are left", { file: { path: "a.txt", revision: 4, content: { text: "one" }, next: 3 } }],
+  ["a refusal", refusal("file_not_found", "There is no such file.", "not_found")],
+] as [string, unknown][]) {
+  test(`of a file that is asked for no more, ${what} is neither fetched nor said over the next one`, async () => {
+    const old = later();
+    const { kernel, view } = await sourced({ "a.txt": "a", "b.txt": "b" });
+    const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+    kernel.answers["entry.inspect"] = (args: Json) => (args.file === "a.txt" ? old.promise : reads(args));
+    view.button("More").click();
+    await rest();
+    const edits = (path: string) => view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path)?.button("Edit").click();
+    edits("a.txt");
+    edits("b.txt");
+    await rest();
+    old.resolve(answer);
+    await rest();
+    assert.deepEqual([form(view, "Edit b.txt").tagged("textarea")[0]?.value, form(view, "Edit a.txt"), said(view)], ["b", undefined, ""]);
+    assert.equal(kernel.asked("entry.inspect").filter(({ file }) => file === "a.txt").length, 1);
+  });
+}
+
+test("a file that became shorter between two pieces of it is read again from its beginning", async () => {
+  const { kernel, held, view } = await sourced({ "a.txt": "0123456789".repeat(5) });
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    if (args.from !== PIECE) return reads(args);
+    held.files["a.txt"] = "short";
+    held.revision++;
+    return refusal("piece_invalid", "Nothing is read from there.", "invalid_argument");
+  };
+  view.button("Edit").click();
+  await rest();
+  assert.equal(form(view, "Edit a.txt").tagged("textarea")[0]?.value, "short");
+});
+
+test("a file that was changed elsewhere while it was edited is shown before it is saved over", async () => {
+  const { held, view, elsewhere } = await sourced({ "a.txt": "a" });
+  view.button("Edit").click();
+  await rest();
+  const editor = form(view, "Edit a.txt");
+  (editor.tagged("textarea")[0] as Page).value = "";
+  elsewhere("a.txt", "theirs");
+  editor.button("Save").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], editor.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  editor.button("Write it all the same").click();
+  await rest();
+  // A file may be saved with nothing in it, and its editor goes once it is.
+  assert.deepEqual([held.files["a.txt"], form(view, "Edit a.txt")], ["", undefined]);
+});
+
+test("a build that was asked for before its form was closed is said to stand as it does", async () => {
+  for (const [build, says] of [[{ state: "queued" }, "The build is waiting for its turn."], [{ state: "refused", reason: "failed" }, BUILT_NOTHING.failed], [{ state: "built" }, "It is built."]] as [Json, string][]) {
+    const built = later();
+    const { view } = await sourced({ "a.txt": "a" }, { "build.compile": () => built.promise });
+    const open = form(view, "Build this");
+    open.open = true;
+    open.classed("send")[0]?.click();
+    await rest();
+    open.button("Cancel").click();
+    built.resolve({ build: { build: "b1", entry: ENTRY, ...build } });
+    await rest();
+    assert.equal(late(open), `What was sent for this before: ${says}`);
+  }
+});
+
+// ── what is sent belongs to what it is for ───────────────────
+
+test("a tool that is being called is not called again by whoever comes back to it, and is said to have failed where it did", async () => {
+  const returned = later();
+  const { kernel, ground } = setup({
+    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: "sha256:0", input_schema: {} } } : server ? { tools: { tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
+    "toolserver.call": () => returned.promise,
+  });
+  let view: Page;
+  const comes = async (nth: number) => {
+    const app = new AppPage(ground, "Tool servers");
+    servers(ground, app);
+    view = app.element as unknown as Page;
+    await rest();
+    view.button("Its tools").click();
+    await rest();
+    view.tagged("button").filter((button) => button.textContent === "Try it")[nth]?.click();
+    await rest();
+    return form(view, "Use this tool");
+  };
+  const first = await comes(0);
+  first.classed("send")[0]?.click();
+  // To its other tools and back, and to another page and back.
+  view!.button("All its tools").click();
+  await rest();
+  view!.button("Try it").click();
+  await rest();
+  const again = form(view!, "Use this tool");
+  const other = await comes(1);
+  const last = await comes(0);
+  for (const made of [again, last]) {
+    made.classed("send")[0]?.click();
+    assert.match(late(made), /not answered yet/);
+  }
+  assert.deepEqual([kernel.asked("toolserver.call").map(({ tool }) => tool), other.classed("send")[0]?.disabled], [["pay"], false]);
+
+  returned.resolve({ returned: { content: "no funds", cut: false, failed: true } });
+  await rest();
+  assert.deepEqual([late(last), last.classed("send")[0]?.disabled], ["What was sent for this before: The tool was called, and it failed.", false]);
+  // It was read: whoever comes again finds a form that says nothing of it.
+  assert.equal(late(await comes(0)), "");
+});
+
+test("how something ended is there for whoever comes back only once it has", async () => {
+  const note = later();
+  const { made, send, kernel, ground } = noted(() => note.promise);
+  await rest();
+  send.click();
+  made.button("Cancel").click();
+  note.resolve({ added: { note: "one" } });
+  await rest();
+  const next = new AppPage(ground, "Example").form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body })) as unknown as Page;
+  assert.equal(late(next), "What was sent for this before: It is done.");
+  next.open = true;
+  await rest();
+  assert.equal(late(next), "What was sent for this before: It is done.");
+  next.button("Cancel").click();
+  assert.deepEqual([late(next), kernel.asked("note.add").length], ["", 1]);
 });

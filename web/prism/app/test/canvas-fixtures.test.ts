@@ -40,7 +40,7 @@ const most = (counts: number[]) => Math.max(0, ...counts);
 function factsOf({ json, tags, ...read }: Inspected): ModelFacts {
   const nodes = json.nodes ?? [];
   return {
-    triangles: read.triangles,
+    drawn: read.drawn,
     vertices: read.vertices,
     geometry_bytes: read.geometry_bytes,
     max_texture_edge: read.max_texture_edge,
@@ -67,6 +67,7 @@ for (const { file, asset, refused, parts, plays } of files) {
       const read = isModel(file) ? inspectGlb(bytes, DESK, BLOCK) : checked(() => picture(bytes, DESK, BLOCK));
       assert.ok("refused" in read, `${file} is taken here, and its home refuses it: ${refused}`);
       assert.notEqual(read.refused, "");
+      if (refused === "asset_morph_work") assert.match(read.refused, /8,000,000 point adjustments/);
     });
     continue;
   }

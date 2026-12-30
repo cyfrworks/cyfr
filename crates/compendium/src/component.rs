@@ -921,6 +921,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// The components that the proofs publish (`tests/teller-proof/registry.mjs`)
+    /// are kept beside the documents of their functions, and a home takes
+    /// neither where the two are not alike.
+    #[test]
+    fn the_proofs_documents_are_those_of_their_components() {
+        for name in ["probe", "question_probe"] {
+            let kept = root().join("tests/wasm").join(name);
+            let mut wit = Files::new();
+            read_folder(&kept.join("wit"), "", &mut wit);
+            let bytes = std::fs::read(kept.join(format!("{name}.wasm"))).unwrap();
+            let made = read(&bytes, &wit).unwrap();
+            let document = root().join(format!("tests/teller-proof/{name}.json"));
+            let document = std::fs::read(document).unwrap();
+            assert_eq!(same_functions(&document, &made), Ok(()), "{name}");
+        }
+    }
+
     /// Every interface of WASI 0.2 that the runner's
     /// `wasmtime_wasi::p2::add_to_linker_async` links, but `sockets`.
     const LINKED: [&str; 20] = [
