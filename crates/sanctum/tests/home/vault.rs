@@ -717,6 +717,12 @@ async fn every_path_spelled_another_way_changes_nothing() {
     }
     assert_eq!(home.whole(&me, KEY).await, before);
     assert_eq!(home.teller.asked().len(), asked);
+    // Nor does a card say that it was otherwise.
+    let mut again = a_key("OpenAI", "api_key", KEY, 2);
+    again["destination"] = to_paths(&["/"]);
+    let said = says_of_before(&home, &me, again).await;
+    let labels: Vec<_> = said.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Takes the place of"]);
 }
 
 /// Narrowing has the teller seal the same secret for less, as the next

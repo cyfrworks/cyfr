@@ -54,6 +54,7 @@ fn known(row: &EntryRow) -> [Also; 11] {
         Scheme::Http => "http",
     };
     let goes = (!to.hosts.is_empty()).then(|| format!("{scheme}, {}", to.port));
+    let paths = to.paths.iter().filter(|_| !to.has_every_path());
     let every_path = if to.hosts.is_empty() {
         "None"
     } else {
@@ -84,7 +85,7 @@ fn known(row: &EntryRow) -> [Also; 11] {
         each("was_hosts", "Until now: sent to", &to.hosts, "Nowhere"),
         each("was_port", "Until now: scheme and port", goes, "None"),
         each("was_methods", "Until now: methods", methods, "None"),
-        each("was_paths", "Until now: paths", &to.paths, every_path),
+        each("was_paths", "Until now: paths", paths, every_path),
         each("was_scopes", "Until now: what it asked for", scopes, "None"),
         each("was_seen", "Until now: code may see it", [seen], ""),
     ]

@@ -221,7 +221,7 @@ impl Destination {
 
     /// Whether every path of its hosts is covered, however that is spelled: by
     /// naming none, or by `/`.
-    fn has_every_path(&self) -> bool {
+    pub fn has_every_path(&self) -> bool {
         self.paths.is_empty() || self.paths.iter().any(|path| path.0.is_empty())
     }
 
@@ -250,7 +250,7 @@ impl Destination {
             && self.port == other.port
             && self.methods.iter().any(|it| other.methods.contains(it))
             && self.hosts.iter().any(is_on)
-            && (self.paths.is_empty() || other.paths.is_empty() || self.paths.iter().any(is_at))
+            && (self.has_every_path() || other.has_every_path() || self.paths.iter().any(is_at))
     }
 
     /// Whether every request this covers, `other` covers too. Narrowing a
