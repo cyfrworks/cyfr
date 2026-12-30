@@ -143,9 +143,16 @@ func comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]byte) error
 // that opening, that it is known here by to's word once the row is gone. Whoever has the home
 // after that shows it by what to signs. What was heeded before the home was here is behind
 // from then on, also where it goes back to the node it came from. Where the home was never
-// known here by another's word the next is the first, and nothing is written.
-func (s *Store) Follows(home, node, to string, last int64) error {
+// known here by another's word the next is the first, and nothing is written: but with kept,
+// which is of a home that may keep something here still after its row is gone.
+func (s *Store) Follows(home, node, to string, last int64, kept bool) error {
 	return s.write(func(tx *sql.Tx) error {
+		if kept {
+			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, epoch, live, opening) SELECT ?1, ?2, ?3, 1, 0, ?4 WHERE EXISTS (SELECT 1 FROM homes WHERE id = ?1)
+				ON CONFLICT (home_id, node_id) DO NOTHING`, home, node, to, last); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, live = 0, epoch = epoch + 1, opening = max(opening, ?4)
 			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR opening < ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
 		return err

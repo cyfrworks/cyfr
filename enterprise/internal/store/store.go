@@ -148,7 +148,8 @@ CREATE TABLE transfers (
 	claimed_generation INTEGER NOT NULL DEFAULT 0,
 	kid TEXT NOT NULL DEFAULT '',
 	without_programs INTEGER NOT NULL DEFAULT 0 CHECK (without_programs IN (0, 1)),
-	started_at INTEGER NOT NULL
+	started_at INTEGER NOT NULL,
+	restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1, 2))
 ) STRICT;
 CREATE UNIQUE INDEX one_transfer ON transfers (home_id) WHERE state NOT IN ('done', 'abandoned');
 CREATE TABLE standbys (
@@ -167,7 +168,8 @@ CREATE TABLE standbys (
 	seq INTEGER NOT NULL DEFAULT 0,
 	witness_seq INTEGER NOT NULL DEFAULT 0 CHECK (witness_seq >= 0),
 	pinned_version TEXT NOT NULL DEFAULT '' CHECK ((state = 'taking') = (pinned_version <> '')),
-	started_at INTEGER NOT NULL
+	started_at INTEGER NOT NULL,
+	restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1))
 ) STRICT;
 CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');
 CREATE TABLE credentials (
@@ -493,7 +495,7 @@ func (s *Store) Move(id string, to State) error {
 // again of one that is, and of which something is left. It is ErrTransferring while a transfer of
 // the home is not over: what the home has is what is moved, or came by that. And it is
 // ErrStandby while this node stands by for the home, or another does, which would take
-// it for one that is silent.
+// it for one that is silent. One whose files may have been put back is known as that still.
 func (s *Store) Delete(id string) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := staysPut(tx, id); err != nil {
@@ -502,7 +504,7 @@ func (s *Store) Delete(id string) error {
 		if err := isAlone(tx, id); err != nil {
 			return err
 		}
-		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1 WHERE id = ?2 AND state IN (?1, ?3, ?4)", Removed, id, Closed, Barred)
+		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1, held = (held = 1 OR declared = 1 OR state = ?4) WHERE id = ?2 AND state IN (?1, ?3, ?4)", Removed, id, Closed, Barred)
 	})
 }
 

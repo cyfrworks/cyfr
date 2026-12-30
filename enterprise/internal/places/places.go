@@ -382,11 +382,11 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 				return nil, err
 			}
 		}
-		// What it signed after a later opening stands: this one is less than that where its
-		// hostd.db was put back since.
+		// What it signed after that opening, or a later one, stands. No two moves are of the
+		// same opening: it is this very one, or this node was put back since.
 		if slices.ContainsFunc(p.Handovers, func(text []byte) bool {
 			is, err := identity.Says(text)
-			return err == nil && is.From == b.self() && is.Opening > opening
+			return err == nil && is.From == b.self() && is.Opening >= opening
 		}) {
 			return p, nil
 		}
@@ -423,22 +423,22 @@ func (b *Book) Handovers(ctx context.Context, home string) ([][]byte, error) {
 	return p.Handovers, nil
 }
 
-// Passed is the opening after which this node signed the home over, the last time that it did,
-// and 0 where it did not or something is there that is no page. Nobody else can have it be there,
-// whoever has the storage's key: at the most one that was signed before it.
-func (b *Book) Passed(ctx context.Context, home string) (opening int64, err error) {
+// Signed is what this node signed as it handed the home over last, or nothing where it did not
+// since it had the home, or where something is there that is no page. Nobody else can have it be
+// there, whoever has the storage's key: at the most one that was signed before it.
+func (b *Book) Signed(ctx context.Context, home string) (last identity.Handover, err error) {
 	p, _, err := b.read(ctx, home)
 	if errors.Is(err, ErrNoPage) || err == nil && p == nil {
-		return 0, nil
+		return last, nil
 	}
 	if err != nil {
-		return 0, err
+		return last, err
 	}
 	for _, text := range p.Handovers {
 		is, err := identity.ReadHandover(text, func(from string) (ed25519.PublicKey, bool) { return b.Key.Public(), from == b.self() })
-		if err == nil && is.Home == home {
-			opening = max(opening, is.Opening)
+		if err == nil && is.Home == home && is.Opening > last.Opening {
+			last = is
 		}
 	}
-	return opening, nil
+	return last, nil
 }

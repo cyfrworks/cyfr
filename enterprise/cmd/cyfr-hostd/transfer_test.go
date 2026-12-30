@@ -280,7 +280,7 @@ func TestAHomeThatWasOnItsWayIsHeldWhereItWasPutBack(t *testing.T) {
 	}
 	a.ends(a.terminate)
 	a = must(t, first, args...)
-	does(t, first, "transfer", "abandon", id)
+	comes(t, first, id, "abandoned") // It is this node's by its claim, whatever the backup had.
 	if is, status := a.ask("home.example"); status != http.StatusOK || is.Authority <= was.Authority {
 		t.Errorf("it answers %d as %+v, and was %+v", status, is, was)
 	}

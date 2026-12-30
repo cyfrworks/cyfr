@@ -93,6 +93,9 @@ type side struct {
 	// wraps has something be done as its homes are asked, or is nil.
 	wraps func(Homes) Homes
 	runs  bool
+	// rests has no standby go on while hostd.db holds something for a restore, as is so of
+	// cyfr-hostd.
+	rests bool
 }
 
 // at is a node of the bucket's with a hosting root of its own, which runs.
@@ -151,7 +154,9 @@ func (s *side) starts() {
 	if s.wraps != nil {
 		stands.Homes = s.wraps(s.Node)
 	}
-	if s.Standbys, err = Start(stands); err != nil {
+	if held, _ := rows.Restoring(); held && s.rests {
+		s.Standbys = still(stands)
+	} else if s.Standbys, err = Start(stands); err != nil {
 		s.Fatal(err)
 	}
 	s.runs = true

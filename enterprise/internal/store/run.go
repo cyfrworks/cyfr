@@ -140,12 +140,14 @@ func says(at string, numbers ...string) error {
 	return syncFolder(filepath.Dir(at))
 }
 
-// held is what each home is by a hostd.db that was put back: it is barred, whatever it was,
-// or is once it is closed here again. That is so of one that is on its way to another node,
-// and that has not been handed over: it may be this node's again, with the files that were
-// put back. A home that another node has, or that this one stands by for, opens here by what
-// object storage has of it, and by nothing that was put back.
-const held = `UPDATE homes SET held = 1, state = CASE state WHEN 'moving' THEN state ELSE 'barred' END
+// held is what each home is by a hostd.db that was put back: it is barred, whatever it was. One
+// that was to go to another node is on its way, or is once it is closed here again, also where
+// nothing had moved yet: whose it is by now is not known, so it opens for nobody before that is
+// (olds). It may be this node's, with the files that were put back. A home that another node
+// has, or that this one stands by for, opens here by what object storage has of it, and by
+// nothing that was put back.
+const held = `UPDATE homes SET held = 1, state = CASE WHEN EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state IN ('preparing', 'draining', 'shipped'))
+		THEN 'moving' ELSE 'barred' END
 	WHERE state IN ('closed', 'waking', 'open', 'draining', 'barred')
 	OR state = 'moving' AND EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state IN ('draining', 'shipped'))`
 
@@ -154,6 +156,13 @@ const held = `UPDATE homes SET held = 1, state = CASE state WHEN 'moving' THEN s
 // homes were known here by such a word ends.
 const nobodys = `UPDATE credentials SET live = 0 WHERE by_node IN (SELECT id FROM nodes);
 UPDATE nodes SET held = 1`
+
+// olds is what a transfer or a standby that is not over is by such a hostd.db: from before.
+// Whatever became of it since, it says what was so then (Transfer.Restored). One whose home is
+// on its way by held is that too.
+const olds = `UPDATE transfers SET restored = 1, state = CASE WHEN state = 'preparing' AND EXISTS (SELECT 1 FROM homes WHERE id = home_id AND held = 1) THEN 'draining' ELSE state END
+	WHERE state NOT IN ('done', 'abandoned');
+UPDATE standbys SET restored = 1 WHERE state NOT IN ('taken', 'cleared')`
 
 // Found is what is held of a hostd.db that was found to be put back.
 type Found struct{ Homes, Nodes int }
@@ -206,7 +215,7 @@ func (s *Store) runs(at string, said []string, left, isNew bool) error {
 	var found *Found
 	err := s.writes(func(tx *sql.Tx) error {
 		if !left && !isNew {
-			if _, err := tx.Exec(held + ";\n" + nobodys); err != nil {
+			if _, err := tx.Exec(held + ";\n" + nobodys + ";\n" + olds); err != nil {
 				return err
 			}
 			found = new(Found)

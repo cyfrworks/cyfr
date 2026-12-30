@@ -219,11 +219,11 @@ func (n *node) Transfers() ([]transfer.Listed, error) {
 	}, nil
 }
 
-func (n *node) Abandon(_ context.Context, id string) error {
+func (n *node) Abandon(_ context.Context, id string) (string, error) {
 	if id == handedOver {
-		return replica.ErrHanded
+		return "", replica.ErrHanded
 	}
-	return n.do("abandon", id)
+	return transfer.Stays, n.do("abandon", id)
 }
 
 func (n *node) Appoint(_ context.Context, id, node string) error {
