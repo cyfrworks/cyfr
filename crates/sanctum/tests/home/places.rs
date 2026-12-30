@@ -6,7 +6,7 @@
 //! turn was asked to act there.
 
 use arca::EitherRead;
-use prima::{Reason, SharedThreadId, ThreadId};
+use prima::{SharedThreadId, ThreadId};
 use sanctum::ops::{SharedThreadHandlers, SharedThreadRemove};
 
 use super::*;
@@ -42,21 +42,6 @@ impl Operation for Draw {
     }
 }
 
-const ELSEWHERE: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("not_found"),
-    "There is nothing here.",
-);
-
-/// The one door of this owner: `place` is compared with the thread before
-/// anything is opened.
-fn compared(thread: ThreadRef, place: Option<Place>) -> Result<(), Refusal> {
-    match place {
-        Some(place) if !place.is_of(thread) => Err(ELSEWHERE),
-        Some(_) | None => Ok(()),
-    }
-}
-
 /// What happens between the Gate's yes and the owner's transaction.
 type Meanwhile = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
@@ -78,7 +63,7 @@ impl Home {
                 wait.await;
                 let drawn = store.write(Lane::Normal, move |tx| {
                     let thread = call.args().thread;
-                    compared(thread, call.place(tx)?)?;
+                    call.acts_in(tx, thread)?;
                     match thread {
                         ThreadRef::Own(_) => drop(call.enter(tx)?),
                         ThreadRef::Shared(thread) => drop(call.seat(tx, thread)?),
@@ -94,7 +79,7 @@ impl Home {
                 wait.await;
                 let kept = again.read(move |tx| {
                     let thread = call.args().thread;
-                    compared(thread, call.place(tx)?)?;
+                    call.acts_in(tx, thread)?;
                     let is_there = match (thread, call.read(tx)?) {
                         (ThreadRef::Own(_), EitherRead::Athanor(_)) => true,
                         (ThreadRef::Shared(_), EitherRead::Shared(_)) => true,

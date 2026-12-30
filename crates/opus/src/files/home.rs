@@ -248,7 +248,7 @@ impl Home {
     }
 
     /// The same of one they asked beside the shared thread `beside`.
-    pub(super) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
+    pub(crate) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         let step = Execution::Turn { turn, fence };
         self.turns.open(person, step);

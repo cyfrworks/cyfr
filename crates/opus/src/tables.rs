@@ -426,46 +426,51 @@ arca::statements! { OpusTables;
     ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
     REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
 
-    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.read_scopes
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.source_scopes
         FROM own_opus_files f WHERE f.path = :path";
-    FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at, f.read_scopes FROM own_opus_files f
+    FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at, f.source_scopes FROM own_opus_files f
         WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
     // The next folder that has a file of its own, up to where a folder ends.
-    NEXT_FOLDER = query "SELECT f.folder, f.read_scopes FROM own_opus_files f
+    NEXT_FOLDER = query "SELECT f.folder, f.source_scopes FROM own_opus_files f
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
-    FILES_UNDER = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
+    FILES_UNDER = query "SELECT f.path, f.holder, f.source_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
     // Of those, the ones that came to where they are by a revision.
-    FILES_UPTO = query "SELECT f.path, f.holder, f.read_scopes FROM own_opus_files f
+    FILES_UPTO = query "SELECT f.path, f.holder, f.source_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end AND f.placed <= :upto ORDER BY f.path LIMIT :most";
     // All of a folder, by what its files were written from: how many they are
     // and what they come to, with the revision of each.
-    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.read_scopes
-        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.read_scopes";
+    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.source_scopes
+        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.source_scopes";
     // A file that was accepted has its room before it is in its place.
     FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
         FROM own_opus_files f";
-    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, read_scopes);
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, source_scopes);
     SET_FILE = update opus_files
-        set "digest = :digest, size = :size, revision = :revision, placed = :revision, written_at = :written_at, read_scopes = :read_scopes"
+        set "digest = :digest, size = :size, revision = :revision, placed = :revision, written_at = :written_at, source_scopes = :source_scopes"
         where "path = :path";
-    SET_READ_FOR = update opus_files set "read_scopes = :read_scopes" where "path = :path";
-    MOVE_FILE = update opus_files set "path = :to, folder = :folder, placed = :placed" where "path = :path";
-    // Everything in the folder `:from`, which ends at `:end`.
+    SET_READ_FOR = update opus_files set "source_scopes = :source_scopes" where "path = :path";
+    SOURCES_UNDER = query "SELECT DISTINCT f.source_scopes FROM own_opus_files f
+        WHERE f.path > :after AND f.path < :end";
+    MOVE_FILE = update opus_files
+        set "path = :to, folder = :folder, placed = :placed, source_scopes = :source_scopes" where "path = :path";
+    // Of what is in the folder `:from`, which ends at `:end`, all that was
+    // written from the same.
     MOVE_FOLDER = update opus_files
-        set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed"
-        where "path > :from AND path < :end";
+        set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed,
+            source_scopes = :source_scopes"
+        where "path > :from AND path < :end AND source_scopes = :before";
     DROP_FILE = delete opus_files where "path = :path";
 
     // An offer is its two people's: whoever else sits in the thread finds
     // none of it here, and changes none. Where its files were written from is
     // its sender's to know.
     OFFER = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.thread_rev, o.offered_at, o.expires_at,
-        CASE WHEN o.sender = :seat THEN o.read_scopes ELSE '[]' END AS read_scopes
+        CASE WHEN o.sender = :seat THEN o.source_scopes ELSE '[]' END AS source_scopes
         FROM own_opus_file_offers o
         WHERE o.offer_id = :offer_id AND :seat IN (o.sender, o.recipient) ORDER BY o.n";
     OFFERS = query "SELECT o.offer_id, o.sender, o.recipient, o.name, o.size, o.digest, o.state, o.thread_rev, o.offered_at, o.expires_at,
-        CASE WHEN o.sender = :seat THEN o.read_scopes ELSE '[]' END AS read_scopes
+        CASE WHEN o.sender = :seat THEN o.source_scopes ELSE '[]' END AS source_scopes
         FROM own_opus_file_offers o
         WHERE o.offer_id IN (SELECT i.offer_id FROM own_opus_file_offers i
             WHERE i.n = 1 AND i.offer_id < :offer_id AND :seat IN (i.sender, i.recipient)
@@ -473,7 +478,7 @@ arca::statements! { OpusTables;
         ORDER BY o.offer_id DESC, o.n";
     OFFERED_UNDER = query "SELECT o.offer_id, o.expires_at FROM own_opus_file_offers o
         WHERE o.n = 1 AND o.sender = :seat AND o.call_key = :call_key";
-    ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, read_scopes,
+    ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, source_scopes,
         snapshot, holder, state, thread_rev, offered_at, expires_at, call_key);
     // The first end stands, and lets the copies go.
     END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"

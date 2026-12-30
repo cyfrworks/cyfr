@@ -22,7 +22,7 @@ use crate::core::files::{
 use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
     ADD_FILE, DROP_FILE, FILE, FILES_HELD, FILES_IN, FILES_UNDER, FILES_UPTO, FOLDER_WHOLE,
-    MOVE_FILE, MOVE_FOLDER, NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR,
+    MOVE_FILE, MOVE_FOLDER, NEXT_FOLDER, REVISED, SET_FILE, SET_READ_FOR, SOURCES_UNDER,
 };
 
 /// How many files one transaction moves, and how many one deletes.
@@ -101,7 +101,7 @@ impl Record for FileRow {
             size: natural(row, "size")?,
             revision: natural(row, "revision")?,
             written_at: natural(row, "written_at")?,
-            drew_on: read_scopes(row.text("read_scopes")?)?,
+            drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -134,7 +134,7 @@ impl Record for Under {
         Ok(Self {
             path: row.text("path")?.to_owned(),
             holder: HolderId(row.text("holder")?.to_owned()),
-            drew_on: read_scopes(row.text("read_scopes")?)?,
+            drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -265,7 +265,7 @@ impl Record for InWhole {
             files: natural(row, "n")?,
             size: natural(row, "size")?,
             revisions: row.text("revisions")?.to_owned(),
-            drew_on: read_scopes(row.text("read_scopes")?)?,
+            drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -326,7 +326,7 @@ impl Record for InFolder {
             size: natural(row, "size")?,
             revision: natural(row, "revision")?,
             written_at: natural(row, "written_at")?,
-            drew_on: read_scopes(row.text("read_scopes")?)?,
+            drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -341,7 +341,7 @@ impl Record for Folder {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             path: row.text("folder")?.to_owned(),
-            drew_on: read_scopes(row.text("read_scopes")?)?,
+            drew_on: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -495,14 +495,14 @@ pub(crate) fn write(
     let revision = revised(rows)?;
     let digest = blob.digest.to_string();
     let holder = HolderId(file.holder);
-    let read_scopes = write_scopes(drew_on)?;
+    let sources = write_scopes(drew_on)?;
     rows.release_blob(holder.clone())?;
     let now = [
         ("digest", Value::Text(&digest)),
         ("size", stored(blob.size)),
         ("revision", stored(revision)),
         ("written_at", stored(rows.now().0)),
-        ("read_scopes", Value::Text(&read_scopes)),
+        ("source_scopes", Value::Text(&sources)),
         ("path", Value::Text(path.as_str())),
     ];
     rows.run(SET_FILE, now)?;
@@ -527,7 +527,7 @@ pub(crate) fn add(
     // It keeps this name wherever it is moved, and no other file has it.
     let holder = HolderId(format!("file:{revision}"));
     let digest = blob.digest.to_string();
-    let read_scopes = write_scopes(drew_on)?;
+    let sources = write_scopes(drew_on)?;
     let row = [
         ("path", Value::Text(path.as_str())),
         ("folder", Value::Text(path.folder())),
@@ -537,7 +537,7 @@ pub(crate) fn add(
         ("revision", stored(revision)),
         ("placed", stored(revision)),
         ("written_at", stored(rows.now().0)),
-        ("read_scopes", Value::Text(&read_scopes)),
+        ("source_scopes", Value::Text(&sources)),
     ];
     rows.run(ADD_FILE, row)?;
     rows.publish_blob(staged.blob, holder, staged.charge)?;
@@ -562,13 +562,22 @@ fn read_for(
     if now == *before {
         return Ok(now);
     }
-    let read_scopes = write_scopes(&now)?;
+    let sources = write_scopes(&now)?;
     let set = [
-        ("read_scopes", Value::Text(&read_scopes)),
+        ("source_scopes", Value::Text(&sources)),
         ("path", Value::Text(path.as_str())),
     ];
     rows.run(SET_READ_FOR, set)?;
     Ok(now)
+}
+
+/// What some of the files in a folder were written from, as it is kept.
+struct Sources(String);
+
+impl Record for Sources {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("source_scopes")?.to_owned()))
+    }
 }
 
 /// The files something was done to, and what they drew on: whoever is told
@@ -732,28 +741,50 @@ impl Moving {
         }
     }
 
-    /// Moves it. Each file stays the same file, at its revision.
-    pub(crate) fn moves(self, rows: &AthanorTx<'_, '_>) -> Result<Touched, Refusal> {
+    /// Moves it for somebody who had read what `drew_on` names. Each file
+    /// stays the same file, at its revision. What it is called from here on
+    /// was chosen from that, so it draws on it as well.
+    pub(crate) fn moves(
+        self,
+        rows: &AthanorTx<'_, '_>,
+        drew_on: &ScopeSet,
+    ) -> Result<Touched, Refusal> {
         let placed = ("placed", stored(revised(rows)?));
+        let with = |before: &ScopeSet| {
+            let mut now = before.clone();
+            now.absorb(drew_on);
+            write_scopes(&now)
+        };
         match &self.way {
             Way::File(path, to) => {
+                let sources = with(&self.files.drew_on)?;
                 let moved = [
                     ("to", Value::Text(to.as_str())),
                     ("folder", Value::Text(to.folder())),
                     ("path", Value::Text(path.as_str())),
+                    ("source_scopes", Value::Text(&sources)),
                     placed,
                 ];
                 rows.run(MOVE_FILE, moved)?;
             }
             Way::Folder(folder, to) => {
                 let end = folder.end();
-                let moved = [
-                    ("to", Value::Text(to.as_str())),
-                    ("from", Value::Text(folder.as_str())),
-                    ("end", Value::Text(&end)),
-                    placed,
-                ];
-                rows.run(MOVE_FOLDER, moved)?;
+                let from = Value::Text(folder.as_str());
+                let end = ("end", Value::Text(&end));
+                // Each goes with what it drew on itself.
+                let found: Vec<Sources> = rows.many(SOURCES_UNDER, [("after", from), end])?;
+                for Sources(before) in found {
+                    let sources = with(&read_scopes(&before)?)?;
+                    let moved = [
+                        ("to", Value::Text(to.as_str())),
+                        ("from", from),
+                        end,
+                        ("source_scopes", Value::Text(&sources)),
+                        ("before", Value::Text(&before)),
+                        placed,
+                    ];
+                    rows.run(MOVE_FOLDER, moved)?;
+                }
             }
         }
         Ok(self.files)
@@ -888,7 +919,9 @@ mod tests {
         }
         let moves = |path: &str, to: &str| {
             let way = Way::parse(path, to).unwrap();
-            home.rows(me, |rows| Moving::of(rows, way)?.moves(rows))
+            home.rows(me, |rows| {
+                Moving::of(rows, way)?.moves(rows, &ScopeSet::new())
+            })
         };
         let part = |left: Option<Leaving>| {
             let folder = folder.clone();
@@ -937,7 +970,7 @@ mod tests {
         // Moved, it is the same file, and written over it is another.
         let moved = home.rows(me, |rows| {
             let way = Way::parse("data/a", "data/b").unwrap();
-            Moving::of(rows, way)?.moves(rows)?;
+            Moving::of(rows, way)?.moves(rows, &ScopeSet::new())?;
             find(rows, &FilePath::parse("data/b").unwrap())
         });
         let moved = moved.await.unwrap().unwrap();
