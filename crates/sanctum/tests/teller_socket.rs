@@ -1385,7 +1385,7 @@ async fn a_mask_and_a_socket_outlive_any_silence_once_they_are_open() {
         assert_eq!(mask.echo().await, Flow::End);
         mask.write_frame(Flow::End.into()).await;
         let mut socket = teller.accept().await;
-        socket.opens().await;
+        socket.signs_in().await;
         tokio::time::sleep(HOURS).await;
         socket.write_frame(Frame::Data(b"late".to_vec())).await;
         assert_eq!(
@@ -1408,7 +1408,7 @@ async fn a_mask_and_a_socket_outlive_any_silence_once_they_are_open() {
     assert_eq!(read, b"at last");
     assert!(began.elapsed() >= HOURS);
 
-    let mut socket = opened(&path).await;
+    let mut socket = signed_in(&path).await;
     let began = Instant::now();
     assert_eq!(socket.next().await, Some(Ok(b"late".to_vec())));
     assert!(began.elapsed() >= HOURS);
