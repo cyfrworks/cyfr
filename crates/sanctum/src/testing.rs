@@ -1053,11 +1053,11 @@ pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: 
         allowed,
         gone,
     };
-    owes(sanctum, person, said).await;
+    owes(sanctum, athanor_of(person), said).await;
 }
 
 /// Tells whoever asked `person` on `card` that the credential it was for is no
-/// more.
+/// more, in a home that keeps them.
 pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) {
     let (allowed, gone) = (false, true);
     let said = crate::CardSettled {
@@ -1065,11 +1065,11 @@ pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) 
         allowed,
         gone,
     };
-    owes(sanctum, person, said).await;
+    owes(sanctum, athanor_kept(sanctum, person).await, said).await;
 }
 
-/// Owes whoever asked `person` the record that says `said` of a card.
-async fn owes(sanctum: &Sanctum, person: PersonId, said: crate::CardSettled) {
+/// Owes whoever asked in `athanor` the record that says `said` of a card.
+async fn owes(sanctum: &Sanctum, athanor: AthanorId, said: crate::CardSettled) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
         let record = arca::OutboxRecord {
@@ -1078,7 +1078,7 @@ async fn owes(sanctum: &Sanctum, person: PersonId, said: crate::CardSettled) {
             source_revision: Revision(1),
             payload: serde_json::to_value(said).map_err(|_| arca::StoreError::Internal)?,
         };
-        core.rows_mut(tx).emit(athanor_of(person), record)
+        core.rows_mut(tx).emit(athanor, record)
     });
     settled.await.expect("the card's record is written");
 }
