@@ -1054,7 +1054,7 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
             libraries,
         }))
     });
-    let begun = begun.await;
+    let begun: Result<Option<Begun>, Refusal> = begun.await;
     let full = Refusal::from(StoreError::Depleted).reason;
     if begun.as_ref().is_err_and(|why| why.reason == full) {
         let of = core.clone();
