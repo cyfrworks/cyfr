@@ -250,3 +250,13 @@ test("an avatar is played by what a host's build gives for it, with the face and
   built.dispose();
   assert.deepEqual(did, [["update", 0.5], ["let go", true, 1, { face: "happy", watches_you: true }]]);
 });
+
+test("a note held to a part of a model stands at that part, and one held to the model at its middle", async () => {
+  const file = plate((file) => {
+    file.mesh(SQUARE.positions, SQUARE.indices, { name: "arm", node: { translation: [4, 0, 0] } });
+    file.json.scenes[0].nodes.push(1);
+  });
+  const note = (id: string, about: object) => within(id, { annotation: { text: id, about: { node: "bracket", ...about } } });
+  const { built } = await scene([within("bracket", { model: { asset: "bracket_r4" } }), note("on the plate", { node_index: 0 }), note("on the arm", { node_index: 1 }), note("on it all", {}), note("at a point", { node_index: 1, point: { x: 1_000_000, y: 0, z: 0 } })], file);
+  assert.deepEqual(built.labels.map(({ says, at }) => [says, at.toArray()]), [["on the plate", [0.5, 0.5, 0]], ["on the arm", [4.5, 0.5, 0]], ["on it all", [2.5, 0.5, 0]], ["at a point", [1, 0, 0]]]);
+});

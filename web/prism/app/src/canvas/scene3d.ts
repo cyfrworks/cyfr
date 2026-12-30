@@ -177,6 +177,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const worn = new Set<Texture>();
   const bookmarks: Bookmark[] = [];
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
+  /** The parts of each model that is drawn, by their place in its file. */
+  const parts = new Map<NodeId, readonly (Object3D | undefined)[]>();
   const drawn = new Group();
   scene.add(drawn);
 
@@ -319,17 +321,20 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
         // What a movement moves is not at rest, and neither is anything below it.
         for (const track of clip.tracks) instance.root.getObjectByProperty("uuid", track.name.slice(0, track.name.indexOf(".")))?.traverse((object) => void (object.userData.moving = true));
       }
+      parts.set(view.node, instance.nodes);
       within.add(owner);
       objects.set(view.node, owner);
     }
   }
   scene.updateMatrixWorld(true);
 
-  /** Where a hold is in the scene: its point in its node's own space, or the node's middle. */
+  /** Where a hold is in the scene: its point in its node's own space, or the middle of the part of the model it names, or the node's middle. */
   const held = (hold: Hold | undefined): Vector3 | undefined => {
     const object = hold ? objects.get(hold.node) : undefined;
     if (!hold || !object || object === scene) return undefined;
-    return hold.point ? object.localToWorld(metres(hold.point)) : new Box3().setFromObject(object).getCenter(new Vector3());
+    if (hold.point) return object.localToWorld(metres(hold.point));
+    const part = hold.node_index === undefined ? undefined : parts.get(hold.node)?.[hold.node_index];
+    return new Box3().setFromObject(part ?? object).getCenter(new Vector3());
   };
   const labels: Label[] = [];
   const stroke = new LineBasicMaterial({ color: new Color(colour("accent", "accent")) });
