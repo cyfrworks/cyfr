@@ -5,35 +5,52 @@
 //! stands, to update itself, and to forget a session of its own. Each is a
 //! process of its own beside whatever else runs of it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::Lane;
 use prima::{Class, Generation, Reason, Refusal};
+use sanctum::Admitted;
 use tokio::time::{Instant, sleep_until};
 
-use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
+use super::{
+    BROKEN, BrainAnswer, BrainModels, BrainNo, BrainProgram, BrainStatus, BrainUpdated, UNFIT,
+    words,
+};
 use crate::core::session::Over;
+use crate::core::tools;
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Forget, Query};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::session::{Exchange, Told};
 use crate::locus::brain::value::Id;
-use crate::ops::program::Way;
+use crate::ops::program::{ProgramInstallDoneDid, ProgramInstallNotDoneWhy, Way};
+use crate::ops::{ProgramInstall, ProgramInstallAnswer};
 use crate::programs::held::Holds;
 use crate::programs::output::Line;
 use crate::programs::rows::{self, Session as Row};
-use crate::programs::sessions::{Enter, Wants, over};
+use crate::programs::sessions::{Does, Enter, Wants, over};
 use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 
 /// How long a program may take to start and to answer, beyond what its
 /// driver gives it.
 const BEYOND_MS: u64 = 60_000;
 
+/// The most a person is told of a version, and of what a program said.
+const MAX_VERSION_CHARS: usize = 128;
+const MAX_SAID_CHARS: usize = 1_024;
+
 const SILENT: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("brain_silent"),
     "The program did not answer in time.",
 );
+
+/// What a person is told of a version that a program named.
+fn shown(version: Option<String>) -> Option<String> {
+    let version = version.map(|it| tools::line(&it, MAX_VERSION_CHARS));
+    version.filter(|it| !it.is_empty())
+}
 
 /// The answer of an event, or the program's own refusal.
 fn answer<T>(
@@ -79,16 +96,73 @@ impl Programs<'_> {
         })
     }
 
+    /// Installs the program `op` names, or brings it up to date, as `updates`
+    /// does.
+    pub async fn install(
+        &self,
+        op: Admitted<ProgramInstall>,
+    ) -> Result<ProgramInstallAnswer, Refusal> {
+        let op = Arc::new(op);
+        let (program, seen) = (op.args().program.clone(), op.args().seen);
+        let by = ProgramUser::of_call(&op);
+        let updated = self.updates(&by, &program, seen).await?;
+        let refused = match updated {
+            BrainAnswer::Answered(did) => {
+                let (did, version) = match did {
+                    BrainUpdated::Installed { now } => (ProgramInstallDoneDid::Installed, now),
+                    BrainUpdated::Changed { now, .. } => (ProgramInstallDoneDid::Updated, now),
+                    BrainUpdated::Unchanged { version } => {
+                        (ProgramInstallDoneDid::Unchanged, version)
+                    }
+                    BrainUpdated::Unknown => (ProgramInstallDoneDid::Unknown, None),
+                };
+                return Ok(ProgramInstallAnswer::Done {
+                    program,
+                    did,
+                    version: shown(version),
+                });
+            }
+            BrainAnswer::Refused(refused) => refused,
+        };
+        // One that failed may have left another program there than it found.
+        let version = match &refused.how {
+            BrainNo::NotDone { program, .. } => match program {
+                Some(BrainProgram::Outdated(now) | BrainProgram::Available(now)) => now.clone(),
+                Some(BrainProgram::Missing | BrainProgram::Blocked | BrainProgram::Unknown)
+                | None => None,
+            },
+            BrainNo::Unsupported | BrainNo::Uncertain | BrainNo::Skipped => None,
+        };
+        let why = match refused.how {
+            BrainNo::Uncertain => return Err(NOT_KNOWN),
+            BrainNo::Unsupported => ProgramInstallNotDoneWhy::Unsupported,
+            BrainNo::NotDone {
+                signed_out: true, ..
+            } => ProgramInstallNotDoneWhy::SignedOut,
+            BrainNo::NotDone { .. } | BrainNo::Skipped => ProgramInstallNotDoneWhy::Failed,
+        };
+        Ok(ProgramInstallAnswer::NotDone {
+            program,
+            why,
+            says: tools::line(&refused.says, MAX_SAID_CHARS),
+            version: shown(version),
+        })
+    }
+
     /// Runs the program's own updater, or its vendor's installer where it is
-    /// missing. Those of it that rest are ended, so that the next turn has
+    /// missing, for the program as it was at the revision `seen`: in the folder
+    /// it keeps, and with nothing else of its person's. Those of it that rest are ended, so that the next turn has
     /// what is there now. One of class `uncertain` may have been done.
     pub async fn updates(
         &self,
         by: &ProgramUser,
         name: &str,
+        seen: u64,
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
-        let server = self.opus.thinks(name, &by.enter).await?.server;
-        let event = self.asks(by, name, Command::Update).await;
+        let program = self.opus.thinks(name, &by.enter).await?;
+        program.is_kept_as(seen)?;
+        let (server, does) = (program.server, Does::Install(seen));
+        let event = self.does(by, name, (does, Command::Update)).await;
         self.opus.held.rests.clears(self.opus, &server, None).await;
         let updated = answer(event?, |event| match event {
             Event::Updated { did, .. } => Some(BrainUpdated::from(did)),
@@ -150,9 +224,18 @@ impl Programs<'_> {
         name: &str,
         command: impl FnOnce(Id) -> Command,
     ) -> Result<Event, Refusal> {
+        self.does(by, name, (Does::Work, command)).await
+    }
+
+    /// The same, in a process that is there for what `does` says.
+    async fn does(
+        &self,
+        by: &ProgramUser,
+        name: &str,
+        (does, command): (Does, impl FnOnce(Id) -> Command),
+    ) -> Result<Event, Refusal> {
         let mut command = command(words::id("c").ok_or(BROKEN)?);
-        let repairs = matches!(command, Command::Update(_));
-        let changes = repairs || matches!(command, Command::Forget(_));
+        let changes = matches!(command, Command::Update(_) | Command::Forget(_));
         let within = command.answered_within_ms().unwrap_or(0) + BEYOND_MS;
         let until = Instant::now() + Duration::from_millis(within);
         let server = self.opus.thinks(name, &by.enter).await?.server;
@@ -165,7 +248,7 @@ impl Programs<'_> {
             call_key: None,
             person: by.person,
             standing: by.standing,
-            repairs,
+            does,
         };
         let live = self.opus.opens(wants, by.enter.clone()).await?;
         // What it asks its provider then goes on beside this.

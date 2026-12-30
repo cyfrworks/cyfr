@@ -156,8 +156,8 @@ fn setting(args: &ScheduleSetArgs, before: Option<&Schedule>) -> Result<About, a
     facts.push(Fact::written("When", said(&args.when)));
     facts.push(Fact::written("Starts", triggers::named(&args.starts)));
     facts.extend(match &args.starts {
-        Starts::Reagent(reagent) => Fact::pieces("With", &json::write(reagent.input.value())),
-        Starts::Thread(note) => Fact::pieces("Says", &note.note),
+        Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
+        Starts::Thread(note) => Fact::whole("Says", &note.note),
     });
     let is_paused = args.paused.unwrap_or_default();
     if is_paused {

@@ -200,7 +200,10 @@ operations:
         properties:
           piece: { type: string, maxLength: 100 }
           still: { $ref: "#/$defs/Pointing" }
-    comes_to: { shown: done }
+      # One that failed may have changed something, so of a change alone
+      # nobody says that it was done.
+      unseen: { type: object, additionalProperties: false }
+    comes_to: { shown: done, unseen: failed }
     words:
       title: Show it
 

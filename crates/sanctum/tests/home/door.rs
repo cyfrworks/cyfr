@@ -129,6 +129,31 @@ fn not_admitted() -> (Class, String) {
     (Class::Forbidden, "not_admitted".to_owned())
 }
 
+/// What a home says to whoever was removed from it: that what they kept is
+/// there, being erased or was.
+const REMOVED: (&str, &str) = (
+    "removed",
+    "This CYFR's administrators took you out of it. What you kept is still here.",
+);
+const ERASING: (&str, &str) = (
+    "removed",
+    "This CYFR's administrators took you out of it, and what you kept is being erased.",
+);
+const ERASED: (&str, &str) = (
+    "removed",
+    "This CYFR's administrators took you out of it, and what you kept was erased.",
+);
+
+fn said((reason, words): (&str, &str)) -> (String, String) {
+    (reason.to_owned(), words.to_owned())
+}
+
+/// Why nobody was signed in, and what they were told.
+fn told(opened: Result<sanctum::NewSession, Refusal>) -> (String, String) {
+    let why = opened.map(drop).unwrap_err();
+    (why.reason.as_str().to_owned(), why.message.into_owned())
+}
+
 /// Why a sign-in was refused.
 pub(super) fn refused(opened: Result<sanctum::NewSession, Refusal>) -> (Class, String) {
     let why = opened.map(drop).unwrap_err();
@@ -326,8 +351,22 @@ async fn removing_someone_ends_what_they_had_and_letting_them_in_again_gives_non
         Class::Unauthenticated
     );
     let people = home.sanctum.people();
+    // He alone is told so, once he has signed, and not who did it.
     let again = people.sign_in(signed(&home, &bob()).await).await;
-    assert_eq!(refused(again), not_admitted());
+    assert_eq!(told(again), said(REMOVED));
+    // An invitation is no way back either, and is still good for another.
+    let (_, code) = invites(&home, &admin).await;
+    let code = Secret::new(code);
+    let by_code = people.join(signed(&home, &bob()).await, &code).await;
+    assert_eq!(told(by_code), said(REMOVED));
+    assert_eq!(
+        door(&home, &admin, "invitations")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     // His athanor is archived, and administers nothing.
     let shown = door(&home, &admin, "people").await;
     let his = shown
@@ -1010,6 +1049,8 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
         ["state", "admitted", "bytes"].map(|name| his[name].clone())
     };
     assert_eq!(shown().await[..2], [json!("purging"), json!(false)]);
+    let gone = people.sign_in(signed(&home, &bob()).await).await;
+    assert_eq!(told(gone), said(ERASING));
     // While it is being erased he is not let in again.
     let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
     assert_eq!(
@@ -1028,6 +1069,8 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     // It is said to be over, and there is nothing left to erase.
     let erased = |admitted: bool| [json!("erased"), json!(admitted), json!(0)];
     assert_eq!(shown().await, erased(false));
+    let gone = people.sign_in(signed(&home, &bob()).await).await;
+    assert_eq!(told(gone), said(ERASED));
     let card = asked(erase(raw(named())).await);
     answer(home.signs(&admin, &alice(), card).await);
     let nobody = at(Class::NotFound, "person_not_found", Stage::Handler);

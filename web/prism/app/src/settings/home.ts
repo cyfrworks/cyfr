@@ -7,7 +7,7 @@ import { el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
 import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
 import type { Me } from "../people.ts";
-import { type Drawn, viewed } from "./viewer.ts";
+import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 
 /** What came of a call, as its person is told it. */
 const CAME_TO = {
@@ -60,9 +60,9 @@ function standing(ground: Ground, page: Page, me: Me): Drawn {
   return { parts: [yours, me.administrator && limits(ground, page)] };
 }
 
-export function home(ground: Ground, page: Page, known: Promise<Me>): void {
+export function home(ground: Ground, page: Page, viewer: Viewer): void {
   const { kernel } = ground;
-  const stands = viewed(ground, page, known, (me) => standing(ground, page, me));
+  const stands = viewed(page, viewer, (me) => standing(ground, page, me));
   const decisions = page.list(
     async (before) => {
       const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;

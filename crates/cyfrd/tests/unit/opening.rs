@@ -747,9 +747,13 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
     assert!(kept > 50, "{kept}");
     let told = store.write(arca::Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, mine));
-        let ada = json!({ "name": "ada", "text": "You count twice." });
-        aqua::Crew::set(&rows, &serde_json::from_value(ada).unwrap())?;
-        aqua::testkit::changes_rules(&rows, "Be kind.")
+        let ada = json!({ "name": "ada", "seen": 0, "text": "You count twice." });
+        let seen = aqua::Crew::inspect(&rows, "rules")?.revision;
+        let rules = json!({ "name": "rules", "seen": seen, "text": "Be kind." });
+        for args in [ada, rules] {
+            aqua::Crew::set(&rows, &serde_json::from_value(args).unwrap())?;
+        }
+        Ok::<_, prima::Refusal>(())
     });
     told.await.unwrap();
     drop((compendium, blobs, store));

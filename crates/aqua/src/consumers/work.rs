@@ -79,7 +79,7 @@ impl Consumer for Work {
                 "could not be built"
             };
             messages::note(&rows, thread, &by, &format!("{entry} {came}."))?;
-            turns.begin(ordered.thread)?.into_iter().collect()
+            turns.begins_next(ordered.thread)?.into_iter().collect()
         };
         engine.starts_after(tx, next);
         Ok(Reaction::Done)

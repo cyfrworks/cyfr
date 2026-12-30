@@ -10,17 +10,18 @@ import type { Kernel } from "../kernel.ts";
 import type { Namespace, RegistryDefaultsArgs, RegistrySetArgs } from "../gen/registry.ts";
 import { type Field, type Ground, type Page, empty, part, pill, row } from "../parts.ts";
 import type { Me } from "../people.ts";
+import type { Viewer } from "./viewer.ts";
 
 const NONE_NEEDED = "None: what is public needs none";
 const LET_GO = "No registry of its own, and no key";
 
-export function registries(ground: Ground, page: Page, known: Promise<Me>): void {
-  const { kernel, people } = ground;
+export function registries(ground: Ground, page: Page, viewer: Viewer): void {
+  const { kernel } = ground;
   /** Whether its person administers this CYFR, as the home says by now, and not where it does not say. */
   const runsIt = (asked: Promise<Me>) => asked.then((me) => me.administrator, () => false);
   const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
   const shown = el("div", { class: "setting-panels" }, loading);
-  const read = () => reads(runsIt(people.know()));
+  const read = () => reads(runsIt(viewer.ask()));
   const reads = async (administers: Promise<boolean>) => {
     const found = await page.does(() => Promise.all([kernel.call("registry.inspect", {}), credentialsOf(kernel), administers]), "Your registries could not be read.");
     loading.remove();
@@ -123,7 +124,7 @@ export function registries(ground: Ground, page: Page, known: Promise<Me>): void
     );
   };
   page.add(shown);
-  void reads(runsIt(known));
+  void reads(runsIt(viewer.first));
 }
 
 /** `all` with `one` in the place of the one of its name, or last. */

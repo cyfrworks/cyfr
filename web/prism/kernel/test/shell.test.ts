@@ -10,9 +10,9 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
-import { Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 /** The kernel document opened at `page` over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
+async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean | Json; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
   const clock = with_.clock ?? new FakeClock();
@@ -70,7 +70,7 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
       if (with_.unreached) return undefined;
       const unread = busy-- > 0;
       const status = unread || with_.often ? 429 : with_.refuses ? 403 : 200;
-      const said = status === 200 ? { request: "cmVxdWVzdA" } : { class: "rate_limited", reason: unread ? "too_many_at_once" : "rate_limited" };
+      const said = status === 200 ? { request: "cmVxdWVzdA" } : typeof with_.refuses === "object" ? with_.refuses : { class: "rate_limited", reason: unread ? "too_many_at_once" : "rate_limited" };
       return { ok: status === 200, status, headers: { get: (name: string) => (name === "retry-after" && !unread && with_.often ? `${with_.often}` : null) }, json: async () => said };
     },
     room: 1_000_000,
@@ -546,6 +546,36 @@ test("a word is gone from the tab before its door hears it, and one that is refu
   }
 });
 
+test("whoever is not let in reads why, and whoever was removed is told that whichever way they come", async () => {
+  const of = (reason: string, message: string) => ({ class: "forbidden", reason, message, stage: "handler" });
+  const removed = of("removed", "This CYFR's administrators took you out of it. What you kept is still here.");
+  const stranger = of("not_admitted", "This CYFR does not let this account in.");
+  const comes = async (left: Json, refuses: Json) => {
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", JSON.stringify(left));
+    const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", refuses });
+    return kernel;
+  };
+  for (const refuses of [removed, stranger]) {
+    const kernel = await comes({ kind: "sign_in" }, refuses);
+    kernel.home.last.heard.open();
+    kernel.home.say({ t: "revoke", reason: "no_session" });
+    assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden], [refuses.message, false]);
+    kernel.end();
+    // Somebody who is signed in here still is not told of the account that was refused.
+    const open = await comes({ kind: "sign_in" }, refuses);
+    open.home.greet();
+    assert.deepEqual([open.status.textContent, open.signIn.hidden], ["", true]);
+    open.end();
+  }
+  for (const { page, word, name } of links) {
+    for (const [refuses, says] of [[removed, removed.message], [stranger, "This link was not accepted."]] as const) {
+      const kernel = await comes({ kind: page.slice(1), [name]: word }, refuses);
+      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.home.sockets.length], [says, false, 0]);
+    }
+  }
+});
+
 /** Moves `clock` past `times` waits of a page whose home is busy. */
 async function waits(clock: FakeClock, times: number) {
   for (let nth = 0; nth < times; nth++) {
@@ -863,7 +893,8 @@ test("the application may open the credential form and learns only how it ends",
     else {
       const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
       const public_key = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)));
-      kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+      kernel.clock.advance(GUARD_MS);
+      send(kernel.form);
       const intake = await called(kernel, "vault.intake");
       kernel.home.say({ t: "ret", id: intake.id, ok: { intake: { home: "h", athanor: "a", kid: "k1", public_key } } });
       const put = await called(kernel, "vault.put");
@@ -928,6 +959,7 @@ test("the application hears the refusal when its call's card ends without a sign
   const unavailable = { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" };
   const ways: [string, (at: Awaited<ReturnType<typeof asked>>) => Promise<void> | void][] = [
     ["cancelled here", async ({ kernel }) => {
+      kernel.clock.advance(GUARD_MS);
       kernel.system.querySelectorAll("button")[0]?.click();
       kernel.home.say({ t: "ret", id: (await called(kernel, "system.settle")).id, ok: { settled: {} } });
     }],
@@ -961,7 +993,8 @@ test("a call whose card nobody waits for here is not made again when the card is
   await opensShare(kernel.home);
   const [what, , who] = kernel.form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
   [what.value, who.value] = [fixtureId("ent", 1), OTHER_PERSON];
-  kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+  kernel.clock.advance(GUARD_MS);
+  send(kernel.form);
   await settle();
   await opensShare(kernel.home);
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");

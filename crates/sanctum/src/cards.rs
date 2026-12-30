@@ -193,9 +193,8 @@ prima::lengths_only! {
     Fact { label, value }
 }
 
-/// The most characters of one fact, and the most facts a text is shown in.
+/// The most characters of one fact.
 const PIECE_CHARS: usize = 512;
-const PIECES: usize = 8;
 /// The most facts a list of names is shown in, beside how many they are.
 const NAME_PIECES: usize = 3;
 
@@ -218,26 +217,28 @@ impl Fact {
         }
     }
 
-    /// The same of a text that may be long: in pieces, and how much there is
-    /// past them.
-    pub fn pieces(label: &str, text: &str) -> Vec<Self> {
+    /// The same of a text that may be long, in as many pieces as it takes: for
+    /// what its person answers for, which no card shows a part of. One that has
+    /// no room for them all is not raised.
+    pub fn whole(label: &str, text: &str) -> Vec<Self> {
         let text = spelled(text);
         let mut left = text.chars();
-        let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
-        let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
-        let mut facts: Vec<_> = pieces.map(|piece| Self::written(label, piece)).collect();
-        match left.count() {
-            0 => {}
-            more => facts.push(Self::said("Not shown", format!("{more} more characters"))),
-        }
-        facts
+        let pieces = std::iter::from_fn(|| {
+            let piece: String = left.by_ref().take(PIECE_CHARS).collect();
+            // It is spelled out already.
+            (!piece.is_empty()).then(|| Self {
+                untrusted: true,
+                ..Self::said(label, piece)
+            })
+        });
+        pieces.collect()
     }
 }
 
 impl Fact {
-    /// The same of a list, every item of it whole. A card has no room for more
-    /// than it shows, and is not raised.
-    pub fn whole<'t>(label: &str, items: impl IntoIterator<Item = &'t String>) -> Vec<Self> {
+    /// The same of a list, every item of it whole, as many to a fact as it
+    /// holds. A card has no room for more than it shows, and is not raised.
+    pub fn listed<'t>(label: &str, items: impl IntoIterator<Item = &'t String>) -> Vec<Self> {
         let mut pieces: Vec<String> = Vec::new();
         for item in items {
             let item = spelled(item);
@@ -292,13 +293,27 @@ impl Fact {
     }
 }
 
-/// `text` with what nobody would see in it spelled out.
+/// `text` with what nobody would see in it spelled out, as `\u{a}` for the end
+/// of a line. Of two texts that differ, no two are spelled alike: each `\` that
+/// stands right before something that is spelled out, or that reads as if it
+/// were, is there twice.
 fn spelled(text: &str) -> String {
+    let is_seen = |c: char| {
+        c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1
+    };
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        let as_it_is =
-            c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1;
-        if as_it_is {
+    let mut slashes = 0;
+    for (at, c) in text.char_indices() {
+        if c == '\\' {
+            slashes += 1;
+            out.push(c);
+            continue;
+        }
+        if !is_seen(c) || text[at..].starts_with("u{") {
+            out.extend(std::iter::repeat_n('\\', slashes));
+        }
+        slashes = 0;
+        if is_seen(c) {
             out.push(c);
         } else {
             out.extend(c.escape_unicode());
@@ -661,10 +676,19 @@ pub struct Also {
     pub value: Detail,
 }
 
+/// The most facts a card shows.
+pub const MAX_FACTS: usize = deck::MAX_FACTS;
+
 impl Also {
     pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
         let value = Detail::Text(value.into());
         Self { name, label, value }
+    }
+
+    /// How many facts of its card it takes, where each item of a list too long
+    /// for one has one of its own.
+    pub fn facts(&self) -> usize {
+        deck::values(&self.value, false).len()
     }
 }
 
@@ -848,14 +872,14 @@ impl Cards {
         self.core.judge.line(&self.core, tx, line)
     }
 
-    /// Whether its person allowed what `by` asked about at `fence` under
-    /// `number`, and that number lets nothing on by itself any more. A yes to
+    /// Whether the card `by` asked on at `fence` under `number` is over, so that
+    /// the same thing again is another question, for another number. A yes to
     /// one use was used, or its time is up. A yes for good is a standing
     /// answer, which `check` finds under any number for as long as it stands.
+    /// And one that was withdrawn went with what it was about.
     ///
-    /// Once none stands `check` refuses that number, as it does one that was
-    /// refused, and this alone tells the two apart. The same thing again is
-    /// another question, for another number; what was refused stays so.
+    /// `check` refuses that number from then on, as it does one that was
+    /// refused, and this alone tells the two apart: what was refused stays so.
     pub fn is_used_up<'x>(
         &self,
         tx: &impl Tx<'x>,
@@ -1192,7 +1216,8 @@ impl Cards {
 
     /// The same of one that is removed, which its person calls `name`. What
     /// waits to be signed for it is withdrawn, and what was signed and not
-    /// used lets nothing on: neither was for whatever is called so later.
+    /// used lets nothing on: neither was for whatever is called so later. Nor
+    /// was what they allowed of a server's tools, or are asked about them.
     pub fn removed<'x>(
         &self,
         tx: &WriteTx<'x>,
@@ -1202,6 +1227,9 @@ impl Cards {
     ) -> Result<(), Refusal> {
         let rows = self.core.rows_mut(tx);
         deck::undefines(&self.core, &rows, owner.athanor(), defined, name)?;
+        if let Defined::ToolServer(server) = defined {
+            deck::forgets_server(&rows, owner.athanor(), server)?;
+        }
         self.undefine(tx, owner, defined)
     }
 
@@ -1550,6 +1578,31 @@ impl Asking for Live {
 mod tests {
     use super::*;
 
+    /// What its person says yes to is told from everything it is not, a line that
+    /// ends from the letters that spell one among it.
+    #[test]
+    fn no_two_texts_are_spelled_alike() {
+        let texts = [
+            "a\nb",
+            r"a\u{a}b",
+            r"a\\u{a}b",
+            "a\\\nb",
+            "a\\\\\nb",
+            r"a\nb",
+            r"a\\nb",
+            r"a\b",
+        ];
+        let spelled = texts.map(spelled);
+        assert_eq!(spelled[0], r"a\u{a}b");
+        assert_eq!(spelled[1], r"a\\u{a}b");
+        assert_eq!(spelled[5], texts[5], "what reads as itself stays");
+        let each: std::collections::BTreeSet<_> = spelled.iter().collect();
+        assert_eq!(each.len(), texts.len(), "{spelled:?}");
+        // The pieces of a text are the whole of it, and spelled out once.
+        let whole = Fact::whole("Said", "a\nb");
+        assert_eq!(whole[0].value, spelled[0]);
+    }
+
     #[test]
     fn what_nobody_would_see_is_spelled_out_and_all_of_it_is_accounted_for() {
         assert_eq!(
@@ -1561,13 +1614,13 @@ mod tests {
             spelled("a\u{202e}b\u{200b}\n"),
             "a\\u{202e}b\\u{200b}\\u{a}"
         );
-        let short = Fact::pieces("Said", "ab");
+        let short = Fact::whole("Said", "ab");
         assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
-        let long = Fact::pieces("Said", &"x".repeat(PIECE_CHARS * PIECES + 3));
-        assert_eq!(long.len(), PIECES + 1);
-        assert!(long[..PIECES].iter().all(|it| it.untrusted));
-        assert_eq!(long[PIECES].value, "3 more characters");
-        assert!(Fact::pieces("Said", "").is_empty());
+        let long = Fact::whole("Said", &"é".repeat(PIECE_CHARS * 20 + 3));
+        assert_eq!(long.len(), 21);
+        assert!(long.iter().all(|it| it.untrusted));
+        assert_eq!(long[20].value, "ééé");
+        assert!(Fact::whole("Said", "").is_empty());
 
         let of = |names: &[String]| -> Vec<_> {
             let facts = Fact::names("Hooks", names).into_iter();

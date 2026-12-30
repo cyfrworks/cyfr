@@ -23,7 +23,7 @@ import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
 import { Confirmations, elsewhere } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, until, send } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
 import { OTHER_PERSON } from "../kernel/test/stub-roster.ts";
@@ -43,6 +43,14 @@ after(() => {
   for (const end of ends) end();
   return home.close();
 });
+
+/** Lets every guard there is run out: what was shown has stood. */
+const stands: (() => void)[] = [];
+/** Sends the form that is open in `dialog` by a press of its key, once it has stood for its guard. */
+function sends(dialog: FakeElement): void {
+  for (const stand of stands) stand();
+  send(dialog);
+}
 
 /** A kernel connected to the stub home, and an application on its port. */
 function rings(store = new FakeStore()) {
@@ -85,6 +93,7 @@ function rings(store = new FakeStore()) {
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
   const guard = new Guard(() => now);
+  stands.push(() => void (now += GUARD_MS));
   const forms = new Forms(confirmations, () => layer.open, guard);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -190,7 +199,7 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   if (hosts) hosts.value = host;
   hosts?.dispatch("input");
   if (under) (form.querySelectorAll("textarea")[0] as FakeElement).value = under;
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
 
   // The home asks with a card, and signing it leaves for the account's pages.
@@ -256,7 +265,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
   assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");
   await until(() => first.left.length === 1);
@@ -292,7 +301,7 @@ test("a chat app that posts what is written to it is paired with what it signs w
   platform.dispatch("change");
   bot.value = bot.querySelectorAll("option").find((option) => option.textContent === "Shop bot")?.getAttribute("value") ?? "";
   assert.deepEqual(form.querySelectorAll("select")[2]?.querySelectorAll("option").map((option) => option.textContent), ["Shop secret"]);
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");
   await until(() => first.left.length === 1);
@@ -326,7 +335,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   assert.equal("refusal" in refused && refused.refusal.reason, "credential_unbounded");
   what.value = subject;
   who.value = OTHER_PERSON;
-  form.querySelectorAll("form")[0]?.dispatch("submit");
+  sends(form);
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Share this", "Sign");
   await until(() => first.left.length === 1);
