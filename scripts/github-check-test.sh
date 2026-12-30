@@ -613,8 +613,11 @@ held "$S/open" && four=$last && soon waits "$four" '1 of 1' 3 3
 held "$S/open" && five=$last && soon waits "$five" '2 of 2' 3 3
 kill -TERM "$four"
 exits 143 wait "$four"
-kill -KILL "$one" "$follower"
-wait "$one" 2>/dev/null || :
+# TERM lets an in-flight attempt to follow the run finish before we kill its
+# follower. With KILL that attempt could outlive the asker and start another.
+kill -TERM "$one"
+exits 143 wait "$one"
+kill -KILL "$follower"
 soon runs "$five"
 if runs "$four"; then fail 'the one that is over runs'; fi
 [ "$(git ls-remote origin | wc -l)" = 4 ] || fail 'the one that is over is pushed'
