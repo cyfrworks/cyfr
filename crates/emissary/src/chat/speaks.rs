@@ -364,17 +364,18 @@ impl Round {
     async fn tells(&self, voice: &Voice, said: What, out: &Outbound, mut owed: Owed) -> Next {
         let (_one, before) = (self.chat.sends.clone(), owed);
         let digest = Digest::of(out.text().as_bytes());
-        let until = self.voice.bridge.reports_within().map(|within| {
+        let until = || {
             let now = self.voice.home.sanctum.store().now().0;
-            now.saturating_add(within.as_millis() as u64)
-        });
+            let within = self.voice.bridge.reports_within()?;
+            Some(now.saturating_add(within.as_millis() as u64))
+        };
         let sent = |messages, wrote| Sent {
             messages,
             is_whole: false,
             is_notice: false,
             goes_on: false,
             wrote,
-            until,
+            until: until(),
         };
         loop {
             let taken = match owed {

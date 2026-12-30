@@ -46,7 +46,7 @@ pub(super) struct Voice {
 /// What became of a message.
 pub(super) enum Went {
     /// The platform took it, or the first parts of it: its own ids of those,
-    /// and how often the chat's person had written by then.
+    /// and when the chat's person had written last by then.
     Out {
         messages: Vec<String>,
         rest: Rest,

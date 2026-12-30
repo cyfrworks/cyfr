@@ -528,6 +528,34 @@ async fn a_message_is_known_for_as_long_as_it_may_be_lost() {
     }
 }
 
+/// A chat that is paused is told nothing, and is owed the same once its person
+/// has it go on: a failure that is reported then, and no card twice.
+#[tokio::test]
+async fn a_pause_forgets_nothing_a_chat_is_owed() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    chats.house.thread.aqua_says("One.");
+    assert_eq!(chats.hears().await.1, "One.");
+    chats.house.asks_leave(&chats.cookie, "out.example").await;
+    assert!(chats.hears().await.1.contains("out.example"));
+    chats.hears_nothing().await;
+    for paused in [true, false] {
+        let args = json!({ "channel": channel, "paused": paused });
+        let updated = chats.house.calls(&chats.cookie, "channel.update", &args);
+        assert_eq!(updated.await.status, 200);
+        chats.hears_nothing().await;
+        if paused {
+            assert!(is_nobodys(&chats.posts(channel, "lost sent-2").await));
+        }
+    }
+    chats.reports(channel, "lost sent-2").await;
+    assert_eq!(chats.posts(channel, "77 m3 Back").await.status, 200);
+    assert_eq!(chats.hears().await.1, NOT_TAKEN);
+    chats.hears_nothing().await;
+}
+
 /// The parts of an answer are known to the next opening each by itself.
 #[tokio::test]
 async fn the_parts_of_an_answer_outlast_the_home() {

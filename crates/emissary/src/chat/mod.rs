@@ -20,6 +20,7 @@ mod voice;
 mod websocket;
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -144,7 +145,14 @@ impl Gateway {
             live.iter().map(|it| it.channel).collect(),
         );
         let store = self.home.sanctum.store();
-        let _ = tables::forget_all_but(store, known, channels).await;
+        let mut ended = tables::owing(store).await.unwrap_or_default();
+        ended.retain(|id| !live.iter().any(|it| it.channel == *id));
+        if !ended.is_empty() {
+            // Whichever cannot be asked about now are kept until they can.
+            let asked = self.home.sanctum.channels().ended(ended).await;
+            ended = asked.unwrap_or_default();
+        }
+        let _ = tables::forget_all_but(store, known, channels, ended).await;
 
         let mut bots = lock(&self.bots);
         for (id, channels) in by_bot {
@@ -269,14 +277,16 @@ impl Rights {
 /// until they do.
 struct Windows {
     of: watch::Sender<HashMap<StandingId, Window>>,
-    /// What each count begins with: the time of this opening. So no count of
-    /// an earlier one, which outlasts it with a message, is one of this.
+    /// The last time anyone wrote, by one count for every chat. It begins with
+    /// the time of this opening: one that outlasts an earlier one, with a
+    /// message, is none of this.
+    counted: AtomicU64,
     began: u64,
 }
 
 #[derive(Clone, Copy)]
 struct Window {
-    /// How often its person wrote, as far as anyone counted.
+    /// When its person wrote last, as it was counted.
     wrote: u64,
     is_shut: bool,
 }
@@ -285,6 +295,7 @@ impl Windows {
     fn new(began: u64) -> Self {
         Self {
             of: watch::Sender::default(),
+            counted: AtomicU64::new(began),
             began,
         }
     }
@@ -313,13 +324,13 @@ impl Windows {
     fn opens(&self, channel: StandingId) {
         self.of.send_modify(|all| {
             let window = all.entry(channel).or_insert(self.begun());
-            window.wrote += 1;
+            window.wrote = self.counted.fetch_add(1, Ordering::Relaxed) + 1;
             window.is_shut = false;
         });
     }
 
     /// The platform took no message there that was sent when its person had
-    /// written `wrote` times. If they wrote since, that says nothing of now.
+    /// written last at `wrote`. If they wrote since, that says nothing of now.
     fn shuts(&self, channel: StandingId, wrote: u64) {
         self.of.send_modify(|all| {
             let window = all.entry(channel).or_insert(self.begun());

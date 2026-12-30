@@ -18,8 +18,8 @@ CREATE TABLE emissary_bridge_owed (
 ) STRICT;
 
 -- The messages a platform took and may still say it did not deliver, by its own
--- ids of them, until it says that they arrived or until `until`. `wrote` is how
--- often the chat's person had written by then.
+-- ids of them, until it says that they arrived or until `until`. `wrote` is
+-- when the chat's person had written last by then, as the home counts it.
 CREATE TABLE emissary_bridge_sent (
     channel   TEXT    NOT NULL,
     message   TEXT    NOT NULL,

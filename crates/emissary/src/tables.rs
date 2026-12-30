@@ -31,8 +31,8 @@ arca::statements! { EmissaryTables;
     FORGET_BOT = delete emissary_bot_cursors where "bot = :bot";
 
     TOLD = query "SELECT c.thread, c.seq FROM emissary_bridge_cursors c WHERE c.channel = :channel";
-    CHANNELS = query "SELECT c.channel FROM emissary_bridge_cursors c
-        UNION SELECT o.channel FROM emissary_bridge_owed o
+    CHANNELS = query "SELECT c.channel FROM emissary_bridge_cursors c ORDER BY c.channel";
+    TOLD_CHANNELS = query "SELECT o.channel FROM emissary_bridge_owed o
         UNION SELECT s.channel FROM emissary_bridge_sent s ORDER BY channel";
     FOLLOWS_FIRST = insert emissary_bridge_cursors (channel, thread, seq);
     FOLLOWS = update emissary_bridge_cursors
@@ -210,7 +210,7 @@ pub(crate) struct Sent {
     pub(crate) is_notice: bool,
     /// Whether they come after others of the same message.
     pub(crate) goes_on: bool,
-    /// How often the chat's person had written by then.
+    /// When the chat's person had written last by then, as it is counted.
     pub(crate) wrote: u64,
     /// Until when the platform may say that it did not deliver them. None for
     /// one that never does.
@@ -522,11 +522,24 @@ pub(crate) async fn forget_cards(
     forgotten.await
 }
 
-/// Drops what is kept of every bot but `bots` and every chat but `channels`.
+/// The channels of whose chats it is kept what they are owed, or were sent.
+pub(crate) async fn owing(store: &Store) -> Result<Vec<StandingId>, StoreError> {
+    let owing = store.read(|tx| {
+        let rows = tx.home::<EmissaryTables>();
+        let owing: Vec<Channel> = rows.many(TOLD_CHANNELS, [])?;
+        Ok(owing.into_iter().map(|Channel(channel)| channel).collect())
+    });
+    owing.await
+}
+
+/// Drops how far every bot but `bots` was taken and every chat but `channels`
+/// was told, and what is owed to those that `ended`. One that is paused may be
+/// given back, and is told then what became of what it was sent.
 pub(crate) async fn forget_all_but(
     store: &Store,
     bots: Vec<EntryId>,
     channels: Vec<StandingId>,
+    ended: Vec<StandingId>,
 ) -> Result<(), StoreError> {
     let forgotten = store.write(Lane::Normal, move |tx| {
         let rows = tx.home::<EmissaryTables>();
@@ -538,6 +551,9 @@ pub(crate) async fn forget_all_but(
         for Channel(gone) in kept.iter().filter(|it| !channels.contains(&it.0)) {
             let gone = gone.to_string();
             rows.run(FORGET_CHANNEL, [("channel", Value::Text(&gone))])?;
+        }
+        for gone in ended {
+            let gone = gone.to_string();
             rows.run(FORGET_OWED, [("channel", Value::Text(&gone))])?;
             rows.run(FORGET_SENT, [("channel", Value::Text(&gone))])?;
         }
@@ -749,7 +765,8 @@ mod tests {
         }
         let is_owed = vec![(What::Card(card), None)];
 
-        forget_all_but(&store, vec![bot], vec![channel])
+        assert_eq!(owing(&store).await, Ok(vec![channel, new]));
+        forget_all_but(&store, vec![bot], vec![channel], vec![new])
             .await
             .unwrap();
         assert_eq!(taken(&store, bot).await, Ok(Some("8".to_owned())));
@@ -758,7 +775,15 @@ mod tests {
         assert_eq!(owed(&store, channel).await, Ok(is_owed));
         assert_eq!(owed(&store, new).await, Ok(vec![]));
         assert_eq!(loses(&store, new, "a".to_owned(), true).await, Ok(None));
-        forget_all_but(&store, vec![], vec![]).await.unwrap();
+        // One that is paused keeps what it is owed.
+        forget_all_but(&store, vec![bot], vec![], vec![])
+            .await
+            .unwrap();
+        assert_eq!(told(&store, channel).await, Ok(None));
+        assert_eq!(owing(&store).await, Ok(vec![channel]));
+        forget_all_but(&store, vec![], vec![], vec![channel])
+            .await
+            .unwrap();
         assert_eq!(taken(&store, bot).await, Ok(None));
         assert_eq!(told(&store, channel).await, Ok(None));
         assert_eq!(owed(&store, channel).await, Ok(vec![]));
