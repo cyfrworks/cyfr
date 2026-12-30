@@ -620,8 +620,6 @@ async fn however_many_openings_write_at_once_none_writes_after_the_next() {
     assert_eq!((turns[0], *turns.last().unwrap()), (1, OPENINGS));
 }
 
-/// Decisions that wait to be written down are only so many. One more is
-/// refused, and those that wait are not lost.
 /// The lease is renewed as soon as the writer is done with what it is at,
 /// whatever waited before that was asked for and whatever comes first of it: no
 /// flood of changes ends the home.
@@ -646,6 +644,8 @@ async fn the_lease_is_renewed_before_all_that_waits() {
     lease.release().await.unwrap();
 }
 
+/// Decisions that wait to be written down are only so many. One more is
+/// refused, and those that wait are not lost.
 #[tokio::test]
 async fn a_decision_that_cannot_be_written_down_is_refused() {
     let folder = Folder::new();
