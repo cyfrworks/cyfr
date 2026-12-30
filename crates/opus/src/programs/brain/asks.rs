@@ -13,7 +13,10 @@ use prima::{Class, Generation, Reason, Refusal};
 use sanctum::Admitted;
 use tokio::time::{Instant, sleep_until};
 
-use super::{BROKEN, BrainAnswer, BrainModels, BrainNo, BrainStatus, BrainUpdated, UNFIT, words};
+use super::{
+    BROKEN, BrainAnswer, BrainModels, BrainNo, BrainProgram, BrainStatus, BrainUpdated, UNFIT,
+    words,
+};
 use crate::core::session::Over;
 use crate::core::tools;
 use crate::locus::backends::client::Undone;
@@ -42,6 +45,12 @@ const SILENT: Refusal = Refusal::new(
     Reason::new("brain_silent"),
     "The program did not answer in time.",
 );
+
+/// What a person is told of a version that a program named.
+fn shown(version: Option<String>) -> Option<String> {
+    let version = version.map(|it| tools::line(&it, MAX_VERSION_CHARS));
+    version.filter(|it| !it.is_empty())
+}
 
 /// The answer of an event, or the program's own refusal.
 fn answer<T>(
@@ -107,14 +116,22 @@ impl Programs<'_> {
                     }
                     BrainUpdated::Unknown => (ProgramInstallDoneDid::Unknown, None),
                 };
-                let version = version.map(|it| tools::line(&it, MAX_VERSION_CHARS));
                 return Ok(ProgramInstallAnswer::Done {
                     program,
                     did,
-                    version: version.filter(|it| !it.is_empty()),
+                    version: shown(version),
                 });
             }
             BrainAnswer::Refused(refused) => refused,
+        };
+        // One that failed may have left another program there than it found.
+        let version = match &refused.how {
+            BrainNo::NotDone { program, .. } => match program {
+                Some(BrainProgram::Outdated(now) | BrainProgram::Available(now)) => now.clone(),
+                Some(BrainProgram::Missing | BrainProgram::Blocked | BrainProgram::Unknown)
+                | None => None,
+            },
+            BrainNo::Unsupported | BrainNo::Uncertain | BrainNo::Skipped => None,
         };
         let why = match refused.how {
             BrainNo::Uncertain => return Err(NOT_KNOWN),
@@ -128,6 +145,7 @@ impl Programs<'_> {
             program,
             why,
             says: tools::line(&refused.says, MAX_SAID_CHARS),
+            version: shown(version),
         })
     }
 

@@ -209,7 +209,8 @@ pub struct BrainRefused {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrainNo {
-    /// Nothing was done.
+    /// It failed. An update may have left another version all the same, which
+    /// `program` says then.
     NotDone {
         /// Whether the program said that it needs a sign-in, and how it was
         /// found where it could not be asked.

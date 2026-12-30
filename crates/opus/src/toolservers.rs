@@ -661,7 +661,8 @@ impl ToolServers<'_> {
         // more, unless it was only just.
         if !matches!(found.server.state, ServerState::Connected) && !found.just_asked {
             let (ask, revision) = (found.server.ask, found.server.revision);
-            self.asks(ask, op.person(), revision).await;
+            // What came of it stands in its rows, and is read there next.
+            drop(self.asks(ask, op.person(), revision).await);
             found = self.finds(&op).await?;
         }
         let server = found.server;

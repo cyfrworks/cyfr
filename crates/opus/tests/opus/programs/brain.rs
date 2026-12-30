@@ -1036,12 +1036,15 @@ async fn a_program_that_is_not_installed_says_why() {
     let (home, _) = Home::thinking(|told| {
         let refused = json!({
             "t": "refused", "id": told["id"], "reason": "Failed to fetch package information",
+            "program": "available", "version": "2.1.337",
         });
         (told["t"] == "update").then(|| vec![refused])
     })
     .await;
     let _speaks = home.speaks();
     let answer = home.installs("thinker", 1).await.unwrap();
+    // It failed, and left another version than there was.
+    assert_eq!(answer["not_done"]["version"], "2.1.337");
     assert_eq!(answer["not_done"]["why"], "failed");
     // Its record says so too, and of one whose end nobody heard not that it was done.
     let came_to = ProgramInstall::comes_to(&serde_json::from_value(answer.clone()).unwrap());

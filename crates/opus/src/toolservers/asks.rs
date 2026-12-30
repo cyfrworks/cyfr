@@ -99,8 +99,14 @@ pub(super) fn entered<'x>(
 impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
     /// Why it does not answer as it should is kept too, and what it offered
-    /// before stays. Asked again meanwhile, it is that which is kept.
-    pub(super) async fn asks(&self, ask: RunId, person: PersonId, revision: u64) {
+    /// before stays. Asked again meanwhile, it is that which is kept. It fails
+    /// where nothing was asked, or where nothing of it was kept.
+    pub(super) async fn asks(
+        &self,
+        ask: RunId,
+        person: PersonId,
+        revision: u64,
+    ) -> Result<(), Refusal> {
         let look = Arc::new(self.opus.links.looks(ask));
         let (opus, store) = (self.opus.clone(), self.opus.sanctum.store());
         let begun = store.write(Lane::Normal, move |tx| {
@@ -118,7 +124,7 @@ impl ToolServers<'_> {
                 if !undecided(&why) {
                     self.rests(ask, revision).await;
                 }
-                return;
+                return Err(why);
             }
         };
         let offers = self.offers(&server, person).await;
@@ -150,19 +156,21 @@ impl ToolServers<'_> {
         });
         let kept = kept.await;
         if !look.is_last() {
-            return;
+            return Ok(());
         }
-        match (kept, greeted) {
+        match (&kept, greeted) {
             (Ok(()), Some(greeted)) => self.opus.links.greets(&server, greeted),
             (Ok(()), None) => {}
             // It, or the program it is, was changed or removed meanwhile, or
             // the home let go of whoever it was asked for.
             (Err(_), _) => self.opus.links.forgets(ask),
         }
+        kept
     }
 
     /// Asks a server what it offers, at once and however long nobody used it,
-    /// and answers how it stands by then.
+    /// and answers how it stands by then: that very server, and no other that
+    /// it was made meanwhile, which nobody asked.
     pub async fn check(
         &self,
         op: Admitted<ToolserverCheck>,
@@ -180,12 +188,17 @@ impl ToolServers<'_> {
             })?;
             Ok::<_, Refusal>(server)
         });
-        let server = found.await?;
-        self.asks(server.ask, op.person(), server.revision).await;
-        self.opus.links.is_looked_at(server.ask).await;
+        let before = found.await?;
+        let asked = self.asks(before.ask, op.person(), before.revision).await;
+        self.opus.links.is_looked_at(before.ask).await;
         let stands = store.read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
+            let as_it_is = |it: &Server| (it.ask, it.revision, it.runs.clone());
+            if as_it_is(&server) != as_it_is(&before) {
+                return Err(GONE);
+            }
+            asked?;
             Ok::<_, Refusal>(ToolserverCheckAnswer::Checked {
                 server: server.name,
                 state: server.state,
@@ -310,7 +323,8 @@ async fn round(opus: &Opus) -> Duration {
         let of = opus.clone();
         let asks = async move {
             let servers = of.tool_servers();
-            servers.asks(ask.id, ask.person, ask.revision).await;
+            // Whatever became of it stands in its rows, and it is due again.
+            drop(servers.asks(ask.id, ask.person, ask.revision).await);
         };
         let tasks = opus.sanctum.tasks();
         tasks.effect("opus.tool_server", Box::pin(asks));

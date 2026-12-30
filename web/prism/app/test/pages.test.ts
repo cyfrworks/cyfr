@@ -957,7 +957,10 @@ test("a program for thinking is installed from its row, and what came of it is s
   assert.deepEqual(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), ["It is installed: 1.3.0.", ""]);
   assert.deepEqual(kernel.asked("program.install"), [{ program: "shell", seen: 3 }]);
   const [, why] = await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } });
-  assert.match(why ?? "", /^It was not installed\. .* It said: “Failed to fetch package information”$/);
+  assert.match(why ?? "", /^The installation or update failed\. .* and try again\. It said: “Failed to fetch package information”$/);
+  // What failed may have left another version.
+  const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater did not finish.", version: "2.1.337" } });
+  assert.match(left ?? "", /^The installation or update failed\. .* Version 2\.1\.337 is there now\. It said: “Its updater did not finish\.”$/);
   // It is signed in to by its maker's own way, and has a terminal beside that.
   kernel.answers["program.session"] = { opened: { session: "s1" } };
   for (const label of ["Sign in", "Open a terminal"]) {

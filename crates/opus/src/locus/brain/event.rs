@@ -221,7 +221,8 @@ pub(crate) struct Refused {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// Nothing was done.
+    /// It failed. An update may have left another version all the same, which
+    /// `program` says then.
     Plain {
         /// Whether the program said that it needs a sign-in.
         account: Option<SignedOut>,

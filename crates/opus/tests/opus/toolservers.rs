@@ -355,6 +355,10 @@ impl Home {
 
     /// Has `server` be asked again by its person.
     async fn checks(&self, server: &str) -> Value {
+        self.checking(server).await.unwrap()
+    }
+
+    async fn checking(&self, server: &str) -> Result<Value, GateRejection> {
         // By a device of theirs: no session of these tests lasts for days.
         let first = self.opus.clone();
         let who = sanctum::testing::by_device(self.me);
@@ -364,7 +368,7 @@ impl Home {
             |call| Box::pin(async move { ToolserverHandlers::check(&*first, call).await }),
             unrepeatable,
         );
-        serde_json::from_str(answered.await.unwrap().get()).unwrap()
+        Ok(serde_json::from_str(answered.await?.get()).unwrap())
     }
 
     async fn list_by(&self, who: &Caller, args: Value) -> Result<Value, GateRejection> {
@@ -1769,6 +1773,35 @@ async fn of_several_times_a_server_is_asked_at_once_the_last_is_kept() {
     assert_eq!(
         (&stands["state"], &stands["tools"]),
         (&json!("connected"), &json!(1))
+    );
+}
+
+/// It was made another one while it was asked: what stands under its name then
+/// was asked by nobody, and is not said to have been.
+#[tokio::test]
+async fn a_server_that_was_changed_while_it_was_asked_is_not_said_to_be_checked() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    home.offers(json!([tool("get")]));
+    (0..2).for_each(|_| home.hosts.release(HOST));
+    home.round().await;
+    let looked_up = home.hosts.looked_up().len();
+    let changes = async {
+        while home.hosts.looked_up().len() == looked_up {
+            tokio::task::yield_now().await;
+        }
+        let change = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["x"] });
+        home.changes(change).await.unwrap();
+        home.hosts.release(HOST);
+    };
+    let (checked, ()) = tokio::join!(home.checking("github"), changes);
+    assert_eq!(why(checked), (Class::Stale, "server_changed".to_owned()));
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["revision"], &stands["state"]),
+        (&json!(2), &json!("unasked"))
     );
 }
 

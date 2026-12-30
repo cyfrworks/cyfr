@@ -558,13 +558,17 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
 async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
     let home = Home::live().await;
     let [one, model, other] = [1, 2, 3].map(|n: u8| EntryId::mint(1, [n; 10]));
-    let kinds = [CredentialKind::Bundle, CredentialKind::ApiKey];
-    for (entry, kind) in [one, model].into_iter().zip(kinds) {
+    let kinds = [
+        (CredentialKind::Bundle, None),
+        (CredentialKind::ApiKey, Some("x-api-key: {}")),
+    ];
+    for (entry, (kind, placed)) in [one, model].into_iter().zip(kinds) {
         let entry = VaultEntry {
             entry,
             revision: 1,
             name: format!("Its {entry}"),
             destination: destination(),
+            placement: placed.map(Placement::declared),
             disclosable: true,
             live: true,
             entered: 1,
@@ -738,6 +742,7 @@ async fn what_fits_a_card_once_fits_it_as_it_is_given_again() {
             revision: 1,
             name: format!("Key {entry}"),
             destination: destination(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: true,
             live: true,
             entered: 1,

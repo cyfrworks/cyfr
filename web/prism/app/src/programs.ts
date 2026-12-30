@@ -38,7 +38,7 @@ const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = ""
 
 const DID = { installed: "It is installed", updated: "It is up to date now", unchanged: "It was up to date", unknown: "It was done, and the program does not say which version it is" };
 const NOT_DONE = {
-  failed: "It was not installed. See that it may reach its maker's hosts and that its folder has room, and try again.",
+  failed: "The installation or update failed. See that it may reach its maker's hosts and that its folder has room, and try again.",
   signed_out: "It wants to be signed in to first. Press “Sign in”, and try again.",
   unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
 };
@@ -117,7 +117,10 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (!answer) return;
       void again();
       if ("done" in answer) page.feedback(`${DID[answer.done.did]}${answer.done.version ? `: ${answer.done.version}` : ""}.`);
-      else page.say(`${NOT_DONE[answer.not_done.why]}${answer.not_done.says ? ` It said: “${answer.not_done.says}”` : ""}`);
+      else {
+        const { why, says, version } = answer.not_done;
+        page.say([NOT_DONE[why], version && `Version ${version} is there now.`, says && `It said: “${says}”`].filter(Boolean).join(" "));
+      }
     });
     return made;
   };

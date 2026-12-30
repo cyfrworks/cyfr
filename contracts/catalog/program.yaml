@@ -316,7 +316,9 @@ operations:
           # Unknown where it ended well and the program then named no version.
           did: { type: string, enum: [installed, updated, unchanged, unknown] }
           version: { type: string, minLength: 1, maxLength: 128 }
-      # The program did not do it, and this is why, with what it said itself.
+      # The program says that it failed, and why, with its own words. What is in
+      # the folder may be another one by then all the same: `version` is that of
+      # what is there, where it named one.
       not_done:
         type: object
         additionalProperties: false
@@ -324,6 +326,7 @@ operations:
         properties:
           program: { $ref: "#/$defs/Name" }
           why: { type: string, enum: [failed, signed_out, unsupported] }
+          version: { type: string, minLength: 1, maxLength: 128 }
           says: { type: string, maxLength: 1024 }
     comes_to: { done: done, not_done: failed }
     words:

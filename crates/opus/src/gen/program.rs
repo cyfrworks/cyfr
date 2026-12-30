@@ -578,7 +578,17 @@ pub mod program {
             version: Option<String>,
         },
         #[serde(rename = "not_done")]
-        NotDone { program: String, says: String, why: ProgramInstallNotDoneWhy },
+        NotDone {
+            program: String,
+            says: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            version: Option<String>,
+            why: ProgramInstallNotDoneWhy,
+        },
     }
     ::prima::object_only!(ProgramInstallAnswer);
     impl ::std::fmt::Debug for ProgramInstallAnswer {
