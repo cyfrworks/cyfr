@@ -197,26 +197,25 @@ async fn what_a_closed_account_invited_and_shared_ends_with_it() {
     let (her, b) = (person_of(&me), person_of(&him));
     let (_, by_her) = invites(&home, &me).await;
     let (his, by_him) = invites(&home, &him).await;
-    let hers = home.lends(her, WEATHER, json!({ "everyone": {} })).await;
-    let from_him = home.lends(b, WEATHER, json!({ "everyone": {} })).await;
-    assert!(home.enters(b, hers).await.is_ok());
+    let hers = home.lends(her, json!({ "everyone": {} })).await;
+    let from_him = home.lends(b, json!({ "everyone": {} })).await;
+    assert!(home.offered(b, hers).await.is_some());
     let unknown = brings(&home, "no-such-code-was-ever-said").await;
 
     home.directory.close(&alice().identifier);
     testing::follow_all(&home.sanctum).await;
-    let nothing = home.nothing(b).await;
     for is_open in [false, true] {
         if is_open {
             home.directory
                 .serve(&alice().identifier, alice().log.clone());
             home.alice().await;
         }
-        assert_eq!(home.enters(b, hers).await, Err(nothing.clone()));
+        assert_eq!(home.offered(b, hers).await, None);
         assert_eq!(brings(&home, &by_her).await, unknown);
         let wait = waiting_invitations(&home, &him).await;
         assert_eq!(wait, std::slice::from_ref(&his));
     }
-    assert!(home.enters(her, from_him).await.is_ok());
+    assert!(home.offered(her, from_him).await.is_some());
     let people = home.sanctum.people();
     let code = Secret::new(by_him);
     let carol = people.join(signed(&home, &testing::carol()).await, &code);
@@ -231,18 +230,11 @@ async fn a_share_of_one_who_is_signed_in_nowhere_goes_by_their_account() {
     let home = home_of_three(None);
     let me = home.alice().await;
     let b = person_of(&bob_administers(&home, &me).await);
-    let hers = home.lends(person_of(&me), WEATHER, json!({ "everyone": {} }));
-    let hers = hers.await;
+    let hers = home.lends(person_of(&me), json!({ "everyone": {} })).await;
     home.clock.advance_ms(14 * DAY_MS);
-    let nothing = home.nothing(b).await;
     let reads = async |goes_on: bool| {
         testing::follow_all(&home.sanctum).await;
-        let entered = home.enters(b, hers).await;
-        if goes_on {
-            assert!(entered.is_ok());
-        } else {
-            assert_eq!(entered, Err(nothing.clone()));
-        }
+        assert_eq!(home.offered(b, hers).await.is_some(), goes_on);
     };
     reads(true).await;
     home.directory.reachable(false);

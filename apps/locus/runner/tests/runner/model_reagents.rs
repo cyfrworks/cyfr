@@ -27,8 +27,8 @@ const DESCRIBE: &str = "model:chat/chat@1.0.0#describe";
 const MODELS: &str = "model:chat/chat@1.0.0#models";
 
 /// A shipped build's version folder.
-const OPENAI: &str = "seed/entries/local/r/openai/2.0.3";
-const OPENROUTER: &str = "seed/entries/local/r/openrouter/2.0.4";
+const OPENAI: &str = "seed/entries/local/r/openai/2.1.0";
+const OPENROUTER: &str = "seed/entries/local/r/openrouter/2.1.0";
 
 /// The model the stand-in listing names first, with its limits.
 const LISTED: &str = "gpt-5.2";
@@ -154,6 +154,8 @@ fn answered_by(folder: &str, why: &str, document: &Value, fetches: Fetches) -> (
     let manifest: Value =
         serde_json::from_slice(&support::bytes(&format!("{folder}/cyfr-manifest.json")))
             .expect("a manifest");
+    let mut document = document.clone();
+    document["defaults"] = manifest["defaults"].clone();
     let job = Job::new(&format!("{folder}/reagent.wasm"), &document.to_string())
         .bound(manifest["caps"]["limits"].clone());
     let mut service = Service::start();
@@ -697,8 +699,8 @@ fn an_error_whose_message_says_nothing_is_answered_by_its_own_text() {
 fn each_model_reagent_passes_cyfr_s_refusal_on_in_cyfr_s_own_words() {
     for (kind, message, declined_kind) in [
         (
-            "connection_not_granted",
-            "Connect a key for api_key first.",
+            "setup_required",
+            "No credential here fits this request.",
             "secret-denied",
         ),
         (

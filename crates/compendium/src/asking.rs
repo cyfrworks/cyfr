@@ -53,6 +53,7 @@ pub(crate) fn about(
             on,
             entry: Some(entry),
             registry,
+            elsewhere: false,
         },
         facts,
     })

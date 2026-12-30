@@ -182,7 +182,7 @@ Pre-merge CI routes every PR to either the fast lane or the fortress lane based 
 | Lane | Workflow | Covered paths | Target time |
 |---|---|---|---|
 | **Fast** | `fast-product.yml` | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory`, `crates/canvas`, `crates/bridges`, `web/prism/app`, `seed/`, the Aqua, Memory, and `canvas` catalog families and all fragments generated from them, wording, and docs | < 5 min |
-| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/kernel`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, and workflows | Path-gated proofs |
+| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/{kernel,shared}`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, and workflows | Path-gated proofs |
 
 A PR touching both sets runs both lanes. Any unrecognized path defaults to the fortress lane. `crates/canvas` and the `canvas` family are in the fast lane under the same escalations as Aqua (§6.3).
 
@@ -224,7 +224,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 | `emissary` | Cross-caller conformance; route, chat, and link proofs |
 | `cyfrd` | `release-boot`, `compose-proof`, `slice` |
 | `apps/prism/` | `prism-native` (`cargo fmt`, `cargo clippy --locked --workspace --all-targets`, `cargo test --locked --workspace`—including `host_bridge.json`, `system_port.json`, and `shell/build.rs` checking command registration against `Command::ALL`—and `cargo deny`), plus workspace and enterprise checks in the fortress lane |
-| `web/prism/kernel/` | `scripts/prism.sh` (including `host_bridge.json` replay and bundle/ring tests), `scripts/rings.sh` in Chromium, Firefox, and WebKit (on `src/`, `static/`, and `test/`, excluding `src/gen/`), `multi-home-smoke`, `update-proof`, `harness` when `bytes.ts` or `hpke.ts` changes, and `codex` when `static/index.html` changes |
+| `web/prism/{kernel,shared}/` | `scripts/prism.sh` (including `host_bridge.json` replay and bundle/ring tests), `scripts/rings.sh` in Chromium, Firefox, and WebKit (on `src/`, `static/`, and `test/`, excluding `src/gen/`), `multi-home-smoke`, `update-proof`, `harness` when `bytes.ts` or `hpke.ts` changes, and `codex` when `static/index.html` changes |
 | `crates/canvas` or the `canvas` family, once escalated (§6.3) | `crates/canvas` and its direct dependents; `card-proof` and `prism-native` on catalog changes (plus wire-reader suites on authority escalation); `update-proof` on migrations; `slice-proof` in post-merge `full.yml`; multi-user canvas proof *(Not built yet)* |
 | `apps/locus` | Keeper and runner suites, image and VM suites, arm64 build |
 | `apps/codex` | CLI and `cyfr-link` suites (`compose-proof`, `link-proof`, `update-proof`) |

@@ -200,6 +200,11 @@ type updateScenario struct {
 	// composes are the docker-compose.yml each release's scaffold ships,
 	// by version; a release with none ships the repository's.
 	composes map[string]string
+	// caddyfiles are the Caddyfile each release's scaffold ships, by
+	// version: theCaddyfile for a release with none, and none for "".
+	caddyfiles map[string]string
+	// onScaffold runs before the scaffold is written, as the switch begins.
+	onScaffold func()
 }
 
 // The scaffold files the scenarios' release manages: two the project
@@ -216,6 +221,9 @@ var (
 	}
 )
 
+// theCaddyfile is the Caddyfile the scenarios' releases ship and a CYFR of one has.
+const theCaddyfile = "{$CYFR_HOST:localhost} {\n\treverse_proxy unix//run/cyfr-edge/http.sock\n}\n"
+
 // fakeScaffold is the scenarios' scaffold of release v: Write writes
 // newScaffold into the project for real, logging SCAFFOLD WRITE, and File
 // answers the .env.example the scenario gives v.
@@ -230,6 +238,12 @@ func (f fakeScaffold) File(name string) ([]byte, bool) {
 			return []byte(compose), true
 		}
 		return shippedCompose(f.s.t), true
+	}
+	if name == "Caddyfile" {
+		if caddy, ok := f.s.caddyfiles[f.v]; ok {
+			return []byte(caddy), caddy != ""
+		}
+		return []byte(theCaddyfile), true
 	}
 	example, ok := f.s.examples[f.v]
 	if name != ".env.example" || !ok {
@@ -250,6 +264,9 @@ func (f fakeScaffold) Check() error { return nil }
 
 func (f fakeScaffold) Write(overwriteManaged bool) error {
 	f.s.logLine("SCAFFOLD WRITE")
+	if f.s.onScaffold != nil {
+		f.s.onScaffold()
+	}
 	for _, file := range newScaffold {
 		if file.name == f.s.scaffoldFail {
 			return errors.New("no space left on device")
@@ -294,6 +311,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	}
 	write(".env", scenarioEnv, 0600)
 	write("docker-compose.yml", string(compose), 0640)
+	write("Caddyfile", theCaddyfile, 0644)
 	// Set apart from the umask, so the switch is seen to keep the mode.
 	if err := os.Chmod("docker-compose.yml", 0640); err != nil {
 		t.Fatal(err)
@@ -662,6 +680,11 @@ func newRestoreScenario(t *testing.T, compose []byte, env map[string]string, pre
 	if prepare != nil {
 		prepare(s)
 	}
+	// The Caddyfile the scenario starts with is its release's own, which the
+	// update asks nothing about.
+	if data, err := os.ReadFile(filepath.Join(s.project, "Caddyfile")); err == nil {
+		s.caddyfiles = map[string]string{"0.8.0": string(data)}
+	}
 	if out, err := s.run(context.Background()); err != nil {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
@@ -822,11 +845,16 @@ if [ "$1" = compose ]; then
     stop) answer "stop-${1:-all}" ;;
     config)
       [ "$file" = docker-compose.yml ] && [ -f "$d/config-project.out" ] && answer config-project
-      # compose gives cyfrd the restore's bar, so it reaches the answer as .env
-      # sets it.
+      # compose gives cyfrd the restore's bar, so it reaches the answer as the
+      # restore's record says it, or .env where the compose file asks that.
+      bar=/dev/null
+      case "$(< "$file")" in
+        *"path: .cyfr/restore.env"*) bar=.cyfr/restore.env ;;
+        *'CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}'*) bar=.env ;;
+      esac
       # The engine's editor writes the bar bare, or single-quoted when it
       # needs quoting.
-      v="$(sed -n -e "s/^CYFR_RESTORE_INCOMPLETE='\(.*\)'\$/\1/p" -e "t" -e "s/^CYFR_RESTORE_INCOMPLETE=\([^'].*\)\$/\1/p" .env 2>/dev/null | tail -n 1)"
+      v="$(sed -n -e "s/^CYFR_RESTORE_INCOMPLETE='\(.*\)'\$/\1/p" -e "t" -e "s/^CYFR_RESTORE_INCOMPLETE=\([^'].*\)\$/\1/p" "$bar" 2>/dev/null | tail -n 1)"
       if [ -n "$v" ] && [ ! -f "$d/config.nobar" ]; then
         digest "$file"
         printf 'config %s\n' "$sum" >> "$d/state"
@@ -998,12 +1026,12 @@ func (r *restoreScenario) stackWrites() []string {
 	return writes
 }
 
-// barred fails unless .env bars the snapshot's restore and 'cyfr up'
+// barred fails unless the snapshot's restore bars CYFR and 'cyfr up'
 // refuses before any docker call.
 func (r *restoreScenario) barred() {
 	r.t.Helper()
 	if snapshot, ok := restoreBarred(filepath.Join(r.project, ".env")); !ok || snapshot != r.dir {
-		r.t.Errorf(".env bars %q (%v), want the restore of %s barred", snapshot, ok, r.dir)
+		r.t.Errorf("the bar is of %q (%v), want the restore of %s barred", snapshot, ok, r.dir)
 	}
 	calls := len(r.log())
 	err := upCmd.RunE(upCmd, nil)

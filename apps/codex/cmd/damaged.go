@@ -222,9 +222,6 @@ func (r *restorer) saySetAside() {
 
 // startsAgain is what a person does after a restore that put nothing back.
 func (r *restorer) startsAgain() string {
-	if r.barredBy != "" {
-		return "CYFR stays barred from starting until 'cyfr restore " + r.barredBy + "' has put its snapshot back"
-	}
 	if r.aside != "" {
 		return "CYFR does not start on its damaged database: run 'cyfr restore " + r.snap.dir + "' again to put the snapshot back"
 	}

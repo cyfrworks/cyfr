@@ -135,6 +135,26 @@
           }
         },
         "args": { "$ref": "#/$defs/Object" },
+        "message_content": {
+          "description": "The call must contain visible text in words or at least one item in attachments. blank_ranges lists the inclusive Unicode code points that do not count as words.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["words", "attachments", "blank_ranges"],
+          "properties": {
+            "words": { "$ref": "#/$defs/Word" },
+            "attachments": { "$ref": "#/$defs/Word" },
+            "blank_ranges": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "integer", "minimum": 0, "maximum": 1114111 }
+              }
+            }
+          }
+        },
         "answers": {
           "type": "object",
           "minProperties": 1,
@@ -663,13 +683,26 @@
                         "type": "array",
                         "uniqueItems": true,
                         "items": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": ["operation", "kind"],
-                          "properties": {
-                            "operation": { "$ref": "#/$defs/Name" },
-                            "kind": { "enum": ["r", "t", "s"] }
-                          }
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["operation", "kind"],
+                              "properties": {
+                                "operation": { "$ref": "#/$defs/Name" },
+                                "kind": { "enum": ["r", "t", "s"] }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["operation", "elsewhere"],
+                              "properties": {
+                                "operation": { "$ref": "#/$defs/Name" },
+                                "elsewhere": { "const": "sends" }
+                              }
+                            }
+                          ]
                         }
                       }
                     }
