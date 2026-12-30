@@ -506,8 +506,12 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "shared_thread.list":
         return { ok: { threads: { threads: sharedThreads, more: false } } };
-      case "shared_thread.update":
+      case "shared_thread.update": {
+        const held = sharedThreads.find(({ thread }) => thread === args.thread);
+        if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        Object.assign(held, args);
         return { ok: { updated: { thread: args.thread } } };
+      }
       case "thread.stop": {
         if (!turn) return { ok: { idle: {} } };
         const stopped = turn;
