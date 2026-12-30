@@ -2,10 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { text } from "node:stream/consumers";
+import { setTimeout as pause } from "node:timers/promises";
 import { model } from "../../tests/slice-proof/model.mjs";
 import { asked } from "../../tests/slice-proof/asked.mjs";
 import { proof, refused, login, asChannel, cell, confirmed, authority, destination, settle, token, until, work } from "../teller-proof/home.mjs";
@@ -115,18 +117,29 @@ async function exercise(ctx, platform) {
 // The key its turn needs is allowed by its person, whom it told to. Where they
 // deny it, and where they end the script's token meanwhile, no answer comes:
 // it says so, and ends with a code. Whoever reads it takes the first byte, and
-// the rest a while later: an answer longer than a pipe holds comes whole.
+// the rest a while later: an answer longer than a pipe holds comes whole. The
+// pipe is a named one, since what Node gives a child of its own holds more.
 async function script({ alice, cards }) {
-  const file = work + "/ask.mjs";
+  const [file, pipe] = [work + "/ask.mjs", work + "/ask.out"];
   writeFileSync(file, SCRIPT);
+  execFileSync("mkfifo", [pipe]);
+  const slowly = async (from) => {
+    const { bytesRead, buffer } = await from.read(Buffer.alloc(1), 0, 1, null);
+    await pause(1_000);
+    const more = await from.readFile();
+    await from.close();
+    return Buffer.concat([buffer.subarray(0, bytesRead), more]).toString();
+  };
   const { created } = await confirmed(alice, "channel.create", { label: "Script" });
   const asks = async (body, answers) => {
     const from = cards.here;
     const calls = asked.length;
-    const env = { PATH: process.env.PATH, CYFR: cell.home("loopback").origin, TOKEN: created.token };
-    const piped = 'set -o pipefail; "$0" "$1" "$2" | { head -c 1; sleep 1; cat; }';
-    const ran = spawn("bash", ["-c", piped, process.execPath, file, body], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
-    const [out, err, ended] = [text(ran.stdout), text(ran.stderr), once(ran, "close")];
+    const env = { CYFR: cell.home("loopback").origin, TOKEN: created.token };
+    // Each end opens once the other does.
+    const [reads, writes] = await Promise.all([open(pipe, "r"), open(pipe, "w")]);
+    const ran = spawn(process.execPath, [file, body], { env, stdio: ["ignore", writes.fd, "pipe"], timeout: 90_000 });
+    await writes.close();
+    const [out, err, ended] = [slowly(reads), text(ran.stderr), once(ran, "close")];
     const card = await cards.until((it) => it.line === "credential" && it.state === "open" ? it : undefined, { from });
     await answers(card);
     const [status] = await ended;

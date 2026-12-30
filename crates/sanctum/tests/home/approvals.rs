@@ -78,6 +78,7 @@ fn about(on: &str, exactly: &str) -> About {
             on: on.to_owned(),
             entry: EntryRef::parse(on).ok(),
             registry: None,
+            elsewhere: false,
         },
         facts: vec![Fact {
             label: "Version".to_owned(),
@@ -97,6 +98,7 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
                 address: address.to_owned(),
                 credential: Some(EntryId::parse(entry).unwrap()),
             }),
+            elsewhere: false,
         },
         ..about(on, exactly)
     }
@@ -458,6 +460,7 @@ async fn a_scroll_is_let_on_by_no_answer_for_good() {
             on: "a pack".to_owned(),
             entry: None,
             registry: None,
+            elsewhere: false,
         },
         ..about("r:local.pack", "1.0.0")
     };
@@ -507,6 +510,7 @@ async fn an_entry_that_is_removed_takes_what_was_allowed_of_it_with_it() {
             on: format!("mornings, starting {entry}"),
             entry: EntryRef::parse(entry).ok(),
             registry: None,
+            elsewhere: false,
         },
         ..about(entry, "each morning")
     };
@@ -627,6 +631,7 @@ async fn what_asks_nobody_raises_no_card() {
             on: on.to_owned(),
             entry: EntryRef::parse(on).ok(),
             registry: None,
+            elsewhere: false,
         },
         facts: Vec::new(),
     };
@@ -702,6 +707,20 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
     let mine = home.calls::<Fetch>(&me).await;
     assert_eq!(home.goes_out(&mine, KEY).await, Ok(()));
 
+    // Replaced after it was let out, it is another: what is on its way asks
+    // for nothing more with it.
+    home.stores(&me, a_key("ghcr", "registry", KEY, 2)).await;
+    let changed = || Err("revision_not_next".to_owned());
+    assert_eq!(home.goes_out(&call, KEY).await, changed());
+    // And a yes that was not used yet is asked for anew.
+    let card = home.does(&next, what(KEY)).await.card();
+    answer(home.says(&me, card, "allow_once").await);
+    home.stores(&me, a_key("ghcr", "registry", KEY, 3)).await;
+    let again = home.does(&next, what(KEY)).await.card();
+    assert_ne!(again, card);
+    answer(home.says(&me, again, "allow_once").await);
+    assert_eq!(home.does(&next, what(KEY)).await, Came::Done);
+
     // Allowed for good, it is so of that registry with that credential.
     let card = home.does(&next, what(KEY)).await.card();
     answer(home.says(&me, card, "allow_always").await);
@@ -743,6 +762,7 @@ async fn a_registrys_standing_answers_say_what_goes_with_each() {
                 address: at.clone(),
                 credential: None,
             }),
+            elsewhere: false,
         },
         ..about(&on, "2.0.4")
     };

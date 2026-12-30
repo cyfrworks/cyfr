@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
 use arca::{FileStanding, Lane, LeaseKeeper, Quota};
+use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
-use compendium::{Compendium, Shipped};
+use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
 use opus::ports::LocusDial;
 pub use opus::testkit::locus::runtime::Runtime;
@@ -25,7 +26,7 @@ use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Seq};
+use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
     Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Outside, Parts, alice,
@@ -75,10 +76,12 @@ pub fn seed() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed")
 }
 
-/// A run's fence as the Gate asks for it, as a home wires it. Every turn is
-/// under way, in one thread.
-pub struct RunFences;
+/// The fence of a run or a turn as the Gate asks for it, as a home wires it: a
+/// run's is Opus's to say, and a turn's a test's.
+#[derive(Default)]
+pub struct RunFences(pub sanctum::testing::Fences);
 
+/// The thread that every turn a test begins is in.
 pub fn thread_of_turns() -> prima::ThreadId {
     prima::ThreadId::mint(1, [6; 10])
 }
@@ -93,19 +96,29 @@ impl sanctum::ExecutionFences for RunFences {
             sanctum::Execution::Run { run, attempt } => {
                 opus::ports::Fences.holds(rows, run, attempt)
             }
-            sanctum::Execution::Turn { .. } => Ok(true),
+            sanctum::Execution::Turn { .. } => self.0.holds(rows, execution),
+        }
+    }
+
+    fn read_scopes(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        match execution {
+            sanctum::Execution::Run { run, attempt } => {
+                opus::ports::Fences.read_scopes(rows, run, attempt)
+            }
+            sanctum::Execution::Turn { .. } => self.0.read_scopes(rows, execution),
         }
     }
 
     fn place(
         &self,
-        _: &arca::AthanorRead<'_, '_>,
+        rows: &arca::AthanorRead<'_, '_>,
         execution: sanctum::Execution,
     ) -> Result<Option<sanctum::Place>, Refusal> {
-        Ok(match execution {
-            sanctum::Execution::Run { .. } => None,
-            sanctum::Execution::Turn { .. } => Some(sanctum::Place::new(thread_of_turns(), None)),
-        })
+        self.0.place(rows, execution)
     }
 }
 
@@ -221,6 +234,8 @@ pub struct Home {
     pub hosts: Hosts,
     /// Who the Gate of this opening lets in.
     pub rights: sanctum::testing::Rights,
+    /// The turns of its people that go on, and what each has read.
+    pub turns: sanctum::testing::Fences,
     /// The files its people have, which its runs reach.
     pub papers: Papers,
     /// Opus as a home opens it, whose runs reach the files it keeps itself.
@@ -304,6 +319,17 @@ impl Home {
         (home, browser.expect("its person signed in"))
     }
 
+    /// The turn `turn` of its first person's is under way from here on, in
+    /// `thread_of_turns`, and has read their own athanor.
+    pub fn begins(&self, turn: prima::TurnId) -> sanctum::Execution {
+        let fence = prima::Generation::FIRST;
+        let step = sanctum::Execution::Turn { turn, fence };
+        let place = sanctum::Place::new(thread_of_turns(), None);
+        self.turns.open(self.me, step);
+        self.turns.acts_at(self.me, step, place);
+        step
+    }
+
     /// Lets the home go, for whoever opens it next.
     pub async fn closes(self) {
         let lease = self.lease.expect("the home is in a folder");
@@ -319,14 +345,17 @@ impl Home {
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
         let servers = Servers::default();
+        let turns = sanctum::testing::Fences::default();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
-            catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
+            catalog: opus::ops::declare(compendium::ops::declare(sanctum::ops::declare(
+                Catalog::default(),
+            ))),
             custody: teller,
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
-            fences: Arc::new(RunFences),
+            fences: Arc::new(RunFences(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
@@ -393,6 +422,7 @@ impl Home {
             custody,
             hosts,
             rights,
+            turns,
             papers,
             bare,
             servers,
@@ -475,6 +505,16 @@ impl Home {
         read.await.unwrap()
     }
 
+    /// The changed default that every credential of `run` goes by.
+    pub async fn moved(&self, run: RunId) -> Option<String> {
+        let (opus, athanor) = (self.opus.clone(), self.athanor);
+        let read = self.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            opus.runs().moved(&tx.athanor(&grant), run)
+        });
+        read.await.unwrap()
+    }
+
     /// Every event the run has said.
     pub async fn events(&self, run: RunId) -> Vec<Value> {
         let (opus, athanor) = (self.opus.clone(), self.athanor);
@@ -550,22 +590,60 @@ impl Home {
 
     /// The same at the version named.
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
-        let root = Folder::new();
-        let version = root.join("entries/local/r").join(name).join(number);
-        std::fs::create_dir_all(&version).unwrap();
-        let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
-        let said = declares.as_object().unwrap().clone();
-        manifest.as_object_mut().unwrap().extend(said);
-        std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
-        // It is a component that does nothing, and its WIT says so.
-        std::fs::write(version.join("reagent.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
-        std::fs::create_dir_all(version.join("wit")).unwrap();
-        let wit = "package local:empty;\nworld empty {}\n";
-        std::fs::write(version.join("wit/world.wit"), wit).unwrap();
-        let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
-        let shipped = [Shipped::read(&root, &entry).unwrap()];
+        // A component that does nothing, and its WIT says so.
+        let nothing = b"\0asm\x0d\0\x01\0";
+        let shipped = [shipped(name, number, declares, nothing)];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
+    }
+
+    /// `r:local.<name>:1.0.0` is removed, and another is made by its name.
+    pub async fn makes_anew(&self, name: &str, declares: serde_json::Value, bytes: &[u8]) {
+        let made = shipped(name, "1.0.0", declares, bytes);
+        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made);
+        made.await.unwrap();
+    }
+
+    /// A turn that had read `sources` made `changes` of the entry's defaults.
+    pub async fn changed_from(&self, entry: &str, changes: serde_json::Value, sources: &[ScopeId]) {
+        let entry = prima::EntryRef::parse(entry).unwrap();
+        let sources = sources.iter().copied().collect();
+        let changes = changes.to_string();
+        let of = (&self.compendium, self.athanor);
+        let changed = compendium::testkit::changed(of.0, of.1, &entry, &changes, sources);
+        changed.await.unwrap();
+    }
+
+    /// `entry.activate` by the home's first person, who makes `changes` of the
+    /// version's defaults.
+    pub async fn changes(&self, entry: &str, changes: serde_json::Value) {
+        let args = json!({ "entry": entry, "changes": changes });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryActivate>(&person(self.me), call).await;
+        let activated = self.compendium.entries().activate(call.unwrap()).await;
+        assert!(matches!(activated.unwrap(), Acted::Done(_)));
+    }
+
+    /// `entry.remove` by the home's first person.
+    pub async fn removes(&self, entry: &str) {
+        let args = json!({ "entry": entry });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryRemove>(&person(self.me), call).await;
+        let removed = self.compendium.entries().remove(call.unwrap()).await;
+        assert!(matches!(removed.unwrap(), Acted::Done(_)));
+    }
+
+    /// `entry.deactivate` by the home's first person.
+    pub async fn switches_off(&self, entry: &str) {
+        let args = json!({ "entry": entry });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryDeactivate>(&person(self.me), call).await;
+        let entries = self.compendium.entries();
+        let off = entries.deactivate(call.unwrap()).await;
+        assert!(matches!(off.unwrap(), Acted::Done(_)));
     }
 
     /// Stores `r:local.<name>:1.0.0` of this `manifest` in its first person's
@@ -616,6 +694,24 @@ impl Home {
         });
         stopped.await.unwrap();
     }
+}
+
+/// `r:local.<name>` at `number`, of these bytes, whose manifest says
+/// `declares` beside its name.
+fn shipped(name: &str, number: &str, declares: serde_json::Value, bytes: &[u8]) -> Shipped {
+    let root = Folder::new();
+    let version = root.join("entries/local/r").join(name).join(number);
+    std::fs::create_dir_all(&version).unwrap();
+    let mut manifest = json!({ "name": name, "publisher": "local", "version": number });
+    let said = declares.as_object().unwrap().clone();
+    manifest.as_object_mut().unwrap().extend(said);
+    std::fs::write(version.join("cyfr-manifest.json"), manifest.to_string()).unwrap();
+    std::fs::write(version.join("reagent.wasm"), bytes).unwrap();
+    std::fs::create_dir_all(version.join("wit")).unwrap();
+    let wit = "package local:empty;\nworld empty {}\n";
+    std::fs::write(version.join("wit/world.wit"), wit).unwrap();
+    let entry = prima::EntryRef::parse(&format!("r:local.{name}:{number}")).unwrap();
+    Shipped::read(&root, &entry).unwrap()
 }
 
 /// What the operator said of egress: these hosts are private ones it

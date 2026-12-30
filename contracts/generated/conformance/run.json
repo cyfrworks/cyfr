@@ -20,6 +20,7 @@
           },
           "most": {
             "run": {
+              "changes": {},
               "input": {
                 "$repeat": [
                   "a",

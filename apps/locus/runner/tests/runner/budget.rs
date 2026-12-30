@@ -157,6 +157,10 @@ fn the_share_holds_twelve_children_two_reads_and_the_examples_that_fit() {
     // (`runner_relay.json`, which the switch's wires bring).
     let fetch = budget::fetch_room(1024) + budget::HEAD_BYTES + 1024 * 1024;
     assert_eq!(at_once(child), 12);
+    // What admits a small child has its output's room, and one whose input is
+    // larger as its admission carries it has what that takes.
+    assert_eq!(budget::child_room(512), budget::CHILD_ANSWER_BYTES);
+    assert!(budget::child_room(2 * 1024 * 1024) > 2 * 1024 * 1024 * 4 / 3);
     assert_eq!(at_once(read), 2);
     assert_eq!(at_once(tool), 2);
     // Examples that fit together, and one that does not: a

@@ -59,6 +59,8 @@ interface api {
         child(child),
         tool(tuple<string, string, string>),
         sleep(u64),
+        /// Every variable of the environment, as `name=value`.
+        environment,
         /// Grow the guest's linear memory to the engine's ceiling and keep
         /// every page of it touched until the run ends, so many bytes of it
         /// left free to the probe's allocator for the answers that follow;
