@@ -65,11 +65,7 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: &rust-release |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+        uses: ./.github/actions/rust
 
       # The two programs as main built them from these sources: Cargo's cache is
       # read, which takes over a minute, only where they have to be built.
@@ -83,23 +79,13 @@ jobs:
             target/debug/workspace-check
           key: v2-lane-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
 
-      # What the workspace depends on, as main built it of this lockfile with
-      # this release of Rust, or else of another: a change of either builds again
-      # what it changes alone. main takes no other's, since what it leaves would
-      # then hold both.
+      # main takes no other's, since it leaves what it builds.
       - &tools-cargo
         name: Set out Cargo's cache
         if: steps.tools.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: &cargo-cached
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
-          restore-keys: |
-            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
-            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-', runner.os) || '' }}
+        uses: ./.github/actions/cargo-cache
+        with: &cargo-exact
+          exact: ${{ github.ref == 'refs/heads/main' }}
 
       - &tools-built
         name: Compile contracts-gen and workspace-check
@@ -205,13 +191,13 @@ jobs:
 
       - name: Set up the Rust release rust-toolchain.toml names
         if: needs.classify.outputs.packages != ''
-        run: *rust-release
+        uses: ./.github/actions/rust
 
       - name: Set out Cargo's cache
         id: cache
         if: needs.classify.outputs.packages != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *cargo-cached
+        uses: ./.github/actions/cargo-cache
+        with: *cargo-exact
 
       # main's run builds every crate but the runner, which its suite builds by
       # itself (scripts/runner.sh), and so the cache it leaves is of all they
