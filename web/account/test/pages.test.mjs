@@ -2505,7 +2505,7 @@ describe("ways on", () => {
     const choose = page.match(/<section id="choose" hidden>[\s\S]*?<\/section>/)[0]
     assert.match(choose, /<h1 id="name-title">What should we call you\?<\/h1>/)
     assert.match(choose, /<span>@<\/span><input id="name" type="text" aria-labelledby="name-title"/)
-    assert.match(choose, /One name for every CYFR\. It's yours for life\./)
+    assert.match(choose, /One name for every CYFR, and nobody else gets it\./)
     assert.match(choose, /id="create">That's me<\/button>/)
     assert.match(page.match(/<section id="resume" hidden>[\s\S]*?<\/section>/)[0], /<h1>Finish getting your @name<\/h1>/)
     assert.doesNotMatch(page, /\b(?:creat(?:e|ing)|mak(?:e|ing)) (?:an|your|the) account|\bhandles?\b/i)
