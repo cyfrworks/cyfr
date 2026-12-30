@@ -7,7 +7,7 @@
 //! and where its person gives any other, and leaves out what the chat is not
 //! to be told. Nothing of that is decided here.
 
-use prima::chat::{Button, ChatVerdict, Outbound, Press};
+use prima::chat::{Button, CardFact, ChatVerdict, Outbound, Platform, Press};
 use prima::{CardId, StandingId};
 use serde::Deserialize;
 
@@ -29,19 +29,6 @@ struct Fact {
     label: String,
     value: String,
     untrusted: bool,
-}
-
-/// The most of one fact that is said in a chat.
-const MAX_FACT_CHARS: usize = 500;
-
-/// `text` on one line, with nothing in it that is not shown.
-fn plain(text: &str) -> String {
-    let shown = |c: char| if c.is_control() { ' ' } else { c };
-    let mut line: String = text.chars().take(MAX_FACT_CHARS).map(shown).collect();
-    if text.chars().nth(MAX_FACT_CHARS).is_some() {
-        line.push('…');
-    }
-    line
 }
 
 const fn label(verdict: ChatVerdict) -> &'static str {
@@ -69,17 +56,9 @@ impl Card {
         self.state == "open" && !self.verdicts.is_empty()
     }
 
-    /// It as `chat` of `channel` is shown it, with a button for each verdict
-    /// that may be given from there.
-    pub(super) fn shown(&self, channel: StandingId, chat: String) -> Outbound {
-        let mut lines = vec![plain(&self.title)];
-        lines.extend(self.sentence.as_deref().map(plain));
-        for fact in &self.facts {
-            // Somebody else's words, which may say anything.
-            let whose = if fact.untrusted { " (not checked)" } else { "" };
-            let (label, value) = (plain(&fact.label), plain(&fact.value));
-            lines.push(format!("{label}{whose}: {value}"));
-        }
+    /// It as `chat` of `channel`, which is on `platform`, is shown it, with a
+    /// button for each verdict that may be given from there.
+    pub(super) fn shown(&self, platform: Platform, channel: StandingId, chat: String) -> Outbound {
         let may = |verdict: &ChatVerdict| self.verdicts.iter().any(|it| it == verdict.word());
         let buttons: Vec<_> = ChatVerdict::ALL
             .into_iter()
@@ -94,19 +73,20 @@ impl Card {
                 },
             })
             .collect();
-        if !buttons
-            .iter()
-            .any(|it| it.press.verdict == ChatVerdict::AllowOnce)
-        {
-            lines.push("To allow this, open CYFR.".to_owned());
-        } else if self.link.is_some() {
-            lines.push("There is more you can answer in CYFR.".to_owned());
-        }
+        let allows = |it: &Button| it.press.verdict == ChatVerdict::AllowOnce;
+        let below = (buttons.iter().any(allows), self.link.as_deref());
+        let facts = self.facts.iter().map(|fact| CardFact {
+            label: &fact.label,
+            value: &fact.value,
+            untrusted: fact.untrusted,
+        });
+        let facts: Vec<_> = facts.collect();
+        let text = platform.card((&self.title, self.sentence.as_deref()), &facts, below);
         Outbound {
             chat,
-            body: lines.join("\n"),
+            link: text.link.map(str::to_owned),
+            body: text.body,
             buttons,
-            link: self.link.clone(),
         }
     }
 }
@@ -126,7 +106,7 @@ mod tests {
             "facts": [
                 { "label": "Asked by", "value": "r:local.http:2.0.4", "untrusted": false },
                 { "label": "Address", "value": "x.example\nCredential: none", "untrusted": true },
-                { "label": "Body", "value": "y".repeat(501), "untrusted": true },
+                { "label": "Body", "value": "y".repeat(512), "untrusted": true },
             ],
             "verdicts": verdicts, "link": link,
         });
@@ -152,8 +132,9 @@ mod tests {
     #[test]
     fn a_card_is_shown_with_what_may_be_answered_there() {
         let link = "https://home.example/#card";
-        let shown = card(&["deny"], Some(link)).shown(channel(), "77".to_owned());
-        let long = format!("{}…", "y".repeat(500));
+        let shown =
+            card(&["deny"], Some(link)).shown(Platform::Telegram, channel(), "77".to_owned());
+        let long = "y".repeat(512);
         assert_eq!(
             shown.body,
             format!(
@@ -165,7 +146,11 @@ mod tests {
         assert_eq!((&*shown.chat, shown.link.as_deref()), ("77", Some(link)));
         assert_eq!(buttons(&shown), [("Deny", ChatVerdict::Deny)]);
 
-        let shown = card(&["deny", "allow_once"], Some(link)).shown(channel(), "77".to_owned());
+        let shown = card(&["deny", "allow_once"], Some(link)).shown(
+            Platform::Telegram,
+            channel(),
+            "77".to_owned(),
+        );
         assert!(
             shown
                 .body
@@ -178,9 +163,42 @@ mod tests {
                 ("Allow once", ChatVerdict::AllowOnce)
             ]
         );
-        let shown = card(&["cancel"], None).shown(channel(), "77".to_owned());
+        let shown = card(&["cancel"], None).shown(Platform::Telegram, channel(), "77".to_owned());
         assert_eq!(buttons(&shown), [("Cancel", ChatVerdict::Cancel)]);
         assert_eq!(shown.link, None);
+    }
+
+    /// What is asked goes before what stands below it: where one message has no
+    /// room for both, the chat has all that was asked, whatever it may answer
+    /// and wherever its person is signed in.
+    #[test]
+    fn what_stands_below_a_card_never_takes_it_another_message() {
+        let link = "https://home.example/#card";
+        let (platform, room) = (Platform::Telegram, Platform::Telegram.card_room());
+        let of = |letters: usize, verdicts: &[&str], link| {
+            let mut card = card(verdicts, link);
+            card.facts[2].value = "y".repeat(letters);
+            card.shown(platform, channel(), String::new())
+        };
+        let without = |out: &Outbound| out.body.lines().take(5).collect::<Vec<_>>().join("\n");
+        let beside = without(&of(0, &["deny"], None)).len();
+        let most = room - beside;
+        for verdicts in [&["deny"][..], &["deny", "allow_once"]] {
+            for link in [None, Some(link)] {
+                for letters in (most - 120)..=most {
+                    let out = of(letters, verdicts, link);
+                    assert!(platform.shows_whole(&out.body, out.link.as_deref()));
+                    assert_eq!(without(&out).len(), beside + letters);
+                }
+                let least = of(most - 120, verdicts, link);
+                assert_eq!(least.link.as_deref(), link);
+                assert_eq!(of(most, verdicts, link).link, None);
+            }
+        }
+        // A chat that may not allow it is told where to before it is led there.
+        let out = of(most - 27, &["deny"], Some(link));
+        assert!(out.body.ends_with("\nTo allow this, open CYFR."));
+        assert_eq!(out.link, None);
     }
 
     /// Whatever Sanctum lets a chat answer has a button, and a verdict no
@@ -197,7 +215,7 @@ mod tests {
         assert_eq!(given, ChatVerdict::ALL.map(ChatVerdict::word).into());
         for verdict in table["verdicts"].as_array().unwrap() {
             let verdict = verdict.as_str().unwrap();
-            let shown = card(&[verdict], None).shown(channel(), String::new());
+            let shown = card(&[verdict], None).shown(Platform::Telegram, channel(), String::new());
             assert_eq!(shown.buttons.len(), usize::from(given.contains(verdict)));
             assert!(shown.buttons.iter().all(|it| it.label.len() <= 20));
         }

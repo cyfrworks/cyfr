@@ -11,6 +11,16 @@ pub(super) mod crew {
         let owner: Arc<dyn ::aqua::ops::CrewHandlers> = owners.aqua.clone();
         table
             .operation::<
+                ::aqua::ops::CrewInspect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.inspect(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::aqua::ops::CrewList,
             >({
                 let owner = owner.clone();
@@ -32,6 +42,7 @@ pub(super) mod crew {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::aqua::ops::CrewInspect>().await;
         held.operation::<::aqua::ops::CrewList>().await;
         held.operation::<::aqua::ops::CrewSet>().await;
     }

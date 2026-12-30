@@ -18,6 +18,7 @@ use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, R
 use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
+use super::brain::NO_BRAIN;
 use super::held::{Asked, Held, Holds, Live, New, Wanted, lock};
 use super::resume::nonce;
 use super::rows::{self, Opens, Program, Session};
@@ -108,6 +109,17 @@ where
     Arc::new(enter)
 }
 
+pub(super) const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_changed"),
+    "The program was changed meanwhile. Look at it again.",
+);
+pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_keeps_no_folder"),
+    "The program keeps no folder: what it writes is gone as each session ends. Change it to keep one first.",
+);
+
 /// Whose the session is, and what it goes on as.
 fn claimed(live: &Live) -> (PersonId, Execution) {
     let claim = Execution::Run {
@@ -132,10 +144,38 @@ pub(super) struct Wants {
     /// Who answers for it, and what of theirs it is started by.
     pub(super) person: PersonId,
     pub(super) standing: Option<StandingId>,
-    /// Whether it is for looking after the program: its terminal, where its
-    /// person finds out what is wrong with it, and its own updater. However
-    /// often the program ended badly, these are not held back.
-    pub(super) repairs: bool,
+    pub(super) does: Does,
+}
+
+/// What a session is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Does {
+    /// What its person has the program for.
+    Work,
+    /// Its terminal, where its person finds out what is wrong with it.
+    Terminal,
+    /// Installs the program, as it was at this revision, in the folder it
+    /// keeps. Nothing else of its person's is there, and it is shown nothing of
+    /// their vault: what installs a program is its maker's, not the program they
+    /// signed for.
+    Install(u64),
+    /// Signs its person in to the program, as it was at this revision, at a
+    /// terminal of it: that stays in the folder it keeps.
+    SignIn(u64),
+}
+
+impl Program {
+    /// Whether it is the program that its person saw at the revision `seen`,
+    /// and one for thinking that keeps what it is installed as and signed in to.
+    pub(super) fn is_kept_as(&self, seen: u64) -> Result<(), Refusal> {
+        if self.way != Some(Way::Brain) {
+            return Err(NO_BRAIN);
+        }
+        if self.revision != seen {
+            return Err(CHANGED_SINCE);
+        }
+        self.definition.is_kept().then_some(()).ok_or(KEEPS_NOTHING)
+    }
 }
 
 /// The refusal of whatever is asked of a session that ended so.
@@ -348,9 +388,13 @@ impl Opus {
                 }
             }
             let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
+            if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
+                program.is_kept_as(seen)?;
+            }
             has_room(&rows, &program, wants.way)?;
+            // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)
-                && !wants.repairs
+                && wants.does == Does::Work
             {
                 return Err(held_back(program.faults, wait));
             }
@@ -368,6 +412,7 @@ impl Opus {
             };
             rows::add_session(&rows, &new)?;
             rows.signal(PROGRAMS_CHANGED);
+            let apart = matches!(wants.does, Does::Install(_));
             let live = Arc::new(Live::new(New {
                 id,
                 athanor: owner.athanor(),
@@ -375,12 +420,13 @@ impl Opus {
                 server: program.server,
                 epoch: program.epoch,
                 way: wants.way,
-                is_shown: program.definition.shown().next().is_some(),
-                loads_packs: program.definition.wire(program.way).packs,
+                is_shown: !apart && program.definition.shown().next().is_some(),
+                loads_packs: !apart && program.definition.wire(program.way).packs,
+                apart,
                 // At its terminal it is its person's to sign in.
                 asks: match wants.way {
-                    Way::Brain => program.definition.keys.clone(),
-                    Way::Terminal | Way::Mcp => Vec::new(),
+                    Way::Brain if !apart => program.definition.keys.clone(),
+                    Way::Brain | Way::Terminal | Way::Mcp => Vec::new(),
                 },
                 folder: program.folder,
                 process_key: key,
@@ -436,6 +482,7 @@ impl Opus {
                         argv: live.argv.clone(),
                         size: live.size,
                         packs,
+                        apart: live.apart,
                         nonce: nonce.clone(),
                     };
                     let opened = backends.open(&asked.owner.of, open).await;
@@ -455,13 +502,13 @@ impl Opus {
                 // Another start of the service never heard of it, and it was
                 // asked of no earlier one: it is made ready anew.
                 Err(Undone::Refused(refused)) if is_first && refused.code == Code::StaleBoot => {
-                    self.restarted(&asked.owner.of.boot);
+                    self.restarted(&locus, &asked.owner.of.boot);
                     *lock(&live.asked) = None;
                 }
                 Err(Undone::Refused(refused)) => {
                     let ended = over_by(refused.code);
                     if refused.code == Code::StaleBoot {
-                        self.restarted(&asked.owner.of.boot);
+                        self.restarted(&locus, &asked.owner.of.boot);
                     }
                     let refusal = ended.as_ref().map(|ended| over(Some(ended)));
                     let ended = ended.unwrap_or_else(|| Over::refused(refused.code.name()));
@@ -479,7 +526,7 @@ impl Opus {
         for _ in 0..TRIES {
             let locus = self.programs_at(live.athanor).await?;
             let greeting = self.greeted(&locus).await?;
-            let Some(owner) = self.synced(live, &greeting).await? else {
+            let Some(owner) = self.synced(live, &locus, &greeting).await? else {
                 continue;
             };
             let lifetime = Lifetime::new(&greeting.boot, random()?);
@@ -585,8 +632,9 @@ impl Opus {
         };
         if refused.code == Code::StaleBoot
             && let Some(asked) = live.asked()
+            && let Ok(locus) = self.loci.programs_now(live.athanor)
         {
-            self.restarted(&asked.owner.of.boot);
+            self.restarted(&locus, &asked.owner.of.boot);
         }
         self.ends(live, ended).await;
         over(live.over())
