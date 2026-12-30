@@ -39,22 +39,36 @@ function storedOf(ground: Ground, page: Page): Stored {
   let all: readonly Listed[] = [];
   let reads: Promise<void> | undefined;
   const lists = new Map<Choices, () => Choice[]>();
-  const offers = (choices: Choices, now: () => Choice[]) => void choices.offer((reads as Promise<void>).then(() => now));
-  const read = () => (reads = listed(ground).then((now) => void (all = now)));
+  const read = () => (reads ??= listed(ground).then((now) => void (all = now)).catch((error: unknown) => {
+    // Whoever asks after it could not be read has it read once more.
+    reads = undefined;
+    throw error;
+  }));
+  const offers = (choices: Choices, now: () => Choice[]) => void choices.offer(read().then(() => now));
   const again = async () => {
+    reads = undefined;
     await read().catch(() => {});
     for (const [choices, now] of lists) if (choices.known) choices.anew(); else offers(choices, now);
+  };
+  /** What is stored is signed for in the kernel's own dialog, which says nothing here: it is there once its person is back. */
+  const adds = async () => {
+    await fills(page, () => ground.kernel.form("secret_form"), again);
+    const before = all.length;
+    const back = async () => {
+      await again();
+      if (all.length !== before || !page.element.isConnected) globalThis.removeEventListener("focus", back);
+    };
+    globalThis.addEventListener("focus", back);
   };
   return {
     kindOf: (entry) => all.find((one) => one.entry === entry)?.kind,
     picks(fits, lacks, stood) {
       const choices = new Choices("None fits");
       const now = () => fitting(all, fits, stood);
-      if (!reads) void read().catch(() => {});
       lists.set(choices, now);
       offers(choices, now);
-      const adds = button("Add a credential", () => fills(page, () => ground.kernel.form("secret_form"), again));
-      return { choices, follows: () => choices.anew(), lacks: () => (fitting(all, fits).length === 0 ? [lacks(), " ", adds] : undefined) };
+      const add = button("Add a credential", adds);
+      return { choices, follows: () => choices.anew(), lacks: () => (fitting(all, fits).length === 0 ? [lacks(), " Signing for a new one may close this form, so store it first. ", add] : undefined) };
     },
   };
 }
@@ -65,7 +79,7 @@ const variables = (stored: Stored): Column[] => [
   { name: "name", label: "Variable", like: "NAME" },
   { name: "kind", label: "What it is", options: [["text", "A text"], ["entry", "A credential"]] },
   { name: "text", label: "Text", like: "a text", long: true, has: ({ kind }) => kind === "text" },
-  { name: "entry", label: "Credential", pick: (_, { entry }) => stored.picks(isShown, () => "You have no credential that code may see. Store one, and choose there that code may see it.", entry), has: ({ kind }) => kind === "entry" },
+  { name: "entry", label: "Credential", pick: (_, { entry }) => stored.picks(isShown, () => "You have no credential that code may see. Choose that as you store one.", entry), has: ({ kind }) => kind === "entry" },
   { name: "field", label: "Which of a bundle's", like: "a bundle's field", has: ({ kind, entry = "", field }) => kind === "entry" && (!!field || stored.kindOf(entry) === "bundle") },
 ];
 const keys = (stored: Stored, command: () => string): Column[] => [
@@ -86,7 +100,7 @@ const keys = (stored: Stored, command: () => string): Column[] => [
       };
       const lacks = () => {
         const { placement, host } = asked();
-        return `You have no credential that is sent to ${host ?? "that address"} as ${placement}. Store one that is.`;
+        return `You have no credential that is sent to ${host ?? "that address"} as ${placement}.`;
       };
       return stored.picks(fits, lacks, entry);
     },

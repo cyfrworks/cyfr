@@ -391,7 +391,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
         const { provider } = args;
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), ...(placement ? { placement } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
       case "vault.providers":

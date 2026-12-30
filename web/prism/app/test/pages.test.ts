@@ -29,7 +29,7 @@ import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, page, settle } from "./page.ts";
+import { Page, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -930,13 +930,18 @@ test("where no credential fits, what is missing is said, and one that is stored 
   const adding = form(made, "Add this program");
   const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
   const [variable] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "KEY", "What it is": "A credential" }])) as [Page];
-  assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. Store one that is\./);
+  assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. Signing for a new one may close this form/);
   assert.match(variable.textContent, /You have no credential that code may see\./);
   // Another address is another place it has to go to.
   await says(key, "Its address", "https://grok.example/v1");
   assert.match(key.textContent, /sent to grok\.example as/);
-  kernel.answers["vault.list"] = vault(VAULT);
+  // It is signed for after the form that asks for it is over, and is there once its person is back.
+  kernel.comes = { state: "signing" };
   key.button("Add a credential").click();
+  await turns();
+  assert.deepEqual(offeredIn(key, "Credential"), ["None fits"]);
+  kernel.answers["vault.list"] = vault(VAULT);
+  happens("focus");
   await turns();
   assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "gateway, sent to *.example"]);
   assert.deepEqual(offeredIn(variable, "Credential"), ["Choose one", "weather, sent to api.weather.example", "passwords"]);
@@ -971,14 +976,14 @@ test("a credential that a program was given stays as its form is opened, also wh
     folder: { scratch: {} },
   };
   const { made, kernel, end } = await programming(() => is);
-  for (const answer of [vault(VAULT), refusal("busy", "Not now.", "unavailable")]) {
+  // Nor is it lost where the list could not be read, which is read once more by the next form.
+  for (const answer of [refusal("busy", "Not now.", "unavailable"), vault(VAULT)]) {
     kernel.answers["vault.list"] = answer;
     made.button("Change").click();
     await turns();
     await fill(made, "Change shell", { Command: "cyfr-codex codex" });
     assert.deepEqual(kernel.asked("program.update").at(-1), { program: "shell", seen: 7, ...is });
   }
-  kernel.answers["vault.list"] = vault(VAULT);
   made.button("Change").click();
   await turns();
   const [variable, key, gone] = form(made, "Change shell").classed("filled-row") as [Page, Page, Page];
