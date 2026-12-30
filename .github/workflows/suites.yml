@@ -4,14 +4,27 @@
 name: Suites
 
 # The checks that take longer than a pull request waits for, each defined
-# here once. kernel-fortress.yml calls it with those a change needs, and
-# full.yml with every one, on both architectures. A job runs when its word
+# here once. fast-product.yml and kernel-fortress.yml call it with those a
+# change needs, full.yml with every one, on both architectures, and
+# release.yml with the same as full.yml. A job runs when its word
 # is one of `suites`, whole: a word that is part of another starts nothing of
 # that one's. A job that others take something from, by `needs`, runs by each
 # of their words (tests/ci-guards-test.sh holds it): one that was passed over
 # would have them passed over too.
 #
+# The images they run on are this tree's, built here. A release's are the ones
+# its run has built and pushed, by their digests, which it says with
+# `candidate`: then none is built here, each program of ours that a job runs is
+# one of theirs, and what is proved is what is published
+# (tests/ci-release-graph.py holds each job that runs one to it). The test
+# builds some of them cannot do without are listed in
+# architecture/VERIFICATION.md §8.
+#
 #   workspace   every crate, and a release's own build of them
+#   parts       the formatting, the licence headers, the retired names and the
+#               seed's versions, Prism, the account pages, the scripts, and what
+#               the proofs' own tests hold
+#   prism-native  the native client's own workspace, its host and its shell
 #   enterprise  the hosting daemon, with the race detector and then as root
 #   keeper      the keeper, which starts every runner, build and program
 #   runner      the runner of reagents, the runtime role on it, the builds role with
@@ -60,6 +73,10 @@ on:
         description: The machine they run on
         type: string
         default: ubuntu-latest
+      candidate:
+        description: Whether they run on the images this run of release.yml pushed, and build none
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -88,39 +105,28 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+        uses: ./.github/actions/rust
 
       # What the workspace depends on, as main built it (fast-product.yml).
       - &cargo-cache
         name: Set out Cargo's cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
-          restore-keys: |
-            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-
+        uses: ./.github/actions/cargo-cache
 
       - name: Check the generated files and what the workspace is held to
         run: |
           cargo run --locked --quiet -p contracts-gen -- check
           cargo run --locked --quiet -p workspace-check -- deps
 
-      - name: Set out cargo-deny
+      - &cargo-deny-cache
+        name: Set out cargo-deny
         id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
           key: ${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-cargo-deny-0.22.3
 
-      - name: Set up cargo-deny
+      - &cargo-deny
+        name: Set up cargo-deny
         # Pinned like every other tool in CI.
         if: steps.cargo-deny.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --version 0.22.3 --locked
@@ -161,6 +167,108 @@ jobs:
 
       - name: Test this shard's crates
         run: scripts/ci/crate-shard.sh ${{ matrix.shard }} --workspace --exclude cyfr-runner
+
+  parts:
+    name: Prism, the account pages, the scripts and the wording
+    if: contains(format(' {0} ', inputs.suites), ' parts ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: |
+            apps/codex/go.sum
+            tests/link-proof/go.sum
+
+      - name: Check formatting, the licence headers, the retired names and the seed
+        run: |
+          cargo fmt --all -- --check
+          python3 -I scripts/ci/license-boundary.py
+          scripts/ci/vocabulary.sh
+          scripts/ci/seed-guard.sh HEAD^1
+
+      - name: Test Prism
+        run: scripts/prism.sh
+
+      - name: Test Prism in a browser, against the stub home
+        run: npm run proof --prefix web/prism
+
+      - name: Test the account pages
+        run: scripts/account.sh
+
+      - name: Compile what the stage chooses its rows by
+        run: cargo build --locked -p contracts-gen -p workspace-check
+
+      - name: Test the scripts
+        run: scripts/scripts-test.sh
+
+      - name: Check the Tailscale pin and the image, compose and link stand-in suites
+        run: |
+          set -euo pipefail
+          bash tests/tailnet-real/guard.sh docker-compose.yml
+          bash tests/tailnet-real/guard-test.sh
+          bash tests/tailnet-real/predicates-test.sh
+          python3 -I tests/imagesuite_test.py
+          python3 -I tests/locus-runtime-image/canary_test.py
+          python3 -I tests/locus-runtime-image/worker_auth.py --self-check
+          python3 -I tests/locus-backends-image/harness.py --self-check
+          python3 -I tests/locus-backends-image/roles_test.py
+          python3 -I tests/builder-image/stack.py
+          bash tests/compose-proof/cleanup-test.sh
+          bash tests/compose-proof/predicates-test.sh
+          (cd tests/compose-proof/tailscale-standin && go vet ./... && go test -count=1 ./...)
+          (cd tests/link-proof && go vet ./... && CGO_ENABLED=0 go build -mod=readonly -o /dev/null .)
+
+      - name: Test that the Tailscale stand-in does what the pinned image does
+        run: tests/compose-proof/tailscale-standin/proof.sh
+
+  # The native client's own workspace, both crates of it: a command that names
+  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
+  # nowhere else, since scripts/stages.tsv runs where no WebView library is
+  # installed.
+  prism-native:
+    name: Prism's native client
+    if: contains(format(' {0} ', inputs.suites), ' prism-native ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
+
+      # GTK and the rest of what the shell links are what it depends on.
+      - name: Set up the WebView library the shell is built with
+        run: |
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+
+      - name: Lint the host and the shell
+        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
+
+      - name: Compile their tests
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace --no-run
+
+      - name: Test them
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
+
+      - *cargo-deny-cache
+      - *cargo-deny
+
+      - name: Check its dependency bans, licences and sources
+        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
 
   enterprise:
     name: The hosting daemon
@@ -218,27 +326,32 @@ jobs:
       - name: Test the keeper
         run: go test -count=1 ./...
 
-  # The home's image, built once for every suite below that runs it.
+  # The home's image, built once for every suite below that runs it. A
+  # release's each of them pulls itself, by its digest, which an archive of it
+  # would not keep.
   home-image:
     name: The home's image
-    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ')
+    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ') || contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - *checkout
 
       - name: Compile the home's image
+        if: ${{ !inputs.candidate }}
         uses: ./.github/actions/image-build
         with:
           image: cyfr
           write: 'false'
 
       - name: Set the image in an archive
+        if: ${{ !inputs.candidate }}
         run: |
           set -euo pipefail
           docker save cyfr:ci | zstd -T0 -3 -o "$RUNNER_TEMP/image.tar.zst"
 
       - name: Set the archive out for the jobs that run it
+        if: ${{ !inputs.candidate }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: image-cyfr-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
@@ -249,10 +362,11 @@ jobs:
           overwrite: true
 
   # What each job below runs is what ships: the runner as a release builds it,
-  # and the test build of the role that starts it, built once here.
+  # and a release's own where these are its suites; and the test build of the
+  # role that starts it, built once here.
   locus-bins:
     name: The runner's binaries
-    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ')
+    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -276,6 +390,19 @@ jobs:
           go-version-file: apps/locus/keeper/go.mod
           cache-dependency-path: apps/locus/keeper/go.sum
 
+      - &locus-candidate
+        name: Set out the release's Locus image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
+        with:
+          image: cyfr-locus
+          tag: cyfr-locus:ci
+
+      - name: Set out the release's runner
+        if: inputs.candidate
+        run: scripts/runner.sh take cyfr-locus:ci
+
+      # The runner only where it is not there. The role is a test build always.
       - name: Compile the binaries and their stamps
         run: scripts/locus-bins.sh build
 
@@ -291,7 +418,7 @@ jobs:
           name: locus-bins-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
           path: ${{ runner.temp }}/locus-bins.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
           overwrite: true
 
       # A pull request's would be read by no other.
@@ -530,11 +657,6 @@ jobs:
       - name: Test what CI is guarded by
         run: bash tests/ci-guards-test.sh
 
-      # The test loads each image with its attestations, as the release's build
-      # does, and only that store keeps them. It restarts the daemon.
-      - name: Set Docker's image store
-        run: sudo scripts/ci/containerd-image-store.sh
-
       - name: Test how a release's images are published
         run: bash tests/ci-publish-test.sh
 
@@ -629,7 +751,16 @@ jobs:
 
       - &home-image-here
         name: Set out the home's image
+        if: ${{ !inputs.candidate }}
         uses: ./.github/actions/built-image
+        with:
+          image: cyfr
+          tag: cyfr:ci
+
+      - &home-candidate
+        name: Set out the release's home image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
         with:
           image: cyfr
           tag: cyfr:ci
@@ -685,6 +816,7 @@ jobs:
 
   custody:
     name: A secret's custody, with two users
+    needs: home-image
     if: contains(format(' {0} ', inputs.suites), ' stack ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
@@ -692,8 +824,11 @@ jobs:
       - *checkout
       - *rust
 
+      - *home-image-here
+      - *home-candidate
+
       - name: Test that no secret is in the home's memory or in what any part wrote
-        run: python3 -I crates/teller/tests/custody-proof/proof.py --runs 1
+        run: python3 -I crates/teller/tests/custody-proof/proof.py --runs 1 --image cyfr:ci
 
   rings:
     name: Prism's rings, in three browsers
@@ -720,11 +855,15 @@ jobs:
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
-      - name: Compile Locus's image
+      - &locus-image
+        name: Compile Locus's image
+        if: ${{ !inputs.candidate }}
         uses: ./.github/actions/image-build
         with:
           image: locus
           write: 'false'
+
+      - *locus-candidate
 
       - name: Test the runtime role's kills, bounds, settlement and cleanup
         run: python3 tests/locus-runtime-image/runners.py cyfr-locus:ci
@@ -761,13 +900,11 @@ jobs:
       - name: Set up the Locus containers' AppArmor profile
         run: scripts/ci/apparmor-profile.sh
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test a home with its Locus and its guard
         run: scripts/stack-smoke.sh --image cyfr:ci --locus cyfr-locus:ci
@@ -799,6 +936,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test cyfr-link and tunnel admission on cyfrd
         env:
@@ -830,6 +968,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test Compose bind
         env:
@@ -880,6 +1019,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test Compose modes
         env:
@@ -941,13 +1081,11 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test Compose runtime and kept homes
         env:
@@ -997,11 +1135,8 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - name: Test that a release would find it to start
         run: scripts/ci/image-boots.sh cyfr-locus cyfr-locus:ci
@@ -1042,11 +1177,8 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - name: Test backend isolation
         run: python3 tests/locus-backends-image/isolation.py cyfr-locus:ci
@@ -1076,7 +1208,7 @@ jobs:
         run: python3 tests/locus-backends-image/egress.py cyfr-locus:ci
 
   backends-drivers:
-    name: Locus's backends role (browser, drivers, roles, pipe)
+    name: Locus's backends role (drivers, roles, pipe)
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -1095,14 +1227,8 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
-
-      - name: Test Aqua's browser
-        run: python3 tests/locus-backends-image/browser.py cyfr-locus:ci
+      - *locus-image
+      - *locus-candidate
 
       - name: Test Claude Code's brain driver
         run: python3 tests/locus-backends-image/brain_claude_code.py cyfr-locus:ci
@@ -1156,11 +1282,8 @@ jobs:
           cgroup="$(docker info --format '{{.CgroupVersion}}')"
           [ "${version%%.*}" -ge 28 ] && [ "$cgroup" = "2" ] || { echo "::error::need Docker >= 28 on cgroup v2 (got $version / v$cgroup)" >&2; exit 1; }
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - name: Test a person's machine
         run: python3 tests/locus-backends-image/vm.py cyfr-locus:ci ${{ matrix.cases }}
@@ -1190,13 +1313,11 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - *home-image-here
+      - *home-candidate
 
       - name: Test backends end to end with cyfrd and teller
         env:
@@ -1205,18 +1326,15 @@ jobs:
 
   slice:
     name: The slice, whole
+    needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' slice ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
       - *checkout
+      # What writes a home before it is opened, which is in no image.
       - *rust
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/locus/keeper/go.mod
-          cache-dependency-path: apps/locus/keeper/go.sum
+      - *cargo-cache
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1227,12 +1345,20 @@ jobs:
       - name: Set up Prism's packages
         run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
 
+      - *home-image-here
+      - *home-candidate
+      - *locus-bins-here
+
       - name: Test the slice
         run: node tests/slice-proof/proof.mjs
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
 
-      # Of the programs and the Locus the slice built.
       - name: Test a home of the release proofs with a Locus beside it
         run: tests/release-boot/locus.sh
+        env:
+          RELEASE_BOOT_IMAGE: cyfr:ci
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   # Each takes the programs out of the home's image, and Locus's runner and role
   # from locus-bins. What writes a home before it is opened is built here, since
@@ -1256,6 +1382,7 @@ jobs:
           package-manager-cache: false
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test credential custody in a running home
@@ -1277,6 +1404,7 @@ jobs:
       - *backend-node
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test sharing a thread
@@ -1298,6 +1426,7 @@ jobs:
       - *backend-node
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test four chat platforms
@@ -1319,6 +1448,7 @@ jobs:
       - *backend-node
 
       - *home-image-here
+      - *home-candidate
       - *locus-bins-here
 
       - name: Test system cards and restore
@@ -1349,6 +1479,7 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
       # What writes a home before it is opened, which is in no image.
       - *rust
@@ -1389,13 +1520,22 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
-      - &hosting-go
-        name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # Made on the home's image as a release makes it. The builder of
+      # .github/actions/image-build has no image of Docker's to make it on.
+      - &hosting-image-here
+        name: Compile the hosting machine's image
+        if: ${{ !inputs.candidate }}
+        run: scripts/release/hosting-image.sh cyfr:ci cyfr-enterprise:ci
+
+      - &hosting-candidate
+        name: Set out the release's hosting image
+        if: inputs.candidate
+        uses: ./.github/actions/candidate-image
         with:
-          go-version-file: enterprise/go.mod
-          cache-dependency-path: enterprise/go.sum
+          image: cyfr-enterprise
+          tag: cyfr-enterprise:ci
 
       - &hosting-node
         name: Set up Node
@@ -1407,15 +1547,13 @@ jobs:
       - name: Test that a home is made, set up, sleeps, wakes, is kept apart and is removed
         run: tests/release-boot/enterprise.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfr:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
 
-      # The proof makes the hosting machine's image on the home's itself, as a
-      # release does (scripts/release/rehearse.sh).
       - name: Test that the hosting machine's image is a home's and what hosting adds
         run: tests/release-boot/enterprise-image.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
-          RELEASE_BOOT_HOSTING_IMAGE: cyfr-enterprise:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
 
       - name: Test that it starts as a release holds it to
         run: scripts/ci/image-boots.sh cyfr-enterprise cyfr-enterprise:ci
@@ -1446,8 +1584,13 @@ jobs:
       - *checkout
 
       - *home-image-here
+      - *home-candidate
 
-      - *hosting-go
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
 
       - name: Set the image's two programs out
         run: |
@@ -1471,15 +1614,17 @@ jobs:
     steps:
       - *checkout
 
+      # A release's home is in its hosting image already.
       - *home-image-here
+      - *hosting-image-here
+      - *hosting-candidate
 
-      - *hosting-go
       - *hosting-node
 
       - name: Test that each home is its own to every browser
         run: tests/multi-home-smoke/run.sh
         env:
-          RELEASE_BOOT_IMAGE: cyfr:ci
+          HOSTED_IMAGE: cyfr-enterprise:ci
           PROOF_OUT: ${{ runner.temp }}/proofs/multi-home-smoke
 
   # Which commit an older home is of, and its two images, each built from that
@@ -1562,7 +1707,7 @@ jobs:
           path: ${{ runner.temp }}/cyfr-old/image.tar.zst
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
           overwrite: true
 
       # A pull request reads main's and leaves none.
@@ -1612,7 +1757,7 @@ jobs:
           path: ${{ runner.temp }}/locus-old/image.tar.zst
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: ${{ inputs.candidate && 30 || 1 }}
           overwrite: true
 
   update:
@@ -1633,6 +1778,7 @@ jobs:
         run: sudo scripts/ci/containerd-image-store.sh
 
       - *home-image-here
+      - *home-candidate
 
       - name: Set out the older home's image
         if: needs.update-plan.outputs.is_this != 'true'
@@ -1654,11 +1800,8 @@ jobs:
           image: locus-old
           tag: cyfr-locus:old-${{ needs.update-plan.outputs.old }}
 
-      - name: Compile Locus's image
-        uses: ./.github/actions/image-build
-        with:
-          image: locus
-          write: 'false'
+      - *locus-image
+      - *locus-candidate
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

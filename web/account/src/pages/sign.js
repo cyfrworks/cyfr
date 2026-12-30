@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/sign#<request>: a CYFR's request (plan §6) signed with the
+// /account/sign#<request>: a CYFR's request signed with the
 // passkey the person picks, and the answer sent to the request's
 // `return`. The page names no account (the browser's passkey picker does)
 // and sends nothing to its own server for a sign-in or a confirmation; a
@@ -9,17 +9,13 @@
 // request it signs names the passkey's kid. The recovery code is always
 // offered, its page carrying the request (`recover.js`): a passkey this
 // browser holds may be on no account, which the CYFR alone finds. A sign-in
-// also offers, from the start, a passkey made here (`offer`), for a person
-// whose account is on the CYFR app or a box and on no passkey of this
-// browser: the person names the account, and the new passkey goes back to
-// the CYFR, which shows its code for a device of the account to add it.
+// also leads a person with no account, from the start, to the page that makes
+// one, which carries the request too (`new.js`).
 
 import {fromB64url} from "../base64url.js"
 import {b64, refuse} from "../encoding.js"
-import {keyOf, userId} from "../identity.js"
-import {isHandle} from "../registry.js"
 import {here} from "./common.js"
-import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
+import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
@@ -53,12 +49,12 @@ export function showAsked(doc, id, request, change) {
   $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
 }
 
-/**
- * `request` while its time at `now` has not passed, nor that of the
- * registry request it holds: throws `expired`, carrying the request.
- */
+/** Whether the time of `request`, or of the registry request it holds, has passed at `now`. */
+export const isLate = (request, now) => now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)
+
+/** `request` while its time at `now` has not passed: throws `expired`, carrying the request. */
 function current(request, now) {
-  if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", {request})
+  if (isLate(request, now)) refuse("expired", {request})
   return request
 }
 
@@ -116,21 +112,6 @@ export async function sign(request, env, made = null) {
   return `${request.return}#${fragment(answer(request, {...assertion, identifier}, chosen.kid))}`
 }
 
-/**
- * A passkey made in this browser for the account `name` holds, offered to
- * the CYFR that sent the sign-in `request`: resolves to the URL of its
- * `return` with the new passkey in the fragment. Throws `name_invalid` for
- * no name's spelling and `name_unknown` for a name no account holds.
- */
-export async function offer(request, name, env) {
-  if (!isHandle(name)) refuse("name_invalid")
-  const place = await here(env)
-  const identifier = (await place.registry.handle(name)).answer?.identifier
-  if (!identifier) refuse("name_unknown")
-  const {credentialId, pub} = await env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: env.random(32)})
-  return `${request.return}#${fragment(newPasskey(request, identifier, await keyOf({pub, credentialId})))}`
-}
-
 export async function run(doc, env) {
   let request
   try {
@@ -144,13 +125,8 @@ export async function run(doc, env) {
     return
   }
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
-  $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
-  $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))
-  const make = $(doc, "offer-make")
-  make.addEventListener("click", () =>
-    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env)))
-  )
-  $(doc, "offer-way").hidden = request.purpose !== "sign_in"
+  $(doc, "new-link").setAttribute("href", `new#request=${env.location.hash.slice(1)}`)
+  $(doc, "new-way").hidden = request.purpose !== "sign_in"
   only(doc, "ask")
   const button = $(doc, "use-passkey")
   button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))

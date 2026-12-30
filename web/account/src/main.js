@@ -31,10 +31,10 @@ const env = {
   storage: storage(),
   now: () => Date.now(),
   random: (size) => crypto.getRandomValues(new Uint8Array(size)),
-  navigate: (url) => window.location.assign(url),
-  // The address alone changes: the page goes on showing what it shows.
-  end: (fragment) => window.history.replaceState(null, "", `#${fragment}`),
-  userAgent: navigator.userAgent,
+  navigate: (url) => window.location.replace(url),
+  // The address alone changes: the page goes on showing what it shows, and
+  // loaded again it is the page of its new address.
+  readdress: (address) => window.history.replaceState(null, "", address),
   print: () => window.print()
 }
 
@@ -46,6 +46,17 @@ const env = {
 window.addEventListener("hashchange", () => {
   document.body.hidden = true
   window.location.reload()
+})
+
+// What a CYFR asks here is one entry in the tab's history, however many of
+// the pages it takes: each way on, `navigate` and a link marked
+// `data-in-place`, takes the page's place, so Back from the CYFR never opens
+// a request it has done with. A link opened in another tab is left alone.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-in-place]")
+  if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  env.navigate(link.href)
 })
 
 PAGES[document.body.dataset.page]?.run(document, env)

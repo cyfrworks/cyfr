@@ -31,6 +31,9 @@ const (
 	loadWait = 30 * time.Second
 	// saveWait is past any saving: its caller's context bounds it.
 	saveWait = 24 * time.Hour
+	// snapshotScatterMiB allows for partly occupied hotplug slots beyond
+	// the slots needed to hold the plugged blocks together.
+	snapshotScatterMiB = 2 * PlugMiB
 )
 
 // Pause stops the guest's processors where they are.
@@ -47,6 +50,17 @@ func (m *Machine) state(ctx context.Context, state string) error {
 	return err
 }
 
+// SnapshotMemoryMiB estimates the space for a full Firecracker snapshot from
+// the boot and plugged memory. Firecracker writes partially plugged slots in
+// full. The volume's reserve can absorb scattering beyond the allowance.
+func SnapshotMemoryMiB(boot, ceiling, plugged int) int {
+	if plugged == 0 {
+		return boot
+	}
+	wholeSlots := (plugged + PlugMiB - 1) / PlugMiB * PlugMiB
+	return min(ceiling, boot+wholeSlots+snapshotScatterMiB)
+}
+
 // Snapshot writes the paused machine whole into its folder, synced, within
 // ctx: its memory takes as long as the volume needs to take it. The guest's
 // vsock connections end as it next goes on, whatever comes of this.
@@ -61,8 +75,8 @@ func (m *Machine) Snapshot(ctx context.Context) error {
 
 // load gives the VMM the machine saved in folder in place of a boot, its vsock
 // device at this machine's own socket.
-func (m *Machine) load(folder string) error {
-	_, err := m.callWithin(context.Background(), loadWait, http.MethodPut, "/snapshot/load", map[string]any{
+func (m *Machine) load(ctx context.Context, folder string) error {
+	_, err := m.callWithin(ctx, loadWait, http.MethodPut, "/snapshot/load", map[string]any{
 		"snapshot_path":  checkpoint.State(folder),
 		"mem_backend":    map[string]any{"backend_type": "File", "backend_path": checkpoint.Memory(folder)},
 		"resume_vm":      false,
