@@ -369,6 +369,12 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			}
 			own = err != nil || said.Came.From != b.self() || said.Came.Opening < opening
 		}
+		// What it signed after that opening, or a later one, stands, and the list with it: the two
+		// are written at once. No two moves are of the same opening: it is this very one, or this
+		// node was put back since.
+		if p != nil && b.signed(p).Opening >= opening {
+			return nil, nil
+		}
 		if p == nil {
 			p = &page{Home: home}
 		}
@@ -381,14 +387,6 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			if err := b.signs(p, listed{Nodes: nodes, Opening: opening}); err != nil {
 				return nil, err
 			}
-		}
-		// What it signed after that opening, or a later one, stands. No two moves are of the
-		// same opening: it is this very one, or this node was put back since.
-		if slices.ContainsFunc(p.Handovers, func(text []byte) bool {
-			is, err := identity.Says(text)
-			return err == nil && is.From == b.self() && is.Opening >= opening
-		}) {
-			return p, nil
 		}
 		b.drops(p)
 		p.Handovers = append(p.Handovers, signed)
@@ -434,11 +432,16 @@ func (b *Book) Signed(ctx context.Context, home string) (last identity.Handover,
 	if err != nil {
 		return last, err
 	}
+	return b.signed(p), nil
+}
+
+// signed is the last handover in the page that is this node's own, by its signature.
+func (b *Book) signed(p *page) (last identity.Handover) {
 	for _, text := range p.Handovers {
 		is, err := identity.ReadHandover(text, func(from string) (ed25519.PublicKey, bool) { return b.Key.Public(), from == b.self() })
-		if err == nil && is.Home == home && is.Opening > last.Opening {
+		if err == nil && is.Home == p.Home && is.Opening > last.Opening {
 			last = is
 		}
 	}
-	return last, nil
+	return last
 }

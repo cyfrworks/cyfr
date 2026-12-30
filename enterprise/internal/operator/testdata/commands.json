@@ -310,7 +310,7 @@
       ],
       "exit": 0,
       "stdout": "",
-      "stderr": "cyfr-hostd: a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again\n"
+      "stderr": "cyfr-hostd: a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost\n"
     },
     {
       "why": "one is, and another is not: what that comes to is said of the one",
@@ -322,7 +322,7 @@
       ],
       "exit": 1,
       "stdout": "",
-      "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\ncyfr-hostd: a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again\n"
+      "stderr": "cyfr-hostd: its files are damaged; and it cannot be opened\ncyfr-hostd: a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost\n"
     },
     {
       "why": "one that no home is",

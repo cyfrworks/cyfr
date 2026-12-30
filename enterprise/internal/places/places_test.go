@@ -434,6 +434,36 @@ func TestNothingLessIsSignedInThePlaceOfTheLastHandover(t *testing.T) {
 	}
 }
 
+// A home is handed over once after one opening of it. Asked again to another node, as by one
+// whose hostd.db was put back, nothing is signed: who has it stays. What somebody else put there
+// in this node's name is no such thing.
+func TestAHomeIsSignedOverOnceAfterAnOpening(t *testing.T) {
+	t.Parallel()
+	in, all := nodes(t, 3)
+	a, b, c := all[0], all[1], all[2]
+	a.has(7, nil)
+	must(t, a.Adds(t.Context(), home, one))
+	a.has(7, offers(c))
+	must(t, a.Passes(t.Context(), home, c.self(), 7))
+	c.has(8, nil)
+	was := bytes.Clone(in.Get(at))
+	must(t, a.Passes(t.Context(), home, b.self(), 7))
+	if is, err := a.Signed(t.Context(), home); err != nil || is != a.over(c, 7) || !bytes.Equal(in.Get(at), was) {
+		t.Errorf("it is signed over as %+v, %v", is, err)
+	}
+	forged, err := b.Key.HandsOver(home, c.self(), 99)
+	must(t, err)
+	p := new(page)
+	must(t, json.Unmarshal(was, p))
+	p.Handovers = append(p.Handovers, bytes.Replace(forged, []byte(b.self()), []byte(a.self()), 1))
+	text, err := json.Marshal(p)
+	must(t, err)
+	in.Put(at, text)
+	if is, err := a.Signed(t.Context(), home); err != nil || is != a.over(c, 7) {
+		t.Errorf("with what is not its own there it is signed over as %+v, %v", is, err)
+	}
+}
+
 // Of a home that is no more nothing is written, whoever had it.
 func TestNothingIsSignedOfAHomeThatIsNoMore(t *testing.T) {
 	t.Parallel()
