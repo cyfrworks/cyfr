@@ -1965,6 +1965,37 @@ test("a folder that is gone by the first press is said to be, and leaves the lis
   assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["notes/ is gone already.", [], []]);
 });
 
+test("a folder that turns out to be gone after its person turned away changes nothing beneath what they pressed since", async () => {
+  // Turned away by Escape and then another button, or by that button at once.
+  for (const key of ["Escape", undefined]) {
+    let answers = () => {};
+    const { ground: on, kernel } = await ground({
+      "file.list": ({ whole }: Json) => (whole ? new Promise((resolve) => (answers = () => resolve({ files: { files: [] } }))) : { files: { files: [{ folder: "old" }, { file: { name: "report.txt", revision: 3, size: 1, written_at: 1 } }] } }),
+      "file.delete": { deleted: { files: 1 } },
+    });
+    const view = files(on);
+    const made = await shown(view);
+    const [folder, report] = made.classed("row") as [Page, Page];
+    const old = folder.button("Delete this");
+    old.click();
+    if (key) old.dispatch("keydown", { key });
+    old.dispatch("blur");
+    const other = report.button("Delete this");
+    other.click();
+    const stands = () => [made.classed("asks").map(({ textContent }) => textContent), other.says, made.classed("feedback")[0]?.textContent, kernel.asked("file.list").length];
+    const before = stands();
+    assert.deepEqual([(before[0] as string[]).length, before[1]], [1, "Delete this: press again"]);
+    answers();
+    await shown(view);
+    // The very rows that were there are there.
+    assert.ok(made.classed("row").every((row, nth) => row === [folder, report][nth]));
+    assert.deepEqual(stands(), before);
+    other.click();
+    await shown(view);
+    assert.deepEqual(kernel.asked("file.delete"), [{ path: "data/report.txt", seen: 3 }]);
+  }
+});
+
 test("the file that keeps how a person's Prism looks says what it is, and is changed in Settings and not deleted", async () => {
   const file = (name: string) => ({ file: { name, size: 47, revision: 1, written_at: 1 } });
   const { ground: on, gone } = await ground({ "file.list": { files: { files: [file("notes.md"), file("prism-appearance.json")] } } });

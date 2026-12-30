@@ -63,12 +63,13 @@ function places(note: HTMLElement, made: HTMLElement): void {
   });
 }
 
-/** What a first press found: what the second would do, to what was `seen` then, and what `comes` of it. Or why that is not known. */
-export type Found<Seen> = { label: string; seen: Seen; comes?: Child } | { trouble: string };
+/** What a first press found: what the second would do, to what was `seen` then, and what `comes` of it. Or why that is not known, or what is done `instead` where there is nothing to ask. */
+export type Found<Seen> = { label: string; seen: Seen; comes?: Child } | { trouble: string } | { instead(): unknown };
 /** What a button that asks twice says, and what its first press reads: it `reads` meanwhile. */
 export interface Asks<Seen> {
   comes?: Child;
   reads?: string;
+  /** It reads, and changes nothing on the page: its person may have turned to something else there by the time it is done. */
   look?(): Promise<Found<Seen> | undefined>;
 }
 /** Notes have ids of their own, by which their buttons are described. */
@@ -130,6 +131,10 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
       if (first !== mine) return;
       if (!found) return settle();
       if ("trouble" in found) return says(found.trouble);
+      if ("instead" in found) {
+        settle();
+        return found.instead();
+      }
     }
     const asks = `${found.label}: press again`;
     says(el("strong", {}, asks), found.comes);

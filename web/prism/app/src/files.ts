@@ -46,9 +46,12 @@ function folder(ground: Ground, at: string): View {
           if ("trouble" in counted) return counted;
           const { whole } = counted.files;
           if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
-          page.feedback(`${listed.folder}/ is gone already.`);
-          again();
-          return undefined;
+          return {
+            instead() {
+              page.feedback(`${listed.folder}/ is gone already.`);
+              again();
+            },
+          };
         };
         const remove = async (whole: string) => {
           if (await page.does(() => kernel.call("file.delete", { path: inner, whole }))) again();
