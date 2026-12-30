@@ -4,6 +4,7 @@
 //! A program that thinks for a turn: one of its person's own, in a session
 //! of its own, told the question and what its calls came to.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -448,12 +449,16 @@ async fn last(home: &Home, thread: prima::ThreadId) -> String {
 /// and its person is told that, and nothing the program wrote.
 #[tokio::test]
 async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_signed_in() {
-    let refused = |told: &Value, how: &str, is: &str| {
+    // One it is to take later is given to it again once its turn is over.
+    let refused = |told: &Value, how: &str, is: &str, again: bool| {
+        if how.starts_with("later ") && !again {
+            return vec![
+                json!({ "t": "later", "id": told["id"] }),
+                json!({ "t": "idle", "answered": [], "stop": "end_turn" }),
+            ];
+        }
         let mut refused = FakeBrain::refuses(&told["id"], "not done", "sk-secret");
         refused[how.trim_start_matches("later ")] = is.into();
-        if how.starts_with("later ") {
-            return vec![json!({ "t": "later", "id": told["id"] }), refused];
-        }
         vec![refused]
     };
     let failed = |told: &Value, kind: &str| {
@@ -475,17 +480,18 @@ async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_sign
         ("", "unknown_model", Unanswered::ModelUnknown),
         ("", "provider_error", Unanswered::ProgramFailed),
     ] {
+        let posted = AtomicBool::new(false);
         let script = move |told: &Value| {
             (told["t"] == "post").then(|| match how {
                 "" => failed(told, is),
-                how => refused(told, how, is),
+                how => refused(told, how, is, posted.swap(true, Ordering::Relaxed)),
             })
         };
         let (home, _, _service) = thinking(script).await;
         let thread = home.say("k1", "Hello.").await;
         home.carry().await;
-        assert_eq!(last(&home, thread).await, "Failed", "{is}");
-        assert_eq!(unanswered(&home, thread).await, Some(why), "{is}");
+        assert_eq!(last(&home, thread).await, "Failed", "{how} {is}");
+        assert_eq!(unanswered(&home, thread).await, Some(why), "{how} {is}");
     }
 }
 
