@@ -184,7 +184,7 @@ export class Forms {
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = list(scopes.value);
-          return this.#confirmations.call("vault.authorize", { entry: newEntry(), revision: 1, name: named, provider: at.value, destination: said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.#confirmations.call("vault.authorize", { entry: newEntry(), revision: 1, name: named, provider: at.value, destination: said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: id.value.trim(), sign_in_url: page.value.trim(), exchange_url: exchange.value.trim() } : undefined;
         const destination = client ? tradedAt(client.exchange_url) : KINDS[of][1] ? said() : undefined;
