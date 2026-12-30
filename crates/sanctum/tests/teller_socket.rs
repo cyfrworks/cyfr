@@ -294,6 +294,7 @@ async fn a_leave_is_used_for_the_request_it_was_given_for_and_no_other() {
     assert_eq!(named(&refused), (Class::Forbidden, "allowed_for_another"));
 }
 
+const TOO_LARGE: (Class, &str) = (Class::Uncertain, "send_answer_too_large");
 const BROKEN: (Class, &str) = (Class::Internal, "teller_answer_unknown");
 const GONE: (Class, &str) = (Class::Unavailable, "credentials_unavailable");
 const UNCERTAIN: (Class, &str) = (Class::Uncertain, "send_uncertain");
@@ -706,7 +707,7 @@ async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
         ),
         (
             TellerRefusal::TooLarge,
-            UNCERTAIN,
+            TOO_LARGE,
             (Class::InvalidArgument, "too_large"),
         ),
         (
@@ -771,6 +772,14 @@ async fn a_body_that_does_not_reach_its_end_fails_once_and_is_over() {
         // The teller hangs up, gives it up, and breaks the wire.
         (Vec::new(), UNCERTAIN),
         (written(Answer::Refused { why, sent: true }), UNCERTAIN),
+        // What came was more than was asked for, which is said.
+        (
+            written(Answer::Refused {
+                why: TellerRefusal::TooLarge,
+                sent: true,
+            }),
+            TOO_LARGE,
+        ),
         (written(head()), BROKEN),
     ];
     for (last, failure) in cases {

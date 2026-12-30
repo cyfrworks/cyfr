@@ -1588,6 +1588,8 @@ impl Drop for LetGo {
 struct Played {
     wire: Wire,
     pieces: VecDeque<Vec<u8>>,
+    /// The most bytes of them its job lets through, as the teller does.
+    left: u64,
     held: Option<LetGo>,
     /// What is to be masked. All of it is taken before the end is said.
     raw: Option<Source<Raw>>,
@@ -1617,6 +1619,15 @@ impl Played {
             return Ok(None);
         }
         if let Some(piece) = self.pieces.pop_front() {
+            let Some(left) = self.left.checked_sub(piece.len() as u64) else {
+                let (why, sent) = (TellerRefusal::TooLarge, true);
+                let refused = Answer::Refused { why, sent };
+                let ended = self.wire.cross(End::Teller, refused.into());
+                return ended
+                    .map_err(|_| NOT_ITS_ANSWER)
+                    .and(Err(refusal(why, sent)));
+            };
+            self.left = left;
             let read = self.wire.data(End::Teller, &piece);
             return read.map(Some).map_err(|_| NOT_ITS_ANSWER);
         }
@@ -1956,6 +1967,10 @@ impl FakeCustody {
         let rest = Box::new(Played {
             wire,
             pieces: pieces.into(),
+            left: match &job {
+                Job::Send { limits, .. } => limits.response_bytes,
+                _ => u64::MAX,
+            },
             held,
             raw,
             heard: self.heard.clone(),

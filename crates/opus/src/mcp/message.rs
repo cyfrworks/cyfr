@@ -4,10 +4,13 @@
 //! One message of the protocol as it is written and read, and the headers
 //! that say of it what it says itself (`mcp_wire.json`).
 
+use std::borrow::Cow;
+
 use prima::b64;
 use prima::json::{self, Members, Unreadable, Value, object};
 use prima::{Class, Reason, Refusal};
-use serde::Deserialize;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
 /// The revision CYFR speaks, and the one it greets a server by that speaks
@@ -229,20 +232,29 @@ pub(crate) fn unread(why: Unreadable) -> Refusal {
     }
 }
 
-/// The number of the request that `bytes` answer, though they are not read:
-/// all else in them is passed over, and none of it held.
+/// The number of the request that `bytes` answer, though they are not read.
+/// What makes them an answer is what makes one that is read one (`read`); all
+/// else in them is passed over, and none of it held.
 fn answered(bytes: &[u8]) -> Option<u64> {
     #[derive(Deserialize)]
     struct About<'b> {
         #[serde(borrow)]
-        jsonrpc: &'b RawValue,
+        jsonrpc: Cow<'b, str>,
         #[serde(borrow)]
         id: &'b RawValue,
-        #[serde(borrow)]
-        method: Option<&'b RawValue>,
+        #[serde(default, deserialize_with = "is_there")]
+        method: bool,
+        #[serde(default, deserialize_with = "is_there")]
+        result: bool,
+        #[serde(default, deserialize_with = "is_there")]
+        error: bool,
+    }
+    // Whatever it is, `null` too.
+    fn is_there<'d, D: Deserializer<'d>>(of: D) -> Result<bool, D::Error> {
+        IgnoredAny::deserialize(of).map(|_| true)
     }
     let about: About<'_> = serde_json::from_slice(bytes).ok()?;
-    let is_answer = about.jsonrpc.get() == r#""2.0""# && about.method.is_none();
+    let is_answer = about.jsonrpc == "2.0" && !about.method && about.result != about.error;
     is_answer.then(|| about.id.get().parse().ok())?
 }
 
