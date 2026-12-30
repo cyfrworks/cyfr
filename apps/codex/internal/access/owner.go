@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -269,7 +271,7 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if err != nil || len(left) == 0 {
 		return owner, err
 	}
-	how := "run `docker " + strings.Join(quoted(markArgs(n.name, e.realDir())), " ") + "`"
+	how := "run `docker " + strings.Join(quoted(runtime.GOOS, markArgs(n.name, e.realDir())), " ") + "`"
 	if !n.stated {
 		how = "put the line " + ProjectVar + "=" + n.name + " into its .env and " + how
 	}
@@ -292,14 +294,24 @@ func (e *Engine) left(ctx context.Context, name string) ([]string, error) {
 	return left, nil
 }
 
-// quoted are args as a shell takes them, each that has more than plain
-// characters in double quotes.
-func quoted(args []string) []string {
+// plainWord is a word that every shell reads as it is.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9@+=:,./_-]+$`)
+
+// quoted are args as the shell of system, a GOOS, reads each back as it is, for a
+// person to type. A shell of Unix takes all but a single quote between two of them.
+// Windows has two: both take double quotes, which no path has there, but PowerShell
+// reads a $ and a ` within them, and none within single quotes.
+func quoted(system string, args []string) []string {
 	out := slices.Clone(args)
 	for i, a := range out {
-		if strings.ContainsFunc(a, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(`-_./:=\`, r))
-		}) {
+		windows := system == "windows"
+		switch {
+		case plainWord.MatchString(a), windows && plainWord.MatchString(strings.ReplaceAll(a, `\`, "/")):
+		case !windows:
+			out[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		case strings.ContainsAny(a, "$`"):
+			out[i] = "'" + strings.ReplaceAll(a, "'", "''") + "'"
+		default:
 			out[i] = `"` + a + `"`
 		}
 	}

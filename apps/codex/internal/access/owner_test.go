@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -463,7 +465,7 @@ func TestNobodyTakesWhatNothingSaysTheOwnerOf(t *testing.T) {
 							return
 						}
 						args := markArgs("home", h.e.realDir())
-						if err == nil || !strings.Contains(err.Error(), "Docker holds the "+kind+" home_") || !strings.Contains(err.Error(), "run `docker "+strings.Join(quoted(args), " ")+"`") || len(h.fake.st.Marks) != 0 {
+						if err == nil || !strings.Contains(err.Error(), "Docker holds the "+kind+" home_") || !strings.Contains(err.Error(), "run `docker "+strings.Join(quoted(runtime.GOOS, args), " ")+"`") || len(h.fake.st.Marks) != 0 {
 							t.Fatalf("the original answered %v, and the marks are %v", err, h.fake.st.Marks)
 						}
 						if _, err := h.fake.Run(bg, Call{Args: args}); err != nil {
@@ -485,6 +487,29 @@ func TestNobodyTakesWhatNothingSaysTheOwnerOf(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// The command a refusal gives is typed as it stands, whatever the folder is
+// called.
+func TestTheCommandOfARefusalIsReadBackAsItIs(t *testing.T) {
+	for _, dir := range []string{"/home/ada/cyfr", "/home/ada/my cyfr", "/srv/$HOME/`id`", `/srv/it's "mine"\n!`, "/srv/日本"} {
+		args := []string{"--label", labelFolder + "=" + dir}
+		if runtime.GOOS != "windows" {
+			out, err := exec.Command("sh", "-c", `printf '%s\n' `+strings.Join(quoted("linux", args), " ")).Output()
+			if want := strings.Join(args, "\n") + "\n"; err != nil || string(out) != want {
+				t.Errorf("a shell reads %q back as %q (%v)", want, out, err)
+			}
+		}
+	}
+	for path, want := range map[string]string{
+		`C:\Users\ada\cyfr`:  `C:\Users\ada\cyfr`,
+		`C:\My CYFR`:         `"C:\My CYFR"`,
+		`C:\it's $mine\cyfr`: `'C:\it''s $mine\cyfr'`,
+	} {
+		if got := quoted("windows", []string{path}); got[0] != want {
+			t.Errorf("on Windows %s is typed %s, want %s", path, got[0], want)
 		}
 	}
 }
