@@ -47,7 +47,8 @@ func (d *daemon) says(host string) (status int, text string) {
 
 // What a command does that nothing undoes is said beside what it prints, and
 // what it prints is for a program still. A barred home is refused in one
-// wording whatever is asked of it, and its visitors are told to come later.
+// wording whatever is asked of it but its removal, and its visitors are told to
+// come later.
 func TestAnOperatorIsToldWhatCannotBeUndone(t *testing.T) {
 	t.Parallel()
 	root := daemons(t)
@@ -63,7 +64,7 @@ func TestAnOperatorIsToldWhatCannotBeUndone(t *testing.T) {
 		}
 	}
 	const barred = "cyfr-hostd: the home is barred: `cyfr-hostd node unbar` ends that\n"
-	for _, args := range [][]string{{"home", "open", id}, {"home", "setup-link", "home.example"}, {"home", "remove", id, "--yes"}} {
+	for _, args := range [][]string{{"home", "open", id}, {"home", "setup-link", "home.example"}} {
 		if out, said, exit := types(t, root, args...); exit != operator.NotDone || out != "" || said != barred {
 			t.Errorf("%q ended with %d, and printed %q: %s", args, exit, out, said)
 		}
