@@ -25,38 +25,51 @@ fn every_source_that_writes_is_one_it_knows_itself_by() {
     let folder = root().join(FOLDER);
     let mut found = Vec::new();
     rust_files(&folder, &mut found);
+    // By its parts: what stands between them is another on another system.
     let mut found: Vec<String> = found
         .iter()
-        .map(|path| path.strip_prefix(&folder).unwrap().to_str().unwrap())
-        .filter(|path| !path.starts_with("stub_home/") && !path.starts_with("bin/"))
+        .map(|path| path.strip_prefix(&folder).unwrap())
+        .filter(|path| !path.starts_with("stub_home") && !path.starts_with("bin"))
         .filter(|path| !path.ends_with("tests.rs"))
-        .map(str::to_owned)
+        .map(|path| {
+            let parts = path.iter().map(|part| part.to_str().unwrap());
+            parts.collect::<Vec<_>>().join("/")
+        })
         .collect();
     found.sort_unstable();
     let known: Vec<&str> = SOURCES.iter().map(|(file, _)| *file).collect();
     assert_eq!(found, known);
-    assert_eq!(is_of(&root()), Ok(()));
+    assert_eq!(is_of(&root(), "check"), Ok(()));
 }
 
-#[test]
-fn a_tree_with_another_source_is_refused_by_the_name_of_it() {
-    let tree = Path::new(env!("CARGO_TARGET_TMPDIR")).join("built-from-another");
+/// A tree of its own, called `name`, with every source as `ends` has its lines
+/// end.
+fn tree(name: &str, ends: &str) -> PathBuf {
+    let tree = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     for (file, text) in SOURCES {
         let path = tree.join(FOLDER).join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        let lines: String = text.lines().map(|line| format!("{line}{ends}")).collect();
+        std::fs::write(path, lines).unwrap();
     }
-    assert_eq!(is_of(&tree), Ok(()));
-    let changed = tree.join(FOLDER).join("emit/rust.rs");
-    std::fs::write(&changed, "// another form").unwrap();
-    let refused = is_of(&tree).unwrap_err();
-    assert!(
-        refused.contains("contracts/gen/src/emit/rust.rs"),
-        "{refused}"
-    );
-    std::fs::remove_file(changed).unwrap();
-    assert!(
-        is_of(&tree).is_err(),
-        "one that is not there is another too"
-    );
+    tree
+}
+
+#[test]
+fn a_tree_with_another_source_is_refused_by_the_name_of_it_however_its_lines_end() {
+    for (name, ends) in [("built-lf", "\n"), ("built-crlf", "\r\n")] {
+        let tree = tree(name, ends);
+        assert_eq!(is_of(&tree, "check"), Ok(()), "{name}");
+        let changed = tree.join(FOLDER).join("emit/rust.rs");
+        std::fs::write(&changed, format!("// another form{ends}")).unwrap();
+        let refused = is_of(&tree, "diff main").unwrap_err();
+        for says in [
+            "contracts/gen/src/emit/rust.rs",
+            "`cargo run -p contracts-gen -- diff main`",
+        ] {
+            assert!(refused.contains(says), "{refused}");
+        }
+        std::fs::remove_file(changed).unwrap();
+        assert!(is_of(&tree, "write").is_err(), "one that is not there");
+    }
 }

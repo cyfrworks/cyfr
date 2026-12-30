@@ -40,18 +40,18 @@ pub const SOURCES: &[(&str, &str)] = sources![
 /// Where they are, from the root.
 pub const FOLDER: &str = "contracts/gen/src";
 
-/// Refuses where the tree under `root` has another source than this was built
-/// from.
-pub fn is_of(root: &Path) -> Result<(), String> {
+/// Refuses `command` where the tree under `root` has another source than this
+/// was built from. How a checkout ends its lines is no part of a source.
+pub fn is_of(root: &Path, command: &str) -> Result<(), String> {
     let folder = root.join(FOLDER);
     let is_same = |file: &str, built: &str| {
-        std::fs::read_to_string(folder.join(file)).is_ok_and(|now| now == built)
+        std::fs::read_to_string(folder.join(file)).is_ok_and(|now| now.lines().eq(built.lines()))
     };
     match SOURCES.iter().find(|(file, built)| !is_same(file, built)) {
         None => Ok(()),
         Some((file, _)) => Err(format!(
-            "this program was built from another {FOLDER}/{file} than this tree has, and may write \
-             another form: run it here through `cargo run -p contracts-gen --`"
+            "this program was built from another {FOLDER}/{file} than this tree has, and may read \
+             or write it another way: run `cargo run -p contracts-gen -- {command}` here"
         )),
     }
 }
