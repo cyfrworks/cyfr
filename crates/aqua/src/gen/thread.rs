@@ -465,9 +465,14 @@ pub mod thread {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             if let Some(value) = &self.attachments {
                 ::prima::op::check_len("attachments", value.len(), 0, 2)?;
-                for item in value {
-                    ::prima::op::check_within("attachments", item)?;
-                }
+                ::prima::op::check_each(
+                    "attachments",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("attachments", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_within("author", &self.author)?;
             ::prima::op::check_text("body", &self.body, 0, 32768)?;

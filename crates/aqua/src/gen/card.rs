@@ -21,9 +21,14 @@ pub mod card {
     impl ::prima::op::Bounded for CardActArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("acts", self.acts.len(), 1, 250)?;
-            for item in &self.acts {
-                ::prima::op::check_within("acts", item)?;
-            }
+            ::prima::op::check_each(
+                "acts",
+                &self.acts,
+                |item| {
+                    ::prima::op::check_within("acts", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
         }
@@ -356,9 +361,14 @@ pub mod card {
             ::prima::op::check_written("card", &self.card, 40, 40)?;
             if let Some(value) = &self.picked {
                 ::prima::op::check_len("picked", value.len(), 0, 8)?;
-                for item in value {
-                    ::prima::op::check_integer("picked", i128::from(*item), 0, 7)?;
-                }
+                ::prima::op::check_each(
+                    "picked",
+                    value,
+                    |item| {
+                        ::prima::op::check_integer("picked", i128::from(*item), 0, 7)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("question", &self.question, 16, 16)?;
             if let Some(value) = &self.words {
@@ -384,9 +394,14 @@ pub mod card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             ::prima::op::check_len("picked", self.picked.len(), 0, 8)?;
-            for item in &self.picked {
-                ::prima::op::check_text("picked", item, 1, 100)?;
-            }
+            ::prima::op::check_each(
+                "picked",
+                &self.picked,
+                |item| {
+                    ::prima::op::check_text("picked", item, 1, 100)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_text("words", &self.words, 0, 4096)?;
             Ok(())
         }
@@ -511,9 +526,14 @@ pub mod card {
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("after", self.after.len(), 0, 16)?;
-            for item in &self.after {
-                ::prima::op::check_written("after", item, 40, 40)?;
-            }
+            ::prima::op::check_each(
+                "after",
+                &self.after,
+                |item| {
+                    ::prima::op::check_written("after", item, 40, 40)?;
+                    Ok(())
+                },
+            )?;
             if let Some(value) = &self.answer {
                 ::prima::op::check_within("answer", value)?;
             }
@@ -521,9 +541,14 @@ pub mod card {
             ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
             if let Some(value) = &self.choices {
                 ::prima::op::check_len("choices", value.len(), 0, 8)?;
-                for item in value {
-                    ::prima::op::check_text("choices", item, 1, 100)?;
-                }
+                ::prima::op::check_each(
+                    "choices",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("choices", item, 1, 100)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.closed_at {
                 ::prima::op::check_integer(

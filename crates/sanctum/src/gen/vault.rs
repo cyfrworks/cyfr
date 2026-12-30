@@ -41,9 +41,14 @@ pub mod vault {
             )?;
             if let Some(value) = &self.scopes {
                 ::prima::op::check_len("scopes", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::check_text("scopes", item, 1, 255)?;
-                }
+                ::prima::op::check_each(
+                    "scopes",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("scopes", item, 1, 255)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -673,9 +678,14 @@ pub mod vault {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_len("hosts", self.hosts.len(), 1, 16)?;
-            for item in &self.hosts {
-                ::prima::op::check_text("hosts", item, 1, 255)?;
-            }
+            ::prima::op::check_each(
+                "hosts",
+                &self.hosts,
+                |item| {
+                    ::prima::op::check_text("hosts", item, 1, 255)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             if let Some(value) = &self.provider {
                 ::prima::op::check_text("provider", value, 1, 80)?;

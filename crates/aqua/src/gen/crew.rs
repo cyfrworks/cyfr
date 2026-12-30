@@ -143,9 +143,14 @@ pub mod crew {
             }
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 0, 48)?;
-                for item in value {
-                    ::prima::op::check_text("tools", item, 1, 65)?;
-                }
+                ::prima::op::check_each(
+                    "tools",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("tools", item, 1, 65)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -267,9 +272,14 @@ pub mod crew {
             )?;
             ::prima::op::check_text("text", &self.text, 0, 16384)?;
             ::prima::op::check_len("tools", self.tools.len(), 0, 48)?;
-            for item in &self.tools {
-                ::prima::op::check_text("tools", item, 1, 65)?;
-            }
+            ::prima::op::check_each(
+                "tools",
+                &self.tools,
+                |item| {
+                    ::prima::op::check_text("tools", item, 1, 65)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
