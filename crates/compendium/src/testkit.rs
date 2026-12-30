@@ -186,15 +186,11 @@ impl Shelf {
 
     /// A Compendium whose every athanor holds these.
     pub fn compendium(self, sanctum: Arc<Sanctum>) -> Compendium {
-        let blobs = sanctum.store().blobs(Arc::new(NoQuota));
+        let builds = Arc::new(FakeBuilds::default());
+        let core = Core::new(sanctum, builds, Arc::new(NoQuota), Vec::new());
         Compendium::of(Core {
-            sanctum,
-            builds: Arc::new(FakeBuilds::default()),
-            blobs,
-            shipped: Vec::new(),
-            names: Arc::new(crate::registry::SystemNames),
-            building: std::sync::Mutex::default(),
             listed: Some(self),
+            ..core
         })
     }
 

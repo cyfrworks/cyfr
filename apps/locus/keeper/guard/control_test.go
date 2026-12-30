@@ -31,6 +31,11 @@ type vectors struct {
 		Descriptors int             `json:"descriptors"`
 		Message     json.RawMessage `json:"message"`
 	} `json:"refused"`
+	Unreached    json.RawMessage `json:"unreached"`
+	NotUnreached []struct {
+		Why     string          `json:"why"`
+		Message json.RawMessage `json:"message"`
+	} `json:"not_unreached"`
 	Answers []struct {
 		Asked   string          `json:"asked"`
 		SpawnID string          `json:"spawn_id"`

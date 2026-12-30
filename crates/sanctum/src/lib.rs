@@ -98,8 +98,8 @@ pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, BegunBy, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
-    Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
+    ExecutionFences, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -143,6 +143,7 @@ struct Core {
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
     tools: Arc<dyn ToolProxy>,
+    definitions: Arc<dyn Definitions>,
     directory: Arc<dyn DirectoryTransport>,
     freshness: Freshness,
     /// The readings of accounts that are under way.
@@ -263,6 +264,7 @@ impl Sanctum {
             fences: ports.fences,
             entries: ports.entries,
             tools: ports.tools,
+            definitions: ports.definitions,
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
