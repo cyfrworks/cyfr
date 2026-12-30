@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
-use crate::deck::{gives_instead, inert, is_read, is_sent};
+use crate::deck::{Stands, gives_instead, inert, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
 use crate::instead::{GONE, instead};
@@ -441,16 +441,16 @@ pub(crate) fn replacing(
     found: &Found,
     decl: &OpDecl,
     asked: Arguments<'_>,
-) -> Result<Vec<Also>, Refusal> {
+) -> Result<Stands, Refusal> {
     if decl.name != VaultPut::NAME {
-        return Ok(Vec::new());
+        return Ok(Stands::default());
     }
     let args: VaultPutArgs = read(asked)?;
     let bound = binding(core.store.home(), found.athanor, &args);
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let (held, now) = stored(rows, &args, &bound)?;
     let taken = instead(rows, held.as_ref(), &now, GONE);
-    Ok(taken.map_err(|why| why.at(Stage::Fresh))?.shown)
+    taken.map_err(|why| why.at(Stage::Fresh))
 }
 
 /// What stands under the entry of `args` now, if anything does, and what will
@@ -699,9 +699,7 @@ impl VaultHandlers for Sanctum {
                 let signed = call.consume_confirmation(tx)?;
                 let (held, row) = stored(&rows, args, &binding)?;
                 // It takes the place of what its person was shown it does.
-                if !instead(&rows, held.as_ref(), &row, GONE)?.is_as_signed(&signed) {
-                    return Err(NOT_NEXT);
-                }
+                signed.holds_for(&instead(&rows, held.as_ref(), &row, GONE)?)?;
                 let now = tx.now().0;
                 vault::make_room(&rows, grant.athanor(), args.entry, &args.name, now)?;
                 if let Some(held) = &held {

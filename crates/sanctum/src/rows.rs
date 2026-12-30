@@ -396,7 +396,7 @@ pub(crate) struct AskedGrant {
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
     /// What their card said of what stands there now, if anything did
-    /// (`instead::Taken`).
+    /// (`instead`).
     pub(crate) instead: Option<Digest>,
     /// The session that asked, which alone may bring what they come back
     /// with.

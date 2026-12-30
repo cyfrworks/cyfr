@@ -699,7 +699,7 @@ impl Judge for Allow {
             let asked = Content {
                 args: asked,
                 called: &Called::new(),
-                first: first.await?.first,
+                first: first.await?.said,
                 also,
             };
             signatures.hold(found.person, decl, met, asked)

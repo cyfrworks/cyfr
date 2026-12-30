@@ -999,13 +999,11 @@ async fn an_account_is_connected_through_the_client_its_person_was_shown() {
     let mut elsewhere = a_client(2);
     elsewhere["client"]["exchange_url"] = json!("https://id.example/token/of/another");
     home.stores(&me, elsewhere).await;
-    home.tells(Answer::Begun {
-        attempt: Envelope("an attempt".to_owned()),
-        challenge: CHALLENGE.to_owned(),
-    });
     let changed = home.authorize(&other, with(card, an_account(ACCOUNT, 1)));
-    let refused = at(Class::Stale, "oauth_client_changed", Stage::Handler);
-    assert_eq!(why(changed.await), refused);
+    assert_ne!(asked(changed.await), card);
+    let there = "https://id.example/token/of/another";
+    assert_eq!(shows(&other).await, [PAGE, there, by]);
+    assert!(home.grants().is_empty());
 }
 
 /// Whoever connects an account again is shown what stands there now, which
@@ -1378,14 +1376,10 @@ async fn an_account_is_connected_through_no_other_client_of_the_same_addresses()
     let first = json!({ "entry": BOT, "default": true });
     answer(home.update(&other, first).await);
 
-    home.tells(Answer::Begun {
-        attempt: Envelope("an attempt".to_owned()),
-        challenge: CHALLENGE.to_owned(),
-    });
     let changed = home.authorize(&me, with(card, an_account(ACCOUNT, 1)));
-    let refused = at(Class::Stale, "oauth_client_changed", Stage::Handler);
-    assert_eq!(why(changed.await), refused);
+    assert_ne!(asked(changed.await), card);
     assert_eq!(by().await.1, "An administrator of this CYFR");
+    assert!(home.grants().is_empty());
 }
 
 /// A client that changed while a person was at the page opens no attempt
