@@ -287,6 +287,76 @@ func TestServiceDrop(t *testing.T) {
 	}
 }
 
+// A peer that holds as many connections as one may has its next closed, and
+// has it again once it lets one go. Another peer is served all the while.
+func TestAPeerHasSoManyConnections(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil)
+	crowds, other := r.client(t, key.NodePrivate{}), r.client(t, key.NodePrivate{})
+	r.ep.list(crowds.PublicKey(), other.PublicKey())
+	r.admitted(t, crowds)
+	r.admitted(t, other)
+	var held []net.Conn
+	for range peerConns {
+		held = append(held, r.dial(t, crowds))
+	}
+	waitUntil(t, "the peer to have every connection it may", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return len(r.svc.conns[crowds.PublicKey()]) == peerConns
+	})
+	if r.served(crowds) {
+		t.Error("a peer was served on more connections than it may have")
+	}
+	if !r.served(other) {
+		t.Error("another peer was not served")
+	}
+	held[0].Close()
+	waitUntil(t, "the peer to be served again", func() bool { return r.served(crowds) })
+}
+
+// While peers' requests have every connection to the endpoint they may, the
+// next is answered that there is none, the control channel opens all the same,
+// and a request is forwarded again once one of them ends.
+func TestPeersLeaveTheControlChannelItsPlace(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil)
+	c := r.client(t, key.NodePrivate{})
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	var held []net.Conn
+	for range homeConns {
+		conn, err := r.svc.dialForPeer(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		held = append(held, conn)
+	}
+	status := func() int {
+		resp, err := httpVia(c).Get("http://" + r.host() + "/served")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := status(); got != http.StatusServiceUnavailable {
+		t.Errorf("a request with no connection to the endpoint free was answered %d", got)
+	}
+	r.ep.closeControl()
+	r.ep.await(t, "the control channel to open again", func() bool { return len(r.ep.opens) == 2 })
+	waitUntil(t, "the service to hold the channel open", func() bool { return r.svc.channel() != nil })
+	held[0].Close()
+	held[0].Close()
+	if got := status(); got != http.StatusOK {
+		t.Errorf("a request with a connection to the endpoint free was answered %d", got)
+	}
+	if n := len(r.svc.home); n != homeConns {
+		t.Errorf("%d connections to the endpoint are counted, want %d", n, homeConns)
+	}
+}
+
 // hungConn is a connection whose peer goes on sending and whose close never
 // ends.
 type hungConn struct {

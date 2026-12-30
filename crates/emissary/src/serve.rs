@@ -34,6 +34,7 @@ use crate::asking::Asking;
 use crate::chat::Gateway;
 use crate::io::{self, Arriving, Io, Unread, Whole};
 use crate::link::Through;
+use crate::places::Stranger;
 use crate::routes::{self, Admission, Door, Found, Route, Verb};
 use crate::site::{self, ANOTHER_HOST, ANOTHER_ORIGIN, Reached};
 use crate::{AsyncConn, Home, auth, device, kernel, link, socket};
@@ -230,6 +231,12 @@ impl Arrived {
         self.through.map(|through| through.peer)
     }
 
+    /// The place it has for as long as it has proven nothing. There are only
+    /// so many, for one client and for all of them.
+    fn stranger(&self, home: &Home) -> Result<Stranger, Refusal> {
+        home.strangers.one(self.ingress, self.client)
+    }
+
     /// Takes a socket this request becomes into account, for one that came
     /// through the link: it ends once its installation may hold it no more.
     fn tracked(&self, home: &Home) -> Result<Option<Tracked>, Refusal> {
@@ -330,18 +337,31 @@ async fn route<C: AsyncConn>(
         Admission::Door(Door::Call) => {
             let asking = Asking::of(arrived, &reached, headers)?;
             let caller = asking.caller(&home.sanctum).await?;
+            // Its body has yet to come.
+            let _stranger = match &caller {
+                Caller::Anonymous(_) => Some(arrived.stranger(home)?),
+                Caller::Person(_) | Caller::Standing(_) | Caller::Run(_) | Caller::Turn(_) => None,
+            };
             return call(home, &asking, &caller, &rest, request).await;
         }
         Admission::Door(Door::Sync) => {
             let asking = Asking::of(arrived, &reached, headers)?;
-            let tracked = arrived.tracked(home)?;
+            let (stranger, tracked) = (arrived.stranger(home)?, arrived.tracked(home)?);
             return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
-                kernel::carry(home, socket, early, asking, tracked)
+                kernel::carry(home, socket, early, (asking, stranger), tracked)
             });
         }
     };
     let origin = held_to(route, &reached, headers)?;
-    match (entry, route.verb) {
+    // Until its body has come, its answer is taken or its socket has said
+    // whose it is.
+    let stranger = match entry {
+        // Each is answered by its head alone, which is where the link service
+        // proves itself.
+        AdmissionEntry::Health | AdmissionEntry::Telemetry | AdmissionEntry::LinkAdmit => None,
+        _ => Some(arrived.stranger(home)?),
+    };
+    let answered = match (entry, route.verb) {
         (AdmissionEntry::ShellAssets, _) => shell(home, &reached, request.uri().path(), &rest),
         // The page that posts what its address carried, the same for all.
         (AdmissionEntry::OAuthCallback, Verb::Get) => {
@@ -367,10 +387,11 @@ async fn route<C: AsyncConn>(
                 peer: arrived.peer(),
                 tracked: arrived.tracked(home)?,
                 joining: through.is_some_and(|through| through.joining),
+                stranger,
             };
-            upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
+            return upgraded::<C, _, _>(home, request, None, move |home, socket, early| {
                 device::carry(home, socket, early, at)
-            })
+            });
         }
         (AdmissionEntry::LinkAdmit, _) => {
             let agreed = link::agreed(home, headers)?;
@@ -396,7 +417,8 @@ async fn route<C: AsyncConn>(
         (AdmissionEntry::Telemetry, _) => Ok(json(StatusCode::OK, home.counts.said(home))),
         // It has no route (`routes::tests`).
         (AdmissionEntry::ChannelPairing, _) => Err(NO_ROUTE.into()),
-    }
+    };
+    answered.map(|answer| answer.map(|body| body.keeping(stranger)))
 }
 
 /// Holds a request to what its route's entry says of where it was made

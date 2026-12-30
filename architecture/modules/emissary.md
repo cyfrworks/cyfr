@@ -279,7 +279,17 @@ The following **Default** bounds are configured by the home administrator and ca
 | `/sync` text frame | 256 KiB |
 | Subscriptions per socket; sockets per session | 64; 8 |
 | Lane 0 frames pending | 32 for a socket; the enqueue of a 33rd closes the socket |
+| Places held by clients that have proven nothing | 32 for one client; 256 for all that came by one listener |
+| Connections `cyfr-link` takes and makes | 64 of one peer; 448 to the home for all peers' requests |
 | Rate limits | Unauthenticated: per address and route class; authenticated: per caller and effect class |
+
+**Clients that have proven nothing.** A listener gives one peer 512 connections ([cyfr-host.md](cyfr-host.md) §4.5), and behind a proxy the proxy is that one peer for everyone. Emissary therefore counts what each client holds over them by itself (`places.rs`):
+
+- **Who is counted.** The client the ingress vouches for (§4.1), by the same measure as the rate limits: an IPv4 address, an IPv6 network of 64 bits, or a tunnel peer's key.
+- **What is a place.** One request, from its head until its body has come and its answer has been taken, or one `/sync` socket or device channel. A socket gives its place back once it is counted among its session's or its token's own, and a device channel once its device is let in. A call over the HTTP door has a place only when what it presents is nobody's, and health, metrics, and link control have none.
+- **What happens past it.** The next is refused with `429` `too_many_at_once` before any body is read and before any upgrade. Past one client's 32 no other client is refused. Whichever bound is met, a call that presents a valid session or token is answered from any address, and a socket that has said whose it is stays.
+
+**The tunnel.** `cyfr-link` is one peer of the home's too. It closes a peer's 65th connection as it is accepted, and answers `503` to a request that finds none of its 448 connections to the home free. The home takes 512 from it, so link control always finds a place.
 
 **The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: its only bound is this count. A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
 
@@ -287,6 +297,7 @@ The following **Default** bounds are configured by the home administrator and ca
 
 - **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
 - **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
+- **Strangers hold little.** Whoever has proven nothing holds a bounded number of requests and sockets at once, counted by client and never by the proxy in front of them (§4.11).
 - **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).
 - **Doors as declared.** An operation the catalog gives `door: http` is never dispatched from `/sync`, and the list that says so is generated, never written by hand (§4.4).
 - **A callback is transport, not evidence.** `GET /auth/oauth/callback` reads no cookie, and a posted `{state, code}` completes a grant only under the session that asked (§4.8).
@@ -300,7 +311,7 @@ Emissary tests cover pure framing and header rules, in-memory sockets, protocol 
 | Suite | Command | Budget |
 |---|---|---|
 | Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
-| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
+| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
 | Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test vectors` | under 10 s |
 | Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
 | Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test conformance` | under 60 s |

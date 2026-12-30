@@ -19,6 +19,7 @@ pub mod io;
 mod kernel;
 mod link;
 mod outbox;
+mod places;
 pub mod routes;
 mod serve;
 mod shell;
@@ -47,6 +48,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 use asking::Holder;
+pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
 pub use site::{Dials, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
@@ -89,6 +91,8 @@ struct Home {
     open: watch::Sender<usize>,
     /// The sockets each session has, and each chat.
     sockets: Mutex<BTreeMap<Holder, Vec<Weak<kernel::Socket>>>>,
+    /// Who holds something of the home's and has proven nothing.
+    strangers: places::Strangers,
     /// How much was asked, and how long it took.
     counts: telemetry::Counts,
 }
@@ -149,6 +153,7 @@ impl Emissary {
             closing: Token::new(),
             open: watch::Sender::new(0),
             sockets: Mutex::default(),
+            strangers: places::Strangers::default(),
             counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));

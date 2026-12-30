@@ -55,6 +55,16 @@ const (
 	PeersEvery    = 30 * time.Second
 )
 
+// The service's bounds on connections. The endpoint takes 512 at once from
+// the service as from any one peer of a listener of its. A peer holds at most
+// peerConns of the tunnel port's, and all peers' requests together at most
+// homeConns of the endpoint's, so that however many peers there are the
+// control channel always finds a place.
+const (
+	peerConns = 64
+	homeConns = 448
+)
+
 const (
 	// answerWithin bounds the wait for the endpoint's answer to an admit;
 	// no answer is a refusal, and is not remembered.
@@ -168,6 +178,7 @@ type Service struct {
 	wg     sync.WaitGroup
 	failed chan error
 	nudge  chan struct{}
+	home   chan struct{} // a place for each connection peers' requests have at the endpoint
 
 	mu      sync.Mutex
 	ctl     *control // nil while the channel is down
@@ -228,6 +239,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		clock:  cmp.Or[clock](cfg.clock, realClock{}),
 		failed: make(chan error, 1),
 		nudge:  make(chan struct{}, 1),
+		home:   make(chan struct{}, homeConns),
 		conns:  map[key.NodePublic]map[*peerConn]struct{}{},
 
 		admitted: map[key.NodePublic]bool{},
@@ -498,7 +510,7 @@ func (s *Service) openControl() (*control, error) {
 	defer cancel()
 	target := "ws" + strings.TrimPrefix(Public(s.cfg.Key.Public().Raw32()).Address(int(s.cfg.Port)), "http") + ControlPath
 	ws, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{
-		HTTPClient:   &http.Client{Transport: s.socketTransport()},
+		HTTPClient:   &http.Client{Transport: socketTransport(s.dialHome)},
 		HTTPHeader:   http.Header{SecretHeader: {s.cfg.Secret}},
 		Subprotocols: []string{ControlProtocol},
 	})
@@ -640,13 +652,58 @@ func (s *Service) peersMessage() peersMessage {
 	return m
 }
 
-// socketTransport dials the endpoint's tunnel listener whatever the
+// dialHome dials the endpoint's tunnel listener.
+func (s *Service) dialHome(ctx context.Context) (*net.UnixConn, error) {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", s.cfg.Socket)
+	if err != nil {
+		return nil, err
+	}
+	return c.(*net.UnixConn), nil
+}
+
+// errHomeFull is that peers' requests have every connection to the endpoint
+// they may.
+var errHomeFull = errors.New("peers have every connection to the endpoint they may")
+
+// dialForPeer is dialHome for a peer's request: one of homeConns until it is
+// closed, and refused at once while there is none.
+func (s *Service) dialForPeer(ctx context.Context) (*homeConn, error) {
+	select {
+	case s.home <- struct{}{}:
+	default:
+		return nil, errHomeFull
+	}
+	leave := sync.OnceFunc(func() { <-s.home })
+	c, err := s.dialHome(ctx)
+	if err != nil {
+		leave()
+		return nil, err
+	}
+	return &homeConn{UnixConn: c, leave: leave}, nil
+}
+
+// homeConn is a connection of peers' requests to the endpoint.
+type homeConn struct {
+	*net.UnixConn
+	leave func()
+}
+
+func (c *homeConn) Close() error {
+	defer c.leave()
+	return c.UnixConn.Close()
+}
+
+// socketTransport sends every request over what dial dials, whatever the
 // request's host.
-func (s *Service) socketTransport() *http.Transport {
+func socketTransport[C net.Conn](dial func(context.Context) (C, error)) *http.Transport {
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", s.cfg.Socket)
+			c, err := dial(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return c, nil
 		},
 		MaxIdleConnsPerHost: 64,
 		IdleConnTimeout:     90 * time.Second,
@@ -657,12 +714,21 @@ type peerKey struct{}
 
 // proxy forwards a peer's request, upgrades included, to the endpoint's
 // tunnel listener with the Host it was sent and exactly one PeerHeader,
-// the peer's; a request whose path is under /link/ is not forwarded.
+// the peer's; a request whose path is under /link/ is not forwarded, and one
+// that finds no connection to the endpoint free is answered 503.
 func (s *Service) proxy() http.Handler {
 	upstream := &url.URL{Scheme: "http", Host: "link"}
 	rp := &httputil.ReverseProxy{
-		Transport: s.socketTransport(),
+		Transport: socketTransport(s.dialForPeer),
 		ErrorLog:  log.New(logWriter(s.logf), "", 0),
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if errors.Is(err, errHomeFull) {
+				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			s.logf("a peer's request was not answered: %v", err)
+			w.WriteHeader(http.StatusBadGateway)
+		},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(upstream)
 			r.Out.Host = r.In.Host
@@ -720,8 +786,9 @@ func linkOrDots(segs []string) bool {
 }
 
 // peerListener is the tunnel port's listener: it accepts only connections
-// whose peer is admitted, and tracks each by its peer, in the same
-// critical section, so a drop closes every connection it let through.
+// whose peer is admitted and has fewer than peerConns, and tracks each by its
+// peer, in the same critical section, so a drop closes every connection it let
+// through.
 type peerListener struct {
 	net.Listener
 	s *Service
@@ -743,6 +810,11 @@ func (l *peerListener) Accept() (net.Conn, error) {
 			if !l.s.parting[k] {
 				l.s.srv.DisconnectClient(k)
 			}
+			l.s.mu.Unlock()
+			c.Close()
+			continue
+		}
+		if len(l.s.conns[k]) >= peerConns {
 			l.s.mu.Unlock()
 			c.Close()
 			continue

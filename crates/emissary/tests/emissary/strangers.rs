@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What one client that has proven nothing may hold of a home at once, by
+//! whichever way it holds it, and who finds the home as it was meanwhile.
+//! Everyone here comes by the one proxy, whose connections are all its own.
+
+use std::time::Duration;
+
+use prima::Ingress;
+use sanctum::testing::{Account, alice};
+use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+use tokio::time::{Instant, sleep, timeout};
+
+use crate::support::{Ask, House, Kernel, Reply, THREAD, WITHIN, peer};
+
+const PROXY: Ingress = Ingress::HomeSocket;
+const ORIGIN: &str = "https://home.example";
+/// The most one client holds before it has proven anything.
+const MOST: usize = 32;
+
+const CROWDS: &str = "203.0.113.9";
+const ELSEWHERE: &str = "203.0.113.10";
+
+/// `ask` as the proxy passes it on for whoever is at `client`.
+fn from(client: &str, ask: Ask) -> Ask {
+    ask.host("home.example")
+        .header("x-forwarded-proto", "https")
+        .header("x-forwarded-for", client)
+}
+
+fn sync() -> Ask {
+    Kernel::asks().header("origin", ORIGIN)
+}
+
+fn device() -> Ask {
+    Kernel::asks_at("/device/websocket")
+}
+
+fn asks_to_sign_in() -> Ask {
+    Ask::post("/auth/sign-in", &json!({})).header("origin", ORIGIN)
+}
+
+fn stops() -> Ask {
+    Ask::post("/api/v2/call/thread.stop", &json!({ "thread": THREAD })).header("origin", ORIGIN)
+}
+
+/// That `reply` says to come again in a moment.
+fn is_crowded(reply: &Reply) {
+    assert_eq!(reply.status, 429, "{reply:?}");
+    let why = ("rate_limited".to_owned(), "too_many_at_once".to_owned());
+    assert_eq!(reply.why(), why);
+}
+
+impl House {
+    /// Signs `account` in behind the proxy, from `client`.
+    async fn signs_in_from(&self, client: &str, account: &Account) -> String {
+        let asked = self.asks(PROXY, from(client, asks_to_sign_in())).await;
+        let asked = asked.json()["request"].as_str().unwrap().to_owned();
+        let signed = json!({ "signed": account.passkey_signs(&asked) });
+        let signs = Ask::post("/auth/sign-in", &signed).header("origin", ORIGIN);
+        let answer = self.asks(PROXY, from(client, signs)).await;
+        let cookie = answer.header("set-cookie").unwrap();
+        cookie.split(';').next().unwrap().to_owned()
+    }
+
+    async fn opens_from(&self, client: &str, ask: Ask) -> Result<Kernel, Reply> {
+        Kernel::opens(self, PROXY, from(client, ask)).await
+    }
+
+    /// Sends `ask` from `client` without its body, or without reading what is
+    /// answered.
+    async fn begins(&self, client: &str, ask: Ask) -> DuplexStream {
+        let mut connection = self.connects(PROXY);
+        let head = format!("{}\r\n", from(client, ask).head());
+        connection.write_all(head.as_bytes()).await.unwrap();
+        connection
+    }
+
+    /// Waits until a socket is opened from `client`, once one of its places
+    /// is free.
+    async fn opens_again(&self, client: &str) -> Kernel {
+        let until = Instant::now() + WITHIN;
+        loop {
+            match self.opens_from(client, device()).await {
+                Ok(socket) => return socket,
+                Err(refused) => is_crowded(&refused),
+            }
+            assert!(Instant::now() < until, "no place is free again");
+            sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    /// That whoever is where `CROWDS` is finds every way in taken but by what
+    /// proves who they are, that nobody else does, and that a call by
+    /// `cookie` is answered from anywhere.
+    async fn is_crowded_there_alone(&self, cookie: &str) {
+        for ask in [sync(), sync().header("cookie", cookie), device()] {
+            is_crowded(&self.opens_from(CROWDS, ask).await.err().unwrap());
+        }
+        for ask in [asks_to_sign_in(), stops(), Ask::get("/")] {
+            is_crowded(&self.asks(PROXY, from(CROWDS, ask)).await);
+        }
+        for client in [CROWDS, ELSEWHERE] {
+            let stops = stops().header("cookie", cookie);
+            let stopped = self.asks(PROXY, from(client, stops)).await;
+            assert_eq!(stopped.status, 200, "{client}: {stopped:?}");
+        }
+        for ask in [sync(), device()] {
+            assert!(self.opens_from(ELSEWHERE, ask).await.is_ok());
+        }
+        for ask in [asks_to_sign_in(), Ask::get("/")] {
+            let answered = self.asks(PROXY, from(ELSEWHERE, ask)).await;
+            assert_eq!(answered.status, 200, "{answered:?}");
+        }
+    }
+}
+
+/// A home that knows Alice, and her session behind the proxy.
+async fn home() -> (House, String) {
+    let house = House::new();
+    house.alice().await;
+    let cookie = house.signs_in_from(ELSEWHERE, &alice()).await;
+    (house, cookie)
+}
+
+#[tokio::test]
+async fn sockets_that_say_nothing_crowd_out_nobody_but_their_own_client() {
+    let (house, cookie) = home().await;
+    let mut held = Vec::new();
+    for nth in 0..MOST {
+        let ask = if nth % 2 == 0 { sync() } else { device() };
+        held.push(house.opens_from(CROWDS, ask).await.unwrap());
+    }
+    house.is_crowded_there_alone(&cookie).await;
+    // One that goes makes room for another.
+    held.pop();
+    held.push(house.opens_again(CROWDS).await);
+}
+
+#[tokio::test]
+async fn a_socket_that_says_whose_it_is_leaves_its_place_to_another() {
+    let (house, cookie) = home().await;
+    let mut held = Vec::new();
+    let mine = house
+        .opens_from(CROWDS, sync().header("cookie", &cookie))
+        .await;
+    let mut mine = mine.unwrap();
+    for _ in 1..MOST {
+        held.push(house.opens_from(CROWDS, device()).await.unwrap());
+    }
+    let refused = house.opens_from(CROWDS, device()).await;
+    is_crowded(&refused.err().unwrap());
+    mine.says(&json!({ "t": "hello", "v": 1 })).await;
+    assert_eq!(mine.hears().await["t"], "ready");
+    held.push(house.opens_from(CROWDS, device()).await.unwrap());
+    // It is as it was, whoever crowds there again.
+    let stopped = mine.calls(1, "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await["ok"], json!({ "idle": {} }));
+}
+
+#[tokio::test]
+async fn bodies_that_do_not_come_crowd_out_nobody_but_their_own_client() {
+    let (house, cookie) = home().await;
+    let mut held = Vec::new();
+    for nth in 0..MOST {
+        let ask = if nth % 2 == 0 {
+            asks_to_sign_in()
+        } else {
+            stops()
+        };
+        held.push(house.begins(CROWDS, ask).await);
+    }
+    settles(&house).await;
+    house.is_crowded_there_alone(&cookie).await;
+    // One whose body comes is answered, and makes room for another.
+    let mut first = held.remove(0);
+    first.write_all(b"{}").await.unwrap();
+    assert_eq!(Reply::next(&mut first).await.status, 200);
+    house.opens_again(CROWDS).await;
+}
+
+#[tokio::test]
+async fn answers_that_are_not_read_crowd_out_nobody_but_their_own_client() {
+    let (house, cookie) = home().await;
+    let stage = || Ask::get("/_app/a1b2c3d4e5f60718/stage.js");
+    let mut held = Vec::new();
+    for _ in 0..MOST {
+        held.push(house.begins(CROWDS, stage()).await);
+    }
+    settles(&house).await;
+    house.is_crowded_there_alone(&cookie).await;
+    // One that is read to its end makes room, though its connection stays.
+    let read = Reply::next(&mut held[0]).await;
+    assert_eq!((read.status, read.body.len()), (200, 1024 * 1024));
+    house.opens_again(CROWDS).await;
+    let more = timeout(Duration::from_millis(20), held[0].read_u8());
+    assert!(more.await.is_err(), "its connection is open");
+}
+
+/// Waits until whoever is at `CROWDS` finds no place more.
+async fn settles(house: &House) {
+    let until = Instant::now() + WITHIN;
+    while house.asks(PROXY, from(CROWDS, Ask::get("/"))).await.status == 200 {
+        assert!(Instant::now() < until, "there is always a place more");
+        sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_client_is_its_whole_network_and_an_installation_is_itself() {
+    let house = House::new();
+    house.alice().await;
+    let mut held = Vec::new();
+    for nth in 0..MOST {
+        let client = format!("2001:db8:1:2::{nth:x}");
+        held.push(house.opens_from(&client, device()).await.unwrap());
+    }
+    let refused = house.opens_from("2001:db8:1:2:ffff::1", device()).await;
+    is_crowded(&refused.err().unwrap());
+    assert!(house.opens_from("2001:db8:1:3::1", device()).await.is_ok());
+
+    // Nobody has set this one up: whoever has its link reaches it.
+    let house = House::new();
+    house.sanctum.mint_setup_token().await.unwrap();
+    let opens = |by: u8| Kernel::opens(&house, Ingress::Tunnel, device().through(peer(by)));
+    let mut held = Vec::new();
+    for _ in 0..MOST {
+        held.push(opens(1).await.unwrap());
+    }
+    is_crowded(&opens(1).await.err().unwrap());
+    assert!(opens(2).await.is_ok());
+}

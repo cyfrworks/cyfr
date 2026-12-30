@@ -5,7 +5,7 @@
 //! body, each as hyper asks for one.
 
 use std::convert::Infallible;
-use std::io;
+use std::io::{self, IoSlice};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
@@ -54,6 +54,18 @@ impl<C: AsyncWrite + Unpin> Write for Io<C> {
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.0).poll_shutdown(cx)
     }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write_vectored(cx, bytes)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.0.is_write_vectored()
+    }
 }
 
 /// tokio's clock, for the time a request's head may take.
@@ -92,6 +104,25 @@ pub struct Whole(Option<Bytes>);
 impl From<Bytes> for Whole {
     fn from(bytes: Bytes) -> Self {
         Self((!bytes.is_empty()).then_some(bytes))
+    }
+}
+
+/// Bytes, and what is kept for as long as any of them are still to be
+/// written.
+struct Kept<T>(Bytes, T);
+
+impl<T> AsRef<[u8]> for Kept<T> {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Whole {
+    /// The same body, which keeps `held` until the last of it is written.
+    /// Over a connection that takes several pieces at once, as every socket
+    /// does, hyper writes a body's own bytes and no copy of them.
+    pub(crate) fn keeping<T: Send + 'static>(self, held: T) -> Self {
+        Self(self.0.map(|bytes| Bytes::from_owner(Kept(bytes, held))))
     }
 }
 
