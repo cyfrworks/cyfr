@@ -176,9 +176,20 @@ fn brings(ask_no: u64, action: &str, path: &str, contents: &str) -> String {
 async fn a_credential_is_written_to_no_file() {
     let folder = Folder::new();
     let mut shown = Shown::within(&folder).await;
+    // Nobody is asked whether it may be written: it is not, whatever they
+    // would say, and they read why.
+    let args = brings(2, "write", "data/key.txt", &format!("The key is {SECRET}."));
+    let answer = shown.runner.call(Callback::Storage, &args).await;
+    assert_eq!(guest(answer), "storage_denied");
+    let state = shown.home.run(shown.run).await.unwrap().state;
+    assert_eq!(state, RunState::Running);
+    let told = shown.home.events(shown.run).await;
+    let denied = value(r#"{"denied":"file_holds_credential"}"#);
+    assert_eq!(told.last(), Some(&denied));
+
     // Its person lets it write for good.
     let plain = "plain enough to be found";
-    let first = brings(2, "write", "data/notes.txt", plain);
+    let first = brings(3, "write", "data/notes.txt", plain);
     let asked = shown.runner.call(Callback::Storage, &first).await;
     assert_eq!(asked.refused().0, "asked");
     let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
@@ -211,7 +222,7 @@ async fn a_credential_is_written_to_no_file() {
             true,
         ),
     ];
-    for (ask_no, (action, path, contents, is_kept)) in (3..).zip(acts) {
+    for (ask_no, (action, path, contents, is_kept)) in (4..).zip(acts) {
         let args = brings(ask_no, action, path, &contents);
         let answer = shown.runner.call(Callback::Storage, &args).await;
         if is_kept {
@@ -228,10 +239,10 @@ async fn a_credential_is_written_to_no_file() {
         let state = shown.home.run(shown.run).await.unwrap().state;
         assert_eq!(state, RunState::Running, "{contents}");
     }
-    // Of what is added to that file the teller is handed what is new, and
-    // no more before it than a form could begin in.
+    // Of what is added to that file the teller is handed what is new and,
+    // where the two meet, no more before it than a form could begin in.
     let before = shown.teller.looked().len();
-    let args = brings(9, "append", "data/long.txt", other);
+    let args = brings(10, "append", "data/long.txt", other);
     let answer = shown.runner.call(Callback::Storage, &args).await;
     assert_eq!(guest(answer), "storage_denied");
     let handed = shown.teller.looked().split_off(before);
@@ -239,8 +250,7 @@ async fn a_credential_is_written_to_no_file() {
     assert_eq!(handed.iter().max(), Some(&most), "{handed:?}");
     // Its person reads of each write that was not done.
     let told = shown.home.events(shown.run).await;
-    let denied = vec![value(r#"{"denied":"storage_denied"}"#); 4];
-    assert_eq!(told, [events, denied].concat());
+    assert_eq!(told, [events, vec![denied; 4]].concat());
 
     shown.home.closes().await;
     assert_eq!(has(&folder, SECRET), Vec::<String>::new());
