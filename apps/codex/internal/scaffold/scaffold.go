@@ -154,7 +154,9 @@ func checkDirs(root *os.Root, dirs ...string) error {
 // are replaced with the tarball contents, each through a temporary file
 // renamed over it, so a managed file is its old bytes or its new ones;
 // other files retain the skip-if-exists behavior, and one reached through
-// such a folder link refuses rather than skips.
+// such a folder link refuses rather than skips. The files an update shows
+// first and puts in place itself (Switched) are then left to it, whether they
+// are there or not.
 func (r *Release) Write(overwriteManaged bool) error {
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -170,6 +172,9 @@ func (r *Release) Write(overwriteManaged bool) error {
 			if err := makeDir(root, osName); err != nil {
 				return fmt.Errorf("mkdir %s: %w", e.name, err)
 			}
+			continue
+		}
+		if overwriteManaged && slices.Contains(Switched, e.name) {
 			continue
 		}
 		managed := overwriteManaged && IsManaged(e.name)
@@ -294,10 +299,14 @@ const (
 // SeccompProfiles are both, as one managed set.
 var SeccompProfiles = []string{KeeperProfile, ContainerProfile}
 
+// Switched are the release's files that a person may have changed: an update
+// shows where they have, asks, and puts the release's in place at its switch,
+// the ones before in its snapshot.
+var Switched = []string{"docker-compose.yml", "Caddyfile"}
+
 // IsManaged is whether path is a file that is CYFR's own, which an update
-// writes over: a seccomp profile, and everything under wit/. It is the one
-// policy for what `cyfr update` overwrites, snapshots and `cyfr restore` puts
-// back.
+// writes over directly: a seccomp profile, and everything under wit/.
+// What a person may change of a release's own files is not among them (Switched).
 func IsManaged(path string) bool {
 	return slices.Contains(SeccompProfiles, path) || path == "wit" || strings.HasPrefix(path, "wit/")
 }

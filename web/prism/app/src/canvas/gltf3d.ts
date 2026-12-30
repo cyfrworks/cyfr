@@ -6,9 +6,10 @@
 // and an extension outside the list has no effect. A file's geometry,
 // materials and pictures are made once and shared by every node that shows
 // it; each node has its own parts, skeleton and movements. What is put on
-// the graphics card of its geometry is what its home counted: one buffer
-// for each accessor, whichever parts name it, and the shapes a part morphs
-// to for that part alone.
+// the graphics card of its geometry is what its header was charged for: one
+// buffer for each accessor, whichever parts name it, and the shapes a part
+// morphs to for that part alone, which three.js packs into one texture as it
+// first draws the part.
 
 import {
   AnimationClip,
@@ -55,8 +56,8 @@ import {
 } from "three";
 
 import { own } from "./checked.ts";
-import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements, isSrgb, pictureOf, samplerOf } from "./glb.ts";
-import { type Patches, SkinnedPart, patchesOf } from "./skinned3d.ts";
+import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements, isSrgb, laidBy, pictureOf, samplerOf } from "./glb.ts";
+import { MorphedPart, type Patch, type Reach, SkinnedPart, morphed, patchesOf, strokesOf } from "./shaped3d.ts";
 
 /** A texture as a graphics card holds it: a level at a time from the largest, each in the blocks of one compressed format or in plain pixels. */
 export interface Levels {
@@ -122,8 +123,6 @@ export interface Model {
   instance(): Instance;
   /** Pictures that are not drawn on this screen, and why. */
   missing: string[];
-  /** The bytes of the buffers that were made of its geometry: what its file's header says a screen makes (`Inspected.upload_bytes`). */
-  geometry_bytes: number;
   /** What its pictures take there: of those that could be read, what its file's header says (`Inspected.texture_upload_bytes`). */
   texture_bytes: number;
   dispose(): void;
@@ -252,25 +251,21 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   const plain = material(undefined);
   disposed.push(plain, ...materials);
 
-  let geometry_bytes = 0;
-  /** Counts a buffer that was made, as it is made. */
-  const counted = (made: BufferAttribute): BufferAttribute => {
-    geometry_bytes += made.array.byteLength;
-    return made;
-  };
   /** One buffer for each accessor a part is drawn by: every part that names the accessor shares it. */
   const buffers = new Map<number, BufferAttribute>();
   function buffer(index: number): BufferAttribute {
     let made = buffers.get(index);
     if (!made) {
       const { array, size, normalized } = elements(file, index);
-      buffers.set(index, (made = counted(new BufferAttribute(array, size, normalized))));
+      buffers.set(index, (made = new BufferAttribute(array, size, normalized)));
     }
     return made;
   }
 
-  /** Of each shape that joints can carry, the patches a ray takes it in. */
-  const patches = new Map<BufferGeometry, Patches>();
+  /** Of each shape of triangles that joints or morphs can move, the patches a ray takes it in. */
+  const patches = new Map<BufferGeometry, Patch>();
+  /** Of each shape of lines or dots that morphs can move, where they can be. */
+  const strokes = new Map<BufferGeometry, Reach>();
   function geometry(primitive: GltfPrimitive): BufferGeometry {
     const made = new BufferGeometry();
     for (const [name, index] of Object.entries(primitive.attributes)) {
@@ -282,19 +277,19 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     if (mode === 5 || mode === 6) {
       // A strip or a fan is drawn as the triangles it makes: their order is written out, in place of the order its file has.
       const order = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
-      made.setIndex(counted(new BufferAttribute(triangles(mode, order?.length ?? points, points, (nth) => (order ? (order[nth] as number) : nth)), 1)));
+      made.setIndex(new BufferAttribute(triangles(mode, order?.length ?? points, points, (nth) => (order ? (order[nth] as number) : nth)), 1));
     } else if (primitive.indices !== undefined) made.setIndex(buffer(primitive.indices));
-    // The shapes it morphs to are this primitive's own, whichever share an accessor: each a place for every point, and nothing where a shape says nothing.
+    // The shapes it morphs to are this primitive's own, whichever share an accessor: each a place for every point, and zeros where a shape says nothing.
     const targets = primitive.targets ?? [];
-    for (const from of OF_SHAPES) {
-      if (!targets.some((target) => target[from] !== undefined)) continue;
+    for (const from of laidBy(targets)) {
       made.morphAttributes[from === "POSITION" ? "position" : "normal"] = targets.map((target) => {
         const index = target[from];
-        return counted(new BufferAttribute(index === undefined ? new Float32Array(points * 3) : (elements(file, index).array as Float32Array), 3));
+        return new BufferAttribute(index === undefined ? new Float32Array(points * 3) : (elements(file, index).array as Float32Array), 3);
       });
     }
     made.morphTargetsRelative = true;
-    if (mode >= 4 && made.getAttribute("skinIndex")) patches.set(made, patchesOf(made));
+    if (mode >= 4 && (made.getAttribute("skinIndex") || made.morphAttributes.position)) patches.set(made, patchesOf(made));
+    else if (made.morphAttributes.position) strokes.set(made, strokesOf(made));
     disposed.push(made);
     return made;
   }
@@ -369,21 +364,23 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
         const mode = primitive.mode ?? 4;
         const lit = materials[primitive.material ?? -1] ?? plain;
         const drawn = mode >= 4 && !(lit instanceof MeshBasicMaterial) && !shape.getAttribute("normal") ? flat(lit) : lit;
-        const carried = patches.get(shape);
-        let part: Object3D;
+        const [whole, reach] = [patches.get(shape), strokes.get(shape)];
+        let part: Mesh | Line | Points;
         if (mode === 0) part = new Points(shape, dots);
         else if (mode === 1) part = new LineSegments(shape, lines);
         else if (mode === 2) part = new LineLoop(shape, lines);
         else if (mode === 3) part = new Line(shape, lines);
-        else if (skeleton && carried) {
-          const skinned = new SkinnedPart(shape, drawn, carried);
+        else if (skeleton && whole) {
+          const skinned = new SkinnedPart(shape, drawn, whole);
           skinned.bind(skeleton, skinned.matrixWorld);
           part = skinned;
-        } else part = new Mesh(shape, drawn);
+        } else if (whole && shape.morphAttributes.position) part = new MorphedPart(shape, drawn, whole);
+        else part = new Mesh(shape, drawn);
+        if (reach && !(part instanceof Mesh)) morphed(part, reach);
         const weights = said.weights ?? mesh.weights;
-        if (part instanceof Mesh && weights && part.morphTargetInfluences) part.morphTargetInfluences = [...weights];
-        const morphed = (primitive.targets?.length ?? 0) > 0;
-        part.userData.part = { node_index: index, mesh: said.mesh, primitive: nth, shaped: part instanceof SkinnedPart || morphed, ...(said.name ? { part_name: said.name } : {}) } satisfies PartData;
+        if (weights && part.morphTargetInfluences) part.morphTargetInfluences = [...weights];
+        const morphs = (primitive.targets?.length ?? 0) > 0;
+        part.userData.part = { node_index: index, mesh: said.mesh, primitive: nth, shaped: part instanceof SkinnedPart || morphs, ...(said.name ? { part_name: said.name } : {}) } satisfies PartData;
         (nodes[index] as Object3D).add(part);
       }
     });
@@ -402,7 +399,6 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   return {
     instance,
     missing: [...new Set(missing)],
-    geometry_bytes,
     texture_bytes: file.pictures.reduce((sum, { charge, uploads }, nth) => (sources[nth] ? sum + charge * uploads : sum), 0),
     dispose: () => {
       for (const one of disposed) one.dispose();

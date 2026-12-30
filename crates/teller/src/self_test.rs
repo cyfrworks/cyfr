@@ -6,6 +6,7 @@
 //! leaves nothing behind.
 
 use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind};
 use prima::{AthanorId, EntryId, HomeId};
 
@@ -29,6 +30,7 @@ fn binding() -> Option<Binding> {
             methods: vec![Method::Get, Method::Post],
             paths: Vec::new(),
         },
+        placement: Placement::parse("authorization: Bearer {}").ok(),
         disclosable: true,
         oauth: None,
     })

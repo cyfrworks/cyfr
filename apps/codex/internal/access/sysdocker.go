@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 )
@@ -102,9 +101,8 @@ const (
 	TunSetting = "CYFR_LOCUS_TUN"
 )
 
-// sanitizedEnv is env without any COMPOSE_* variable, the proxy trust and
-// the device settings, matched without case, as Windows matches names
-// (environFiltered).
+// sanitizedEnv is env without any variable environFiltered names, matched
+// without case, as Windows matches names.
 func sanitizedEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
@@ -125,13 +123,16 @@ var trustKeys = []string{"CYFR_TRUSTED_PROXY_CIDRS", "CYFR_TRUSTED_PROXY_HOPS"}
 
 // environFiltered reports whether a variable of this process's environment
 // is kept from every compose call: every COMPOSE_* variable, which would
-// choose the stack's files, project or services, the proxy trust, the two
-// device settings and the two ports of a domain, which compose would otherwise
-// read ahead of .env, so a shell could hand the Locus services a device cyfr
-// refuses, or none, or have a domain served on ports cyfr does not say.
+// choose the stack's files, project or services, and every CYFR_*, CYFRD_*,
+// LOCUS_* and CADDY_* variable, which compose would otherwise read ahead of
+// .env so a shell could override settings cyfr reads from .env alone.
 func environFiltered(name string) bool {
 	upper := strings.ToUpper(name)
-	return strings.HasPrefix(upper, "COMPOSE_") || slices.Contains(trustKeys, upper) || upper == KVMSetting || upper == TunSetting || upper == HTTPPortVar || upper == HTTPSPortVar
+	return strings.HasPrefix(upper, "COMPOSE_") ||
+		strings.HasPrefix(upper, "CYFR_") ||
+		strings.HasPrefix(upper, "CYFRD_") ||
+		strings.HasPrefix(upper, "LOCUS_") ||
+		strings.HasPrefix(upper, "CADDY_")
 }
 
 // watchdogArgv is the argv that runs WatchdogMain from this executable.

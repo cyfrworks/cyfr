@@ -10,7 +10,7 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
-import { type Cards, cardView } from "../cards.ts";
+import { type CardView, type Cards, cardView } from "../cards.ts";
 import { type View, button, el, floating } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
@@ -84,6 +84,8 @@ export interface CanvasView extends View {
   pointing(): Pointing | undefined;
   /** Something was said in the thread. */
   spoke(): void;
+  /** What people are called is another: whatever says who drew, used or stands somewhere says it anew, in its place. */
+  named(): void;
   /** What is picked out goes with the person's next words, or was left out of them, or went with the last. */
   attached(goes: boolean): void;
   /** The home came into reach, anew or after it restarted, or went out of it. */
@@ -520,7 +522,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   }
 
   /** The card of the thread that is open over the board, and what ends its drawing. */
-  let openCard: View | undefined;
+  let openCard: CardView | undefined;
   function closeCard(): void {
     openCard?.end?.();
     openCard = undefined;
@@ -540,9 +542,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */
   let listing = 0;
+  /** Whose users the open list is of. */
+  let actsOf: NodeId | undefined;
   async function showActs(node: NodeId): Promise<void> {
     const of = store.view(node);
     if (!of) return;
+    actsOf = node;
     const mine = ++listing;
     const list = el("ol", {});
     acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
@@ -1145,6 +1150,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
     },
     spoke: () => world.changed(),
+    named() {
+      // A canvas nobody looks at draws nothing anew, and reads nothing for it.
+      if (ended) return;
+      for (const { made } of mounted.values()) made.attributed();
+      openCard?.named();
+      if (!acts.hidden && actsOf !== undefined) void showActs(actsOf);
+      told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
+      world.changed();
+    },
     attached(now) {
       goes = now && selected.length > 0;
       world.pickedChanged(goes ? selected : []);

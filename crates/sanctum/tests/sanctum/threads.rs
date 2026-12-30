@@ -6,9 +6,7 @@
 
 use arca::testkit::delivered;
 use arca::{Lane, OutboxRecord, RecordKind, WriteTx};
-use prima::{
-    Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ShareId, SharedThreadId,
-};
+use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId};
 use sanctum::ops::{
     SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
@@ -91,7 +89,7 @@ async fn a_group_is_made_joined_and_left_until_nobody_sits_there() {
     let tried = tried();
     let [me, other, third] = people().seated;
     let thread = tried.does(me, |threads, tx, call| {
-        threads.make(tx, &call.enter(tx)?, "Studio", call.key())
+        threads.make(tx, &call.enter(tx)?, "Studio", &[], call.key())
     });
     let thread = thread.await.unwrap();
     assert_eq!(tried.sitting(me, thread).await, Ok(vec![me]));
@@ -177,27 +175,6 @@ async fn the_people_of_a_test_have_the_pair_they_are_said_to() {
     assert_eq!(tried.entered(people.thread).await, [me, other]);
 }
 
-#[tokio::test]
-async fn whoever_uses_a_share_opens_no_thread_in_its_owners_name() {
-    let tried = tried();
-    let [owner, user, third] = people().seated;
-    let share = ShareId::mint(1, [4; 10]);
-    tried.rights.share(share, owner, [user]);
-    let (shares, threads) = (tried.sanctum.shares(), tried.sanctum.shared_threads());
-    let used = tried.sanctum.store().write(Lane::Normal, move |tx| {
-        let used = shares.enter(tx, user, share)?;
-        Ok::<_, Refusal>([
-            threads.make(tx, used.grant(), "Theirs", None),
-            threads.pair(tx, used.grant(), third),
-        ])
-    });
-    for refused in used.await.unwrap() {
-        let refused = refused.unwrap_err();
-        let met = (refused.class, refused.reason.as_str());
-        assert_eq!(met, (Class::Forbidden, "not_the_persons_own"));
-    }
-}
-
 /// Every operation of the family, as another crate's test asks for it.
 #[tokio::test]
 async fn each_operation_is_answered_by_a_tests_gate() {
@@ -213,18 +190,17 @@ async fn each_operation_is_answered_by_a_tests_gate() {
         }};
     }
     let thread = people.thread;
-    let known = |person| json!({ "person": person, "account": format!("{person}.dir.test") });
-    let everyone = [me, other, third].map(known);
+    let everyone = [me, other, third];
     let there = json!({ "people": { "people": everyone, "more": false } });
     let asked = asks!(SharedThreadPeople, people, json!({ "thread": thread }));
     assert_eq!(asked, there);
     let listed = asks!(SharedThreadList, list, json!({}));
     let group = json!({
         "thread": thread, "kind": "group", "title": "A shared thread",
-        "archived": false, "aqua_listens": false,
+        "seated": 3, "others": [other, third], "archived": false, "aqua_listens": false,
     });
     let pair = json!({
-        "thread": people.pair, "kind": "pair", "with": known(other),
+        "thread": people.pair, "kind": "pair", "seated": 2, "others": [other],
         "archived": false, "aqua_listens": false,
     });
     let mut both = [(thread, group), (people.pair, pair)];

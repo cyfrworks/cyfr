@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -386,5 +387,27 @@ func TestARestoreKeepsWhoMayOpenAFile(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(at(".list-*")); len(left) != 0 {
 		t.Errorf("empty files are left: %v", left)
+	}
+}
+
+// In a folder that is this account's alone a Caddyfile that takes the folder's list
+// is no less one the update put there: a switch that fails takes it away again.
+func TestTheSwitchTakesItsCaddyfileBackInAPrivateFolder(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "private")
+	if err := access.MkdirPrivate(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	snapshot := t.TempDir()
+	u := &updater{command: "update", version: testVersion, out: io.Discard, snapshot: snapshot,
+		scaffold: fakeScaffold{&updateScenario{t: t, project: project}, testVersion}, caddy: folderFile{name: caddyfile, linked: true, gone: true}}
+	if err := u.switchCaddyfile(); err != nil || read(t, caddyfile) != theCaddyfile {
+		t.Fatalf("the switch answered %v, and Caddyfile holds %q", err, read(t, caddyfile))
+	}
+	if now, err := u.caddy.read(); err != nil || now.mode != 0o600 {
+		t.Fatalf("Caddyfile is no file of a private folder: %o (%v)", now.mode, err)
+	}
+	if err := u.putCaddyfileBack(); err != nil || fileExists(caddyfile) || fileExists(filepath.Join(snapshot, laidRecord)) {
+		t.Errorf("taking it back answered %v, with the file there: %t", err, fileExists(caddyfile))
 	}
 }

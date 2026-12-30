@@ -3,21 +3,21 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
-use std::fmt;
-
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::entry::EntryKind;
 use prima::link::PeerKey;
 use prima::op::CameTo;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, Ingress, PersonId, Seq, SessionId, ShareId,
-    SharedThreadId, StandingId,
+    AthanorId, CardId, EntryId, Ingress, PersonId, Seq, SessionId, ShareId, SharedThreadId,
+    StandingId,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::names::Name;
 
 use crate::authority::StandingKind;
 use crate::ops::system::Verdict;
@@ -240,12 +240,18 @@ pub(crate) enum DeviceState {
 pub(crate) struct DeviceRow {
     pub(crate) kid: Digest,
     pub(crate) person: PersonId,
+    /// What its person knows it by: what it called itself as they let it in.
     pub(crate) name: String,
+    /// What it calls itself since, where that is another name.
+    pub(crate) calls_itself: Option<String>,
     /// The certificate the home issued it. None until it is let in.
     pub(crate) certificate: Option<String>,
-    /// The account key that let it in.
+    /// The account key that let it in, or had until a restore put it out.
     pub(crate) signer: Option<Digest>,
     pub(crate) state: DeviceState,
+    /// Whether a declared restore put it out, and its person has not let it
+    /// back in since: they do that with their passkey alone.
+    pub(crate) put_out: bool,
     pub(crate) at: u64,
 }
 
@@ -258,6 +264,16 @@ pub(crate) struct SetupRow {
     pub(crate) at: u64,
 }
 
+/// Someone who may be seated, with what the home last read of their name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedRow {
+    pub(crate) person: PersonId,
+    /// The account's identifier at its directory.
+    pub(crate) account: String,
+    /// None for an account that held none then, and for one never read.
+    pub(crate) name: Option<Name>,
+}
+
 /// One installation that came in through the link, by its tunnel key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkPeerRow {
@@ -268,6 +284,9 @@ pub(crate) struct LinkPeerRow {
     pub(crate) device: Option<Digest>,
     /// Whether a declared restore suspended it.
     pub(crate) suspended: bool,
+    /// Whether its person's account was not read since: what the snapshot
+    /// knew of it lets nobody back in.
+    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 
@@ -403,10 +422,14 @@ pub(crate) struct AskedGrant {
     pub(crate) name: String,
     pub(crate) provider: String,
     pub(crate) destination: Destination,
+    pub(crate) placement: Placement,
     pub(crate) oauth: OauthBinding,
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// What their card said of what stands there now, if anything did
+    /// (`instead`).
+    pub(crate) instead: Option<Digest>,
     /// The session that asked, which alone may bring what they come back
     /// with.
     pub(crate) session: SessionId,
@@ -422,6 +445,9 @@ pub(crate) struct EntryRow {
     /// Who it is an account or a key at, where its person said.
     pub(crate) provider: Option<String>,
     pub(crate) destination: Destination,
+    /// The one place of a request it goes in, or none for one that goes in
+    /// no request.
+    pub(crate) placement: Option<Placement>,
     pub(crate) disclosable: bool,
     /// Whether it is offered first where several fit.
     pub(crate) preferred: bool,
@@ -455,45 +481,6 @@ impl EntryRow {
     }
 }
 
-/// What one share is of.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Subject {
-    Entry(EntryId),
-    Reagent(EntryRef),
-}
-
-impl Subject {
-    /// What `text` names, or none where it is no name of anything that is
-    /// shared.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        if let Ok(entry) = EntryId::parse(text) {
-            return Some(Self::Entry(entry));
-        }
-        let entry = EntryRef::parse(text).ok()?;
-        (entry.kind == EntryKind::Reagent).then_some(Self::Reagent(entry))
-    }
-
-    /// Whether what this names holds `other`: the very same thing, or the
-    /// reagent that `other` is one version of.
-    pub(crate) fn holds(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Reagent(all), Self::Reagent(one)) => {
-                all == one || (all.version().is_none() && *all == one.unversioned())
-            }
-            _ => self == other,
-        }
-    }
-}
-
-impl fmt::Display for Subject {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Entry(entry) => entry.fmt(f),
-            Self::Reagent(entry) => entry.fmt(f),
-        }
-    }
-}
-
 /// Whom a share is with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
@@ -510,7 +497,8 @@ pub(crate) struct ShareRow {
     pub(crate) id: ShareId,
     /// The owner's.
     pub(crate) athanor: AthanorId,
-    pub(crate) subject: Subject,
+    /// The credential of theirs it is of.
+    pub(crate) entry: EntryId,
     pub(crate) audience: Audience,
     /// The most uses a day by each person, and by everyone together. None
     /// is no cap, and nothing is used under one of zero.
@@ -518,6 +506,8 @@ pub(crate) struct ShareRow {
     pub(crate) cap_all: Option<u64>,
     pub(crate) live: bool,
     pub(crate) made_at: u64,
+    /// Raised by every change to it.
+    pub(crate) revision: u64,
 }
 
 /// How often one person used one share on one day.
@@ -590,8 +580,9 @@ pub(crate) struct CardRow {
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
-    /// How what a confirmation defines, and each credential it gives, stood as
-    /// its person was asked (`deck::Stands`). None for any other card.
+    /// How that credential stood as it was asked about (`deck::bound`). Of a
+    /// confirmation, how what it defines stood, and each credential that gives
+    /// (`deck::Stands`).
     pub(crate) stood: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.

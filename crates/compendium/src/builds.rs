@@ -19,15 +19,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
-    BlobRef, Charge, Head, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob,
-    StoreError, Tx, Value, WriteTx,
+    AthanorTx, BlobRef, Charge, Head, HolderId, Lane, Record, Row, ScopedRead, ScopedTx,
+    StagedBlob, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
-    ScopeId, StandingId,
+    ScopeId, Seq, StandingId,
 };
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
@@ -44,9 +44,9 @@ use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null
 use crate::scroll;
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{
-    ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
-    SET_ORDER,
+    ADD_BUILD, ADD_ORDER, ASKED_BY, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER,
+    END_BUILD, ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS,
+    RUN_BUILD, SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
 use crate::{Core, Put, lock};
@@ -414,6 +414,13 @@ pub(crate) fn is_open(
     Ok(open.is_some_and(|open| open.0 > 0))
 }
 
+/// The place among the home's records of what ordered `build`, which is open.
+pub(crate) fn asked_by(rows: &impl ScopedRead, build: RunId) -> Result<Option<Seq>, Refusal> {
+    let build = build.to_string();
+    let record: Option<Count> = rows.one(ASKED_BY, [("build", Value::Text(&build))])?;
+    Ok(record.map(|record| Seq(record.0)))
+}
+
 fn sources_holder(build: RunId) -> HolderId {
     HolderId(format!("build:{build}:sources"))
 }
@@ -446,12 +453,8 @@ fn forget_ended(rows: &impl ScopedTx, entry: &EntryRef, keep: usize) -> Result<(
 
 /// Fails while a build of `entry` still runs: the version it makes would
 /// bring back an entry that is removed.
-pub(crate) fn none_runs(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedRead,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    let (open, _) = unended(tx, rows)?;
+pub(crate) fn none_runs(rows: &impl ScopedRead, entry: &EntryRef) -> Result<(), Refusal> {
+    let open = unended(rows)?;
     let of_it = |row: &BuildRow| row.view.entry.unversioned() == *entry;
     (!open.iter().any(of_it))
         .then_some(())
@@ -459,42 +462,35 @@ pub(crate) fn none_runs(
 }
 
 /// Deletes every build of an entry that is removed, of which `none_runs`.
-pub(crate) fn forget(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedTx,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    end_lapsed(tx, rows)?;
+pub(crate) fn forget(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
     forget_ended(rows, entry, 0)
 }
 
-/// The builds of `rows` that have not ended: those somebody runs, and those
-/// whose order lapsed, which nobody does.
-fn unended(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedRead,
-) -> Result<(Vec<BuildRow>, Vec<BuildRow>), Refusal> {
-    let home = tx.home::<CompendiumTables>();
+/// The builds of `rows` that have not ended. Those that nobody goes on with are
+/// ended first (`end_over`).
+fn unended(rows: &impl ScopedRead) -> Result<Vec<BuildRow>, Refusal> {
     let found: Vec<Unplaced> = rows.many(OPEN_BUILDS, ())?;
-    let (mut open, mut lapsed) = (Vec::new(), Vec::new());
-    for Unplaced(row, _) in found {
-        let build = row.view.build.to_string();
-        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&build))])?;
-        let runs = order.is_some_and(|order| !order.lapsed);
-        if runs { &mut open } else { &mut lapsed }.push(row);
-    }
-    Ok((open, lapsed))
+    Ok(found.into_iter().map(|it| it.0).collect())
 }
 
-/// Ends the builds of `rows` whose order lapsed: their person was let in no
-/// more, and is again.
-fn end_lapsed(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
-    let (_, lapsed) = unended(tx, rows)?;
-    for row in lapsed {
-        abandon(rows, &row)?;
+/// Ends the builds of `rows` that nobody has the right to go on with any more:
+/// whose order lapsed while their person was let in no more, and is again, and
+/// those from before their account was closed, whoever comes to them later.
+pub(crate) fn end_over(core: &Core, tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
+    let home = tx.home::<CompendiumTables>();
+    for row in unended(rows)? {
         let build = row.view.build.to_string();
-        let home = tx.home::<CompendiumTables>();
-        home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
+        let build = ("build", Value::Text(&build));
+        match home.one::<Order>(ORDER, [build])?.filter(|it| !it.lapsed) {
+            None => {
+                abandon(rows, &row)?;
+                home.run(DROP_ORDER, [build])?;
+            }
+            Some(order) => match order.enter(core, tx) {
+                Err(why) if !passes(&why) => order.lapse(core, tx)?,
+                _ => {}
+            },
+        }
     }
     Ok(())
 }
@@ -584,25 +580,24 @@ impl Order {
     /// The rows of whoever ordered it, if they may still be there and it is
     /// open.
     fn enter<'x>(&self, core: &Core, tx: &impl Tx<'x>) -> Result<arca::AthanorGrant<'x>, Refusal> {
-        let claim = Execution::Run {
+        core.sanctum
+            .enter_execution(tx, self.person, self.claim(), self.standing)
+    }
+
+    const fn claim(&self) -> Execution {
+        Execution::Run {
             run: self.build,
             attempt: self.generation,
-        };
-        core.sanctum
-            .enter_execution(tx, self.person, claim, self.standing)
+        }
     }
 
     /// Ends an order whose right to go on ended, and its build with it, in
     /// the rows of its own person: they may be here still though the chat they
-    /// ordered it from is not. Nothing it made is kept. Where they are not
-    /// either, the order stays, lapsed, for the first who finds them let in
-    /// again: `Builds::start`, or `end_lapsed`.
+    /// ordered it from is not, or though their account was closed since. Nothing
+    /// it made is kept. Where they are not either, the order stays, lapsed, for
+    /// the first who finds them let in again: `Builds::start`, or `end_over`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
-        let theirs = Self {
-            standing: None,
-            ..*self
-        };
-        match theirs.enter(core, tx) {
+        match core.sanctum.looks_after(tx, self.person, self.claim()) {
             Ok(grant) => {
                 let rows = tx.athanor(&grant);
                 if let Some(row) = build(&rows, self.build)? {
@@ -723,11 +718,11 @@ impl Builds {
         };
         let queued = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            planned.stands(tx, &rows)?;
+            end_over(&core, tx, &rows)?;
+            planned.stands(&rows)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, planned.about()?)? {
                 return Ok(Acted::Asked(card));
             }
-            end_lapsed(tx, &rows)?;
             queue(&rows, tx, &order, &op, &planned, copy)?;
             Ok::<_, Refusal>(Acted::Done(view))
         });
@@ -814,7 +809,7 @@ struct Planned {
 impl Planned {
     /// Fails where it cannot be ordered as `rows` have things now. What is
     /// built is the source its person reads as they order it.
-    fn stands(&self, tx: &WriteTx<'_>, rows: &impl ScopedRead) -> Result<(), Refusal> {
+    fn stands(&self, rows: &impl ScopedRead) -> Result<(), Refusal> {
         let entry = self.plan.entry();
         if sources::needed(rows, entry)? != self.tree {
             return Err(SOURCE_CHANGED);
@@ -822,8 +817,9 @@ impl Planned {
         if rows::find(rows, entry)?.is_some() {
             return Err(VERSION_STORED);
         }
-        let (open, _) = unended(tx, rows)?;
-        (open.len() < MAX_OPEN).then_some(()).ok_or(TOO_MANY)
+        (unended(rows)?.len() < MAX_OPEN)
+            .then_some(())
+            .ok_or(TOO_MANY)
     }
 
     /// What a turn's person is asked before it is ordered.
@@ -865,7 +861,7 @@ fn libraries(
 }
 
 fn queue(
-    rows: &impl ScopedTx,
+    rows: &AthanorTx<'_, '_>,
     tx: &WriteTx<'_>,
     order: &Order,
     op: &Admitted<BuildCompile>,
@@ -915,6 +911,7 @@ fn queue(
             ("standing", text_or_null(standing.as_deref())),
             ("generation", Value::Integer(generation)),
             ("scope", Value::Text(&scope)),
+            ("record", Value::Integer(number(rows.last_record()?.0)?)),
         ],
     )?;
     Ok(())

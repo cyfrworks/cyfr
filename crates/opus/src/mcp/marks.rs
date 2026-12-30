@@ -153,7 +153,7 @@ fn spelled(value: &Value) -> Option<String> {
 }
 
 /// Whether `name` can be a header's: the characters a token is made of.
-pub(crate) fn is_token(name: &str) -> bool {
+fn is_token(name: &str) -> bool {
     let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
     !name.is_empty() && name.bytes().all(token)
 }

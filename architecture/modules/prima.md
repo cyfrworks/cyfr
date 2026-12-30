@@ -13,7 +13,7 @@ Prima holds the shared types, grammars, codecs, and pure functions that multiple
 - Strongly typed IDs, `Actor`, the `Operation` and `Stream` traits, and the closed `Refusal` taxonomy.
 - `Secret<T>` and constant-time comparison helpers.
 - Canonical JSON (RFC 8785), base64 and digest rules, and strict JSON wire parsing rules.
-- The network address policy, destination grammar, and egress rules.
+- The network address policy, destination grammar, placement grammar, and egress rules.
 - Signing domains, MAC and seal codecs, and wire types for the Locus, Teller, device, link, and MCP protocols.
 - `Pointing`: what a person picked out on a canvas, as a message carries it.
 - Entry-reference, version-ordering, path-safety, and manifest-limit grammars.
@@ -228,13 +228,14 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | Module | Contents | Vectors |
 |---|---|---|
 | `json`, `jcs`, `digest`, `b64` | Strict JSON parsing, RFC 8785 canonical form, `sha256:<hex>` digests, and base64 | `wire_json.json` |
-| `net` | Address classification, refusal list, and credential, framing, and override header rosters | `authority_wire.json` (egress), `host_api.json` (pins) |
+| `net` | Address classification, refusal list, credential, framing, and override header rosters, and what asks for a part of an answer or is one | `authority_wire.json` (egress), `host_api.json` (pins) |
 | `dest` | `Destination` (hosts, scheme, port, methods, paths), `covers`, and `is_within` | — |
+| `placement` | `Placement`: where in a request a credential goes, and whether a request fills that place itself | `placements.json` |
 | `mac`, `seal` | HMAC-derived keys, AES-256-GCM envelopes, and wire headers | `worker_auth.json` |
 | `locus::{stream, identity}` | The home's stream to its Locus: frames, hello, fencing, and the credit ledger both ends hold each other to; and the Loci a home takes for its own | `locus_stream.json`, `locus_homes.json` |
 | `locus::{worker, host_api, builds, backends, pool, roles, keeper}` | Locus wire types and codecs | `worker_api.json`, `host_api.json`, `authority_wire.json`, `instance_wire.json`, `locus_builds.json`, `locus_backends.json`, `locus_pool.json`, `locus_roles.json`, `keeper_protocol.json` (reserved names and bounds) |
 | `locus::recipient` | Who a disclosed value is sealed to: what the Locus signs for a key, and what the value is bound to | `host_api.json`, `locus_backends.json` |
-| `teller` | Jobs, answers, refusals, `Binding`, `Placement`, and `Recipient` | `teller_wire.json` |
+| `teller` | Jobs, answers, refusals, `Binding`, and `Recipient` | `teller_wire.json` |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
@@ -276,8 +277,9 @@ Prima implements RFC 8785 (JCS) everywhere bytes are signed, hashed, or bound: c
 
 - A host pattern is either an exact lowercase hostname or `*.` followed by a name of two or more DNS labels. Bare `*` is refused.
 - Path prefixes match whole path segments. Paths containing encoded dots, separators, percent-escapes, or parameter delimiters are refused rather than normalized so upstream servers observe the exact validated path.
-- `covers(request)` checks whether a request matches a destination. `is_within(other)` checks whether one destination is no wider than another; Teller's destination-narrowing rule is `is_within` and nothing else.
+- `covers(request)` checks whether a request matches a destination. `is_within(other)` checks whether one destination is no wider than another; Teller's destination-narrowing rule is `is_within` and nothing else. A destination that names no path and one that names `/` cover every path, and to both checks they are one.
 - `Destination::nowhere()` names no host and no method and covers nothing. A credential that is sent nowhere is bound to it.
+- A placement (`prima::placement`) is the one place of a request that a credential goes in, written with `{}` for the credential: a header, `authorization: Bearer {}`; a member of the query, `?key={}`; or what the path begins with, `/bot{}`. A chat's token that goes in a header may be a member of a socket's first message too, which a pointer before the header names: `socket /d/token + authorization: Bot {}`. It is one text of at most 512 bytes with one spelling, so what a person reads, signs, and seals is the same. A header's name is in lower case and is none that frames or routes a request or asks for a part of an answer, nor `accept-encoding`, which Teller says itself. `is_filled` says whether a request already says something in that place, and is what Opus and Teller both ask.
 
 ### 4.5 Wire versions
 

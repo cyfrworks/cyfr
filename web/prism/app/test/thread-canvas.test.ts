@@ -32,7 +32,8 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   const answers: Record<string, unknown> = { "canvas.read": { canvas: { revision: 3, nodes, assets: [] } }, "message.send": ({ thread }: Json) => ({ sent: { message: "m9", seq: 9, thread: thread ?? THREAD } }), ...more };
   const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
   const people = new People(kernel.as);
-  await people.read();
+  await people.know();
+  await people.refresh();
   kernel.calls.length = 0;
   const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, posture: () => posture };
   /** The window is made as wide as a desk's, or as narrow as a hand's. */
@@ -48,7 +49,9 @@ async function shown(view: ThreadView): Promise<Page> {
 }
 const streams = (kernel: FakeKernel, how: "sub" | "unsub") => kernel.calls.filter(([op]) => op.startsWith(`${how} canvas.`)).map(([op, { thread }]) => [op.slice(how.length + 1), thread]);
 const says = async (made: Page, words: string) => {
-  (made.tagged("textarea")[0] as Page).value = words;
+  const composer = made.tagged("textarea")[0] as Page;
+  composer.value = words;
+  composer.dispatch("input");
   made.button("Send").click();
   for (let turn = 0; turn < 6; turn++) await settle();
 };

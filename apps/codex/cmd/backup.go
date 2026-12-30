@@ -102,6 +102,9 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := u.engine.Take(ctx); err != nil {
+		return engineFailure(err)
+	}
 	if len(u.running) > 0 {
 		// A join waiting for approval would enrol the machine while the
 		// stack is down for the snapshot, as in an update.
@@ -589,7 +592,7 @@ func (u *updater) readLinkRegion(dir string) (bool, error) {
 	ctx, cancel := u.detached(composeRunTimeout)
 	defer cancel()
 	listed, err := u.dockerOutput(ctx, "volume", "ls", "-q",
-		"--filter", "label=com.docker.compose.project="+access.ProjectName("."),
+		"--filter", "label=com.docker.compose.project="+u.engine.Project(),
 		"--filter", "label=com.docker.compose.volume="+linkStateVolume)
 	if err != nil {
 		return false, fmt.Errorf("docker could not list the volume the link keeps its relay region in (%v)", err)

@@ -96,6 +96,38 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   assert.doesNotMatch(body.textContent, /switch|workspace|role|owner|member/i);
 });
 
+test("nothing is drawn as anybody's until the home says who its person is: that it did not is shown, and it is asked again once in reach or when the person asks", async () => {
+  const answers: Record<string, unknown> = { "athanor.get": undefined };
+  const { body, heading, home, asked, turns, press } = await opened(1200, answers);
+  const [main, strip] = [body.classed("page")[0] as Page, body.classed("strip")[0] as Page];
+  assert.equal(heading(), undefined);
+  assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
+  // Nothing in the strip is pressed for nobody: no thread is begun, and none read.
+  assert.equal(strip.inert, true);
+  assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
+  home("lost");
+  home("live");
+  await turns();
+  assert.deepEqual([asked("athanor.get").length, heading()], [2, undefined]);
+  delete answers["athanor.get"];
+  await press("Try again", main);
+  assert.deepEqual([asked("athanor.get").length, heading(), strip.inert], [3, "Today", false]);
+  assert.doesNotMatch(main.textContent, /No athanor\.get|did not say who you are/);
+});
+
+test("the workspace opens once, when it is known who is there: names that come after change no page and lose nothing typed", async () => {
+  let comes!: (roster: Json) => void;
+  const roster = new Promise<Json>((resolve) => (comes = resolve));
+  const { body, press, heading, turns } = await opened(1200, { "shared_thread.everyone": roster });
+  assert.equal(heading(), "Today");
+  await press("Move the blog");
+  const typed = body.tagged("textarea")[0] as Page;
+  typed.value = "half a thought";
+  comes({ everyone: { people: [{ person: "usr_01a09fee-045b-770b-b745-a62792bb8790", name: "bob" }], more: false } });
+  await turns();
+  assert.deepEqual([heading(), body.tagged("textarea")[0], typed.value], ["Move the blog", typed, "half a thought"]);
+});
+
 test("each page is a press away, and what one read is read no more once another is shown", async () => {
   const { body, heading, press, posted } = await opened();
   for (const [label, title] of [["Entries", "Entries"], ["Automation", "Automation"], ["Files", "Files"], ["Settings", "Credentials"], ["Threads", "Today"], ["Move the blog", "Move the blog"]] as const) {
@@ -266,17 +298,27 @@ test("a shared thread that is begun here stands in the one list, beside a person
 });
 
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
-  const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", archived: false, aqua_listens: true, ...more });
-  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: { person: "usr_01a09fee-045b-770b-b745-a62792bb8790", account: "bob.example" } }), sits(3, { title: "Attic", archived: true })];
-  const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } } });
+  const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", seated: 1, others: [], archived: false, aqua_listens: true, ...more });
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", seated: 2, others: [bob] }), sits(3, { title: "Attic", archived: true }), sits(4, { title: "@bob" }), sits(5, { kind: "pair", title: "Plans", seated: 2, others: [bob] }), sits(6, { title: "Week", seated: 4, others: [bob] }), sits(7, { title: "@bob", seated: 2, others: [bob] })];
+  const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } }, "shared_thread.everyone": { everyone: { people: [{ person: bob, name: "bob" }], more: false } } });
   const list = body.classed("threads")[0] as Page;
   const labels = () => list.tagged("button").map(({ textContent }) => textContent);
-  assert.deepEqual(["Garden", "bob.example", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
+  // Whoever a pair is with is called by their name, and never by their account.
+  assert.deepEqual(["Garden", "@bob", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
+  assert.doesNotMatch(list.textContent, /per_|usr_/);
+  // A title somebody wrote is never taken for a person: a group that is titled as the pair is called is drawn as a group, and a pair with a title still says whom it is with.
+  const drawn = (label: string) => list.tagged("button").filter(({ textContent }) => textContent === label).map((made) => made.getAttribute("class")).sort();
+  assert.deepEqual([drawn("@bob"), drawn("PlansWith @bob")], [["thread-link", "thread-link pair"], ["thread-link pair"]]);
+  // A group says who else sits there, and how many more it leaves out: two of one title are told apart.
+  assert.deepEqual(drawn("WeekWith @bob and 2 more"), ["thread-link"]);
+  // Also where its title is somebody's name: who sits there is said beside it all the same.
+  assert.deepEqual(drawn("@bobWith @bob"), ["thread-link"]);
   assert.ok(asked("shared_thread.list").every((args) => Object.keys(args).length === 0));
   await press("Garden", list);
   assert.equal(heading(), "Garden");
   await press("Show those put away", list);
-  assert.deepEqual(["bob.example", "Attic"].map((label) => labels().includes(label)), [false, true]);
+  assert.deepEqual(["@bob", "Attic"].map((label) => labels().includes(label)), [false, true]);
 });
 
 test("a person's own threads are listed though those they share cannot be read", async () => {
@@ -344,7 +386,9 @@ test("the shared threads of a list that was read again since say nothing over th
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
   assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "No thread.list.", 0]);
-  (body.tagged("textarea")[0] as Page).value = "hello";
+  const composer = body.tagged("textarea")[0] as Page;
+  composer.value = "hello";
+  composer.dispatch("input");
   await press("Send");
   assert.deepEqual([asked("message.send"), reading().find(({ stream }) => stream === "thread.events")?.args], [[{ body: "hello" }], { thread: THREAD }]);
 });

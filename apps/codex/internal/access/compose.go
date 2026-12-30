@@ -128,17 +128,19 @@ func (e *Engine) materialize(ctx context.Context, h Head, j *journal) ([]byte, e
 
 // materialized is what a materialized configuration was made from: every
 // compose file the provenance read named (the default set, each include:
-// and extends: target), and the stamp of their bytes and .env's.
+// and extends: target), and the stamp of their bytes, .env's and the
+// restore's record's.
 type materialized struct {
 	sources []string
 	stamp   string
 }
 
 // inputStamp fingerprints a configuration's inputs as they read now: the
-// default file set as it stands, the sources it was read from, and .env.
+// default file set as it stands, the sources it was read from, .env and the
+// restore's record.
 func (e *Engine) inputStamp(sources []string) string {
 	files, _ := e.defaultFiles()
-	names := []string{filepath.Join(e.dir, ".env")}
+	names := []string{filepath.Join(e.dir, ".env"), filepath.Join(e.dir, filepath.FromSlash(RestoreRecord))}
 	for _, f := range files {
 		names = append(names, filepath.Join(e.dir, f))
 	}

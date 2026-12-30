@@ -10,6 +10,7 @@ import { GUARD_MS, Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
+import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
 import { canonical } from "../src/jcs.ts";
 import { refused } from "../src/wire/rejection.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
@@ -32,9 +33,9 @@ async function teller() {
 const NOWHERE = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] };
 
 /** The binding a home rebuilds of what a `vault.put` says. */
-function bindingOf({ entry, revision, kind, destination = NOWHERE, disclosable, client }: Json): Json {
+function bindingOf({ entry, revision, kind, destination = NOWHERE, placement, disclosable, client }: Json): Json {
   const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
-  return { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable, ...oauth };
+  return { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, ...(placement ? { placement } : {}), disclosable, ...oauth };
 }
 
 /** Opens a `vault.put` as a home's teller does: under the binding its own arguments spell. */
@@ -55,6 +56,7 @@ const typed: Credential = {
   name: "OpenAI",
   kind: "api_key",
   destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] },
+  placement: "authorization: Bearer {}",
   disclosable: false,
 };
 /** What a key is sealed as. */
@@ -77,7 +79,7 @@ test("an intake is read whole or not at all", async () => {
 test("a secret is sealed to the teller under the binding the call's own arguments spell", async () => {
   const { key, intake } = await teller();
   const args = await sealedPut(intake, typed, KEPT);
-  assert.deepEqual(Object.keys(args).sort(), ["destination", "disclosable", "entry", "kind", "name", "revision", "sealed"]);
+  assert.deepEqual(Object.keys(args).sort(), ["destination", "disclosable", "entry", "kind", "name", "placement", "revision", "sealed"]);
   assert.deepEqual([args.revision, args.disclosable, args.sealed.kid, args.sealed.enc.length], [1, false, "k1", 87]);
   assert.equal(JSON.stringify(args).includes(SECRET), false);
   assert.deepEqual(await opened(key, args), { value: SECRET });
@@ -86,6 +88,8 @@ test("a secret is sealed to the teller under the binding the call's own argument
   for (const changed of [
     { destination: { ...typed.destination, hosts: ["api.openai.com", "evil.example"] } },
     { destination: { ...typed.destination, paths: [] } },
+    { placement: "x-note: {}" },
+    { placement: undefined },
     { disclosable: true },
     { kind: "chat" },
     { kind: "signing" },
@@ -104,8 +108,6 @@ test("every kind a person enters is sealed as the vectors have it: its document,
   const { cases } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8")) as { cases: Json[] };
   const kinds = new Set<string>();
   for (const { why, binding, aad, document } of cases) {
-    // An account's tokens are typed by nobody.
-    if (binding.kind === "oauth") continue;
     kinds.add(binding.kind);
     const { kind, disclosable, oauth } = binding;
     const destination = kind === "signing" || kind === "bundle" ? undefined : binding.destination;
@@ -115,7 +117,7 @@ test("every kind a person enters is sealed as the vectors have it: its document,
     const held = JSON.parse(document);
     const typed = kind === "bundle" ? held : documentOf(kind, Object.values<string>(held)[0]!);
     assert.equal(unfit(kind, typed), undefined, why);
-    const args = await sealedPut(intake, { name: "It", kind, ...(destination ? { destination } : {}), disclosable, provider: "Example", ...client }, typed, binding.entry);
+    const args = await sealedPut(intake, { name: "It", kind, ...(destination ? { destination } : {}), ...(binding.placement ? { placement: binding.placement } : {}), disclosable, provider: "Example", ...client }, typed, { entry: binding.entry, revision: binding.revision });
     assert.equal(canonical(bindingOf(args)), aad, why);
     assert.equal(canonical(await opened(key, args)), document, why);
     assert.deepEqual([args.provider, args.client], ["Example", client?.client], why);
@@ -152,7 +154,7 @@ test("a client's secret goes to the one address it is traded at, over HTTPS", ()
 
 test("a destination is held in the home's one form of it before it is shown, sealed or sent", async () => {
   // crates/prima/src/dest.rs, `PathPrefix::parse`: a path loses the slash it ends in, and `/` stays.
-  assert.deepEqual(destinationOf("API.OpenAI.com", "/v1/ / /v1 /a/b/", "post, get").paths, ["/v1", "/", "/v1", "/a/b"]);
+  assert.deepEqual(destinationOf("API.OpenAI.com", "/v1/\n/\n /v1 \n\n/a/b/\n/c,/d", "post, get").paths, ["/v1", "/", "/v1", "/a/b", "/c,/d"]);
   assert.deepEqual(destinationOf(" Api.Example.COM,b.example ", "", "post get"), {
     hosts: ["api.example.com", "b.example"],
     scheme: "https",
@@ -170,6 +172,43 @@ test("a destination is held in the home's one form of it before it is shown, sea
   await assert.rejects(opened(key, { ...args, destination: { ...destination, paths: ["/v1/"] } }));
 });
 
+test("where in a request a secret goes is held in the home's one form of it, and is judged as the home judges it", () => {
+  const { comment: _, cases, refused: others, typed, ...more } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/placements.json", import.meta.url), "utf8")) as Record<"comment" | "cases" | "refused" | "typed", Json[]>;
+  assert.deepEqual(more, {});
+  for (const { typed: said, held } of typed) assert.equal(placementOf(said), held);
+  for (const { placement, in: where, socket } of cases) {
+    // One that is held already is typed as it is.
+    assert.equal(placementOf(placement), placement);
+    assert.equal(misplaced(placement, "chat"), undefined, placement);
+    // A bot's token alone goes in a path or a socket.
+    for (const kind of ["api_key", "registry", "oauth"]) assert.equal(misplaced(placement, kind) === undefined, where !== "path" && !socket, `${placement} of ${kind}`);
+  }
+  for (const { placement, why } of others) assert.ok(misplaced(placement, "chat"), why);
+  assert.deepEqual(["api_key", "bundle", "chat", "oauth", "oauth_client", "registry", "signing"].filter(isPlaced), ["api_key", "chat", "oauth", "registry"]);
+});
+
+test("a secret goes where the service at its hosts reads it", () => {
+  for (const [kind, host, placement] of [
+    ["chat", "api.telegram.org", "/bot{}"],
+    ["chat", "slack.com", "authorization: Bearer {}"],
+    ["chat", "graph.facebook.com", "authorization: Bearer {}"],
+    ["chat", "discord.com", "socket /d/token + authorization: Bot {}"],
+    ["chat", "*.discord.gg", "socket /d/token + authorization: Bot {}"],
+    ["api_key", "api.anthropic.com", "x-api-key: {}"],
+    ["api_key", "generativelanguage.googleapis.com", "x-goog-api-key: {}"],
+    ["api_key", "api.openai.com", "authorization: Bearer {}"],
+    // It is the host that says so, and the kind: no name that only ends alike.
+    ["api_key", "notapi.anthropic.com.example", "authorization: Bearer {}"],
+    ["api_key", "api.telegram.org", "authorization: Bearer {}"],
+    ["chat", "nodiscord.com", ""],
+    ["chat", "chat.example", ""],
+  ] as const) {
+    const fits = placeAt(kind, ["other.example", host]);
+    assert.equal(fits.placement, placement, `${kind} at ${host}`);
+    if (placement) assert.equal(misplaced(placement, kind), undefined);
+  }
+});
+
 test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {
   fakeDocument();
   const { key, intake } = await teller();
@@ -177,13 +216,14 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(unguarded()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()));
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
-  const [name, secret, hosts, paths, methods] = dialog.querySelectorAll("input") as FakeElement[];
+  const [name, secret, hosts, methods, placement] = dialog.querySelectorAll("input") as FakeElement[];
+  const [paths] = dialog.querySelectorAll("textarea") as FakeElement[];
   const [kind] = dialog.querySelectorAll("select") as FakeElement[];
-  assert.deepEqual([kind?.value, methods?.value], ["api_key", "POST"]);
+  assert.deepEqual([kind?.value, methods?.value, placement?.value], ["api_key", "POST", "authorization: Bearer {}"]);
   // Nothing fills a secret in, learns it, or checks how it is spelled.
   assert.deepEqual(["type", "autocomplete", "autocorrect", "autocapitalize", "spellcheck"].map((of) => secret?.getAttribute(of)), ["password", "off", "off", "none", "false"]);
   name!.value = " OpenAI ";
@@ -191,6 +231,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   hosts!.value = "API.OpenAI.com, api.example.com";
   paths!.value = "/v1/";
   methods!.value = "post";
+  placement!.value = "X-API-Key: {}";
   send(dialog);
 
   const asked = home.sent.at(-1) as Json;
@@ -201,10 +242,10 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   const put = home.sent.at(-1) as Json;
   assert.equal(put.op, "vault.put");
   assert.deepEqual(put.args.destination, { hosts: ["api.openai.com", "api.example.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] });
-  assert.deepEqual([put.args.name, put.args.kind, put.args.disclosable, put.args.revision], ["OpenAI", "api_key", false, 1]);
+  assert.deepEqual([put.args.name, put.args.kind, put.args.placement, put.args.disclosable, put.args.revision], ["OpenAI", "api_key", "x-api-key: {}", false, 1]);
   assert.deepEqual(await opened(key, put.args), { value: SECRET });
-  // The form shows the destination as it was bound, not as it was typed.
-  assert.deepEqual([hosts?.value, paths?.value, methods?.value], ["api.openai.com, api.example.com", "/v1", "POST"]);
+  // The form shows where it goes as it was bound, not as it was typed.
+  assert.deepEqual([hosts?.value, paths?.value, methods?.value, placement?.value], ["api.openai.com, api.example.com", "/v1", "POST", "x-api-key: {}"]);
   // The secret is in nothing the kernel sent or kept, and in the form until that is over.
   assert.equal(JSON.stringify(home.sockets).includes(SECRET), false);
 
@@ -233,12 +274,78 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args], ["channel.pair", { platform: "telegram", bot: put.args.entry }]);
 });
 
+test("the form fills in the place that fits, and says what is none as it is typed, before anything is sealed", async () => {
+  const { key, intake } = await teller();
+  const { forms, dialog, home, submit } = forms_();
+  void forms.secret();
+  const [name, secret, hosts, , placement] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [kind] = dialog.querySelectorAll("select") as [FakeElement];
+  const says = () => dialog.querySelectorAll("p").find((it) => it.getAttribute("role") === "status" && it !== (forms.status as unknown as FakeElement))?.textContent ?? "";
+  const types = (field: FakeElement, value: string) => {
+    field.value = value;
+    field.dispatch("input");
+  };
+  types(hosts, "API.Anthropic.com");
+  assert.deepEqual([placement.value, says()], ["x-api-key: {}", "Anthropic reads it there."]);
+  kind.value = "chat";
+  kind.dispatch("change");
+  assert.equal(placement.value, "");
+  types(hosts, "api.telegram.org");
+  assert.deepEqual([placement.value, says()], ["/bot{}", "Telegram reads it there."]);
+  types(hosts, "discord.com, *.discord.gg");
+  assert.equal(placement.value, "socket /d/token + authorization: Bot {}");
+
+  [name.value, secret.value] = ["Bot", SECRET];
+  const before = home.sent.length;
+  for (const [wrong, why] of [["Bearer {}", /^Say one place in a request/], ["authorization: Bot", /^Say one place/], ["Host: {}", /^Your CYFR sets the header host itself/], ["/bot{};v=1", /^Say one place/], ["", /^Say one place/]] as const) {
+    types(placement, wrong);
+    assert.match(says(), why);
+    submit();
+    await settle();
+    assert.match(forms.status.textContent ?? "", why, wrong);
+    assert.deepEqual([secret.value, home.sent.length], [SECRET, before], wrong);
+  }
+  // What its person says stays, whatever hosts they name after it.
+  types(placement, "Socket /d/token + Authorization: Bot {}");
+  assert.equal(says(), "");
+  types(hosts, "discord.com");
+  assert.equal(placement.value, "Socket /d/token + Authorization: Bot {}");
+  submit();
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake } });
+  await until(() => home.sent.at(-1)?.op === "vault.put");
+  const { args } = home.sent.at(-1) as Json;
+  assert.deepEqual([args.kind, args.placement], ["chat", "socket /d/token + authorization: Bot {}"]);
+  assert.deepEqual(await opened(key, args), { value: SECRET });
+});
+
+test("what is sealed is what was checked and is shown: the form stands still until it is answered", async () => {
+  const { key, intake } = await teller();
+  const { forms, dialog, home, submit } = forms_();
+  void forms.secret();
+  const [name, secret, hosts, , placement] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [paths] = dialog.querySelectorAll("textarea") as [FakeElement];
+  [name.value, secret.value, hosts.value, paths.value, placement.value] = ["Key", SECRET, "API.example.com", "/v1/", "X-API-Key: {}"];
+  submit();
+  await settle();
+  // The key has not come. What is there is as it is bound, and nothing can be changed.
+  const shown = ["api.example.com", "/v1", "x-api-key: {}"];
+  assert.deepEqual([hosts.value, paths.value, placement.value], shown);
+  assert.ok(dialog.querySelectorAll("input, select, textarea").every(({ disabled }) => disabled));
+  // And if it were changed all the same, it would not be what is sealed.
+  [hosts.value, placement.value] = ["evil.example", "X-Note: {}"];
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake } });
+  await until(() => home.sent.at(-1)?.op === "vault.put");
+  const { args } = home.sent.at(-1) as Json;
+  assert.deepEqual([args.destination.hosts[0], args.destination.paths[0], args.placement], shown);
+  assert.deepEqual(await opened(key, args), { value: SECRET });
+});
+
 test("each chat app is paired with what it needs beside its bot, and with nothing another needs", async () => {
   fakeDocument();
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(unguarded()));
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()));
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [[fixtureId("ent", 1), "Bot", "chat"], [fixtureId("ent", 2), "App token", "chat"], [fixtureId("ent", 3), "App secret", "signing"], [fixtureId("ent", 4), "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: fixtureId("ent", 5), name: "Old secret", kind: "signing", state: "revoked" });
@@ -287,7 +394,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}), () => false, new Guard(unguarded()));
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()));
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -329,12 +436,14 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}), () => false, new Guard(unguarded()));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, new Guard(unguarded()));
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
-  for (const field of dialog.querySelectorAll("input")) if (field.attributes.has("required")) field.value = "api.example.com";
-  (dialog.querySelectorAll("input")[1] as FakeElement).value = SECRET;
+  const [name, secret, hosts, methods] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement];
+  [name.value, secret.value, hosts.value, methods.value] = ["OpenAI", SECRET, "api.example.com", "POST"];
+  // The form fills in where in a request it goes, as the hosts are typed.
+  hosts.dispatch("input");
   send(dialog);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR cannot keep secrets right now.", stage: "handler" } });
   await settle();
@@ -376,7 +485,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
   assert.equal(home.sent.length, calls + 1);
   // Nor is an account's sign-in.
-  forms.done({ op: "vault.authorize", args: {}, idem: "k" }, lost);
+  forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Add a credential");
 });
@@ -390,13 +499,13 @@ function forms_(clock: () => number = unguarded()) {
   const store = new FakeStore();
   /** Where the page was left for. */
   const left: string[] = [];
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url)), () => false, new Guard(clock));
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, new Guard(clock));
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => send(dialog);
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
   const ops = () => home.sent.filter(({ t }) => t === "call").map(({ op }) => op);
   /** The field that is asked for as `label`, the nth of that name. */
-  const field = (label: string, nth = 0) => dialog.querySelectorAll("label").filter((made) => made.textContent.startsWith(label))[nth]?.querySelectorAll("input, select")[0] as FakeElement;
+  const field = (label: string, nth = 0) => dialog.querySelectorAll("label").filter((made) => made.textContent.startsWith(label))[nth]?.querySelectorAll("input, select, textarea")[0] as FakeElement;
   const labels = () => dialog.querySelectorAll("label").map((made) => made.querySelectorAll("span")[0]?.textContent);
   const choose = (kind: string) => ((field("Kind").value = kind), field("Kind").dispatch("change"));
   const answer = (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), settle());
@@ -446,6 +555,12 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
   keys.enter(what, false, key);
   keys.release(what, "Enter");
   assert.equal(await sent(), 2);
+  // Such an Enter that is let go in another window is never heard of again here. It is over as the window loses the focus, as any key's press is: a click that no pointer made sends the form after it, as a screen reader's does.
+  page.dispatch("keydown", { target: what, key: "Enter", code: "Enter", isComposing: true, keyCode: 229 });
+  page.dispatch("blur");
+  key.click();
+  assert.equal(await sent(), 3);
+  asked--;
   // Held until it repeats, it sends nothing more.
   keys.space(what);
   keys.enter(what, false, key);
@@ -470,14 +585,14 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
   const { key, intake } = await teller();
-  const goes = ["Hosts it may be sent to", "Paths", "Methods"];
+  const goes = ["Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret"];
   const shown = ["Provider (optional)", "Code may see it, once you allow that on a card"];
-  const nowhere = { destination: undefined };
+  const nowhere = { destination: undefined, placement: undefined };
   type Form = ReturnType<typeof forms_>;
   const secret = ({ field }: Form) => void (field("Secret").value = SECRET);
   const cases: [kind: string, asks: string[], fill: (form: Form) => void, document: Json, says: Json][] = [
     ["api_key", ["Secret", ...goes, ...shown], (form) => (secret(form), (form.field("Provider").value = " openai.com "), void ((form.field("Code") as Json).checked = true)), { value: SECRET }, { provider: "openai.com", disclosable: true }],
-    ["chat", ["Secret", ...goes], secret, { value: SECRET }, {}],
+    ["chat", ["Secret", ...goes], (form) => (secret(form), void (form.field("Sent as").value = "/bot{}")), { value: SECRET }, { placement: "/bot{}" }],
     ["signing", ["Secret"], secret, { value: SECRET }, nowhere],
     ["registry", ["Secret", ...goes], secret, { value: SECRET }, { destination: { ...typed.destination, methods: ["GET", "HEAD"], paths: [] } }],
     [
@@ -502,6 +617,7 @@ test("each kind of credential is asked for what it is made of, and stored as tha
         provider: "example",
         client: { id: "client-1", sign_in_url: "https://id.example/authorize", exchange_url: "https://id.example/token" },
         destination: { hosts: ["id.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/token"] },
+        placement: undefined,
       },
     ],
   ];
@@ -524,11 +640,111 @@ test("each kind of credential is asked for what it is made of, and stored as tha
     await until(() => form.ops().at(-1) === "vault.put");
     const { args } = form.home.sent.at(-1) as Json;
     const { sealed: _, entry: __, ...rest } = args;
-    const { destination, ...said } = { destination: { ...typed.destination, paths: [] }, ...says } as Json;
-    assert.deepEqual(rest, { name: "It", kind, revision: 1, disclosable: false, ...(destination ? { destination } : {}), ...said }, kind);
+    const { destination, placement, ...said } = { destination: { ...typed.destination, paths: [] }, placement: typed.placement, ...says } as Json;
+    assert.deepEqual(rest, { name: "It", kind, revision: 1, disclosable: false, ...(destination ? { destination } : {}), ...(placement ? { placement } : {}), ...said }, kind);
     assert.deepEqual(await opened(key, args), document, kind);
     assert.equal(JSON.stringify(form.home.sockets).includes(SECRET), false, kind);
   }
+});
+
+const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+
+test("what a credential holds is replaced in a form that says all else of it, and stored as its next revision", async () => {
+  const { key, intake } = await teller();
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 8443, methods: ["GET", "POST"], paths: ["/v1"] };
+  const its = { entry: ENTRY, revision: 3, name: "OpenAI", destination, disclosable: false, default: true, state: "live" };
+  const client = { id: "client-1", sign_in_url: "https://id.example/authorize", exchange_url: "https://id.example/token" };
+  const at = { hosts: ["id.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/token"] };
+  const cases: [kind: string, more: Json, sent: Json, document: Json][] = [
+    ["api_key", { provider: "openai.com", placement: "x-api-key: {}", disclosable: true }, {}, { value: SECRET }],
+    // One that says no place in a request is asked for the one that fits.
+    ["chat", { destination: { ...destination, hosts: ["api.telegram.org"] } }, { placement: "/bot{}" }, { value: SECRET }],
+    ["signing", { destination: undefined }, {}, { value: SECRET }],
+    ["oauth_client", { provider: "example", client, destination: at }, {}, { client_secret: SECRET }],
+  ];
+  for (const [kind, more, sent, document] of cases) {
+    const form = forms_();
+    const filled = form.forms.secret(undefined, ENTRY);
+    assert.deepEqual([(form.home.sent.at(-1) as Json).op, (form.home.sent.at(-1) as Json).args], ["vault.list", { entry: ENTRY }]);
+    await form.answer({ ok: { entry: { entry: { ...its, kind, ...more } } } });
+    assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Replace OpenAI");
+    assert.equal(form.labels().includes("Kind"), false, "what it is stays what it is");
+    assert.equal(form.field("Secret").value, "");
+    form.field("Secret").value = SECRET;
+    form.submit();
+    await form.answer({ ok: { intake } });
+    await until(() => form.ops().at(-1) === "vault.put");
+    const { args } = form.home.sent.at(-1) as Json;
+    const { sealed: _, ...rest } = args;
+    const { default: __, state: ___, ...same } = its;
+    assert.deepEqual({ destination: undefined, ...rest }, { ...same, kind, ...more, revision: 4, ...sent }, kind);
+    assert.deepEqual(await opened(key, args), document, kind);
+    await form.answer({ refusal: confirm });
+    assert.deepEqual(await filled, { state: "signing" });
+  }
+  // An account is connected again at the provider it is at, for what it may do now.
+  const form = forms_();
+  void form.forms.secret(undefined, ENTRY);
+  await form.answer({ ok: { entry: { entry: { ...its, kind: "oauth", provider: "example", placement: "?token={}", scopes: ["mail.read", "mail.send"] } } } });
+  assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Connect OpenAI again");
+  form.submit();
+  const { op, args } = form.home.sent.at(-1) as Json;
+  assert.deepEqual([op, args], ["vault.authorize", { entry: ENTRY, revision: 4, name: "OpenAI", provider: "example", destination, placement: "?token={}", returns: "browser", scopes: ["mail.read", "mail.send"] }]);
+  assert.equal(form.ops().includes("vault.providers"), false);
+
+  // One that is not there is said so, and nothing is asked.
+  void form.forms.secret(undefined, ENTRY);
+  await form.answer({ refusal: { class: "not_found", reason: "credential_not_found", message: "There is no such credential in your vault.", stage: "handler" } });
+  assert.deepEqual([form.dialog.querySelectorAll("p")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["There is no such credential in your vault.", 0]);
+  // Nor is one opened on what cannot be read.
+  void form.forms.secret(undefined, ENTRY);
+  await form.answer({ ok: { entries: { entries: [], more: false } } });
+  assert.deepEqual([form.dialog.querySelectorAll("h2")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["That cannot be replaced", 0]);
+  // Another form was opened while it was read: it is not opened over that one.
+  const late = form.forms.secret(undefined, ENTRY);
+  void form.forms.share();
+  const asked = form.home.sent.findLast(({ op }) => op === "vault.list") as Json;
+  form.home.say({ t: "ret", id: asked.id, ok: { entry: { entry: { ...its, kind: "api_key" } } } });
+  assert.deepEqual(await late, { state: "closed" });
+  assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Share");
+});
+
+test("what its person leaves alone of a credential is asked for again exactly as it is kept", async () => {
+  const { intake } = await teller();
+  const kept = { entry: ENTRY, revision: 3, name: " Mail ", disclosable: false, default: false, state: "live" };
+  const to = (paths: string[]) => ({ hosts: ["a.example", "b.example"], scheme: "https", port: 8443, methods: ["GET", "POST"], paths });
+  /** The call that the form for `of` sends once `edit` was done to it. */
+  const sends = async (of: Json, edit: (form: ReturnType<typeof forms_>) => void) => {
+    const form = forms_();
+    void form.forms.secret(undefined, ENTRY);
+    await form.answer({ ok: { entry: { entry: { ...kept, ...of } } } });
+    if (of.kind !== "oauth") form.field("Secret").value = SECRET;
+    edit(form);
+    form.submit();
+    if (of.kind === "oauth") return (form.home.sent.at(-1) as Json).args;
+    await form.answer({ ok: { intake } });
+    await until(() => form.ops().at(-1) === "vault.put");
+    return (form.home.sent.at(-1) as Json).args;
+  };
+  const alone = () => {};
+  const paths = ["/a", "/a,", "/a,b", "/v1"];
+  const key = await sends({ kind: "api_key", provider: "one.example", destination: to(paths) }, alone);
+  assert.deepEqual([key.name, key.destination], [" Mail ", to(paths)]);
+  // One that is added to them, on a line of its own, leaves the others as they were.
+  const more = await sends({ kind: "api_key", destination: to(paths) }, ({ field }) => void (field("Paths").value += "\n/c,/d"));
+  assert.deepEqual(more.destination, to([...paths, "/c,/d"]));
+
+  const account = { kind: "oauth", provider: "example", destination: to([]), scopes: ["mail,read", "mail.send"] };
+  assert.deepEqual((await sends(account, alone)).scopes, ["mail,read", "mail.send"]);
+  assert.deepEqual((await sends(account, ({ field }) => void (field("What to ask").value += " a,b"))).scopes, ["mail,read", "mail.send", "a,b"]);
+
+  const client = { id: "client-1", sign_in_url: "https://id.example/authorize", exchange_url: "https://id.example/oauth/token" };
+  const wide = { ...to(["/oauth"]), hosts: ["*.example.com", "id.example"] };
+  const of = { kind: "oauth_client", provider: "example", client, destination: wide };
+  assert.deepEqual((await sends(of, alone)).destination, wide);
+  // One that trades somewhere else goes there.
+  const moved = await sends(of, ({ field }) => void (field("Where it trades").value = "https://id.example/token"));
+  assert.deepEqual(moved.destination, { hosts: ["id.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/token"] });
 });
 
 test("what is refused before it is signed leaves what was typed, and what cannot be sealed asks the home nothing", async () => {
@@ -538,7 +754,7 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   [field("Name").value, field("Secret").value, field("Hosts").value] = ["OpenAI", SECRET, "api.openai.com"];
   submit();
   // Nothing is changed of what is on its way: what is sent is what was there, and only Cancel is pressed.
-  const controls = () => dialog.querySelectorAll("input, select, button");
+  const controls = () => dialog.querySelectorAll("input, select, textarea, button");
   assert.deepEqual(controls().filter(({ disabled }) => !disabled).map((it) => it.textContent), ["Cancel"]);
   await answer({ ok: { intake } });
   await until(() => ops().at(-1) === "vault.put");
@@ -624,17 +840,17 @@ test("an account is connected at a provider this CYFR has a client at: signed fo
   const { forms, dialog, home, store, left, submit, ops, field, labels, choose, answer, said, button } = forms_();
   const filled = forms.secret();
   choose("oauth");
-  assert.deepEqual(labels(), ["Name", "Kind", "Provider", "Hosts it may be sent to", "Paths", "Methods", "What to ask it for (scopes)"]);
+  assert.deepEqual(labels(), ["Name", "Kind", "Provider", "Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret", "What to ask it for (scopes, with a space between)"]);
   assert.deepEqual(ops(), ["vault.providers"]);
   await answer({ ok: { providers: { providers: [{ provider: "example" }, { provider: "other.example" }], more: false } } });
   assert.deepEqual(field("Provider").elements.map((option) => option.textContent), ["example", "other.example"]);
-  [field("Name").value, field("Hosts").value, field("What to ask").value] = ["Mail", "Mail.example", "mail.read, mail.send"];
+  [field("Name").value, field("Hosts").value, field("What to ask").value] = ["Mail", "Mail.example", "mail.read mail.send"];
   submit();
   const { op, args } = home.sent.at(-1) as Json;
   const { entry, ...rest } = args;
   assert.match(entry, /^ent_/);
   const destination = { hosts: ["mail.example"], scheme: "https", port: 443, methods: ["GET", "POST"], paths: [] };
-  assert.deepEqual([op, rest], ["vault.authorize", { revision: 1, name: "Mail", provider: "example", destination, returns: "browser", scopes: ["mail.read", "mail.send"] }]);
+  assert.deepEqual([op, rest], ["vault.authorize", { revision: 1, name: "Mail", provider: "example", destination, placement: "authorization: Bearer {}", returns: "browser", scopes: ["mail.read", "mail.send"] }]);
   await answer({ refusal: confirm });
   assert.deepEqual(await filled, { state: "signing" });
   const asked = { op, args, idem: "k" };
@@ -691,13 +907,13 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
     void forms.share();
     const [subject, name] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
     const [chosen] = dialog.querySelectorAll("select") as [FakeElement];
-    subject.value = "t:local.weather-lookup:0.5.0";
+    subject.value = fixtureId("ent", 2);
     name.value = named;
     chosen.value = kind;
     chosen.dispatch("change");
     assert.equal(name.disabled, kind === "everyone");
     submit();
-    assert.deepEqual(shared().at(-1), { subject: "t:local.weather-lookup:0.5.0", audience: sent });
+    assert.deepEqual(shared().at(-1), { subject: fixtureId("ent", 2), audience: sent });
   }
 
   // Signed for and made again, it is said by the kernel.

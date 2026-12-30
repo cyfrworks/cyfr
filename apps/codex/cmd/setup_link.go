@@ -88,6 +88,9 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 			return err
 		}
 	}
+	if err := e.Take(ctx); err != nil {
+		return engineFailure(err)
+	}
 	if running {
 		// Recorded first, so a command killed from here on leaves the next
 		// one the start it owes.
