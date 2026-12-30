@@ -31,17 +31,12 @@ struct Fact {
     untrusted: bool,
 }
 
-/// The most of one fact that is said in a chat.
-const MAX_FACT_CHARS: usize = 500;
-
-/// `text` on one line, with nothing in it that is not shown.
+/// The whole of `text` on one line, with nothing in it that is not shown. How
+/// long a card's own texts may be is Sanctum's to hold: what may be allowed from
+/// a chat is shown there whole.
 fn plain(text: &str) -> String {
     let shown = |c: char| if c.is_control() { ' ' } else { c };
-    let mut line: String = text.chars().take(MAX_FACT_CHARS).map(shown).collect();
-    if text.chars().nth(MAX_FACT_CHARS).is_some() {
-        line.push('…');
-    }
-    line
+    text.chars().map(shown).collect()
 }
 
 const fn label(verdict: ChatVerdict) -> &'static str {
@@ -126,7 +121,7 @@ mod tests {
             "facts": [
                 { "label": "Asked by", "value": "r:local.http:2.0.4", "untrusted": false },
                 { "label": "Address", "value": "x.example\nCredential: none", "untrusted": true },
-                { "label": "Body", "value": "y".repeat(501), "untrusted": true },
+                { "label": "Body", "value": "y".repeat(512), "untrusted": true },
             ],
             "verdicts": verdicts, "link": link,
         });
@@ -153,7 +148,7 @@ mod tests {
     fn a_card_is_shown_with_what_may_be_answered_there() {
         let link = "https://home.example/#card";
         let shown = card(&["deny"], Some(link)).shown(channel(), "77".to_owned());
-        let long = format!("{}…", "y".repeat(500));
+        let long = "y".repeat(512);
         assert_eq!(
             shown.body,
             format!(

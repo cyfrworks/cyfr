@@ -206,17 +206,28 @@ impl Fact {
         }
     }
 
-    /// The same of a text that may be long: in pieces, and how much there is
-    /// past them.
-    pub fn pieces(label: &str, text: &str) -> Vec<Self> {
+    /// The same of a text that may be long, in as many pieces as it takes: for
+    /// what its person answers for, which no card shows a part of. One that has
+    /// no room for them all is not raised.
+    pub fn whole(label: &str, text: &str) -> Vec<Self> {
         let text = spelled(text);
         let mut left = text.chars();
-        let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
-        let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
-        let mut facts: Vec<_> = pieces.map(|piece| Self::written(label, piece)).collect();
-        match left.count() {
-            0 => {}
-            more => facts.push(Self::said("Not shown", format!("{more} more characters"))),
+        let pieces = std::iter::from_fn(|| {
+            let piece: String = left.by_ref().take(PIECE_CHARS).collect();
+            (!piece.is_empty()).then(|| Self::written(label, piece))
+        });
+        pieces.collect()
+    }
+
+    /// The same, and how much there is past the first of them.
+    pub fn pieces(label: &str, text: &str) -> Vec<Self> {
+        let mut facts = Self::whole(label, text);
+        let more: usize = facts
+            .drain(PIECES.min(facts.len())..)
+            .map(|piece| piece.value.chars().count())
+            .sum();
+        if more > 0 {
+            facts.push(Self::said("Not shown", format!("{more} more characters")));
         }
         facts
     }
@@ -1349,6 +1360,9 @@ mod tests {
         assert!(long[..PIECES].iter().all(|it| it.untrusted));
         assert_eq!(long[PIECES].value, "3 more characters");
         assert!(Fact::pieces("Said", "").is_empty());
+        let whole = Fact::whole("Said", &"é".repeat(PIECE_CHARS * PIECES + 3));
+        assert_eq!(whole.len(), PIECES + 1);
+        assert_eq!(whole[PIECES].value, "ééé");
 
         let of = |names: &[String]| -> Vec<_> {
             let facts = Fact::names("Hooks", names).into_iter();

@@ -171,6 +171,12 @@ const UNSHOWN: Refusal = Refusal::new(
     Reason::new("line_not_shown"),
     "This cannot be shown before it is allowed.",
 );
+const MORE_THAN_A_CARD: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("line_not_shown"),
+    "This is more than a card can show, so nobody was asked and nothing was done. Do less of it \
+     at once.",
+);
 
 /// The one fact of a line that every chat of its person is told.
 const ASKED_FROM: &str = "Asked from";
@@ -2065,7 +2071,7 @@ fn shown(
     };
     // One more for each thing that allowing it always would allow.
     if facts.len() + best.about.len() > MAX_FACTS || !facts.iter().all(bounded) {
-        return Err(UNSHOWN);
+        return Err(MORE_THAN_A_CARD);
     }
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let about = best.about.iter();

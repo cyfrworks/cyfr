@@ -115,6 +115,14 @@ const NOT_CLEARED: Refusal = Refusal::new(
     Reason::new("not_cleared_to_say"),
     "This could not be cleared to be said there.",
 );
+/// What would be said to people who could not read all it draws on is shown to
+/// its person whole, or they are not asked.
+const DISCLOSURE_TOO_LONG: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("disclosure_too_long"),
+    "This is more than a card can show, so your person was not asked and nothing was said or put \
+     there. Say or put less at once.",
+);
 
 /// Nothing lands while a stop waits. It is tried again once that is
 /// written, or was refused.
@@ -299,10 +307,9 @@ fn shows(edit: &CardEdit) -> String {
 /// what is written, and what its person is shown of it.
 fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
     Ok(match write {
-        Decision::SayAloud { thread, line, .. } => (
-            Aloud::said(*thread, line),
-            Fact::pieces("Words", &line.body),
-        ),
+        Decision::SayAloud { thread, line, .. } => {
+            (Aloud::said(*thread, line), Fact::whole("Words", &line.body))
+        }
         Decision::PutCards(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
@@ -313,7 +320,7 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
                     CardOf::New { .. } => Fact::said("Card", "A new one"),
                     CardOf::Known { card, .. } => Fact::written("Card", card),
                 });
-                facts.extend(Fact::pieces("Shows", &shows(edit)));
+                facts.extend(Fact::whole("Shows", &shows(edit)));
             }
             (Aloud::put(thread, &spec.cards)?, facts)
         }
@@ -1148,7 +1155,15 @@ impl Turns<'_, '_, '_> {
             result: ToolOutcome::Refused(why),
             read: ScopeSet::new(),
         };
-        Ok(match cards.check(self.tx, line)? {
+        let checked = match cards.check(self.tx, line) {
+            // Sanctum's own facts stand first, and what is left of the card did
+            // not hold the rest.
+            Err(why) if why.reason.as_str() == "line_not_shown" => {
+                return Ok(refused(DISCLOSURE_TOO_LONG));
+            }
+            checked => checked?,
+        };
+        Ok(match checked {
             // It was raised for what the turn wrote, from all the turn read.
             Checked::Asked(card) => TurnEvent::CardRaised {
                 call,
