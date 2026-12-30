@@ -201,13 +201,38 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.http", Function: "api#fetch" });
-  assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
+  assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: "ent_1", sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("a webhook whose function takes no delivery is not asked for, and the form says which does", async () => {
+  const push = { name: "api#push", params: [{ name: "webhook", type: { record: { name: "webhook-request" } } }, { name: "branch", type: "string" }] };
+  const text = { name: "api#text", params: [{ name: "webhook", type: "string" }] };
+  const functions = (...all: object[]) => ({ functions: { version: "1.0.0", document: { functions: all } } });
+  const { ground: on, kernel } = await ground({
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+    "entry.inspect": ({ entry }: Json) => (entry === "r:local.hook" ? functions(push, text) : entry === "r:local.http" ? functions({ name: "api#fetch", params: [{ name: "url", type: "string" }] }, { name: "api#ping" }) : refusal("entry_not_found", "You have no such entry.", "not_found")),
+  });
+  const made = await shown(automation(on));
+  const trouble = () => form(made, "New webhook").classed("trouble")[0]?.textContent;
+  const filled = { Called: "Pushes", "Signed with": "ent_1" };
+  await fill(made, "New webhook", { ...filled, Reagent: "r:local.hook", "Function that takes the delivery": "api#text" });
+  assert.equal(trouble(), "api#text takes no webhook's delivery. Choose one that does: api#push.");
+  await fill(made, "New webhook", { "Function that takes the delivery": "push" });
+  assert.equal(trouble(), "r:local.hook has no function called push. Choose one that does: api#push.");
+  await fill(made, "New webhook", { Reagent: "r:local.http", "Function that takes the delivery": "api#fetch" });
+  assert.match(trouble() ?? "", /^api#fetch takes no webhook's delivery\. No function of r:local\.http takes .* or a note to your Aqua\.$/);
+  await fill(made, "New webhook", { Reagent: "r:local.gone" });
+  assert.equal(trouble(), "You have no such entry.");
+  // Nobody was asked to sign for any of these.
+  assert.deepEqual(kernel.asked("webhook.create"), []);
+  await fill(made, "New webhook", { Reagent: "r:local.hook", "Function that takes the delivery": "api#push" });
+  assert.deepEqual(kernel.asked("webhook.create").map(({ starts }) => starts), [{ reagent: { entry: "r:local.hook", function: "api#push", input: {} } }]);
 });
 
 test("a program is given a provider's key by the provider's own address, or another's", async () => {

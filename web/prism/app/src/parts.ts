@@ -123,8 +123,8 @@ export class Page implements View {
     return made;
   }
 
-  /** A form for `op`, folded away until it is wanted. `args` makes the call of what was filled in, and `sentence` is said before it is sent. */
-  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name>, then: (answer: any) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence): HTMLElement {
+  /** A form for `op`, folded away until it is wanted. `args` makes the call of what was filled in, or says why nothing is sent, and `sentence` is said before it is sent. */
+  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name> | Promise<Args<Name>>, then: (answer: any) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence): HTMLElement {
     const { labels } = words(op);
     const made = fields.map((field) => ({ field, ...control(field) }));
     const trouble = el("p", { class: "trouble", role: "alert" });
@@ -137,7 +137,7 @@ export class Page implements View {
           if (value === undefined && !field.optional) throw new Missing(`${field.label ?? labels[field.name] ?? field.name} is missing, or cannot be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
-        return this.ground.kernel.call(op, args(filled));
+        return this.ground.kernel.call(op, await args(filled));
       }, undefined, (sentence) => void (trouble.textContent = sentence));
       send.disabled = false;
       if (answer === undefined) return;
