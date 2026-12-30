@@ -131,7 +131,7 @@ const REFUSED: Record<RefusalReason, string> = {
   not_named: "It is none of the hosts it may reach.",
   no_ipv4: "It may reach this host, but the host had no IPv4 address when the program started, and a program reaches nothing else. Use another host that has one, or start the program again once this one does.",
 };
-/** How often a terminal that is looked at asks what its program was refused: a program need not write anything of it. */
+/** How long after its last answer a terminal that is looked at asks again what its program was refused: a program need not write anything of it. */
 const EVERY = 4000;
 /** Whether `element` is on the screen of whoever looks at this page. */
 const isSeen = (element: HTMLElement): boolean => {
@@ -205,7 +205,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     };
   }
   /** Whose are on the page, to be read once more after it was changed. */
-  let told: { program: string; read(): Promise<boolean> } | undefined;
+  let told: { program: string; read(): unknown } | undefined;
   /** The same of a program that is at no terminal, in the place of what is shown. */
   async function missed(program: string): Promise<void> {
     const isMine = turn();
@@ -360,7 +360,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
    * revision it is of. Resolves to why the host was put in none, where that is said beside it.
    */
   async function change(program: string, to?: { host: string; of: number }): Promise<string | undefined> {
-    const open = changes?.program === program && changes.form.isConnected && changes.form.hasAttribute("open") ? changes : undefined;
+    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? changes : undefined;
+    if (to && open && open.program !== program) return `Change is open for ${open.program}, and what you filled in there is still there. Send or cancel it, and then add this host.`;
     if (to && open?.revision === to.of) return void adds(to.host);
     if (to && open && open.revision < to.of) return `${program} was changed since you opened Change, and was refused this as it is now. What you filled in is still there. Cancel it and press Change again to add this host.`;
     const isMine = chosen();
@@ -415,16 +416,33 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       shown.scrollTop = shown.scrollHeight;
     };
     const refused = refusals(program, of === undefined ? {} : { of });
-    told = { program, read: refused.read };
     let over = false;
-    /** Reads what it was refused where anybody sees it. What it asked for at its end is known once it is over, and nothing after: that is read once, whenever it is seen. */
-    const looks = async () => {
-      if (!isSeen(shown)) return;
-      const isLast = over;
-      if ((await refused.read()) && isLast) clearInterval(looking);
-    };
     // One whose revision nobody knows is of a program that is another by now.
-    const looking = of === undefined || everywhere.get(program) === of ? undefined : setInterval(looks, EVERY);
+    const isRefusedNone = of === undefined || everywhere.get(program) === of;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    let [isReading, isLeft, owed] = [false, false, 0];
+    /**
+     * Reads what it was refused where anybody sees it, one reading at a time however long each takes, for as long as the
+     * session goes on and until what is owed was read. What it asked for at its end is known once it is over.
+     */
+    const looks = async (): Promise<void> => {
+      clearTimeout(next);
+      if (isReading) return;
+      const owes = owed;
+      isReading = true;
+      const isRead = isSeen(shown) && (await refused.read());
+      isReading = false;
+      if (isLeft || (isRead && over && owes === owed)) return;
+      if (owes !== owed) return looks();
+      next = setTimeout(looks, EVERY);
+    };
+    /** One more is owed, which begins after this. */
+    const owes = () => {
+      if (isRefusedNone) return;
+      owed++;
+      void looks();
+    };
+    told = { program, read: owes };
     /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
     let anew = false;
     const output = reading(kernel, "this terminal", "program.output", { program, session }, {
@@ -439,7 +457,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         else {
           write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
           over = typed.disabled = true;
-          if (looking !== undefined) void looks();
+          owes();
           void list.again();
         }
       },
@@ -453,7 +471,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     });
     const leaves = () => {
       output.end();
-      clearInterval(looking);
+      isLeft = true;
+      clearTimeout(next);
       terminal.replaceChildren();
       close = () => {};
     };
@@ -469,7 +488,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       void list.again();
     });
     terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
-    if (looking !== undefined) void looks();
+    owes();
   }
   return part("Programs", list.element, changing, terminal, add);
 }

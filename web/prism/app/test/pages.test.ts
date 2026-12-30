@@ -1352,13 +1352,13 @@ const sendsOf = async (made: Page, title: string): Promise<string> => {
 };
 
 /** The page of programs over one that names its hosts, was refused `refused`, and has a terminal. `held` is what its home has by now. */
-async function bounded(refused: Json[], more: Json = {}) {
+async function bounded(refused: Json[], more: Json = {}, other?: Json) {
   const program = { program: "shell", way: "terminal", command: "bash", revision: 3, folder: { scratch: {} }, environment: [], keys: [], hosts: ["a.example"], sessions: [{ session: "s1", way: "terminal", state: "open", opened_at: 1 }], ended: [], ...more };
   const held = { refused, program };
   const { ground: on, kernel } = await ground({
-    "program.list": () => ({ programs: { programs: [held.program] } }),
-    "program.inspect": () => {
-      const { sessions: _, ended: __, ...is } = held.program;
+    "program.list": () => ({ programs: { programs: [held.program, ...(other ? [{ ...held.program, ...other }] : [])] } }),
+    "program.inspect": ({ program }: Json) => {
+      const { sessions: _, ended: __, ...is } = program === other?.program ? { ...held.program, ...other } : held.program;
       return { program: is };
     },
     "program.refusals": () => ({ refusals: { revision: held.program.revision, refusals: held.refused } }),
@@ -1373,7 +1373,7 @@ const refusedOf = (terminal: Page) => terminal.classed("refused")[0] as Page;
 const asksOf = (kernel: FakeKernel) => kernel.asked("program.refusals").length;
 
 test("below a program's terminal stand the hosts it did not reach, when and why, though it writes nothing of them", async (at) => {
-  at.mock.timers.enable({ apis: ["setInterval"] });
+  at.mock.timers.enable({ apis: ["setTimeout"] });
   const waits = async (ms = 4000) => {
     at.mock.timers.tick(ms);
     await turns();
@@ -1429,7 +1429,7 @@ test("below a program's terminal stand the hosts it did not reach, when and why,
 });
 
 test("a terminal that was left, or whose page was, asks no more what its program was refused", async (at) => {
-  at.mock.timers.enable({ apis: ["setInterval"] });
+  at.mock.timers.enable({ apis: ["setTimeout"] });
   for (const leaves of [(terminal: Page) => terminal.button("Stop watching").click(), (_: Page, end: () => void) => end()]) {
     const { made, kernel, terminal, end } = await bounded([CRATES]);
     made.button("Watch s1").click();
@@ -1445,7 +1445,7 @@ test("a terminal that was left, or whose page was, asks no more what its program
 });
 
 test("a program that may reach every public host is asked for none it did not reach", async (at) => {
-  at.mock.timers.enable({ apis: ["setInterval"] });
+  at.mock.timers.enable({ apis: ["setTimeout"] });
   const { made, kernel, end } = await bounded([], { hosts: undefined });
   assert.throws(() => made.button("Hosts it did not reach"));
   made.button("Watch s1").click();
@@ -1456,7 +1456,7 @@ test("a program that may reach every public host is asked for none it did not re
 });
 
 test("what a program of the same name was refused is none of a terminal's before it, and no host goes into a program it was not refused to", async (at) => {
-  at.mock.timers.enable({ apis: ["setInterval"] });
+  at.mock.timers.enable({ apis: ["setTimeout"] });
   const another = { host: "other.example", reason: "not_named", at: 5 };
   const { made, kernel, held, terminal, end } = await bounded([CRATES]);
   made.button("Watch s1").click();
@@ -1520,7 +1520,7 @@ test("a form that is open stays as it is filled in where a host was refused to a
 });
 
 test("what a program was refused at its end is read though it ended at once, and once it is seen where nobody looked", async (at) => {
-  at.mock.timers.enable({ apis: ["setInterval"] });
+  at.mock.timers.enable({ apis: ["setTimeout"] });
   const waits = async (ms: number) => {
     at.mock.timers.tick(ms);
     await turns();
@@ -1554,8 +1554,59 @@ test("what a program was refused at its end is read though it ended at once, and
   }
 });
 
+test("a home that answers slowly is asked once at a time, and what its program was refused last is read after that", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms: number) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  const { made, kernel, held, terminal, end } = await bounded([]);
+  /** Each reading that waits for its answer. */
+  const asked: (() => void)[] = [];
+  const answers = async () => {
+    asked.shift()?.();
+    await turns();
+  };
+  kernel.answers["program.refusals"] = () => new Promise((done) => asked.push(() => done({ refusals: { revision: 3, refusals: held.refused } })));
+  const hosts = () => refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent);
+  made.button("Watch s1").click();
+  await turns();
+  await waits(60_000);
+  assert.deepEqual([asksOf(kernel), asked.length], [1, 1]);
+  // It is heard however long it took, and the next begins once four seconds went by after it.
+  held.refused = [OLD_ONLY];
+  await answers();
+  assert.deepEqual(hosts(), ["six.example"]);
+  await waits(3999);
+  assert.equal(asked.length, 0);
+  await waits(1);
+  assert.equal(asked.length, 1);
+  // It ends while that one is under way, which knows nothing of the end.
+  kernel.says("program.output", { ended: { reason: "It ended with status 6." } }, 1);
+  await waits(60_000);
+  assert.equal(asked.length, 1);
+  await answers();
+  assert.equal(asked.length, 1);
+  held.refused = [CRATES, OLD_ONLY];
+  await waits(5000);
+  await answers();
+  assert.deepEqual(hosts(), ["crates.example", "six.example"]);
+  const last = asksOf(kernel);
+  await waits(60_000);
+  assert.equal(asksOf(kernel), last);
+  // One that is left while it waits begins none after it.
+  made.button("Watch s1").click();
+  await turns();
+  terminal.button("Stop watching").click();
+  const waited = at.mock.method(globalThis, "setTimeout");
+  await answers();
+  await waits(60_000);
+  assert.deepEqual([asksOf(kernel), waited.mock.callCount()], [last + 1, 0]);
+  end();
+});
+
 test("a terminal that was opened of a program that is another by now asks nothing of what that was refused", async (at) => {
-  at.mock.timers.enable({ apis: ["setInterval"] });
+  at.mock.timers.enable({ apis: ["setTimeout"] });
   for (const hosts of [["a.example"], undefined]) {
     const { made, kernel, end } = await bounded([CRATES], { sessions: [], hosts });
     kernel.answers["program.session"] = { opened: { session: "s7" } };
@@ -1566,6 +1617,28 @@ test("a terminal that was opened of a program that is another by now asks nothin
     assert.equal(asksOf(kernel), 0);
     end();
   }
+});
+
+test("a host is put in no form in the place of another program's that is open, and whose that is, is said beside it", async () => {
+  const { made, kernel, terminal, end } = await bounded([CRATES], {}, { program: "web", revision: 7, sessions: [] });
+  rowOf(made, "web").button("Change").click();
+  await turns();
+  await sets(form(made, "Change web"), "Command", "typed");
+  rowOf(made, "shell").button("Hosts it did not reach").click();
+  await turns();
+  const lets = refusedOf(terminal).button("Let it reach this");
+  const asked = kernel.asked("program.inspect").length;
+  lets.click();
+  await turns();
+  const command = form(made, "Change web").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
+  assert.deepEqual([command?.value, form(made, "Change shell"), kernel.asked("program.inspect").length], ["typed", undefined, asked]);
+  assert.match(wrongIn(refusedOf(terminal)), /^Change is open for web, and what you filled in there is still there\. Send or cancel it, and then add this host\./);
+  form(made, "Change web").button("Cancel").click();
+  lets.click();
+  await turns();
+  assert.equal(wrongIn(refusedOf(terminal)), "");
+  assert.deepEqual(form(made, "Change shell").tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value), ["a.example", "crates.example"]);
+  end();
 });
 
 test("a host that was refused is put in the form of its program, beside what is typed there, and sent as that is", async () => {
