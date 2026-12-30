@@ -120,6 +120,7 @@ pub(crate) trait HomeRows {
     /// Raises `head` once this commits.
     fn raise(&self, head: Head);
 
+    /// When this transaction is, by the store's clock.
     fn at(&self) -> WallTime;
 }
 
@@ -671,7 +672,7 @@ pub(crate) fn write_scopes(scopes: &ScopeSet) -> Result<String, StoreError> {
     serde_json::to_string(&scopes).map_err(|_| StoreError::Internal)
 }
 
-pub(crate) fn number(row: &Row<'_>, name: &str) -> Result<Option<u64>, StoreError> {
+fn number(row: &Row<'_>, name: &str) -> Result<Option<u64>, StoreError> {
     match row.get(name)? {
         Value::Null => Ok(None),
         _ => natural(row, name).map(Some),

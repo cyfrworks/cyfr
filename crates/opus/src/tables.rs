@@ -256,8 +256,6 @@ arca::statements! { OpusTables;
     TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at, retries = 0" where "root_id = :root_id";
     // What could not be done of it is tried again then.
     TREE_WAITS = update opus_trees set "due_at = :due_at, retries = 1" where "root_id = :root_id";
-    READ_FROM = query "SELECT t.read_from AS n FROM opus_trees t WHERE t.root_id = :root_id AND t.read_from IS NOT NULL";
-    TREE_READ = update opus_trees set "read_from = :read_from" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
     COUNTING = query "SELECT t.counted, t.at_run, t.at_seq FROM opus_trees t WHERE t.root_id = :root_id";
     COUNTS_ON = update opus_trees set "counted = :counted, at_run = :at_run, at_seq = :at_seq"

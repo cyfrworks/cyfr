@@ -175,11 +175,11 @@ macro_rules! drew_on {
 impl RunHandlers for Opus {
     fn get(&self, call: Admitted<RunGet>) -> BoxFuture<'_, Result<RunGetAnswer, Refusal>> {
         let opus = self.clone();
-        let read = self.sanctum.store().read(move |tx| {
+        Box::pin(self.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let args = call.args();
             let view = opus.runs().get(&rows, args.run)?.ok_or(runs::NOT_FOUND)?;
-            let begins = opus.lately.notes(&rows, args.run, tx.now().0)?;
+            opus.lately.notes(&rows, args.run, tx.now().0)?;
             drew_on!(call, view);
             let input = input(&call, &rows, args.run)?;
             let uncertain = view.uncertain_posts.iter().take(POSTS);
@@ -196,7 +196,7 @@ impl RunHandlers for Opus {
             let (output, next) = returned.unzip();
             let changes = view.changes.as_deref().map(Document::parse).transpose();
             let changes = changes.map_err(|_| rows::CORRUPT)?;
-            let answer = RunGetAnswer::Run {
+            Ok(RunGetAnswer::Run {
                 run: run::Run {
                     input: input.as_deref().map(first),
                     ..view.into()
@@ -206,14 +206,8 @@ impl RunHandlers for Opus {
                 output,
                 next: next.flatten(),
                 uncertain,
-            };
-            Ok::<_, Refusal>((answer, begins))
-        });
-        Box::pin(async move {
-            let (answer, begins) = read.await?;
-            self.lately.keeps(self.sanctum.store(), begins).await;
-            Ok(answer)
-        })
+            })
+        }))
     }
 
     fn list(&self, call: Admitted<RunList>) -> BoxFuture<'_, Result<RunListAnswer, Refusal>> {
@@ -286,18 +280,15 @@ impl RunHandlers for Opus {
             let (grant, store) = (Arc::new(grant), self.sanctum.store().clone());
             let (of, lately) = (store.clone(), self.lately.clone());
             let read = move |after: Seq| {
-                let (grant, store) = (grant.clone(), of.clone());
-                let (lately, notes) = (lately.clone(), lately.clone());
+                let (grant, store, lately) = (grant.clone(), of.clone(), lately.clone());
                 let looks = move |tx: &ReadTx<'_>| {
                     let (rows, run) = (grant.read(tx)?, grant.subject().run);
                     let answered = rows::run(&rows, run)?.ok_or(runs::NOT_FOUND)?.answered;
                     let told = rows::told_of(&rows, run, after, AT_ONCE)?;
                     let more = told.len() as u64 == AT_ONCE;
-                    let begins = if told.is_empty() {
-                        None
-                    } else {
-                        notes.notes(&rows, run, tx.now().0)?
-                    };
+                    if !told.is_empty() {
+                        lately.notes(&rows, run, tx.now().0)?;
+                    }
                     let events = told.into_iter().map(|rows::ToldOf(seq, told)| {
                         let data = match told {
                             Told::Said(event) => run::RunEvent::Said(document(&event)?),
@@ -315,13 +306,9 @@ impl RunHandlers for Opus {
                     });
                     let events = events.collect::<Result<Vec<_>, Refusal>>()?;
                     let upto = events.last().map_or(after, |last| last.seq);
-                    Ok::<_, Refusal>((Look { events, upto, more }, begins))
+                    Ok(Look { events, upto, more })
                 };
-                Box::pin(async move {
-                    let (look, begins) = store.read(looks).await?;
-                    lately.keeps(&store, begins).await;
-                    Ok(look)
-                }) as BoxFuture<'static, _>
+                Box::pin(async move { store.read(looks).await }) as BoxFuture<'static, _>
             };
             let heads = [RUN_EVENTS, RUN_ENDED];
             watch(&store, heads, after.unwrap_or_default(), read).await
