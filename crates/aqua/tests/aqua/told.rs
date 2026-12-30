@@ -43,7 +43,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 /// What a person's Aqua itself is told, from `seed/`.
 const SOUL: &str = "aqua/aqua.md";
 /// The scroll that ships, from there.
-const SCROLL: &str = "entries/local/s/cyfr/1.1.0/";
+const SCROLL: &str = "entries/local/s/cyfr/1.2.0/";
 /// What of it is for people as well, who have operations no turn does.
 const GUIDE: &str = "skills/builder/references/reagent-guide.md";
 
