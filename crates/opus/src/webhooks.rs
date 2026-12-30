@@ -7,7 +7,10 @@
 //! once its own secret is found to have signed it, and is taken once however
 //! often it is sent, for as long as the webhook is there.
 
-use arca::{Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{
+    AthanorRead, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Tx, Value,
+    WriteTx,
+};
 use compendium::{DELIVERY_ARGUMENT, takes_delivery};
 use prima::digest::{Digest, decode_hex};
 use prima::json::{self, object};
@@ -142,9 +145,10 @@ impl Record for Webhook {
 impl Webhook {
     /// What a turn's person is asked before it is ended. It is never changed,
     /// so it is what it was made as.
-    fn ending(&self) -> Result<About, arca::StoreError> {
+    fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
         let of = (self.id, self.id.to_string());
-        triggers::ending(of, &self.title, triggers::named(&self.starts), ())
+        let starts = triggers::named(opus, rows, &self.starts);
+        triggers::ending(of, &self.title, starts, ())
     }
 }
 
@@ -599,7 +603,7 @@ impl Webhooks<'_> {
         let ended = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let (grant, webhook) = (op.enter(tx)?, op.args().webhook);
             let found = find(&tx.athanor(&grant), webhook)?.ok_or(NOT_FOUND)?;
-            let about = found.ending()?;
+            let about = found.ending(&opus, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(WebhookDeleteAnswer::Asked { card });
             }

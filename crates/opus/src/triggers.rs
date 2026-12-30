@@ -15,8 +15,8 @@
 use std::time::Duration;
 
 use arca::{
-    AthanorGrant, AthanorTx, Change, Delivered, Head, Lane, OutboxRecord, Query, Record, Row,
-    ScopedRead, ScopedTx, Tx, Value, WriteTx,
+    AthanorGrant, AthanorRead, AthanorTx, Change, Delivered, Head, Lane, OutboxRecord, Query,
+    Record, Row, ScopedRead, ScopedTx, Tx, Value, WriteTx,
 };
 use compendium::Start;
 use prima::digest::Digest;
@@ -585,11 +585,21 @@ pub(crate) fn ending(
     about(on, None, (id, set), facts)
 }
 
-/// What `starts` names, as a card shows it.
-pub(crate) fn named(starts: &Starts) -> String {
-    match starts {
-        Starts::Reagent(reagent) => format!("{} of {}", reagent.function, reagent.entry),
-        Starts::Thread(note) => format!("A note in {}", note.thread),
+/// What `starts` names, as a card shows it: a thread by what it is called too.
+/// One that does not read is named by its id, and is no reason to refuse what
+/// is asked about, which may be to end this.
+pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> String {
+    let thread = match starts {
+        Starts::Reagent(it) => return format!("{} of {}", it.function, it.entry),
+        Starts::Thread(note) => note.thread,
+    };
+    match opus.readers.called(rows, thread) {
+        Ok(Some(called)) => {
+            // Whatever its person wrote there reads as nothing but that.
+            let called = json::write(&called.as_str().into());
+            format!("A note in {called} ({thread})")
+        }
+        Ok(None) | Err(_) => format!("A note in {thread}"),
     }
 }
 

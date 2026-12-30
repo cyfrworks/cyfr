@@ -9,6 +9,7 @@ use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
 use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
+use crate::cards::dated;
 use crate::messages;
 use crate::tables::{
     Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
@@ -35,7 +36,7 @@ impl canvas::OwnThreads for Threads {
     }
 }
 
-/// Which turns wait for a run, by Aqua's own rows.
+/// Which turns wait for a run, and what a thread is called, by Aqua's own rows.
 pub struct Readers;
 
 impl opus::ports::RunReaders for Readers {
@@ -45,6 +46,27 @@ impl opus::ports::RunReaders for Readers {
         let run = run.to_string();
         let step: Option<StepRow> = rows.one(STEP_OF_RUN, [("run", Value::Text(&run))])?;
         Ok(step.is_some())
+    }
+
+    /// By its title, a Daily one by its day, and one with somebody of the crew by
+    /// them as well.
+    fn called(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(row) = crate::threads::find(rows, thread)? else {
+            return Ok(None);
+        };
+        let title = match (row.day, row.title.trim()) {
+            (Some(day), _) => format!("Daily, {}", dated(day)),
+            (None, "") => "No title".to_owned(),
+            (None, title) => title.to_owned(),
+        };
+        Ok(Some(match row.member {
+            Some(member) => format!("{title}, with {member}"),
+            None => title,
+        }))
     }
 }
 

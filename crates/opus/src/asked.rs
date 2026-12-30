@@ -5,11 +5,11 @@
 //! turn asks for: each that its catalog file says so of, and what starts by
 //! itself before it is set, set otherwise or ended.
 
-use arca::{Lane, ReserveState, ScopedTx, Value};
+use arca::{AthanorRead, Lane, ReserveState, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::op::TurnApproval;
 use prima::task::BoxFuture;
-use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
+use prima::{Catalog, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::{self, athanor_of, by_device};
@@ -752,6 +752,70 @@ async fn a_home_whose_disk_is_nearly_full_takes_no_new_yes_and_uses_one_there_wa
         let shut = store.write(Lane::Normal, |_| Ok::<_, prima::Refusal>(()));
         assert!(shut.await.is_err());
     }
+}
+
+/// A card about a note names the thread it goes to by what its person calls it,
+/// between quotes, and by its id: as it is set, set otherwise and ended.
+#[tokio::test]
+async fn a_card_about_a_note_says_which_thread_it_goes_to() {
+    struct Calls;
+    impl crate::ports::RunReaders for Calls {
+        fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
+            Ok(false)
+        }
+        fn called(
+            &self,
+            _: &AthanorRead<'_, '_>,
+            thread: ThreadId,
+        ) -> Result<Option<String>, Refusal> {
+            if thread == ThreadId::mint(1, [4; 10]) {
+                return Err(crate::rows::CORRUPT.into());
+            }
+            let is_garden = thread == ThreadId::mint(1, [6; 10]);
+            Ok(is_garden.then(|| "The \"garden\"".to_owned()))
+        }
+    }
+    let mut home = shipped_home().await;
+    home.opus.readers = std::sync::Arc::new(Calls);
+    let turn = home.turn(home.sender);
+    let garden = ThreadId::mint(1, [6; 10]);
+    let named = format!(r#"A note in "The \"garden\"" ({garden})"#);
+    let set = |thread: ThreadId, title: &str| {
+        json!({ "title": title, "when": every_minute(),
+            "starts": { "thread": { "thread": thread, "note": "Water it" } } })
+    };
+    let asks = async |operation: &str, args: serde_json::Value| {
+        let card = home.is_asked(&turn, operation, args).await;
+        let cards = home.cards().await;
+        let card = cards.into_iter().find(|it| it.card == card).unwrap();
+        card.facts
+            .into_iter()
+            .map(|it| (it.label, it.value))
+            .collect::<Vec<_>>()
+    };
+    let is_said = |facts: &[(String, String)], label: &str| {
+        facts.contains(&(label.to_owned(), named.clone()))
+    };
+    assert!(is_said(
+        &asks("schedule.set", set(garden, "Garden")).await,
+        "Starts"
+    ));
+    // One nobody has, and one that does not read, is named by its id alone.
+    let [unread, gone] = [4, 5].map(|n| ThreadId::mint(1, [n; 10]));
+    for thread in [unread, gone] {
+        let facts = asks("schedule.set", set(thread, "Gone")).await;
+        let said = ("Starts".to_owned(), format!("A note in {thread}"));
+        assert!(facts.contains(&said), "{facts:?}");
+    }
+
+    let me = by_device(home.sender);
+    let made = home.does(&me, "schedule.set", set(garden, "Garden")).await;
+    let id = made.unwrap()["set"]["schedule"].clone();
+    let mut other = set(gone, "Garden");
+    other["schedule"] = id.clone();
+    assert!(is_said(&asks("schedule.set", other).await, "Starts now"));
+    let ends = json!({ "schedule": id });
+    assert!(is_said(&asks("schedule.delete", ends).await, "Starts"));
 }
 
 /// Whether an entry runs, and has a function of that name, says of it: a turn
