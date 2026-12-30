@@ -730,7 +730,7 @@ async fn a_device_a_restore_put_out_waits_where_it_came_by_until_its_person_lets
     keeps_out(&home, &admin, &bob()).await;
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
     let denied = home.greets_through(peer(2), &bob_and_device(), None).await;
-    assert_eq!(why(denied), not_admitted());
+    assert_eq!(why(denied), (Class::Forbidden, "removed".to_owned()));
 }
 
 /// A device a restore put out is told to its person: on their checklist and in
