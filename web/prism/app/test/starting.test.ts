@@ -267,6 +267,6 @@ test("a new feed takes anything its function returns, and nothing too, unless it
   };
   assert.deepEqual(await send(), []);
   assert.match(form.classed("trouble")[0]?.textContent ?? "", /^url is missing/);
-  (field("url").tagged("input")[0] as Page).value = "https://a.example/";
+  (field("url").tagged("textarea")[0] as Page).value = "https://a.example/";
   assert.deepEqual(await send(), [{ name: "w", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { url: "https://a.example/" }, shape: { type: "json", nullable: true }, every_minutes: 60 }]);
 });

@@ -34,6 +34,9 @@ const few = (type: Type): string[] | undefined => {
 };
 const casesOf = (kind: string, of: any): Case[] => (kind === "result" ? ["ok", "err"].map((name) => ({ name, type: of[name] })) : of.cases);
 
+/** What is written of an option that is `of` something, and is not none: one that may itself be none says so in an object, so that the two are told apart. */
+const some = (of: Type): string => (isLeftOut(of) ? `{"some": ${form(of)}}` : form(of));
+
 /** `type` in words, as its value is written in JSON. */
 export function form(type: Type): string {
   const [kind, of] = kindOf(type);
@@ -42,7 +45,7 @@ export function form(type: Type): string {
     case "bool":
       return "true or false";
     case "option":
-      return `${form(of)} or null`;
+      return `${some(of)} or null`;
     case "list":
       return of === "u8" ? "bytes in base64" : `[${form(of)}, …]`;
     case "tuple":
@@ -84,8 +87,9 @@ export function fault(type: Type, value: unknown, at: string): string | undefine
     case "string":
       return typeof value === "string" ? undefined : no;
     case "option":
-      // None of one that may itself be none has a form of its own.
-      return value === null || isLeftOut(of) ? undefined : fault(of, value, at);
+      if (value === null) return undefined;
+      if (!isLeftOut(of)) return fault(of, value, at);
+      return isObject && Object.keys(value as Given).join("\n") === "some" ? fault(of, (value as Given)["some"], `${at}, some,`) : no;
     case "list":
       if (of === "u8") return typeof value === "string" && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/.test(value) ? undefined : no;
       return Array.isArray(value) ? first(value.map((one, nth) => fault(of, one, `${at}, number ${nth + 1},`))) : no;
@@ -167,7 +171,8 @@ function plain(name: string, type: Type, was: unknown, example: unknown): { elem
     ? el("select", {}, ...[["", "Choose one"], ...options].map(([of, words]) => el("option", { value: of }, words)))
     : isNumber
       ? el("input", { type: "number", step: kind.startsWith("f") ? "any" : "1", placeholder: like })
-      : typeof was === "string" && /[\r\n]/.test(was) ? el("textarea", { rows: "4" }) : el("input", { type: "text", placeholder: like, autocomplete: "off" });
+      // A line of a browser's own drops what ends one, and a text may have several.
+      : kind === "string" ? el("textarea", { rows: "1", placeholder: like, spellcheck: "false" }) : el("input", { type: "text", placeholder: like, autocomplete: "off" });
   control.value = was === undefined ? "" : String(was);
   const began = control.value;
   return {
@@ -200,7 +205,7 @@ export function given(called: Described, is: Given | undefined, example: Given =
   text.value = JSON.stringify(rest, null, 2);
   const began = text.value;
   if (isShown) {
-    const says = others.map(({ name, type }) => `${name}${isLeftOut(type) ? ", which may be left out" : ""}: ${form(isLeftOut(type) ? kindOf(type)[1] : type)}.`);
+    const says = others.map(({ name, type }) => `${name}${isLeftOut(type) ? ", which may be left out" : ""}: ${isLeftOut(type) ? some(kindOf(type)[1]) : form(type)}.`);
     elements.push(labelled(own.size > 0 ? "And with" : "With", text, el("span", { class: "quiet" }, `A JSON object. ${says.join(" ")}`)));
   }
   if (elements.length === 0) elements.push(el("p", { class: "quiet" }, `${called.name} is given nothing.`));
@@ -210,6 +215,8 @@ export function given(called: Described, is: Given | undefined, example: Given =
     read() {
       const read = Object.fromEntries([...own].map(([name, field]) => [name, field.read()]));
       const more = !isShown || text.value === began ? rest : (object(text.value, "What else it is given") as Given);
+      const twice = Object.keys(more).find((name) => own.has(name));
+      if (twice !== undefined) throw new Missing(`${twice} is given twice: in its own field, and in the JSON. Take it out of the JSON.`);
       const all = { ...more, ...read };
       // What the home fills in is said by whoever asks it whether it does.
       const { [fills ?? ""]: _, ...checked } = all;

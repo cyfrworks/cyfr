@@ -29,15 +29,12 @@ test("a value is of a type here where it is for whoever runs the function", () =
     }
     for (const { json, text } of refuse) {
       if (text !== undefined || JSON.stringify(json).includes(SPELLED)) continue;
-      if (fault(type, json, "it") !== undefined) refused++;
-      else assert.ok(isLenient(type), `${JSON.stringify(type)} does not take ${JSON.stringify(json)}`);
+      assert.notEqual(fault(type, json, "it"), undefined, `${JSON.stringify(type)} does not take ${JSON.stringify(json)}`);
+      refused++;
     }
   }
   assert.ok(accepted > 60 && refused > 60, `${accepted} and ${refused}`);
 });
-/** Of what is none of nothing this says only that it is written: whoever runs it says the rest. */
-const isLenient = (type: Json) => JSON.stringify(type).includes('{"option": {"option"') || JSON.stringify(type).includes('{"option":{"option"');
-
 test("what has to be there and is plain has a field, and the rest begins with what its reagent shows", () => {
   page();
   const subject = { variant: { name: "subject", cases: [{ name: "pull-request", type: "u32" }, { name: "branch", type: "string" }] } };
@@ -69,4 +66,38 @@ test("what has to be there and is plain has a field, and the rest begins with wh
   const bare = given(watch, undefined).elements.at(-1) as unknown as Page;
   assert.deepEqual(JSON.parse((bare.tagged("textarea")[0] as Page).value), { follow: { "pull-request": 0 } });
   assert.equal(given({ name: "api#ping" }, undefined).elements[0]?.textContent, "api#ping is given nothing.");
+});
+
+test("an argument that is given twice is said, and neither of the two is taken", () => {
+  page();
+  const fetch = { name: "api#fetch", params: [{ name: "url", type: "string" }, { name: "method", type: { option: "string" } }] };
+  const { elements, read } = given(fetch, undefined);
+  const [url, more] = (elements as unknown as Page[]).map((one) => one.tagged("textarea")[0]) as [Page, Page];
+  url.value = "https://a.example/";
+  more.value = '{"url": "https://b.example/", "method": "post"}';
+  assert.throws(read, (error) => error instanceof Missing && /^url is given twice/.test(error.refusal.message));
+  more.value = '{"method": "post"}';
+  assert.deepEqual(read(), { method: "post", url: "https://a.example/" });
+});
+
+test("a text keeps its lines, and one that may itself be none is written so that the two are told apart", () => {
+  page();
+  const write = { name: "api#write-text", params: [{ name: "content", type: "string" }, { name: "n", type: { option: { option: "u32" } } }] };
+  const { elements, read } = given(write, undefined);
+  const [content, more] = (elements as unknown as Page[]).map((one) => one.tagged("textarea")[0]) as [Page, Page];
+  content.value = "line one\nline two\n";
+  assert.deepEqual(read(), { content: "line one\nline two\n" });
+  assert.match(elements[1]?.textContent ?? "", /n, which may be left out: \{"some": number or null\}\./);
+  for (const [typed, why] of [['{"n": 5}', /^n has to be \{"some": number or null\} or null/], ['{"n": {"some": "a"}}', /^n, some, has to be a whole number/], ['{"n": {"some": 1, "more": 2}}', /^n has to be/]] as const) {
+    more.value = typed;
+    assert.throws(read, (error) => error instanceof Missing && why.test(error.refusal.message));
+  }
+  for (const n of [null, { some: null }, { some: 5 }]) {
+    more.value = JSON.stringify({ n });
+    assert.deepEqual(read(), { content: "line one\nline two\n", n });
+  }
+  // What was there and nobody touches goes back with the line ends it had, which no browser shows.
+  const is = { content: "a\r\nb\r\n" };
+  const kept = given(write, is);
+  assert.deepEqual([kept.isUntouched(), kept.read()], [true, is]);
 });
