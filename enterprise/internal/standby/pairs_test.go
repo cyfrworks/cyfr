@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -68,7 +69,7 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 						if now == taken {
 							keepsUp()
 							a.stops()
-							b.stands(bucket, home, SilentFor)
+							b.stands(bucket, home, replica.SilentFor)
 							if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 								t.Fatal(err)
 							}

@@ -510,14 +510,8 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 				does(t, first, "node", "untrust", to)
 			}
 			if one.handed {
-				refuses(t, first, "No restore waits for it any more", "transfer", "abandon", id)
-				id := askedBy(t, first, home)
-				if one.out {
-					// Whether that node has it is never heard, so it is its operator's to end.
-					does(t, first, "transfer", "abandon", id)
-					does(t, first, "home", "remove", home, "--yes")
-				} else {
-					refuses(t, first, "handed to the other node", "transfer", "abandon", id)
+				for range 2 { // Nobody is heard before that.
+					refuses(t, first, "No restore waits for it any more", "transfer", "abandon", id)
 				}
 			} else {
 				does(t, first, "transfer", "abandon", id)
@@ -530,8 +524,8 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 			// whom the operator has taken out.
 			if !one.out || one.handed {
 				_, said, exit := types(t, first, "node", "unbar")
-				if exit != operator.Done ||
-					strings.Contains(said, "not declared: "+home) != (one.handed && !one.out) || strings.Contains(said, "trusted again") == one.out {
+				if one.out && exit != operator.NotDone || !one.out && exit != operator.Done ||
+					strings.Contains(said, "not declared: "+home) != one.handed || strings.Contains(said, "trusted again") == one.out {
 					t.Errorf("it ended with %d, and said %s", exit, said)
 				}
 			}
@@ -543,6 +537,13 @@ func TestALostHomeThatWasOnItsWayHoldsUpNoRestore(t *testing.T) {
 			a.ends(a.terminate)
 			a = must(t, first, args...)
 			if one.handed {
+				if one.out {
+					// Whether that node has it is never heard, so it is this one's operator's to end.
+					if out := does(t, first, "transfer", "abandon", askedBy(t, first, home)); !strings.Contains(out, "is not this node's by its claim") {
+						t.Errorf("it printed %q", out)
+					}
+					does(t, first, "home", "remove", home, "--yes")
+				}
 				eventually(t, "nothing of it is here", func() bool { return stateOf(t, first, home) == "" })
 				if _, err := os.Lstat(kept); err != nil {
 					t.Errorf("what the node that has it keeps here: %v", err)
@@ -694,6 +695,10 @@ func TestAHomeThatWasToComeAsTheBackupWasMadeIsLetGoOf(t *testing.T) {
 			}
 			b.ends(b.terminate)
 			b = must(t, second, others...)
+			if out {
+				// The one that has it is not heard, so what was made here is its operator's to end.
+				does(t, second, "transfer", "abandon", id)
+			}
 			comes(t, second, id, "abandoned")
 			if is := stateOf(t, second, home); is != "" {
 				t.Errorf("it is %s here still", is)
@@ -745,7 +750,6 @@ func TestAHomeIsHadBackFromAMachineThatLostIt(t *testing.T) {
 			if opened {
 				eventually(t, "it is open there", func() bool { _, status := b.ask("home.example"); return status == http.StatusOK })
 			}
-			refuses(t, first, "handed to the other node", "transfer", "abandon", id)
 			b.ends(b.terminate)
 			puts()
 			b = must(t, second, others...)
@@ -813,6 +817,53 @@ func TestAHomeIsHadBackFromAMachineThatTookItOverAndLostIt(t *testing.T) {
 	}
 	if _, status := b.ask("home.example"); status == http.StatusOK {
 		t.Error("it is open there too")
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
+// A machine took a home over from another that was down, and is gone for good then. The first has
+// all that opens the home, and nobody to ask. Its operator has it asked for, is told what their
+// word means, and has the home back once its claim has stood still for as long as a takeover waits.
+// Where the other machine comes back all the same, the home stays shut there.
+func TestAHomeIsHadBackFromAMachineThatIsGoneForGood(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "standby", "set", home, "--to", to)
+	current(t, first, second)
+	a.ends(a.terminate)
+	takesOver(t, second, home, time.Now())
+	b.kill()
+	a = must(t, first, args...)
+	eventually(t, "it is known to be gone from here", func() bool { return standsBy(t, first).State == "taken" })
+	undeclared(t, first, home, true)
+	id, began := askedBy(t, first, home), time.Now()
+	if _, why := state(t, first, id); !strings.Contains(why, "it waits for the node "+to) || !strings.Contains(why, "gone for good") || !strings.Contains(why, "must not come back with this home") {
+		t.Errorf("it says %q", why)
+	}
+	out := does(t, first, "transfer", "abandon", id)
+	if took := time.Since(began); took < 18*time.Second || !strings.Contains(out, "is open here again") || !strings.Contains(out, "must not come back with this home") {
+		t.Errorf("after %s it printed %q", took, out)
+	}
+	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v", status, is)
+	}
+	b = must(t, second, others...)
+	if _, status := b.ask("home.example"); status == http.StatusOK {
+		t.Error("it is open on the one that came back")
+	}
+	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("once that is back it answers %d as %+v", status, is)
+	}
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Owner == to || claim.OfferedTo != "" {
+		t.Errorf("its claim is %+v", claim)
 	}
 	a.ends(a.terminate)
 	b.ends(b.terminate)

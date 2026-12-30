@@ -281,8 +281,9 @@ it be opened again. It prints the restore's id for each
 
 The object storage is asked first whose each home is by now, also one that was put
 there only since the backup, and has to answer. One that is another node's is not
-declared and does not open here, and is named. That node is asked whether it has it once
-cyfr-hostd is started again: ` + "`transfer list`" + ` says what it answers.
+declared and does not open here, and is named. That node is asked whether it has it, at
+once or as cyfr-hostd is started again: ` + "`transfer list`" + ` says what it waits for, and how
+the home opens here again. Named by itself a home that is closed is asked for too.
 
 Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
 put back, one too that was on its way to another node: it is on it still, and this
@@ -468,12 +469,18 @@ in Unix milliseconds, and why.`,
 until it is asked for, and the other one deletes what it made for it. It is typed on
 either of the two.
 
-On the node that the home was to leave it is refused once the home was handed over:
-the node that it went to alone may open it by then. Where that node says that it does
-not have the home, as one that was put back since does, the home stays all the same,
-and opens here again by what object storage has of it. ` + "`transfer list`" + ` says so. That is
-so too of a home that the other node took over, or that went there long ago, if
-something of it is here still: there is a transfer of it by itself then.
+On the node that the home was to leave it has the home back, once that was handed over,
+only from a node that says that it does not have it, or that is gone for good. It waits
+until the home's claim has stood still for 20 seconds, so that nobody is at work on the
+home, and takes it then: the home opens here again by what object storage has of it. The
+other machine must not come back with this home. Where it does, the home stays shut
+there. If that node says meanwhile that the home is there, nothing is taken. And if the
+claim does not stand still, somebody is at work on the home: what is here of it is
+barred, and ` + "`home remove`" + ` takes it away.
+
+` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
+that went there long ago, has a transfer by itself where that node says that it has
+nothing of it, and by ` + "`node unbar`" + ` with its name where that node is gone.
 
 On the node that the home was to come to it is refused once the home was claimed there.
 Before that the home is given back, and what was made of it here is deleted.

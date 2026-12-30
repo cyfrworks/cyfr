@@ -102,6 +102,9 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 	if _, err := os.Stat(program); err != nil {
 		program = hosttest.Program(t, root)
 	}
+	if err := fakehome.Renews(root, renewsEach); err != nil {
+		t.Fatal(err)
+	}
 	log := slog.New(slog.NewJSONHandler(s.log, nil))
 	s.host = homes.Host{
 		Cyfrd: program, CyfrTeller: program, Directory: "https://accounts.example", OneUser: os.Geteuid() != 0,
@@ -112,6 +115,13 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 	t.Cleanup(s.stops)
 	return s
 }
+
+// standsFor is how long a claim has to stand here before a home is taken by it, and renewsEach how often a
+// home that is open writes its own, which is four times as often as in cyfrd by that.
+const (
+	standsFor  = 600 * time.Millisecond
+	renewsEach = 40 * time.Millisecond
+)
 
 func (s *side) starts() {
 	s.Helper()
@@ -149,7 +159,7 @@ func (s *side) starts() {
 	if s.knows != nil {
 		s.book.Rows = s.knows(rows)
 	}
-	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond}
+	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Silent: standsFor}
 	if held, _ := rows.Restoring(); held && s.waits {
 		s.Transfers = still(moves)
 	} else {

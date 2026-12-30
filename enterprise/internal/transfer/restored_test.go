@@ -363,27 +363,43 @@ func TestLine2AHomeThatWentToAnotherIsSignedOverToNoOther(t *testing.T) {
 	}
 }
 
-// The home went on from the node that it was handed to. What is kept here is by the word of the
-// one that this node signed it over to, which says itself whose it is after that.
+// The home went on from the node that it was handed to. The one that has it by now is asked, and
+// no other. What is kept here is by the word of the one that this node signed it over to, which
+// says itself whose it is after that.
 func TestLine2AHomeThatWentOnIsTheNodesThatItWasSignedTo(t *testing.T) {
 	t.Parallel()
-	bucket, a, b, home := two(t)
-	c := third(t, bucket, b)
-	was := a.is(host)
-	free := holds(bucket, puts(importKey))
-	id := begins(t, a, b, home, false)
-	a.comes(id, store.TransferPreparing)
-	back := a.backup()
-	free()
-	arrives(t, bucket, a, b, home, id, was)
-	sends(t, bucket, b, c, home)
-	back()
-	a.comes(id, store.TransferDone)
-	a.lets(home)
-	if got := a.credentials(home); len(got) != 1 || got[0].By != b.key.ID() {
-		t.Errorf("what is kept here is by %+v", got)
+	for name, known := range map[string]bool{"to a node that is known here": true, "to a stranger": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			c := third(t, bucket, b)
+			if known {
+				trusts(t, a, c)
+			}
+			was := a.is(host)
+			free := holds(bucket, puts(importKey))
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferPreparing)
+			back := a.backup()
+			free()
+			arrives(t, bucket, a, b, home, id, was)
+			sends(t, bucket, b, c, home)
+			back()
+			if !known {
+				next := a.asked(home)
+				a.says(next.ID, c.key.ID()+"'s by its claim, which is not trusted here", "node trust", "transfer abandon "+next.ID)
+				if is := a.state(home); is != store.Moving || a.signed(home).To != b.key.ID() {
+					t.Errorf("it is %s, and signed over as %+v", is, a.signed(home))
+				}
+				trusts(t, a, c)
+			}
+			a.lets(home)
+			if got := a.credentials(home); len(got) != 1 || got[0].By != b.key.ID() {
+				t.Errorf("what is kept here is by %+v", got)
+			}
+			c.is(host)
+		})
 	}
-	c.is(host)
 }
 
 // The home came here since, and went on to a third.
@@ -555,7 +571,7 @@ func TestLines4To7AHomeThatNothingSaysWhoseItIs(t *testing.T) {
 			claim := claimOf(t, bucket, home)
 			claim.Owner, claim.Generation = strings.Repeat("0c", 16), claim.Generation+90
 			restores(t, bucket, claim)
-		}, "whether it has the home is not heard", false},
+		}, "whether it has the home is not heard", true},
 		"5, offered, and not signed": {func(t *testing.T, bucket *replicatest.Bucket, _, b *side, home string) {
 			claim := claimOf(t, bucket, home)
 			claim.OfferedTo = b.key.ID()
@@ -590,8 +606,9 @@ func TestLines4To7AHomeThatNothingSaysWhoseItIs(t *testing.T) {
 			signed := a.signed(home)
 			back()
 			if first := id; strings.HasPrefix(name, "4") {
-				id = a.asked(home).ID
-				a.comes(first, store.TransferAbandoned)
+				if id = a.asked(home).ID; id != first {
+					a.comes(first, store.TransferAbandoned) // It was to another node.
+				}
 			}
 			a.says(id, one.says, "transfer abandon "+id)
 			a.refuses("while it is not known")
@@ -750,8 +767,9 @@ func TestLine8AHomeThatCameSinceIsBarredWithoutItsKeys(t *testing.T) {
 }
 
 // The home was to come, and does not: the transfer was given up since and all that was said of
-// it is gone, or it goes on at the other node, or the home went elsewhere. Nothing that node has
-// to say is waited for, whether or not it is trusted, and the home is where it was.
+// it is gone, or it goes on at the other node, or the home went elsewhere. What was made here goes
+// once the node that has the home by its claim says that it has it, to what it is asked by now, or
+// by this node's operator's word. The home is where it was.
 func TestLine9AHomeThatWasToComeIsGivenUp(t *testing.T) {
 	t.Parallel()
 	for _, what := range []string{"given up", "under way", "gone to a third", "removed"} {
@@ -798,6 +816,17 @@ func TestLine9AHomeThatWasToComeIsGivenUp(t *testing.T) {
 				}
 				b.unbars()
 				b.again()
+				// What was made here for the home goes by itself only where the node that has the
+				// home by its claim says so. Else it is this node's operator's to end.
+				if !trusted || what != "given up" && what != "under way" {
+					b.says(id, "transfer abandon "+id)
+					if is := b.state(home); is != store.Moving {
+						t.Errorf("it is %q before anybody says so", is)
+					}
+					if told, err := b.Abandon(t.Context(), id); err != nil || told != NotHere {
+						t.Errorf("it is told %q, %v", told, err)
+					}
+				}
 				b.comes(id, store.TransferAbandoned)
 				b.gone(home)
 				free()
@@ -1061,7 +1090,7 @@ func TestALostHomeIsWhatItIsByNowDuringTheRestoreToo(t *testing.T) {
 		"it went": {func(t *testing.T, bucket *replicatest.Bucket, a, b *side, home, id string) {
 			bucket.Breaks(nil)
 			a.comes(id, store.TransferDone)
-		}, "", store.Moving, store.TransferDone},
+		}, "", store.Moving, store.TransferClaimed},
 		"it was offered": {func(t *testing.T, bucket *replicatest.Bucket, a, b *side, home, id string) {
 			holds(bucket, puts(handedOff))
 			a.comes(id, store.TransferHandedOff)
@@ -1284,7 +1313,10 @@ func TestARestoreThatWasDeclaredIsNotInTheWay(t *testing.T) {
 		t.Fatalf("no restore of it is declared: %v", err)
 	}
 	free()
-	free = holds(bucket, puts(claimed))
+	// It has yet to say so, to what it is asked.
+	free = holds(bucket, func(method, key string, text []byte) bool {
+		return puts(claimed)(method, key, text) || puts(routed)(method, key, text)
+	})
 	b.comes(id, store.TransferClaimed)
 	b.stops()
 	free()

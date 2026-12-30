@@ -269,31 +269,40 @@ func TestAHomeThatWasOfferedIsHadBack(t *testing.T) {
 	}
 }
 
-// The node that has the home says that it does not: the one that had it before has it offered to
-// itself, and to nobody else, once.
-func TestAHomeThatItsNodeHasNotIsHadBack(t *testing.T) {
+// A home is taken in the place of the version of its claim that was watched, and of no other: it
+// is offered to this node by that, and to nobody else. One that is removed, or this node's, is not.
+func TestAHomeIsTakenByTheVersionThatStood(t *testing.T) {
 	bucket := replicatest.New(t)
 	group := groupOf(bucket, t)
 	lost := settled()
 	lost.Owner, lost.Generation, lost.Open = there, 9, true
 	puts(t, bucket, lost)
-	if err := group.Retake(t.Context(), home, elsenow); !errors.Is(err, replica.ErrElsewhere) || !reflect.DeepEqual(claimIn(t, bucket), lost) {
-		t.Errorf("of another node: %v, by %+v", err, claimIn(t, bucket))
+	_, version, err := group.Claim(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for range 2 {
-		if err := group.Retake(t.Context(), home, there); err != nil {
-			t.Fatal(err)
-		}
+	if err := group.Take(t.Context(), home, "another"); !errors.Is(err, replica.ErrMoved) || !reflect.DeepEqual(claimIn(t, bucket), lost) {
+		t.Errorf("by another version: %v, by %+v", err, claimIn(t, bucket))
+	}
+	if err := group.Take(t.Context(), home, version); err != nil {
+		t.Fatal(err)
 	}
 	after := claimIn(t, bucket)
 	if after.OfferedTo != node || after.Owner != there || after.Write == lost.Write || after.Generation != 9 {
 		t.Errorf("its claim is %+v", after)
 	}
-	for what, change := range map[string]func(*replica.Claim){"it is removed": func(c *replica.Claim) { c.Retired = true }, "it went on": func(c *replica.Claim) { c.OfferedTo = elsenow }} {
+	if err := group.Take(t.Context(), home, version); !errors.Is(err, replica.ErrMoved) || !reflect.DeepEqual(claimIn(t, bucket), after) {
+		t.Errorf("once more by the same: %v, by %+v", err, claimIn(t, bucket))
+	}
+	for what, change := range map[string]func(*replica.Claim){"it is removed": func(c *replica.Claim) { c.Retired = true }, "it is this node's": func(c *replica.Claim) { c.Owner = node }} {
 		claim := lost
 		change(&claim)
 		puts(t, bucket, claim)
-		if err := group.Retake(t.Context(), home, there); !errors.Is(err, replica.ErrElsewhere) {
+		_, version, err := group.Claim(t.Context(), home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := group.Take(t.Context(), home, version); !errors.Is(err, replica.ErrElsewhere) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}

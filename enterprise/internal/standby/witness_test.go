@@ -22,6 +22,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -94,7 +95,7 @@ func TestAHomeIsHeldToWhatItsOwnNodesWitnessKnew(t *testing.T) {
 	if is := b.kept(home); is.AuthorityRev != 3 {
 		t.Errorf("the next one has %+v", is)
 	}
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestAHomeWhoseStorageHasLessThanItsWitnessKnewIsNotTakenOver(t *testing.T) 
 		t.Fatalf("the storage has %q", sent)
 	}
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	before := b.kept(home)
 	const why = "rolled_back"
 	for range 2 {
@@ -175,7 +176,7 @@ func TestAHomeWhoseStorageHasLessThanItsWitnessKnewIsNotTakenOver(t *testing.T) 
 	knows(t, a, b, home)
 	hearsOf(t, a, b, home, is.Generation)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestWhatIsSaidOfHowFarAHomeCameIsNotTakenForLess(t *testing.T) {
 	knows(t, a, b, home)
 	hearsOf(t, a, b, home, was.Generation)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	row, before, last := b.stand(home), b.kept(home), bytes.Clone(bucket.Get(key))
 	message := identity.Message{From: a.key.ID(), To: b.key.ID(), Of: "standby", Kind: witness, About: row.ID}
 	says := func(by *side, m identity.Message, generation, authority, seq int64) func() {
@@ -260,7 +261,7 @@ func TestAHomeThatCameFurtherThanItsClaimIsNotTakenOver(t *testing.T) {
 	bucket, a, b, home := pair(t)
 	knows(t, a, b, home)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	row, is := b.stand(home), b.kept(home)
 	speaks(t, bucket, a.key, identity.Message{From: a.key.ID(), To: b.key.ID(), Of: "standby", Kind: witness, About: row.ID},
 		said{Home: home, Host: host, Generation: is.Generation + 1, AuthorityRev: &is.AuthorityRev, Seq: row.WitnessSeq + 1})
@@ -296,7 +297,7 @@ func TestAWordFromAnEarlierOpeningIsNotTheLast(t *testing.T) {
 	hearsOf(t, a, b, home, last.Generation)
 	a.stops()
 	bucket.Put(files, []byte("0"))
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	b.tries(bucket, home, "by the word from before", fmt.Sprintf("open by %d, as what its teller keeps shows", last.Generation), fmt.Sprintf("is of opening %d", was.Generation))
 	if is := b.kept(home); is != before || b.stand(home).State != store.StandbyStanding {
 		t.Errorf("its witness has %+v, and had %+v, by %+v", is, before, b.stand(home))
@@ -322,7 +323,7 @@ func TestWhatIsSaidOnceAHomeIsTakenOverIsNotHeeded(t *testing.T) {
 	knows(t, a, b, home)
 	hearsOf(t, a, b, home, was.Generation)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	row, late := b.stand(home), int64(7)
 	plants(t, filepath.Join(b.root, "homes", home, "home", "fault"), "once silent-claimed")
 	opened := make(chan error, 1)
@@ -351,7 +352,7 @@ func TestWhatIsSaidAsAHomeIsTakenOverIsForTheNextTry(t *testing.T) {
 	knows(t, a, b, home)
 	hearsOf(t, a, b, home, was.Generation)
 	a.stops()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	row, before, late := b.stand(home), b.kept(home), int64(7)
 	fault := filepath.Join(b.root, "homes", home, "home", "fault")
 	plants(t, fault, "silent")
@@ -366,15 +367,15 @@ func TestWhatIsSaidAsAHomeIsTakenOverIsForTheNextTry(t *testing.T) {
 	speaks(t, bucket, a.key, identity.Message{From: a.key.ID(), To: b.key.ID(), Of: "standby", Kind: witness, About: row.ID},
 		said{Home: home, Host: host, Generation: was.Generation, AuthorityRev: &late, Seq: row.WitnessSeq + 1})
 	// It is looked at from then on, once whole at the least, while the home opens.
-	looked := func() time.Time {
+	looked := func() time.Duration {
 		is := b.only()
 		b.Standbys.mu.Lock()
 		defer b.Standbys.mu.Unlock()
-		return is.watch.until
+		return is.watch.Stood()
 	}
 	for range 3 {
 		last := looked()
-		eventually(t, "it is looked at", func() bool { return looked().After(last) }, b)
+		eventually(t, "it is looked at", func() bool { return looked() != last }, b)
 	}
 	if is, now := b.kept(home), b.stand(home); is != before || now.WitnessSeq != row.WitnessSeq || !b.Opening(home) {
 		t.Errorf("its witness has %+v, and had %+v, by %+v", is, before, now)
@@ -384,7 +385,7 @@ func TestWhatIsSaidAsAHomeIsTakenOverIsForTheNextTry(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.starts()
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	b.tries(bucket, home, "by what was said since", "rolled_back")
 	if is := b.kept(home); is.AuthorityRev != late {
 		t.Errorf("its witness has %+v", is)
