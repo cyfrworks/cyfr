@@ -38,6 +38,8 @@ const update = async () => {};
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+/** A schedule or a feed. */
+const STD = fixtureId("std", 1);
 const WHERE = "Or a note in this thread of yours";
 const SHARED = THREAD.replace("thr_", "sth_");
 
@@ -960,7 +962,7 @@ test("a decision says what was asked, what came of it and why, in words a person
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
-  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
+  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } }, "schedule.set": { set: { schedule: STD } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: STD, name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
   await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
@@ -982,6 +984,143 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+/** The page of automation over the one schedule and the one feed there are. */
+async function automated(is: { schedule?: Json; feed?: Json }) {
+  const list = ({ starts, ...one }: Json) => ({ ...one, starts: "reagent" in starts ? { reagent: starts.reagent.entry } : { thread: starts.thread.thread } });
+  const { ground: on, kernel } = await ground({
+    "schedule.list": () => ({ schedules: { schedules: is.schedule ? [list(is.schedule)] : [] } }),
+    "schedule.inspect": () => ({ schedule: { exact: true, ...is.schedule } }),
+    "schedule.set": { set: { schedule: STD, revision: 9 } },
+    "schedule.pause": { paused: { schedule: STD } },
+    "schedule.resume": { resumed: { schedule: STD } },
+    "feed.list": () => ({ feeds: { feeds: is.feed ? [is.feed] : [] } }),
+    "feed.inspect": () => ({ feed: { exact: true, ...is.feed } }),
+    "feed.set": { set: { feed: STD, name: "weather", revision: 9 } },
+    "feed.pause": { paused: { name: "weather" } },
+    "feed.resume": { resumed: { name: "weather" } },
+    "feed.delete": { deleted: { name: "weather" } },
+  });
+  const made = await shown(automation(on));
+  const change = async (title: string, values: Record<string, string>, op: string) => {
+    made.button("Change").click();
+    for (let turn = 0; turn < 3; turn++) await settle();
+    const before = kernel.asked(op).length;
+    await fill(made, title, values);
+    const sent = kernel.asked(op).slice(before);
+    return sent.length === 0 ? (form(made, title).classed("trouble")[0]?.textContent ?? "") : sent[0];
+  };
+  const presses = async (label: string) => {
+    const before = kernel.calls.length;
+    made.button(label).click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return kernel.calls[before];
+  };
+  return { made, kernel, change, presses };
+}
+
+test("a schedule is changed from how it is, and what was read of it goes back to the letter", async () => {
+  const reagent = { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example/", list: [1, 2] } } };
+  // None of these is what a line or a longer text of a browser says it is.
+  const note = { thread: { thread: THREAD, note: " Good morning,\r\n\r\nwhat is new? " } };
+  const cases: Json[] = [
+    { title: "Fetch\nand look", when: { cron: { expression: "0\n8 * * 1-5", zone: 345 } }, starts: reagent, state: "active" },
+    { title: " Mornings ", when: { at: 4_102_444_812_345 }, starts: note, state: "paused" },
+    { title: "Over", when: { at: 1_002_444_812_345 }, starts: note, state: "over" },
+  ];
+  for (const { state, ...set } of cases) {
+    const { change, made, presses } = await automated({ schedule: { schedule: STD, revision: 7, state, ...set } });
+    const same = { schedule: STD, seen: 7, seen_paused: state === "paused", ...set };
+    assert.deepEqual(await change(`Change ${set.title}`, {}, "schedule.set"), same);
+    assert.deepEqual(await change(`Change ${set.title}`, { Called: "Evenings" }, "schedule.set"), { ...same, title: "Evenings" });
+    // It is paused and goes on as the one that is shown, and nothing is read or said of what it does.
+    const [goes, other, op] = state === "active" ? ["Pause", "Resume", "schedule.pause"] : ["Resume", "Pause", "schedule.resume"];
+    assert.throws(() => made.button(other as string));
+    if (state === "over") assert.throws(() => made.button("Resume"));
+    else assert.deepEqual(await presses(goes as string), [op, { schedule: STD, seen: 7 }]);
+  }
+  // Another clock than this screen's stays, until its person says otherwise.
+  const { change } = await automated({ schedule: { schedule: STD, revision: 7, ...cases[0], title: "Fetch" } });
+  const mine = 0 - new Date().getTimezoneOffset();
+  assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "At (minute hour day month weekday)": "0 9 * * *" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
+  // It starts one thing at one time: neither of two is picked.
+  assert.match(await change("Change Fetch", { "Or once, at": "2099-01-01 08:00" }, "schedule.set") as string, /clear the other/);
+  assert.match(await change("Change Fetch", { "Which says": "Hello" }, "schedule.set") as string, /clear the other/);
+});
+
+test("what a person wrote that cannot be read, or not be sent as it is written, is said and never left out", async () => {
+  const starts = { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example/" } } };
+  const schedule = { schedule: STD, revision: 7, title: "Fetch", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts };
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { city: "Oslo" }, shape: { type: "string" }, every_minutes: 15 };
+  for (const [is, title, op, field] of [[{ schedule }, "Change Fetch", "schedule.set", "With"], [{ feed }, "Change Weather", "feed.set", "With"], [{ feed }, "Change Weather", "feed.set", "Holds to"]] as const) {
+    for (const [typed, said] of [
+      ['{"url": "https://a.example/",}', /cannot be read/],
+      ["[1, 2]", /cannot be read/],
+      ["", /missing/],
+      ['{"invoice": 9007199254740993}', /9007199254740993/],
+      ['{"at": [1.0]}', /the number 1\.0,/],
+      ['{"far": 1e999}', /1e999/],
+    ] as const) {
+      const { change, made } = await automated(is);
+      assert.match(await change(title, { [field]: typed }, op) as string, said, `${op} ${typed}`);
+      assert.equal(form(made, title).tagged("textarea").some(({ value }) => value === typed), true, "what was typed stays");
+    }
+    // What is one is sent as it is, and nothing at all may be written too.
+    const { change } = await automated(is);
+    const reads = async (typed: string) => {
+      const sent = await change(title, { [field]: typed }, op) as Json;
+      return field === "Holds to" ? sent.shape : (sent.starts?.reagent.input ?? sent.input);
+    };
+    assert.deepEqual(await reads('{"n": -1.50, "m": 1e30, "s": "say \\"1.0\\" and 9007199254740993", "o": 0}'), { n: -1.5, m: 1e30, s: 'say "1.0" and 9007199254740993', o: 0 });
+    assert.deepEqual(await reads("{}"), {});
+  }
+});
+
+test("what holds a number that a browser cannot keep is paused and ended from here, and not changed", async () => {
+  const starts = { reagent: { entry: "r:local.http", function: "api#fetch", input: { invoice: 9007199254740992 } } };
+  const { made, presses } = await automated({ schedule: { schedule: STD, revision: 7, title: "Bill", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts, exact: false } });
+  assert.deepEqual(await presses("Change"), ["schedule.inspect", { schedule: STD }]);
+  assert.equal(form(made, "Change Bill"), undefined);
+  assert.ok(made.classed("trouble").some(({ textContent }) => /a number that this page cannot keep/.test(textContent)));
+  assert.deepEqual(await presses("Pause"), ["schedule.pause", { schedule: STD, seen: 7 }]);
+});
+
+test("a feed is changed, paused and ended as the one that is shown, and a value it keeps no more is not shown", async () => {
+  const whole = { label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { city: "Oslo" }, shape: { type: "object", fields: { n: { type: "integer" } } }, every_minutes: 15 };
+  const { change, made, kernel, presses } = await automated({ feed: { feed: STD, name: "weather", revision: 7, state: "paused", ...whole } });
+  const values = () => made.classed("feed-values")[0]?.textContent ?? "";
+  const says = (n: number) => kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: n, at: 1, result: { value: { n } } }, n);
+  says(1);
+  assert.match(values(), /\{"n":1\}/);
+  assert.deepEqual(await presses("Resume"), ["feed.resume", { name: "weather", seen: 7 }]);
+  assert.match(values(), /\{"n":1\}/);
+
+  made.button("Change").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.match(form(made, "Change Weather").textContent, /clears what it last returned\. It is paused/);
+  kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
+  await fill(made, "Change Weather", { "Every so many minutes": "20" });
+  assert.match(values(), /\{"n":1\}/, "nothing was changed");
+  kernel.answers["feed.set"] = { set: { feed: STD, name: "weather", revision: 9 } };
+  assert.deepEqual(await change("Change Weather", { "Every so many minutes": "30" }, "feed.set"), { name: "weather", seen: 7, seen_paused: true, ...whole, every_minutes: 30 });
+  assert.equal(values(), "");
+  says(2);
+  assert.match(values(), /\{"n":2\}/);
+  await twice(made, "End this feed");
+  assert.deepEqual(kernel.asked("feed.delete"), [{ name: "weather", seen: 7 }]);
+  assert.equal(values(), "");
+});
+
+test("a form that is older than what it changes stays open with what was typed, and says so", async () => {
+  const { made, kernel } = await automated({ feed: { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 } });
+  made.button("Change").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
+  await fill(made, "Change Weather", { "Shown as": "Sky" });
+  const open = form(made, "Change Weather");
+  assert.equal(open.classed("trouble")[0]?.textContent, "The feed was changed meanwhile. Look at it again.");
+  assert.equal(open.tagged("input").some((input) => input.value === "Sky"), true);
 });
 
 test("nobody is asked to sign for a webhook the home would not make, and the form says why and what would do", async () => {
@@ -1016,7 +1155,7 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
   assert.equal(await tries({ Reagent: "r:local.hook", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
   assert.deepEqual(kernel.asked("webhook.create"), []);
   await tries({ With: '{"branch":"main"}' });
-  assert.deepEqual(kernel.asked("webhook.create").map((one) => ({ starts: one.starts, digest: one.digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest }]);
+  assert.deepEqual(kernel.asked("webhook.create").map((one) => ({ starts: one.starts, digest: one.digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest: digest }]);
 });
 
 test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
@@ -1059,7 +1198,7 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
   const { ground: on, kernel } = await ground({
     "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } },
     "vault.list": { entries: { entries: [{ entry: signing, name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
-    "schedule.set": { set: { schedule: "std" } },
+    "schedule.set": { set: { schedule: STD } },
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
   const made = await shown(automation(on));
@@ -1211,7 +1350,7 @@ test("a run that returned its error is told from one that did what it was asked,
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
   let last = fixtureId("exec", 6);
   const { ground: on, kernel, gone } = await ground({
-    "schedule.list": () => ({ schedules: { schedules: [{ schedule: "std", title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 }, last: { at: 1, run: last } }] } }),
+    "schedule.list": () => ({ schedules: { schedules: [{ schedule: STD, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 }, last: { at: 1, run: last } }] } }),
   });
   const view = automation(on);
   const made = await shown(view);
@@ -1352,7 +1491,8 @@ const KEYS = "Provider keys, which the program never sees";
 /** The page of programs over one that `is` so, which is the one there is. */
 async function programming(is: () => Json = () => ({}), folder: Json = { scratch: {} }) {
   const program = { program: "shell", way: "brain", command: "bash", revision: 3, folder, environment: [], keys: [], sessions: [], ended: [] };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.inspect": async () => ({ program: { program: "shell", way: "brain", revision: 7, ...(await is()) } }), "program.create": { created: { program: "p", revision: 1 } }, "program.update": { updated: { program: "shell", revision: 8 } } });
+  // Nothing else there is can be changed.
+  const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [program] } }, "program.inspect": async () => ({ program: { program: "shell", way: "brain", revision: 7, ...(await is()) } }), "program.create": { created: { program: "p", revision: 1 } }, "program.update": { updated: { program: "shell", revision: 8 } } });
   const view = automation(on);
   return { made: await shown(view), kernel, end: () => view.end?.() };
 }
@@ -1402,6 +1542,9 @@ async function bounded(refused: Json[], more: Json = {}, other?: Json) {
       const { sessions: _, ended: __, ...is } = program === other?.program ? { ...held.program, ...other } : held.program;
       return { program: is };
     },
+    // Nothing else there is can be changed.
+    "schedule.list": { schedules: { schedules: [] } },
+    "feed.list": { feeds: { feeds: [] } },
     "program.refusals": () => ({ refusals: { revision: held.program.revision, refusals: held.refused } }),
     "program.update": { updated: { program: "shell", revision: 4 } },
   });
@@ -2045,7 +2188,8 @@ test("a provider's address is read without what was pasted around it, and a text
 
 test("a program that can no longer be used says so, and is there to be removed", async () => {
   const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
+  // Nothing else there is can be changed.
+  const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
   const view = automation(on);
   const made = await shown(view);
   assert.match(made.says, /Can no longer be used\. You can remove it\./);

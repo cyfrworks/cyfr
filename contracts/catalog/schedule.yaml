@@ -23,21 +23,24 @@ operations:
       additionalProperties: false
       required: [title, when, starts]
       properties:
-        # The one to change, whole. Without it, a new one is made.
+        # The one to change, whole, the revision it is changed from, and
+        # whether it was seen to be paused. It stays paused where it is, and
+        # goes on where it does: one that does the other by now is not changed.
+        # Without all three, a new one is made, which goes on.
         schedule: { $ref: "#/$defs/StandingId" }
+        seen: { $ref: "#/$defs/Revision" }
+        seen_paused: { type: boolean }
         title: { $ref: "#/$defs/Title" }
         when: { $ref: "#/$defs/When" }
         starts: { $ref: "#/$defs/Starts" }
-        # It keeps its place and starts nothing. Without it, one that was
-        # paused goes on.
-        paused: { type: boolean }
     answers:
       set:
         type: object
         additionalProperties: false
-        required: [schedule]
+        required: [schedule, revision]
         properties:
           schedule: { $ref: "#/$defs/StandingId" }
+          revision: { $ref: "#/$defs/Revision" }
           # When it next starts something, unless it is paused or over.
           next: { $ref: "#/$defs/Time" }
       # For a turn: nothing was set, and its person is asked. It asks for the
@@ -53,7 +56,43 @@ operations:
     words:
       title: Schedule this
       sentence: It goes on under your name until you end it, whether you are here or not.
-      labels: { schedule: Schedule, title: Called, when: When, starts: Starts, paused: Paused }
+      labels: { schedule: Schedule, seen: The revision it is changed from, seen_paused: Seen paused, title: Called, when: When, starts: Starts }
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`.
+  schedule.inspect:
+    summary: When a schedule of yours starts something, what, and what that is given.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: schedule, kind: schedule }
+    args:
+      type: object
+      additionalProperties: false
+      required: [schedule]
+      properties:
+        schedule: { $ref: "#/$defs/StandingId" }
+    answers:
+      schedule:
+        type: object
+        additionalProperties: false
+        required: [schedule, revision, title, when, starts, exact, state]
+        properties:
+          schedule: { $ref: "#/$defs/StandingId" }
+          revision: { $ref: "#/$defs/Revision" }
+          title: { $ref: "#/$defs/Title" }
+          when: { $ref: "#/$defs/When" }
+          starts: { $ref: "#/$defs/Starts" }
+          exact: { $ref: "#/$defs/Exact" }
+          state: { $ref: "#/$defs/ScheduleState" }
+    words:
+      title: How this schedule is set up
+      labels: { schedule: Schedule }
 
   schedule.list:
     summary: What starts at a time for you.
@@ -87,6 +126,94 @@ operations:
     words:
       title: Schedules
       labels: { after: After }
+
+  # It keeps its place and all it is set to. One that is paused stays so.
+  schedule.pause:
+    summary: Have a schedule start nothing until it is resumed.
+    effect: write
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    resource: { arg: schedule, kind: schedule }
+    args:
+      type: object
+      additionalProperties: false
+      required: [schedule, seen]
+      properties:
+        schedule: { $ref: "#/$defs/StandingId" }
+        # The revision it was at when it was looked at.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      paused:
+        type: object
+        additionalProperties: false
+        required: [schedule]
+        properties:
+          schedule: { $ref: "#/$defs/StandingId" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+    comes_to: { paused: done, asked: asked }
+    words:
+      title: Pause this schedule
+      sentence: It starts nothing until you resume it, and what it started that still runs is stopped.
+      labels: { schedule: Schedule, seen: The revision it is at }
+
+  # From the next time it names after now. One that goes on already does.
+  schedule.resume:
+    summary: Have a schedule that is paused go on.
+    effect: execute
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: schedule, kind: schedule }
+    args:
+      type: object
+      additionalProperties: false
+      required: [schedule, seen]
+      properties:
+        schedule: { $ref: "#/$defs/StandingId" }
+        # The revision it was at when it was looked at.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      resumed:
+        type: object
+        additionalProperties: false
+        required: [schedule]
+        properties:
+          schedule: { $ref: "#/$defs/StandingId" }
+          # When it next starts something, unless it is over.
+          next: { $ref: "#/$defs/Time" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+    comes_to: { resumed: done, asked: asked }
+    words:
+      title: Resume this schedule
+      sentence: It goes on under your name until you pause or end it, whether you are here or not.
+      labels: { schedule: Schedule, seen: The revision it is at }
 
   schedule.delete:
     summary: End a schedule for good.
@@ -159,6 +286,15 @@ $defs:
     x-rust: prima::EntryRef
     examples: ["r:local.http"]
   Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # Whether every number it is given comes back as it is written from whoever
+  # keeps numbers as doubles, a browser above all: one that does not cannot be
+  # sent back from there.
+  Exact: { type: boolean }
+  # Of its definition. No other has it, nor this one once it was changed.
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  # One that is paused was paused by you, by a restore, or because what it
+  # starts was removed. One that is over has no time ahead.
+  ScheduleState: { type: string, enum: [active, paused, over] }
   Title: { type: string, minLength: 1, maxLength: 120 }
   When:
     oneOf:
@@ -210,13 +346,12 @@ $defs:
   Schedule:
     type: object
     additionalProperties: false
-    required: [schedule, title, state, starts, when]
+    required: [schedule, revision, title, state, starts, when]
     properties:
       schedule: { $ref: "#/$defs/StandingId" }
+      revision: { $ref: "#/$defs/Revision" }
       title: { $ref: "#/$defs/Title" }
-      # One that is paused was paused by you, by a restore, or because what
-      # it starts was removed. One that is over has no time ahead.
-      state: { type: string, enum: [active, paused, over] }
+      state: { $ref: "#/$defs/ScheduleState" }
       starts: { $ref: "#/$defs/Started" }
       when: { $ref: "#/$defs/When" }
       next: { $ref: "#/$defs/Time" }

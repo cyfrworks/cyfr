@@ -61,8 +61,7 @@ const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools
 
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
-  const shown = el("div", { class: "setting-detail" });
-  const turn = turns();
+  const detail = page.detail();
   /** The server whose tools are shown, as it stood when they were read. */
   let offers: { server: string; stands?: Stands; list: Listing } | undefined;
   /** What says of each server in the list how it stands. */
@@ -74,14 +73,9 @@ export function servers(ground: Ground, page: Page): void {
     checks.set(server, going);
     return going;
   };
-  /** Something is chosen to be shown here. What still comes for what was chosen before is neither shown nor said. */
   const chooses = () => {
-    const isMine = turn();
     offers = undefined;
-    return {
-      shows: (...what: Node[]) => void (isMine() && shown.replaceChildren(...what)),
-      says: (sentence: string) => void (isMine() && page.say(sentence)),
-    };
+    return detail.chooses();
   };
   const list = page.list(
     async () => {
@@ -177,7 +171,7 @@ export function servers(ground: Ground, page: Page): void {
     (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
     () => list.again(),
   );
-  page.add(part("Your servers", list.element, connect), shown);
+  page.add(part("Your servers", list.element, connect), detail.element);
   page.returns(() => {
     void list.again();
     void offers?.list.again();

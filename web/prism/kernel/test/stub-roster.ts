@@ -75,9 +75,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "run.get":
       return { run: { run: RUNNING, input: RUNNING.input, output: `{"said": "${HOSTILE.replaceAll('"', "'")}"}`, uncertain: [] } };
     case "schedule.list":
-      return { schedules: { schedules: [{ schedule: STANDING, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { cron: { expression: "0 8 * * 1-5", zone: 60 } }, next: AT }] } };
+      return { schedules: { schedules: [{ schedule: STANDING, revision: 1, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { cron: { expression: "0 8 * * 1-5", zone: 60 } }, next: AT }] } };
     case "feed.list":
-      return { feeds: { feeds: [{ feed: STANDING, name: "weather", label: "Weather", entry: "r:local.http", function: "api#fetch", every_minutes: 60, state: "active" }] } };
+      return { feeds: { feeds: [{ feed: STANDING, revision: 1, name: "weather", label: "Weather", entry: "r:local.http", function: "api#fetch", every_minutes: 60, state: "active" }] } };
     case "webhook.list":
       return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
     case "program.list":
@@ -111,6 +111,10 @@ export function reads(op: string, args: Json): Json | undefined {
       return args.server ? { tools: { state: "connected", count: 1, tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
     case "toolserver.check":
       return { checked: { server: args.server, state: "connected" } };
+    case "schedule.inspect":
+      return { schedule: { schedule: args.schedule, revision: 1, title: "Morning", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } }, exact: true } };
+    case "feed.inspect":
+      return { feed: { feed: STANDING, name: args.name, revision: 1, label: "Weather", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15, exact: true } };
     case "registry.search":
       return { published: { registry: "https://registry.example", entries: [{ entry: "r:alice.weather:1.0.0", description: HOSTILE, deprecated: HOSTILE }] } };
     case "registry.inspect":
