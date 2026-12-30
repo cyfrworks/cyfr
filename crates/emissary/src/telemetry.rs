@@ -31,7 +31,7 @@ pub(crate) struct Counts(Mutex<BTreeMap<&'static str, Counted>>);
 struct Said {
     /// The connections, sockets and chats that are open.
     open: usize,
-    /// The sessions and chats that hold a socket.
+    /// The sessions, chats and devices that hold a socket.
     holders: usize,
     /// The calls and subscriptions of nobody that were refused.
     refused_of_nobody: u64,
@@ -57,7 +57,7 @@ impl Counts {
         let requests = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let said = Said {
             open: *home.open.borrow(),
-            holders: home.sockets().len(),
+            holders: home.sockets.holders(),
             refused_of_nobody: home.sanctum.refused_of_nobody(),
             requests: requests.clone(),
         };

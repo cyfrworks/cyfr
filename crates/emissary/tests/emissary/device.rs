@@ -873,3 +873,52 @@ async fn a_challenge_a_device_never_answers_is_forgotten_and_its_channel_goes_on
     assert!(matches!(device.hears().await, FromHome::Standing(_)));
     assert!(house.lets(&cookie).await);
 }
+
+/// A device comes back over a channel of its own while the home still holds
+/// the one it lost, so it has a few. One past those is told to come again,
+/// and ends nothing the others have.
+#[tokio::test]
+async fn a_device_has_so_many_channels_and_the_next_waits_for_one_to_close() {
+    let house = House::new();
+    let (mut device, client, cookie) = set_up(&house).await;
+    device
+        .says(FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        })
+        .await;
+    device.proves().await;
+    let FromHome::Certificate(certificate) = device.hears().await else {
+        panic!("it is issued another")
+    };
+    assert!(matches!(device.hears().await, FromHome::Standing(_)));
+    let mut held = Vec::new();
+    for _ in 1..8 {
+        let mut another = Device::opens(&house, alice()).await;
+        let stands = another.connects(&client, &certificate).await;
+        assert!(matches!(stands, FromHome::Standing(_)));
+        held.push(another);
+    }
+    let one_more = async || {
+        let mut one_more = Device::opens(&house, alice()).await;
+        let connects = FromDevice::Connect {
+            client_id: client.clone(),
+            certificate: certificate.clone(),
+        };
+        one_more.says(connects).await;
+        one_more.proves().await;
+        one_more
+    };
+    assert_eq!(one_more().await.closes().await, Close::TryAgain.code());
+    assert!(house.lets(&cookie).await);
+    let stopped = device.calls("int_7", "thread.stop", json!({ "thread": THREAD }));
+    assert_eq!(stopped.await, Ok(json!({ "idle": {} })));
+    // One that is gone leaves its place.
+    let at_rest = *house.emissary.open_connections().borrow();
+    drop(held.pop());
+    let mut open = house.emissary.open_connections();
+    let gone = open.wait_for(|open| *open < at_rest);
+    drop(tokio::time::timeout(WITHIN, gone).await.unwrap().unwrap());
+    let stands = one_more().await.hears().await;
+    assert!(matches!(stands, FromHome::Standing(_)));
+}

@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What one client that has proven nothing may hold of a home at once, by
-//! whichever way it holds it, and who finds the home as it was meanwhile.
+//! whichever way it holds it, and one session as well, and who finds the home
+//! as it was meanwhile.
 //! Everyone here comes by the one proxy, whose connections are all its own.
 
 use std::time::Duration;
@@ -292,4 +293,34 @@ async fn a_client_is_its_whole_network_and_an_installation_is_itself() {
     }
     is_crowded(&opens(1).await.err().unwrap());
     assert!(opens(2).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_session_waits_for_so_many_calls_and_every_other_calls_on() {
+    let (house, crowds) = home().await;
+    let other = house.signs_in_from(ELSEWHERE, &alice()).await;
+    let calls = |cookie: &str| stops().header("cookie", cookie);
+    let mut held = Vec::new();
+    for _ in 0..64 {
+        held.push(house.begins(CROWDS, calls(&crowds)).await);
+    }
+    let until = Instant::now() + WITHIN;
+    while house.asks(PROXY, from(CROWDS, calls(&crowds))).await.status == 200 {
+        assert!(Instant::now() < until, "there is always a place more");
+        sleep(Duration::from_millis(2)).await;
+    }
+    is_crowded(&house.asks(PROXY, from(ELSEWHERE, calls(&crowds))).await);
+    // Another of the same person's is not kept from anything.
+    let answered = house.asks(PROXY, from(CROWDS, calls(&other))).await;
+    assert_eq!(answered.status, 200, "{answered:?}");
+    // One whose body comes is answered, and makes room for another.
+    let mut first = held.remove(0);
+    let body = json!({ "thread": THREAD }).to_string();
+    first.write_all(body.as_bytes()).await.unwrap();
+    assert_eq!(Reply::next(&mut first).await.status, 200);
+    let until = Instant::now() + WITHIN;
+    while house.asks(PROXY, from(CROWDS, calls(&crowds))).await.status != 200 {
+        assert!(Instant::now() < until, "no place is free again");
+        sleep(Duration::from_millis(2)).await;
+    }
 }

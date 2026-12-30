@@ -39,10 +39,11 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::Home;
+use crate::asking::Holder;
 use crate::kernel::{BUSY, NOT_OFFERED};
 use crate::places::Stranger;
 use crate::socket::{self, Broken, Incoming, Reader};
+use crate::{Home, Place};
 
 /// Of an answer no message of a channel's holds.
 const UNREADABLE: Refusal = Refusal::new(
@@ -107,6 +108,8 @@ struct In {
     /// It was let in by its hello over this channel, and has yet to connect
     /// under the certificate that issued it.
     greeted: bool,
+    /// Its place among the channels of its device.
+    _place: Option<Place<Holder>>,
 }
 
 /// What was heard of the device, or why no more is.
@@ -208,17 +211,26 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
 
     /// Takes the connection Sanctum began for the device as the channel's
     /// own, before anything is said of it. The installation it came
-    /// through is its person's from here on.
-    fn holds(&mut self, let_in: &LetIn, greeted: bool) {
+    /// through is its person's from here on. A device that has as many
+    /// channels as it may comes back once it has one less.
+    fn holds(&mut self, let_in: &LetIn, greeted: bool) -> Result<(), Ends> {
+        let device = Holder::Device(let_in.standing.client_id.as_str().to_owned());
+        let place = self.home.sockets.one(device);
+        let has_place = place.is_some();
         self.within = Some(In {
             caller: let_in.caller.clone(),
             standing: let_in.standing.clone(),
             greeted,
+            _place: place,
         });
-        self.at.stranger = None;
         if let Some(tracked) = &self.at.tracked {
             tracked.let_in();
         }
+        if !has_place {
+            return Err(Some(Close::TryAgain));
+        }
+        self.at.stranger = None;
+        Ok(())
     }
 
     /// What a refusal closes the channel with. Whoever tried too often is
@@ -357,7 +369,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             Ok(Greeted::Waits(waits)) => self.waits(&waits).await?,
             Err(why) => return Err(self.refuses(&why).await),
         };
-        self.holds(&let_in, true);
+        self.holds(&let_in, true)?;
         let admitted = match let_in.certificate {
             Some(certificate) => FromHome::Admitted {
                 client_id: let_in.standing.client_id.clone(),
@@ -441,7 +453,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
             Ok(let_in) => let_in,
             Err(why) => return Err(Some(self.closes(&why))),
         };
-        self.holds(&let_in, false);
+        self.holds(&let_in, false)?;
         self.stands(let_in.certificate, let_in.standing).await
     }
 

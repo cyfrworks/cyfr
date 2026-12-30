@@ -4,10 +4,10 @@
 //! What one socket still has to say, in three lanes: what is in a lower one
 //! goes out before anything in a higher one, however long that has waited.
 //!
-//! A stream's items are only ever put here against credit its reader gave,
-//! so the two higher lanes hold no more than was asked for. The first is
-//! given none and needs none: a reader that leaves too much of it lying is
-//! let go.
+//! A stream's items are only ever put here against credit its reader gave.
+//! The first lane is given none and needs none. A reader that leaves too much
+//! lying, of the first lane or of all three, is let go: it comes back and
+//! reads its streams on from where it was.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -15,10 +15,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use prima::op::Lane;
 use tokio::sync::Notify;
 
-use crate::socket::Closing;
+use crate::socket::{Closing, MAX_SYNC_FRAME_BYTES};
 
 /// The most that waits in the first lane before the socket is closed.
 pub(crate) const MAX_SYSTEM_PENDING: usize = 32;
+/// The most bytes that wait in all three lanes before the socket is closed:
+/// what the first lane holds when it is full of the largest frames.
+const MAX_WAITING_BYTES: usize = MAX_SYSTEM_PENDING * (MAX_SYNC_FRAME_BYTES + size_of::<Queued>());
 
 /// One thing to be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,9 +38,24 @@ struct Queued {
     saying: Saying,
 }
 
+impl Queued {
+    /// What it takes of the home while it waits: the least of them is not
+    /// for nothing.
+    fn bytes(&self) -> usize {
+        let said = match &self.saying {
+            Saying::Text(text) => text.len(),
+            Saying::Pong(ping) => ping.len(),
+            Saying::Close(_) => 0,
+        };
+        size_of::<Self>() + said
+    }
+}
+
 #[derive(Default)]
 struct State {
     lanes: [VecDeque<Queued>; 3],
+    /// What all of the lanes hold.
+    bytes: usize,
     /// Nothing is added once this is set.
     closing: Option<Closing>,
 }
@@ -62,31 +80,44 @@ const fn index(lane: Lane) -> usize {
 impl State {
     fn close(&mut self, last: Option<String>, why: Closing) {
         if self.closing.is_none() {
-            self.lanes.iter_mut().for_each(VecDeque::clear);
-            let last = last.map(|text| Queued {
-                of: None,
-                saying: Saying::Text(text),
-            });
-            self.lanes[0].extend(last);
+            self.lanes = Default::default();
+            self.bytes = 0;
+            if let Some(text) = last {
+                let (of, saying) = (None, Saying::Text(text));
+                self.put(Lane::System, Queued { of, saying });
+            }
             self.closing = Some(why);
         }
+    }
+
+    fn put(&mut self, lane: Lane, queued: Queued) {
+        self.bytes += queued.bytes();
+        self.lanes[index(lane)].push_back(queued);
     }
 
     fn add(&mut self, lane: Lane, queued: Queued) {
         if self.closing.is_some() {
             return;
         }
-        let system = &self.lanes[0];
-        if lane == Lane::System && system.len() >= MAX_SYSTEM_PENDING {
+        let is_full = lane == Lane::System && self.lanes[0].len() >= MAX_SYSTEM_PENDING;
+        if is_full || self.bytes + queued.bytes() > MAX_WAITING_BYTES {
             return self.close(None, Closing::Overrun);
         }
-        self.lanes[index(lane)].push_back(queued);
+        self.put(lane, queued);
     }
 
     fn next(&mut self) -> Option<Saying> {
         let next = self.lanes.iter_mut().find_map(VecDeque::pop_front);
+        self.bytes -= next.as_ref().map_or(0, Queued::bytes);
         next.map(|queued| queued.saying)
             .or(self.closing.map(Saying::Close))
+    }
+
+    fn drop_items(&mut self, of: u64) {
+        for lane in &mut self.lanes {
+            lane.retain(|queued| queued.of != Some(of));
+        }
+        self.bytes = self.lanes.iter().flatten().map(Queued::bytes).sum();
     }
 }
 
@@ -121,11 +152,7 @@ impl Outbox {
 
     /// Takes back every item of the stream `of` that was not written.
     pub(crate) fn drop_items(&self, of: u64) {
-        self.change(|state| {
-            for lane in &mut state.lanes {
-                lane.retain(|queued| queued.of != Some(of));
-            }
-        });
+        self.change(|state| state.drop_items(of));
     }
 
     /// Says `last` and closes the socket. Nothing that waited is written, and
@@ -313,6 +340,44 @@ mod tests {
         assert_eq!(ready(outbox.next()), Some(text("1")));
         outbox.say(Lane::System, "and another".to_owned());
         outbox.say(Lane::System, "and one too many".to_owned());
+        assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
+    }
+
+    /// A stream that is over says so without any credit. A client may have as
+    /// many end as it likes and read none of it.
+    #[test]
+    fn a_reader_that_takes_nothing_of_any_lane_is_let_go() {
+        let outbox = Outbox::default();
+        let end = crate::sync::end(1, crate::sync::REFUSED);
+        let mut said = 0;
+        while outbox.state().closing.is_none() {
+            outbox.say(Lane::Interactive, end.clone());
+            said += 1;
+        }
+        assert!(said * end.len() < MAX_WAITING_BYTES, "{said}");
+        assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
+    }
+
+    #[test]
+    fn what_was_taken_or_taken_back_leaves_its_room() {
+        let outbox = Outbox::default();
+        let largest = || "x".repeat(MAX_SYNC_FRAME_BYTES);
+        let fills = |of: u64| {
+            for _ in 1..MAX_SYSTEM_PENDING {
+                outbox.item(Lane::Bulk, of, largest());
+            }
+        };
+        fills(1);
+        assert_eq!(ready(outbox.next()), Some(text(&largest())));
+        outbox.item(Lane::Interactive, 2, largest());
+        outbox.drop_items(1);
+        assert_eq!(ready(outbox.next()), Some(text(&largest())));
+        assert_eq!(outbox.state().bytes, 0);
+        // As many as the first lane may hold are not too many.
+        fills(3);
+        outbox.say(Lane::Interactive, largest());
+        assert!(outbox.state().closing.is_none());
+        outbox.say(Lane::Bulk, "x".to_owned());
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
     }
 }

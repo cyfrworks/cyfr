@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use prima::{Ingress, Refusal};
 use sanctum::Client;
 
-use crate::kernel::BUSY;
+use crate::kernel::{BUSY, MAX_CALLS};
 
 /// Places that are taken one at a time, each by somebody.
 pub struct Places<W> {
@@ -59,6 +59,11 @@ impl<W: Ord + Clone> Places<W> {
 }
 
 impl<W> Places<W> {
+    /// How many there are that hold a place.
+    pub(crate) fn holders(&self) -> usize {
+        self.taken().len()
+    }
+
     fn taken(&self) -> MutexGuard<'_, BTreeMap<W, usize>> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -108,6 +113,19 @@ impl Shares {
             of_a_stranger: at_least(at_least(1, few), of_strangers / 8),
             let_go: peer / 8,
         }
+    }
+}
+
+/// The most calls one session or token waits for over HTTP, at a listener that
+/// takes `of_a_peer` connections of one peer: an eighth of them and no more
+/// than a socket waits for. Of few it is up to half.
+pub(crate) const fn calls_of_one(of_a_peer: usize) -> usize {
+    match of_a_peer {
+        0..=3 => 1,
+        4..=7 => of_a_peer / 2,
+        8..=32 => 4,
+        _ if of_a_peer / 8 < MAX_CALLS => of_a_peer / 8,
+        _ => MAX_CALLS,
     }
 }
 
@@ -208,6 +226,17 @@ mod tests {
         for peer in 4..=65_536 {
             let (all, one, let_go) = shares(peer);
             assert!(0 < one && one < all && all + let_go < peer, "{peer}");
+        }
+        for (peer, calls) in [
+            (1, 1),
+            (4, 2),
+            (8, 4),
+            (32, 4),
+            (256, 32),
+            (512, 64),
+            (65_536, 64),
+        ] {
+            assert_eq!(calls_of_one(peer), calls, "{peer}");
         }
         // There is nothing to share out of less, and somebody gets in.
         for peer in 1..4 {

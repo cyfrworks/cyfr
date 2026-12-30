@@ -1304,8 +1304,19 @@ impl Kernel {
         self.writes(0x81, text.as_bytes()).await;
     }
 
-    /// One frame, masked as a client's is.
+    /// Says `frame` so many times over, and reads nothing meanwhile.
+    pub async fn says_over_and_over(&mut self, frame: &Value, times: usize) {
+        let frames = Self::frame(0x81, frame.to_string().as_bytes()).repeat(times);
+        let _ = self.stream.write_all(&frames).await;
+    }
+
     pub async fn writes(&mut self, first: u8, payload: &[u8]) {
+        // A home that closed the socket takes no more of it.
+        let _ = self.stream.write_all(&Self::frame(first, payload)).await;
+    }
+
+    /// One frame, masked as a client's is.
+    fn frame(first: u8, payload: &[u8]) -> Vec<u8> {
         let mask = [1, 2, 3, 4];
         let mut frame = vec![first];
         match payload.len() {
@@ -1322,8 +1333,7 @@ impl Kernel {
         frame.extend(mask);
         let masked = payload.iter().zip(mask.iter().cycle());
         frame.extend(masked.map(|(byte, mask)| byte ^ mask));
-        // A home that closed the socket takes no more of it.
-        let _ = self.stream.write_all(&frame).await;
+        frame
     }
 
     /// What comes next, whatever it is.

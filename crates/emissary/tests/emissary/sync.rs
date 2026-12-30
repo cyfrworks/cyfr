@@ -337,6 +337,79 @@ async fn a_socket_reads_so_many_streams_and_a_session_has_so_many_sockets() {
     tokio::time::timeout(WITHIN, let_in).await.unwrap();
 }
 
+/// Whatever is said to a kernel waits for it to be read, and a kernel that
+/// reads nothing has only so much of the home. It comes back as any other
+/// whose socket was closed, and reads on from where it was.
+#[tokio::test(start_paused = true)]
+async fn a_kernel_that_takes_too_little_of_a_stream_is_let_go_and_reads_on() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    kernel.says(&reads(1, 1_024)).await;
+    let long = "x".repeat(60_000);
+    house.thread.aqua_says(&long);
+    assert_eq!(kernel.hears().await["seq"], 1);
+    // It gave room for all of these, and there is more of them than waits
+    // for anyone.
+    for _ in 0..200 {
+        house.thread.aqua_says(&long);
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut last = 1;
+    let closed = loop {
+        match kernel.next().await {
+            Heard::Said(ev) if ev["t"] == "ev" => {
+                last += 1;
+                assert_eq!(ev["seq"], last);
+            }
+            Heard::Said(said) => panic!("{said}"),
+            Heard::Closed(code) => break code,
+        }
+    };
+    assert_eq!(closed, Some(1013));
+    assert!(
+        last < 10,
+        "{last} of them were written before it was let go"
+    );
+
+    let mut kernel = Kernel::ready(&house, &cookie).await;
+    let mut sub = reads(1, 1);
+    sub["cursor"] = json!(last);
+    kernel.says(&sub).await;
+    for seq in last + 1..=201 {
+        assert_eq!(kernel.hears().await["seq"], seq);
+        let credit = json!({ "t": "credit", "id": 1, "n": 1 });
+        kernel.says(&credit).await;
+    }
+}
+
+/// A stream that does not open is said to be over whatever room there is for
+/// it. Whoever asks for one after another and reads none of it is let go, by
+/// a session or by the token of one chat.
+#[tokio::test(start_paused = true)]
+async fn whoever_asks_for_what_does_not_open_and_reads_nothing_is_let_go() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let (_, token) = house.chat(&cookie).await;
+    let (carrier, first) = Kernel::carries(&house, &token).await;
+    assert!(matches!(first, Heard::Said(ready) if ready["t"] == "ready"));
+    let nothing = json!({ "t": "sub", "id": 1, "stream": "no stream", "args": {} });
+    for mut kernel in [Kernel::ready(&house, &cookie).await, carrier] {
+        kernel.says_over_and_over(&nothing, 150_000).await;
+        let mut said = 0;
+        let closed = loop {
+            match kernel.next().await {
+                Heard::Said(end) if end["t"] == "end" => said += 1,
+                Heard::Said(said) => panic!("{said}"),
+                Heard::Closed(code) => break code,
+            }
+        };
+        assert_eq!(closed, Some(1013));
+        // No more than its connection held.
+        assert!(said < 2_000, "{said}");
+    }
+}
+
 #[tokio::test]
 async fn a_session_that_ends_is_said_so_at_once_and_nothing_after() {
     type Ends = for<'h> fn(&'h House, &'h str) -> prima::task::BoxFuture<'h, ()>;

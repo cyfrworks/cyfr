@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca::{Store, WallTime};
@@ -43,7 +43,9 @@ pub(crate) const MAX_UNANSWERED: u32 = 3;
 /// How long the other side may take to take one thing that is said.
 const WRITE_WITHIN: Duration = Duration::from_secs(20);
 
-/// The most of each at once (`emissary.md` §4.11).
+/// The most of each at once (`emissary.md` §4.11): the streams and the calls
+/// of a socket, the sockets of a session, a chat or a device, and the calls
+/// of a session or a chat over HTTP, which are as many as a socket's.
 pub(crate) const MAX_STREAMS: usize = 64;
 pub(crate) const MAX_SOCKETS: usize = 8;
 pub(crate) const MAX_CALLS: usize = 64;
@@ -104,40 +106,6 @@ pub(crate) struct Socket {
     leaves: Arc<Semaphore>,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
-}
-
-/// One of the sockets of a session or a chat, for as long as this is kept:
-/// whoever has something to say to all of them finds it by its holder.
-struct Seat {
-    socket: Weak<Socket>,
-    holder: Holder,
-}
-
-impl Seat {
-    fn take(socket: &Arc<Socket>, holder: Holder) -> Option<Self> {
-        let mut sockets = socket.home.sockets();
-        let held = sockets.entry(holder).or_default();
-        (held.len() < MAX_SOCKETS).then(|| {
-            let socket = Arc::downgrade(socket);
-            held.push(socket.clone());
-            Self { socket, holder }
-        })
-    }
-}
-
-impl Drop for Seat {
-    fn drop(&mut self) {
-        let Some(socket) = self.socket.upgrade() else {
-            return;
-        };
-        let mut sockets = socket.home.sockets();
-        if let Some(held) = sockets.get_mut(&self.holder) {
-            held.retain(|it| !it.ptr_eq(&self.socket));
-            if held.is_empty() {
-                sockets.remove(&self.holder);
-            }
-        }
-    }
 }
 
 /// Ready once the home's clock is at `at`, and never for none.
@@ -288,7 +256,7 @@ impl Socket {
             // The kernel asks again.
             Err(_) => return Closing::Overrun,
         };
-        let Some(_seat) = Seat::take(self, holder) else {
+        let Some(_place) = self.home.sockets.one(holder) else {
             return Closing::Overrun;
         };
         drop(stranger.take());

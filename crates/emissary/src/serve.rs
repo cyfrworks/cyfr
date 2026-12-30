@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::time::timeout;
 
-use crate::asking::Asking;
+use crate::asking::{Asking, Holder};
 use crate::chat::Gateway;
 use crate::io::{self, Arriving, Io, Taking, Unread, Whole};
 use crate::link::Through;
@@ -338,12 +338,13 @@ async fn route<C: AsyncConn>(
         Admission::Door(Door::Call) => {
             let asking = Asking::of(arrived, &reached, headers)?;
             let caller = asking.caller(&home.sanctum).await?;
-            // Its body has yet to come.
-            let _stranger = match &caller {
-                Caller::Anonymous(_) => Some(arrived.stranger(home)?),
-                Caller::Person(_) | Caller::Standing(_) | Caller::Run(_) | Caller::Turn(_) => None,
+            // Its body has yet to come, and its answer to be taken.
+            let (stranger, place) = match Holder::of(&caller) {
+                None => (Some(arrived.stranger(home)?), None),
+                Some(holder) => (None, Some(home.calls.one(holder).ok_or(kernel::BUSY)?)),
             };
-            return call(home, &asking, &caller, &rest, request).await;
+            let answered = call(home, &asking, &caller, &rest, request).await?;
+            return Ok(answered.map(|body| body.keeping((stranger, place))));
         }
         Admission::Door(Door::Sync) => {
             let asking = Asking::of(arrived, &reached, headers)?;

@@ -31,9 +31,8 @@ mod telemetry;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-use std::collections::BTreeMap;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hyper::server::conn::http1;
@@ -89,8 +88,10 @@ struct Home {
     closing: (Canceller, Token),
     /// How many connections and sockets are open, and chats carried.
     open: watch::Sender<usize>,
-    /// The sockets each session has, and each chat.
-    sockets: Mutex<BTreeMap<Holder, Vec<Weak<kernel::Socket>>>>,
+    /// The sockets each session has, each chat and each device, and the calls
+    /// they wait for over HTTP.
+    sockets: Arc<Places<Holder>>,
+    calls: Arc<Places<Holder>>,
     /// Who holds something of the home's and has proven nothing.
     strangers: places::Strangers,
     /// How much was asked, and how long it took.
@@ -124,10 +125,6 @@ impl Home {
         self.open.send_modify(|open| *open += 1);
         Opened(self.clone())
     }
-
-    fn sockets(&self) -> MutexGuard<'_, BTreeMap<Holder, Vec<Weak<kernel::Socket>>>> {
-        self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 pub struct Emissary {
@@ -144,7 +141,7 @@ impl Emissary {
         site: Site,
         release: Release,
     ) -> Self {
-        let strangers = places::Strangers::of(site.of_a_peer);
+        let of_a_peer = site.of_a_peer;
         let home = Arc::new(Home {
             release,
             sanctum,
@@ -153,8 +150,9 @@ impl Emissary {
             tasks,
             closing: Token::new(),
             open: watch::Sender::new(0),
-            sockets: Mutex::default(),
-            strangers,
+            sockets: Places::new(kernel::MAX_SOCKETS, usize::MAX),
+            calls: Places::new(places::calls_of_one(of_a_peer), usize::MAX),
+            strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));

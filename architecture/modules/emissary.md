@@ -166,7 +166,7 @@ Each of Prism's trusted hosts keeps a single WebSocket with a home, and an exter
 - **Doors as declared.** A `call` naming an operation the catalog gives `door: http`, as `canvas.asset` does, is refused on `/sync` and never dispatched (§4.4).
 - **Stream kinds.** A `journal` stream delivers facts with a monotonic `seq`. A `delta` or `bytes` stream (model tokens, terminal output) is bounded and coalesced or dropped under backpressure; the final content lives in a database row.
 - **Cursor.** `sub` with a `cursor` replays a journal within its declared retention window. Outside that window, the server sends `end {reason: "gap"}`, and the client refetches via `call` before subscribing again.
-- **Slow consumers.** A subscription stuck at zero credit past its replay window terminates with `gap`. A socket exceeding its send buffer limit closes, and the client resumes using its cursors.
+- **Slow consumers.** A subscription stuck at zero credit past its replay window terminates with `gap`. A socket with more waiting to be written than §4.11 allows closes with 1013, and the client resumes using its cursors.
 - **Calls.** `idem` passes unchanged to the Gate, and Emissary stores no call table. What a client does about a lost `ret` goes by the operation's declared `replay` ([contracts.md](contracts.md) §3.2). A `safe` call is made again. A `keyed` call is made again with the same `idem` only within the 30-day idempotency retention window, where the Gate answers it as the first call was answered while its kept answer still stands; past that window—or when a kept owner answer has expired—prior execution cannot be excluded and the outcome stays `uncertain`. A `never` call is sent a single time: its lost answer is reported as uncertain and it is never resent ([prism.md](prism.md) §4.4). A `keyed` call whose handler committed before `cyfrd` ended, and before the Gate wrote that the call ended, is answered `uncertain` when it is made again, and stays so: the caller reads the state the call would have changed and does not send it under a new key blind ([canvas.md](canvas.md) §4.5).
 - **Revocation.** The Gate admits each `sub` once and returns a grant (`Subscription` carrying `Ends { revoked, at }`). Any standing, seat, or session sign-out ends affected subscriptions immediately with `end {reason: "revoked"}` before any further `ev` is sent, and Emissary closes quiet streams when `Ends.at` (session expiry) arrives. Ending a session sends `revoke` and closes the socket.
 - **Liveness** (**Default**, matching [prism.md](prism.md) §4.4). The server sends `ping` every 5 s on an idle socket and closes the connection after three unanswered pings (15 s). A host reports the home `lost` after 10 s without any incoming frame, or at once when the socket closes; a connection that has brought nothing for 10 s is not live.
@@ -289,7 +289,10 @@ No caller can raise any of these bounds. The connections of a listener are the a
 |---|---|
 | HTTP call, webhook, and chat push body | 1 MiB unless the operation declares a lower limit |
 | `/sync` text frame | 256 KiB |
-| Subscriptions per socket; sockets per session | 64; 8 |
+| Subscriptions per socket | 64, each with at most 1,024 credit |
+| Sockets of one session or token; channels of one device | 8 |
+| Calls one session or token waits for at once | 64 on a socket. Over HTTP an eighth of what the listener takes of one peer, and at most 64: 64 by default |
+| Bytes waiting to be written to a socket, all three lanes together | 8 MiB; the frame that would pass it closes the socket |
 | Lane 0 frames pending | 32 for a socket; the enqueue of a 33rd closes the socket |
 | Places of clients that have proven nothing, at one listener | Half of what the listener takes of one peer, and an eighth of that half for one client: 256 and 32 by default |
 | Connections `cyfr-link` makes to the home for its peers | All but an eighth of what the tunnel's listener takes, and an eighth for one peer: 448 and 64 by default |
@@ -305,9 +308,11 @@ No caller can raise any of these bounds. The connections of a listener are the a
 - **What a person sees.** The page asks a busy door again for half a minute and says so, and a link to set up or join is as good afterwards as before. An application whose files were refused is loaded again ([prism.md](prism.md) §4.4).
 - **Small listeners.** A client may hold up to half of the strangers' share where an eighth would be fewer than four. The shares leave room for another client, and for whoever has proven who they are, from 4 connections of one peer up. A home that is told to take fewer lets one stranger in at a time.
 
+**Sessions, tokens and devices.** Each holds its own number of sockets and calls, and none is counted for its person: whoever has got hold of one session cannot keep its person from ending it by another. A socket past the 8 closes with 1013, a device's channel past them with `try_again`, and a call past those it may wait for is refused with `429` `too_many_at_once` before its body is read.
+
 **The tunnel.** `cyfr-link` is one peer of the home's too. The answer that opens link control says how many connections the tunnel's listener takes of it (`x-cyfr-link-connections`), and it shares those out: it closes a peer's connection past that peer's share as it is accepted, and answers `503` to a request that finds none for peers free. What is left is link control's, which always finds a place.
 
-**The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: its only bound is this count. A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
+**The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: it is bounded by this count, and with the other lanes by the bytes of all three, which are as many as 32 of the largest frames. A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
 
 ## 5. Security rules
 
@@ -327,7 +332,7 @@ Emissary tests cover pure framing and header rules, in-memory sockets, protocol 
 | Suite | Command | Budget |
 |---|---|---|
 | Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
-| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
+| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a kernel that reads nothing let go and reading on from its cursor; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
 | Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test vectors` | under 10 s |
 | Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
 | Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test conformance` | under 60 s |
