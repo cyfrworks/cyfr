@@ -91,6 +91,7 @@ Opus integrates with Compendium, Sanctum, Arca, and `cyfrd` through explicit por
 |---|---|---|
 | `compendium::BuildRunner` | Opus implements | Executes a build order on Locus's builds role |
 | `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
+| `sanctum::Definitions` | Opus implements | Says what a change to a tool server adds and how it stood, for its confirmation |
 | `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
 | `opus::OutwardHttp` | Opus declares, `cyfrd` implements | Sends unattached outbound HTTP requests for external tool servers without credentials |
 
@@ -102,13 +103,14 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 
 | Table | Holds |
 |---|---|
-| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
+| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the thread of the turn it came of or else the first 4 KiB of its input, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_holds` | Budget holds owned by an open attempt or session |
 | `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
+| `opus_definitions` | The last revision given to a program or a tool server of the athanor |
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
@@ -169,6 +171,9 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 - **Generation fencing.** A run has at most one open attempt. Each attempt has a durable **generation** included in every host call and verified inside the transaction performing the effect; calls from an older generation receive `ended`.
 - **Activation fencing.** Every host call also names its **member** (the issuing activation). On startup, a new activation closes the previous activation's open attempts as `lost` before opening its Gate.
 - **Uncertain outcomes.** Every host call carries a retry class (`host_api.json`: `idempotent`, `keyed`, `outcome`, or `never`). After a crash, a `never` call's effect is recorded as unknown and is never retried silently.
+- **A returned error.** A run is `completed` when its function returned, whatever it returned. Where the version that ran declares that its function returns a `result`, `answered` says which case it was, `ok` or `err`, decided once as the run closes; `run.get`, `run.list`, `run.stop`, `run.events`, and `runs.changes` all carry it, so a reagent's own refusal is told apart from work that was done. What a function of any other type returns is no case, however it reads.
+- **What it was called with.** The beginning of a run's input, 4 KiB at most, is kept with it and told to its person alone: whole by `run.get`, and its first 200 characters among other runs. A turn is told none of it. A run that a turn started, and every run that one asks for, keeps the turn's own thread in place of its input: what a turn calls with can be what others said in a shared thread, and would outlast its person's seat there.
+- **Call refusals.** The runner closes a call refused at the JSON boundary with a closed reason. Opus records it and names it in `run.get` and `run.list`, and Prism pairs it with what the caller can do next.
 - **Settling.** `core::close` terminates a run's descendants and releases all holds inside the same transaction that commits the terminal outcome.
 
 ### 4.3 Budgets
@@ -197,7 +202,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
 | `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
-| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run | The child's own |
+| `invoke.run` | `admit_child`, `release_child` | Declared dependency, depth cap, and budget; spawns child as its own run. A child that names a credential is refused | The child's own |
 | `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
@@ -219,6 +224,7 @@ Opus never holds a `Secret<T>`.
 - **Disclosure.** Opus commits the attempt's credential-holder flag first, then calls `Custody::disclose` for the key its runner named, with the Locus's signature for that. Teller returns the secret sealed to that key as the answer to this one call, and Opus relays it unopened.
 - **Credential-holder restriction.** Once an attempt becomes a credential holder, it may invoke no further reagents or tools.
 - **Masking.** A credential holder's emitted events and final result pass through Teller's mask stream before storage.
+- **Files.** Before any of a file that a credential holder writes is stored, Teller looks through what was brought and, where it is added to a file, through the bytes before it that a form could begin in: 49,151 of them, the longest form a credential may have less one. What stood further back was looked through when it was written, or is not of this run. Where masking would change what was looked through, the write is refused as `storage_denied`, nothing is stored, and the run's events say that a write was denied. A file is not masked: that would break one that is no text. Where Teller cannot look, nothing is written. This holds the whole value in each form Teller looks for, wherever pieces of it meet in one file: a first piece that stays, halves in two files, and a value the run encodes itself are outside it.
 - **Recipient-only sealing.** Opus has no key that opens what it relays, and Teller seals to none it could name itself ([teller.md](teller.md) §4.6). A program's environment goes the same way, to the key the backends service greeted the home with. An environment that has no credential in it is sent as it is: nobody's secret is in it.
 
 ### 4.7 Reading across scopes
@@ -240,7 +246,12 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 
 ### 4.9 Outside tool servers
 
-A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `opus::OutwardHttp` under Prima's address policy.
+A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `opus::OutwardHttp` under Prima's address policy. An answer that goes past a bound on its bytes, values, or depth ends the wait for it at once, whether the reader or what carried the answer counted it: a use says that the server answered more than CYFR reads, and stays uncertain, since the tool may have acted. A program that answered so goes on for its other callers, and one whose line outgrows what a line may be is ended ([locus.md](locus.md)).
+
+`toolserver.update` replaces the whole of a server. What a person changes begins from `toolserver.inspect`, which answers its address or program, the credential attached to it by its entry with its header and template, the tools it may offer, and its revision.
+
+- **Revisions.** An athanor gives each revision once, to one program or server (`opus_definitions`). One that is removed and made anew under its name is at another, so nothing that was opened or signed for the first changes the second.
+- **What the card shows** (`sanctum::Definitions`): each tool the change lets in, whole, between quotes and as a fact of its own, before those that were let in already; "Every tool it offers" where none is named; that a credential is sent alone where nothing stands around it; and the tools, the address or program, and the credential with its header and template as they were until now, each where the change makes it another. A credential that is given again after its person took it back says so.
 
 ### 4.10 Programs
 
@@ -253,6 +264,8 @@ A program is a user-defined command in an athanor that runs inside Locus using o
 | Brain | Brain wire 21 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
+
+A program that names hosts may ask for others, and sees only a name there is not. Locus says in the answers to `recv` and `output` which hosts a process asked for by name and did not reach, and why (`refused_hosts`): it is none of the program's, or it has no IPv4 address. Opus keeps the last 16 of a program until it is changed, also once its sessions have ended, for as long as the home is open, and `program.refusals` tells them to its person with the reason of each. It is offered on the `external` plane alone: a refused name is text the program chose.
 
 Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `way` is `browser` is listed with no way: it is neither opened nor changed (`program_no_use`), and its person removes it.
 
@@ -302,6 +315,8 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 `opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`.
 
 **One file at one revision.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. A file at another revision is refused as `stale`, and one that is not there as `not_found`. It pins nothing: a caller asks again in the transaction that commits its copy.
+
+**Deleting a folder.** `file.list {folder, whole: true}` also answers with all of the folder, `{files, size, digest}`, whose digest is of the revision of each file in it. `file.delete {path, whole}` takes that digest back and refuses with `folder_changed` where the folder is another by then. Both are for the person themself: a turn is refused with `whole`, and its card asks about all of the folder. Prism says how many files go before it deletes a folder, and deletes that one alone.
 
 **Looking at a picture.** `file.look {path, seen?}` tells a turn what a picture is before its brain is shown it: `{revision, blob, media_type, size, width, height}`.
 
@@ -384,6 +399,7 @@ A session outlives neither its keeper and its service nor the opening of its hom
 - **Guest claims carry no identity.** Athanor, person, and run identity come exclusively from the sealed assignment.
 - **No plaintext secrets.** No type in Opus contains `Secret<T>`; stored events are masked before persistence.
 - **Bounds are types.** No operator capacity setting can relax a security bound.
+- **What is held is counted by what it takes.** JSON from outside is read to a number of values that its reader names: 262,144 in a line of a brain's driver, a message of a tool server, a host call, or an answer of a program's service. Whoever sends one is held to the same number, so that what is past it costs that one call and not the session: a brain's driver turns the call down in words its program reads, the runner tells its guest where a call's arguments or an output go past 196,608 values or its arguments past 126 levels, and the keeper passes on no call the home would not read. The runner builds no tree of a guest's document, whose room is counted by its text; a guest's call keeps nothing past its first step that its room does not count, its answer included, until the guest has it. What a brain said that nobody asked for yet is held to 16 MiB of memory: what its texts and lists occupy, and every place of the queue, whether or not anything is in it. It is counted before it is kept: what would go past that is neither kept nor handed on, and ends the program once what came before it was read. What is kept of a brain that uses a provider key, on its way there, is counted so to 8 MiB: it is read on only while the longest line there is, and the place it takes, still fit. A home that takes it slowly is waited for, and ends no session. A brain has at most 1,024 calls, questions, and runs of its own tools open at once, 16 of them questions; one more ends its session (`driver:too_large`). Of a tool server's list each tool is kept as its own bounded declaration as its page is read, and no page after that.
 - **Nothing lands unaccepted.** No operation initiated by one person writes a file into another person's athanor; acceptance writes only into the accepting person's own tree.
 - **A VM is what its Locus signs that it is.** No session goes on in one that is not shown to be where the session was left (§4.17), and no program begins on another node than its disk's (§4.16).
 - **Mutual authentication.** The home takes only a Locus its identities name, Locus only a home whose hello verifies on that connection, and every host call is verified under its attempt's keys before its body is read.

@@ -231,6 +231,69 @@ func TestAKeptHomeLivesUnderItsOwnUID(t *testing.T) {
 	}
 }
 
+// A kept spawn's role hears what it was refused as any other's does, before the
+// exit of one that ends at once.
+func TestAKeptSpawnsRoleHearsWhatItWasRefusedBeforeItsExit(t *testing.T) {
+	k := keptKeeper(t)
+	path := k.keptPath("vlt_home-a")
+	if made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, testKeptFirst); made["type"] != protocol.TypeHomeMade {
+		t.Fatalf("home_make: %v", made)
+	}
+	k.guard.before = func(spawnID string) { k.s.hostRefused(spawnID, notNamed("raw.githubusercontent.com")) }
+	id, _ := k.spawnKept(t, "k1", "true", path, testKeptFirst)
+	if m := k.reply(t); m["type"] != protocol.TypeHostRefused || m["spawn_id"] != id || m["host"] != "raw.githubusercontent.com" {
+		t.Fatalf("after its spawned comes %v", m)
+	}
+	k.releasedPair(t, id)
+}
+
+func TestAKeptHomeReopensAfterChmodWithASizeLimit(t *testing.T) {
+	for _, mode := range []string{"0000", "0600"} {
+		t.Run(mode, func(t *testing.T) {
+			k := keptKeeper(t)
+			path := k.keptPath("vlt_reopen")
+			id := filepath.Base(path)
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: id, Athanor: k.athanorOf(id)})
+			made := k.reply(t)
+			madeUID, ok := made["uid"].(float64)
+			if made["type"] != protocol.TypeHomeMade || !ok {
+				t.Fatalf("home_make: %v", made)
+			}
+			uid := int(madeUID)
+			readReady := func(rc *relayConn, want string) {
+				t.Helper()
+				rc.readUntil(t, func() bool { return string(rc.got[frame.StreamStdout]) == want })
+				if got := string(rc.got[frame.StreamStdout]); got != want {
+					t.Fatalf("program wrote %q, want %q. Stderr: %s", got, want, rc.got[frame.StreamStderr])
+				}
+			}
+			lockHome := `chmod ` + mode + ` "$HOME" && echo ready && exec sleep 60`
+			first, rc := k.spawnKept(t, "s1", `echo kept > "$HOME/signin" && `+lockHome, path, uid)
+			readReady(rc, "ready\n")
+			k.release(t, first)
+			k.releasedPair(t, first)
+
+			readHome := `test "$(stat -c %a "$HOME")" = 700 && cat "$HOME/signin" || exit 1; `
+			max := uint64(64 << 20)
+			k.handleSpawn(t, keptRequest(t, k.attach, "s2", readHome+lockHome, path, &max))
+			started := k.reply(t)
+			if started["type"] != protocol.TypeSpawned {
+				t.Fatalf("capped reopen after chmod %s: %v", mode, started)
+			}
+			rc = k.accept(t)
+			readReady(rc, "kept\nready\n")
+			second := started["spawn_id"].(string)
+			k.release(t, second)
+			k.releasedPair(t, second)
+
+			third, rc := k.spawnKept(t, "s3", readHome+`echo ready; exec sleep 60`, path, uid)
+			readReady(rc, "kept\nready\n")
+			k.release(t, third)
+			k.releasedPair(t, third)
+		})
+	}
+}
+
 // A pooled uid's spawn is refused the kept home: the home is 0700 and its
 // uid's.
 func TestAPooledUIDCannotReadAKeptHome(t *testing.T) {
@@ -528,7 +591,7 @@ func TestAResizeReachesAPtySpawnsTerminal(t *testing.T) {
 	spawnID := spawned["spawn_id"].(string)
 	rc := k.accept(t)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "24 80") })
-	resize, rerr := protocol.ParseRequest([]byte(`{"v":17,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+	resize, rerr := protocol.ParseRequest([]byte(`{"v":18,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 	if rerr != nil {
 		t.Fatal(rerr.Detail)
 	}
@@ -893,7 +956,7 @@ func TestADiskAtItsMostHomesRefusesAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":17,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
+	if want := `{"v":18,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
 		t.Fatalf("a make past the disk's most homes answered %s", line)
 	}
 	s.mu.Lock()
@@ -998,7 +1061,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 		return string(line)
 	}
 	s.handle(c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a", Athanor: "ath_1"})
-	if got, want := next(), fmt.Sprintf(`{"v":17,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
+	if got, want := next(), fmt.Sprintf(`{"v":18,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
 		t.Fatalf("the first make answered %s, want %s", got, want)
 	}
 	if d := recorded(); d.Form != home.FormImage || !d.Holds("vlt_a") {
@@ -1027,7 +1090,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 	}
 	for _, typ := range []string{protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire} {
 		s.handle(c, &protocol.Request{V: protocol.Version, Type: typ, ID: "r", Home: "vlt_a", Athanor: "ath_1"})
-		if got := next(); got != `{"v":17,"type":"error","id":"r","code":"unavailable"}` {
+		if got := next(); got != `{"v":18,"type":"error","id":"r","code":"unavailable"}` {
 			t.Errorf("a %s of an image's home with no VM answered %s", typ, got)
 		}
 	}
@@ -1088,7 +1151,7 @@ func TestAnImagesMakerIsTheKeepersOwnChild(t *testing.T) {
 	if !ours {
 		t.Fatalf("the image's maker %d is no child the keeper's reaper hands its end to", pid)
 	}
-	if want := fmt.Sprintf(`{"v":17,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
+	if want := fmt.Sprintf(`{"v":18,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
 		t.Fatalf("the make answered %s, want %s", line, want)
 	}
 	if _, err := os.Lstat(kept.ImagePath("ath_1")); err != nil {

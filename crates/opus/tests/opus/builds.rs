@@ -470,6 +470,7 @@ impl Builds {
         let args = EntryInspectArgs {
             entry: entry("r:local.made"),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,

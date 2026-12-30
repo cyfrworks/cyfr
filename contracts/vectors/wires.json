@@ -32,12 +32,10 @@
       "json_form": ["crates/compendium", "crates/prima"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
       "prose_links": ["crates/aqua-core"],
-      "reagent_features": ["crates/compendium"],
-      "tincture_wire": ["crates/opus"]
+      "reagent_features": ["crates/compendium"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],
-      "app_sign_in": ["crates/sanctum"],
       "confirm_words": [],
       "confirmation": ["crates/prima"],
       "confirmation_pending": [],
@@ -45,7 +43,7 @@
       "device_cert": ["crates/prima"],
       "device_unlock": ["crates/emissary", "crates/prima", "crates/sanctum"],
       "directory_wire": ["crates/sanctum", "tests/slice-proof"],
-      "identity": ["crates/prima", "crates/sanctum"],
+      "identity": ["crates/prima"],
       "login_directory": ["crates/emissary", "crates/prima", "web/prism/kernel"],
       "recovery_code": ["crates/sanctum"],
       "registry_wire": ["crates/compendium"],

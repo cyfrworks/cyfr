@@ -7,8 +7,8 @@ use p256::ecdsa::signature::Verifier as _;
 
 use super::grammar::Home;
 use super::sign_in::{
-    CHALLENGE_BYTES, DeviceAnswer, FragmentRefusal, LIFETIME_MS, MAX_FRAGMENT_BYTES, NewPasskey,
-    PageAnswer, PasskeyAnswer, Purpose, Request, Unanswered, fragment, parse_fragment,
+    CHALLENGE_BYTES, DeviceAnswer, FragmentRefusal, LIFETIME_MS, MAX_FRAGMENT_BYTES, PasskeyAnswer,
+    Purpose, Request, Unanswered, fragment, parse_fragment,
 };
 use super::*;
 use crate::json;
@@ -364,7 +364,6 @@ fn sign_in_fragments() {
 enum Answer {
     Passkey(PasskeyAnswer),
     Device(DeviceAnswer),
-    New(NewPasskey),
 }
 
 fn answer(kind: &Json, json: &Json) -> Result<Answer, Invalid> {
@@ -372,7 +371,6 @@ fn answer(kind: &Json, json: &Json) -> Result<Answer, Invalid> {
     match text(kind) {
         "device" => DeviceAnswer::read(&json).map(Answer::Device),
         "passkey" => PasskeyAnswer::read(&json).map(Answer::Passkey),
-        "new_passkey" => NewPasskey::read(&json).map(Answer::New),
         other => panic!("{other}"),
     }
 }
@@ -384,18 +382,7 @@ fn sign_in_answers() {
         let json = value(&case["answer"]);
         let written = match answer(&case["kind"], &case["answer"]).unwrap() {
             Answer::Device(answer) => answer.to_json(),
-            Answer::Passkey(answer) => {
-                assert_eq!(
-                    PageAnswer::read(&json),
-                    Ok(PageAnswer::Passkey(answer.clone()))
-                );
-                answer.to_json()
-            }
-            Answer::New(answer) => {
-                assert_eq!(PageAnswer::read(&json), Ok(PageAnswer::New(answer.clone())));
-                assert_eq!(answer.code(), text(&case["code"]), "{name}");
-                answer.to_json()
-            }
+            Answer::Passkey(answer) => answer.to_json(),
         };
         assert_eq!(written, json, "{name}");
     }
@@ -448,7 +435,6 @@ fn sign_in_verify() {
                         let listed = account.passkey(&answer.credential_id).unwrap();
                         assert_eq!(key, listed.0);
                     }),
-                Answer::New(answer) => answer.verify(request, &home, now),
             };
         let expected = match case.get("error") {
             Some(error) => Err(text(error)),
@@ -461,5 +447,5 @@ fn sign_in_verify() {
             case["name"]
         );
     }
-    assert_eq!((held, registry), (29, 5));
+    assert_eq!((held, registry), (24, 5));
 }

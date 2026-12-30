@@ -8,10 +8,22 @@
 # read here and never saved.
 name: Cargo's cache
 description: Restore what main built of the workspace's dependencies
+inputs:
+  exact:
+    description: Whether to take no other's. A job that saves what it builds asks for it, since what it leaves would then hold both
+    default: 'false'
+outputs:
+  cache-hit:
+    description: Whether the cache is of this very lockfile, release and features
+    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-primary-key:
+    description: The key to save it by
+    value: ${{ steps.cache.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
     - name: Restore Cargo's cache
+      id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -20,5 +32,5 @@ runs:
           target
         key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
         restore-keys: |
-          v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-          v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-
+          ${{ inputs.exact != 'true' && format('v3-cargo-{0}{1}-{2}-', runner.os, runner.arch == 'ARM64' && '-arm64' || '', hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
+          ${{ inputs.exact != 'true' && format('v3-cargo-{0}{1}-', runner.os, runner.arch == 'ARM64' && '-arm64' || '') || '' }}
