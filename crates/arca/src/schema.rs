@@ -396,12 +396,7 @@ pub(crate) fn check(db: &Db, domains: &[DomainSpec]) -> Result<(), Problem> {
         let mut charged = BTreeSet::new();
         for charge in domain.row_bytes {
             let table = charge.table;
-            let valid = declared(domain, table).is_some_and(|it| it.scope == TableScope::Athanor)
-                && columns(db, table).is_ok_and(|columns| {
-                    columns.iter().any(|column| {
-                        column.name == charge.column && column.kind == "INTEGER" && column.not_null
-                    })
-                });
+            let valid = declared(domain, table).is_some_and(|it| it.scope == TableScope::Athanor);
             if !valid || !charged.insert(table) {
                 return Err(Problem::new(
                     table,
@@ -468,6 +463,21 @@ fn check_table(
         // one would delete it, whoever's it is.
         if sql::replaces(&made)? {
             return Err("a row of it takes the place of another (ON CONFLICT REPLACE)".to_owned());
+        }
+        if let Some(charge) = domain
+            .row_bytes
+            .iter()
+            .find(|charge| charge.table == table.name)
+        {
+            let name = charge.column;
+            let integer = columns
+                .iter()
+                .any(|column| column.name == name && column.kind == "INTEGER" && column.not_null);
+            if !integer || !sql::nonnegative(&made, name)? {
+                return Err(format!(
+                    "row bytes need {name} INTEGER NOT NULL CHECK ({name} >= 0)"
+                ));
+            }
         }
         let first = columns.iter().find(|column| column.key == 1);
         if first.is_none_or(|first| first.name != owner) {

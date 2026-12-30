@@ -153,7 +153,7 @@ pub(crate) struct Engine {
     pub(crate) until: Cell<u64>,
     /// That lease's fence, as the transaction that is open read it.
     pub(crate) fence: Cell<u64>,
-    /// How many rows were ever changed before that transaction.
+    /// Changes before this transaction, plus its temporary quota bookkeeping.
     pub(crate) had_changed: Cell<u64>,
     /// Whether this opening holds the home for nobody any more, on every
     /// connection it has.
@@ -477,6 +477,7 @@ impl Engine {
             let raised = self.db.run(raises, []);
             raised.map_err(|why| failed("leases", &why))?;
         }
+        self.clear_byte_totals()?;
         self.keep(at)
     }
 
