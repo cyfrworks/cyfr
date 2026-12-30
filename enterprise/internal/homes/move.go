@@ -301,23 +301,31 @@ func (n *Node) Import(ctx context.Context, id, transfer string, bundle []byte) (
 
 // Reclaim has a home that was to go to another node be closed here again, once
 // written has that on the disk, and anybody may open it. One that is held for a restore
-// is barred instead: nobody opens it before that is declared.
-func (n *Node) Reclaim(ctx context.Context, id string, written func(store.State) error) error {
+// is barred instead, and so is one that bars says so of: nobody opens it before a restore of
+// it is declared.
+func (n *Node) Reclaim(ctx context.Context, id string, bars bool, written func(store.State) error) error {
 	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
 		event := Reclaimed
-		if home.isHeld() {
+		if bars || home.isHeld() {
 			event = RestoreBegun
 		}
 		return home.move(event, written)
 	})
 }
 
-// Waives has no restore wait for a home any more that is on its way, and that is another
-// node's by now, once written has both on the disk: it opens here no more, so nothing is to be
-// declared of it.
-func (n *Node) Waives(ctx context.Context, id string, written func() error) error {
-	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
-		if err := written(); err != nil {
+// Gone has a home be on its way that is another node's by now, whatever it is here: nobody
+// opens it here any more, and no restore waits for it, since nothing is to be declared of it.
+// written has that on the disk first, of a home in that state until then.
+func (n *Node) Gone(ctx context.Context, id string, written func(from store.State) error) error {
+	return n.held(ctx, id, []store.State{store.Closed, store.Barred, store.Moving}, func(_ context.Context, home *Home) error {
+		from := home.listed().State
+		var err error
+		if from == store.Moving {
+			err = written(from)
+		} else {
+			err = home.move(HandedOver, func(store.State) error { return written(from) })
+		}
+		if err != nil {
 			return err
 		}
 		home.mu.Lock()

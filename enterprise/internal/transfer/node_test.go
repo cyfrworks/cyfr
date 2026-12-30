@@ -67,6 +67,12 @@ type side struct {
 	// forgets has nothing be known of how far a home was.
 	forgets bool
 	runs    bool
+	// hands is how long another node may be at handing a home over, where that is not the
+	// usual.
+	hands time.Duration
+	// waits has no transfer go on while hostd.db holds something for a restore, as is so of
+	// cyfr-hostd.
+	waits bool
 }
 
 // group is the storage as a node has it.
@@ -145,7 +151,12 @@ func (s *side) starts() {
 	if s.knows != nil {
 		s.book.Rows = s.knows(rows)
 	}
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Hands: s.hands}
+	if held, _ := rows.Restoring(); held && s.waits {
+		s.Transfers = still(moves)
+	} else {
+		s.Transfers, err = Start(moves)
+	}
 	if err != nil {
 		s.Fatal(err)
 	}
