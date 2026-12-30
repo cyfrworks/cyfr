@@ -35,7 +35,7 @@ const ENTRY: Json = {
   described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
   source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
 };
-const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed" };
+const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };
 
 /** What `op` answers of `args`, or nothing where the stub reads no such thing. */
 export function reads(op: string, args: Json): Json | undefined {
@@ -45,7 +45,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "door.list":
       if (args.show === "rules") return { rules: { more: false, rules: [{ account: "eve@example.com", rule: "deny" }] } };
       if (args.show === "invitations") return { invitations: { more: false, invitations: [{ invitation: "i1", label: "Sam", expires_at: AT }] } };
-      return { people: { more: false, people: [{ account: "alice", administrator: true, bytes: 1, person: ME, state: "live" }, { account: "bob", administrator: false, bytes: 2, person: OTHER_PERSON, state: "live" }] } };
+      return { people: { more: false, people: [{ account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, state: "live" }, { account: "bob", administrator: false, admitted: true, bytes: 2, person: OTHER_PERSON, state: "live" }] } };
     case "entry.search":
       return { entries: { more: false, entries: [{ entry: ENTRY.entry, active: "0.5.0", description: `Looks the weather up. ${HOSTILE}`, origin: "seed" }, { entry: "r:local.http", active: "2.0.4", description: "Fetches a page.", origin: "seed" }] } };
     case "entry.inspect":
@@ -73,7 +73,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "run.list":
       return { runs: { runs: [RUNNING] } };
     case "run.get":
-      return { run: { run: RUNNING, output: `{"said": "${HOSTILE.replaceAll('"', "'")}"}`, uncertain: [] } };
+      return { run: { run: RUNNING, input: RUNNING.input, output: `{"said": "${HOSTILE.replaceAll('"', "'")}"}`, uncertain: [] } };
     case "schedule.list":
       return { schedules: { schedules: [{ schedule: STANDING, title: "Morning", state: "active", starts: { reagent: "r:local.http" }, when: { cron: { expression: "0 8 * * 1-5", zone: 60 } }, next: AT }] } };
     case "feed.list":
@@ -82,6 +82,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
     case "program.list":
       return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, hosts: [], revision: 1, sessions: [], ended: [] }] } };
+    case "program.refusals":
+      return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
       return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
@@ -103,6 +105,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":
       return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+    case "toolserver.inspect":
+      return { server: { server: args.server, revision: 1, at: { url: { url: "https://mcp.example/mcp" } } } };
     case "registry.set":
       return { registries: { registries: [], namespaces: [], defaults: { registries: ["https://registry.example"], namespaces: [] } } };
     case "usage.read":

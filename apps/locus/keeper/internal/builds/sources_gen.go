@@ -253,9 +253,9 @@ var wit = []Source{
 		"        /// The need whose edge the child runs through, when the manifest\n" +
 		"        /// names one.\n" +
 		"        need: option<string>,\n" +
-		"        /// One of the person's vault entries, by name, whose credential the\n" +
-		"        /// child's run uses; none for none. No credential travels in\n" +
-		"        /// `args`.\n" +
+		"        /// Leave it out: a child that names a credential is refused. Its run\n" +
+		"        /// uses what its own manifest declares, as the person answers. No\n" +
+		"        /// credential travels in `args`.\n" +
 		"        connection: option<string>,\n" +
 		"    }\n" +
 		"\n" +

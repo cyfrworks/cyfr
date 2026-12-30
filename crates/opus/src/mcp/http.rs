@@ -16,12 +16,11 @@ use prima::json::Value;
 use prima::mask::Forms;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
-use sanctum::Attached;
+use sanctum::{ANSWER_TOO_LARGE, Attached};
 use tokio::time::{Instant, timeout_at};
 
-use super::client::NO_ANSWER;
 use super::events::Events;
-use super::message::{self, Fault, Message, Revision, SESSION_HEADER};
+use super::message::{self, Fault, Message, NO_ANSWER, Revision, SESSION_HEADER, TOO_LONG, unread};
 use super::{Greeting, Heard, Sent, Transport, Unanswered};
 
 /// The most bytes that are read of why a request was turned away, and how
@@ -33,11 +32,6 @@ const LATE: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("tool_server_late"),
     "The server did not answer in time.",
-);
-const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("tool_server_answer_too_long"),
-    "The server answered more than CYFR reads.",
 );
 const BROKEN_OFF: Refusal = Refusal::new(
     Class::Unavailable,
@@ -119,7 +113,9 @@ impl Body {
         let Some(piece) = next.map_err(|_| LATE)? else {
             return Ok(None);
         };
-        let piece = piece.map_err(|_| BROKEN_OFF)?;
+        // What carried it may have counted it as well.
+        let is_long = |why: &Refusal| *why == ANSWER_TOO_LARGE;
+        let piece = piece.map_err(|why| if is_long(&why) { TOO_LONG } else { BROKEN_OFF })?;
         self.left = self.left.checked_sub(piece.len()).ok_or(TOO_LONG)?;
         Ok(Some(piece))
     }
@@ -144,20 +140,21 @@ async fn answer(
     let read = |bytes: Vec<u8>| {
         let masked = masks.as_ref().map(|masks| masks.whole(&bytes));
         match message::read(&masked.unwrap_or(bytes))? {
-            Message::Answer(of, came) => (of == id).then_some(came),
+            Message::Answer(of, came) => (of == id).then_some(Ok(came)),
+            Message::Unread(of, why) => (of == id).then_some(Err(unread(why))),
             Message::Other => None,
         }
     };
     if !is_events(&body.of.headers) {
-        return read(body.whole().await?).ok_or(NO_ANSWER);
+        return read(body.whole().await?).ok_or(NO_ANSWER)?;
     }
     let mut events = Events::default();
     while let Some(piece) = body.next().await? {
         if let Some(answer) = events.push(&piece).into_iter().find_map(&read) {
-            return Ok(answer);
+            return answer;
         }
     }
-    events.finish().and_then(read).ok_or(NO_ANSWER)
+    events.finish().and_then(read).ok_or(NO_ANSWER)?
 }
 
 /// What a status alone says of the request it answers, or none where the body
