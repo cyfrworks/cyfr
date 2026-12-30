@@ -525,18 +525,12 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
     assert_eq!(home.sent(), [sent("server/discover"), sent("tools/list")]);
     // The credential goes where its person said, by a leave for each.
     let (job, _) = home.custody.asked().remove(0);
-    let Job::Send {
-        head,
-        field,
-        binding,
-        ..
-    } = job
-    else {
+    let Job::Send { head, binding, .. } = job else {
         unreachable!();
     };
     let placement = binding.placement.as_ref().map(Placement::as_str);
     assert_eq!(placement, Some("authorization: Bearer {}"));
-    assert_eq!((binding.entry, field), (home.key, None));
+    assert_eq!(binding.entry, home.key);
     assert!(head.headers.iter().all(|(name, _)| name != "authorization"));
     assert_eq!(home.attached(), [(athanor_of(home.me), home.key); 2]);
 

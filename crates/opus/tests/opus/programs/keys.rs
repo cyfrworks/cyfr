@@ -266,13 +266,12 @@ async fn what_a_program_asks_goes_with_its_key_and_the_program_never_has_it() {
         binding,
         head,
         address,
-        field,
         ..
     } = job
     else {
         panic!("it is asked to send, and nothing else");
     };
-    assert_eq!((binding.entry, field), (key(), None));
+    assert_eq!(binding.entry, key());
     assert!(!binding.disclosable);
     let placement = binding.placement.as_ref().map(Placement::as_str);
     assert_eq!(placement, Some("x-api-key: {}"));
