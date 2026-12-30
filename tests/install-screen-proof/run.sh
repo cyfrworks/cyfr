@@ -164,7 +164,8 @@ echo "install proof: prefix $PROOF_PREFIX, evidence in $OUT"
 # anything starts; its cyfr is what the guest installs before this tree's takes
 # its place. While there is none (PUBLISHED empty) it is this tree's version.
 sed '$d' "$ROOT/scripts/install.sh" >"$WORK/install-functions.sh" || exit 1
-PUBLISHED=$(published_release "$WORK/install-functions.sh") ||
+mkdir "$WORK/listing" || exit 1
+PUBLISHED=$(published_release "$WORK/install-functions.sh" "$WORK/listing") ||
   { echo "install proof: the release the install line takes could not be read from GitHub's listing" >&2; exit 69; }
 if [ -n "$PUBLISHED" ]; then
   INSTALL_VERSION=$PUBLISHED

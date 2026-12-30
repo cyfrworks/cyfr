@@ -242,6 +242,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             // which release there is to install.
             "tests/install-screen-proof/printed*",
             "tests/install-screen-proof/published*",
+            "scripts/install.sh",
             "tests/lib/",
             "tests/registry-stand-in/",
             "tests/release-boot/",
@@ -1303,6 +1304,7 @@ mod tests {
             ),
             ("tests/install-screen-proof/printed.sh", "harness"),
             ("tests/install-screen-proof/published.sh", "harness"),
+            ("scripts/install.sh", "harness tooling"),
             // The account pages, and what they say of a home.
             ("web/account/src/pages/new.js", "account consent"),
             ("web/account/test/pages.test.mjs", "account consent"),
