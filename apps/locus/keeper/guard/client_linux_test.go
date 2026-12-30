@@ -140,22 +140,22 @@ func TestTheKeeperSendsTheVectors(t *testing.T) {
 	netns, udp, tcp := descriptors(t)
 	type call func() error
 	calls := []call{
-		func() error { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); return err },
+		func() error { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); return err },
 		func() error {
-			_, err := c.Admit(testSpawn, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4", "2606:4700::1111"}}, {"cdn.example.com", []string{"1.2.3.4"}}}, netns, udp, tcp)
+			_, err := c.Admit(testSpawn, "abcdefghijklmnop/ath_1", ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4", "2606:4700::1111"}}, {"cdn.example.com", []string{"1.2.3.4"}}}, netns, udp, tcp)
 			return err
 		},
 		func() error { _, err := c.AdmitRole(testSpawn, 4200, true, netns, udp, tcp); return err },
 		func() error { _, err := c.AdmitRole(testSpawn, 4101, false, netns, udp, tcp); return err },
 		func() error { return c.Clear(testSpawn, Route{Conn: 1}) },
 		func() error {
-			return machine(c.AdmitMachine(testSpawn, 30201, ReachNone, nil, netns, udp, tcp, netlinkSocket(t)))
+			return machine(c.AdmitMachine(testSpawn, "abcdefghijklmnop/ath_1", 30201, ReachNone, nil, netns, udp, tcp, netlinkSocket(t)))
 		},
 		func() error {
-			return machine(c.AdmitMachine(testSpawn, 30201, ReachIsland, nil, netns, udp, tcp, netlinkSocket(t)))
+			return machine(c.AdmitMachine(testSpawn, "", 30201, ReachIsland, nil, netns, udp, tcp, netlinkSocket(t)))
 		},
 		func() error {
-			return machine(c.AdmitMachine(testSpawn, 30456, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4"}}}, netns, udp, tcp, netlinkSocket(t)))
+			return machine(c.AdmitMachine(testSpawn, "", 30456, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4"}}}, netns, udp, tcp, netlinkSocket(t)))
 		},
 		func() error {
 			return c.Change(testSpawn, Route{Conn: 1}, ReachHosts, []Host{{"api.example.com", []string{"1.2.3.4", "2606:4700::1111"}}})
@@ -214,7 +214,7 @@ func TestAnAdmitAnsweredWithTheWrongAddressesIsRefused(t *testing.T) {
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.AdmitMachine(testSpawn, 30201, ReachIsland, nil, netns, udp, tcp, netlinkSocket(t))
+		_, err := c.AdmitMachine(testSpawn, "", 30201, ReachIsland, nil, netns, udp, tcp, netlinkSocket(t))
 		done <- err
 	}()
 	conn := g.accept(t)
@@ -223,7 +223,7 @@ func TestAnAdmitAnsweredWithTheWrongAddressesIsRefused(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("a machine admitted without its addresses was taken")
 	}
-	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 	conn = g.accept(t)
 	request(t, conn)
 	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn, Inner: "10.213.0.2", Gateway: "10.213.0.1"})
@@ -274,11 +274,11 @@ func TestWhatIsHandedOverIsOpenUntilItIs(t *testing.T) {
 	hosts := []Host{{Name: "allowed.test", Addresses: []string{"203.0.113.50"}}}
 	for want, admit := range map[int]func(*Client) error{
 		3: func(c *Client) error {
-			_, err := c.Admit(testSpawn, ReachHosts, hosts, null(), null(), null())
+			_, err := c.Admit(testSpawn, "", ReachHosts, hosts, null(), null(), null())
 			return err
 		},
 		4: func(c *Client) error {
-			_, err := c.AdmitMachine(testSpawn, 40_001, ReachHosts, hosts, null(), null(), null(), null())
+			_, err := c.AdmitMachine(testSpawn, "", 40_001, ReachHosts, hosts, null(), null(), null(), null())
 			return err
 		},
 	} {
@@ -300,7 +300,7 @@ func TestAConnectionsEndIsHandledBeforeAnyRedial(t *testing.T) {
 	c := NewClient(g.path, "net:[7]", lost.report, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
-	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 	first := g.accept(t)
 	request(t, first)
 	answer(t, first, Message{Type: TypeAdmitted, SpawnID: testSpawn})
@@ -316,7 +316,7 @@ func TestAConnectionsEndIsHandledBeforeAnyRedial(t *testing.T) {
 		t.Fatalf("connection %d reported, want 1", n)
 	}
 	go func() {
-		_, err := c.Admit("ffeeddccbbaa99887766554433221100", ReachIsland, nil, netns, udp, tcp)
+		_, err := c.Admit("ffeeddccbbaa99887766554433221100", "", ReachIsland, nil, netns, udp, tcp)
 		done <- err
 	}()
 	g.noDial(t, 300*time.Millisecond)
@@ -326,7 +326,7 @@ func TestAConnectionsEndIsHandledBeforeAnyRedial(t *testing.T) {
 	}
 
 	go func() {
-		r, err := c.Admit("ffeeddccbbaa99887766554433221100", ReachIsland, nil, netns, udp, tcp)
+		r, err := c.Admit("ffeeddccbbaa99887766554433221100", "", ReachIsland, nil, netns, udp, tcp)
 		if err == nil && r.Conn != 2 {
 			err = errors.New("not made over the second connection")
 		}
@@ -349,7 +349,7 @@ func TestAnAdmitWhoseConnectionEndsIsRefusedAfterTheEndIsHandled(t *testing.T) {
 	c := NewClient(g.path, "net:[7]", lost.report, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
-	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 	conn := g.accept(t)
 	request(t, conn)
 	conn.Close()
@@ -374,7 +374,7 @@ func TestAnAnswerNotAskedForEndsTheConnection(t *testing.T) {
 	c := NewClient(g.path, "net:[7]", lost.report, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
-	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 	conn := g.accept(t)
 	request(t, conn)
 	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
@@ -392,7 +392,7 @@ func TestAnAnswerNotAskedForEndsTheConnection(t *testing.T) {
 	if err := c.Clear(testSpawn, Route{Conn: 1}); !errors.Is(err, ErrConnectionGone) {
 		t.Fatalf("a clear of an ended connection's route: %v", err)
 	}
-	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 	conn = g.accept(t)
 	request(t, conn)
 	answer(t, conn, Message{Type: TypeCleared, SpawnID: testSpawn})
@@ -409,10 +409,10 @@ func TestAGuardOfAnotherNamespaceIsRefused(t *testing.T) {
 	g := startScripted(t, "net:[8]")
 	c := NewClient(g.path, "net:[7]", nil, nil)
 	netns, udp, tcp := descriptors(t)
-	if _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err == nil {
+	if _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); err == nil {
 		t.Fatal("a guard of another namespace admitted")
 	}
-	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock"), "net:[7]", nil, nil).Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err == nil {
+	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock"), "net:[7]", nil, nil).Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); err == nil {
 		t.Fatal("no guard admitted")
 	}
 }
@@ -431,7 +431,7 @@ func TestAnAdmittedJustBeforeTheEndIsNotLive(t *testing.T) {
 		err error
 	}
 	done := make(chan result, 1)
-	go func() { r, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- result{r, err} }()
+	go func() { r, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- result{r, err} }()
 	conn := g.accept(t)
 	request(t, conn)
 	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
@@ -480,7 +480,7 @@ func TestAChangeRefusedWithItsRouteWithdrawnIsToldApart(t *testing.T) {
 	netns, udp, tcp := descriptors(t)
 	admitted := make(chan Machine, 1)
 	go func() {
-		m, _ := c.AdmitMachine(testSpawn, 30201, ReachNone, nil, netns, udp, tcp, netlinkSocket(t))
+		m, _ := c.AdmitMachine(testSpawn, "", 30201, ReachNone, nil, netns, udp, tcp, netlinkSocket(t))
 		admitted <- m
 	}()
 	conn := g.accept(t)
@@ -558,7 +558,7 @@ func TestTheKeeperIsToldEachNameTheGuardRefuses(t *testing.T) {
 	c := NewClient(g.path, "net:[7]", lost.report, func(spawnID, name string) { told <- spawnID + " " + name })
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
-	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 	conn := g.accept(t)
 	request(t, conn)
 	write := func(packet []byte) {

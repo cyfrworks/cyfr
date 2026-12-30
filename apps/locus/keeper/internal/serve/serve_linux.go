@@ -561,7 +561,7 @@ func (s *server) proveGuard(spec pool.Spec) error {
 		return refuse(fmt.Errorf("its probe's descriptors: %w", err))
 	}
 	id := randomHex(16)
-	r, err := s.guard.Admit(id, guard.ReachIsland, nil, files[0], files[1], files[2])
+	r, err := s.guard.Admit(id, "", guard.ReachIsland, nil, files[0], files[1], files[2])
 	for _, f := range files {
 		_ = f.Close()
 	}
@@ -2109,7 +2109,13 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	}
 	_ = specW.Close()
 	if routes {
-		if code, err := s.admitSpawn(sp, keeperRoute, e); err != nil {
+		s.mu.Lock()
+		whose := ""
+		if p := sp.client.places[sp.place]; p != nil {
+			whose = p.whose.Athanor
+		}
+		s.mu.Unlock()
+		if code, err := s.admitSpawn(sp, whose, keeperRoute, e); err != nil {
 			return code, err
 		}
 	}

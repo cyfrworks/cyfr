@@ -639,7 +639,7 @@ func (p *spliceProof) space() error {
 	defer space.end()
 	space.tell(ask{Op: "trust", Trust: p.leaf})
 	hosts := []Host{{"allowed.test", []string{sharedAddress, "2001:db8::50"}}, {"elsewhere.test", []string{targetAddress, "10.1.2.3", "198.51.100.254"}}}
-	route, err := client.Admit(testSpawn, ReachHosts, hosts, files[0], files[1], files[2])
+	route, err := client.Admit(testSpawn, "", ReachHosts, hosts, files[0], files[1], files[2])
 	if err != nil {
 		return err
 	}
@@ -736,7 +736,7 @@ func (p *spliceProof) space() error {
 	again.tell(ask{Op: "trust", Trust: p.leaf})
 	// What the space handed up is held apart from what the guard makes.
 	before := sockets()
-	if _, err := client.Admit(testSpawn, ReachHosts, hosts, files[0], files[1], files[2]); err != nil {
+	if _, err := client.Admit(testSpawn, "", ReachHosts, hosts, files[0], files[1], files[2]); err != nil {
 		return err
 	}
 	if err := forwards(0); err != nil {
@@ -855,7 +855,7 @@ func (p *spliceProof) machine() error {
 	if err := p.k.unrules(r); err != nil {
 		return err
 	}
-	p.holds("every place of the guard's connections is free again", len(p.k.guarded) == 0, len(p.k.guarded))
+	p.holds("every place of the guard's connections is free again", p.k.guarded.count() == 0, p.k.guarded.count())
 	p.holds("the check passes with the machine's route gone", check(p.log, p.at) == nil)
 	return nil
 }

@@ -61,10 +61,12 @@ type hosting struct {
 	config *tls.Config
 	pool   *x509.CertPool
 	// guarded is the places of every route that reaches it.
-	guarded chan struct{}
-	made    atomic.Int32
-	mu      sync.Mutex
-	came    bytes.Buffer
+	guarded *places
+	// whose is who the next splice to it is of.
+	whose string
+	made  atomic.Int32
+	mu    sync.Mutex
+	came  bytes.Buffer
 }
 
 func hostNames(t *testing.T, change func(*tls.Config)) *hosting {
@@ -77,7 +79,7 @@ func hostNames(t *testing.T, change func(*tls.Config)) *hosting {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &hosting{guarded: make(chan struct{}, maxGuarded), Listener: l, config: &tls.Config{Certificates: []tls.Certificate{cert}}, pool: pool}
+	s := &hosting{guarded: newPlaces(maxGuarded), whose: "home/person", Listener: l, config: &tls.Config{Certificates: []tls.Certificate{cert}}, pool: pool}
 	if change != nil {
 		change(s.config)
 	}
@@ -156,7 +158,7 @@ func spliceFrom(t *testing.T, s *hosting, inner netip.Addr, hosts hostSet) *spli
 	out := &splicing{unnamed: make(chan string, 64)}
 	at := netip.AddrPortFrom(firstAddress, tlsPort)
 	out.to.Store(&at)
-	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded, func(name string) { out.unnamed <- name },
+	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded, s.whose, func(name string) { out.unnamed <- name },
 		func(*net.TCPConn) (netip.AddrPort, error) { return *out.to.Load(), nil },
 		func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) {
 			if dialling := out.dialling.Load(); dialling != nil {
@@ -406,7 +408,7 @@ func TestAHalfClosedPeerThatReadsNothingIsLetGo(t *testing.T) {
 			if _, err := io.Copy(floods, io.LimitReader(&repeated{make([]byte, 1<<16)}, 256<<20)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Errorf("a peer that reads nothing was sent everything or held on: %v after %s", err, time.Since(began))
 			}
-			for deadline := time.Now().Add(10 * time.Second); len(server.guarded) != 0; time.Sleep(5 * time.Millisecond) { // sleep-ok: a bounded poll of the places held
+			for deadline := time.Now().Add(10 * time.Second); server.guarded.count() != 0; time.Sleep(5 * time.Millisecond) { // sleep-ok: a bounded poll of the places held
 				if time.Now().After(deadline) {
 					t.Fatal("its place is still held")
 				}
@@ -578,12 +580,13 @@ func TestASilentClientIsLetGo(t *testing.T) {
 	}
 	turnedAway("the route's bound", s)
 	another := spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress}))
-	for len(server.guarded) < cap(server.guarded) {
-		server.guarded <- struct{}{}
+	var others []*held
+	for server.guarded.count() < maxGuarded {
+		others = append(others, server.guarded.take("home/person", func() {}))
 	}
 	turnedAway("every route's bound", another)
-	for range maxGuarded - maxSpliced {
-		<-server.guarded
+	for _, h := range others {
+		server.guarded.leave(h)
 	}
 	for _, c := range silent {
 		if _, err := io.ReadAll(c); err == nil {
@@ -596,6 +599,38 @@ func TestASilentClientIsLetGo(t *testing.T) {
 	if _, err := s.ask(t, server, "allowed.test", nil); err != nil {
 		t.Errorf("the next connection: %v", err)
 	}
+}
+
+// With every place taken, another home's next connection is served, and the
+// one it takes the place of is broken off: that which passed nothing longest.
+func TestAFullGuardServesWhoeverHoldsLess(t *testing.T) {
+	server := hostNames(t, nil)
+	server.guarded = newPlaces(3)
+	of := func(whose string) *splicing {
+		server.whose = whose
+		return spliceTo(t, server, named(map[string]netip.Addr{"allowed.test": firstAddress}))
+	}
+	one, other := of("a/one"), of("b/one")
+	var open []*tls.Conn
+	for i := range 3 {
+		c, err := one.ask(t, server, "allowed.test", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustEcho(t, c, fmt.Sprint("connection ", i))
+		open = append(open, c)
+	}
+	mustEcho(t, open[0], "still at work")
+	c, err := other.ask(t, server, "allowed.test", nil)
+	if err != nil {
+		t.Fatalf("another home's connection: %v", err)
+	}
+	mustEcho(t, c, "served")
+	if err := echoes(open[1], "idle"); err == nil {
+		t.Error("the idlest connection still passes")
+	}
+	mustEcho(t, open[0], "still at work")
+	mustEcho(t, open[2], "and this one")
 }
 
 // A connection either side breaks off is broken off on the other.

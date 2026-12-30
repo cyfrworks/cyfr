@@ -719,7 +719,7 @@ func TestAGuardRoutingNoMachineSaysSoAndRefusesEachMachine(t *testing.T) {
 	ts := startServer(t, "net:[1]", func(s *server) { s.machines = hello.Machines })
 	c := NewClient(ts.path, "net:[1]", nil, nil)
 	netns, udp, tcp := descriptors(t)
-	if _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err != nil {
+	if _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); err != nil {
 		t.Fatalf("an ordinary admit: %v", err)
 	}
 	if got := c.Machines(); got != hello.Machines {
@@ -727,7 +727,7 @@ func TestAGuardRoutingNoMachineSaysSoAndRefusesEachMachine(t *testing.T) {
 	}
 	made := len(ts.maker.taken())
 	netns, udp, tcp = descriptors(t)
-	_, err := c.AdmitMachine("ffeeddccbbaa99887766554433221100", 30201, ReachNone, nil, netns, udp, tcp, netlinkSocket(t))
+	_, err := c.AdmitMachine("ffeeddccbbaa99887766554433221100", "", 30201, ReachNone, nil, netns, udp, tcp, netlinkSocket(t))
 	if err == nil || !strings.Contains(err.Error(), hello.Machines) {
 		t.Fatalf("a machine's admit answered %v, want refused naming why", err)
 	}
@@ -738,7 +738,7 @@ func TestAGuardRoutingNoMachineSaysSoAndRefusesEachMachine(t *testing.T) {
 	ok := startServer(t, "net:[1]")
 	c2 := NewClient(ok.path, "net:[1]", nil, nil)
 	netns, udp, tcp = descriptors(t)
-	if _, err := c2.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err != nil || c2.Machines() != "" {
+	if _, err := c2.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); err != nil || c2.Machines() != "" {
 		t.Fatalf("a guard that routes machines: %v, machines %q", err, c2.Machines())
 	}
 }

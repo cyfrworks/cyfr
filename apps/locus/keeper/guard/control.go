@@ -75,6 +75,10 @@
 // gateway), so the route's rules judge its traffic as a space's. The VMM
 // attaches to the tap with no capability, as its owner.
 //
+// An admit names in `whose` the person the route is of, as the keeper calls
+// their athanor, `<home>/<athanor>`, where the keeper knows them: it is who the
+// route's connections are counted for (places.go).
+//
 // Under every reach, what the island refuses every space stays refused:
 // the metadata addresses, the control plane, the island's own subnets,
 // every other space, and every
@@ -182,6 +186,8 @@ const (
 	// of MaxHosts of the longest names with MaxAddresses IPv6 addresses
 	// fits.
 	MaxMessageBytes = 128 << 10
+	// maxWhoseBytes bounds an admit's whose.
+	maxWhoseBytes = 256
 	// AdmitDescriptors is how many descriptors an admit carries: the
 	// space's network namespace, its UDP and its TCP name socket; and
 	// MachineDescriptors a machine's, which carries a route netlink socket
@@ -209,6 +215,9 @@ type Message struct {
 	SpawnID string `json:"spawn_id,omitempty"`
 	Reach   string `json:"reach,omitempty"`
 	Hosts   []Host `json:"hosts,omitempty"`
+	// Whose is an admit's: the person the route is of, absent for one of
+	// nobody's.
+	Whose string `json:"whose,omitempty"`
 	// Port and Private are a role admit's, present exactly there.
 	Port    *int  `json:"port,omitempty"`
 	Private *bool `json:"private,omitempty"`
@@ -268,6 +277,9 @@ func ParseRequest(packet []byte, descriptors int) (Message, error) {
 	}
 	if !spawnIDPattern.MatchString(m.SpawnID) {
 		return Message{}, errors.New("spawn_id must be 32 lowercase hexadecimal digits")
+	}
+	if len(m.Whose) > maxWhoseBytes || m.Whose != "" && m.Type != TypeAdmit {
+		return Message{}, fmt.Errorf("only an admit names whose it is, in at most %d bytes", maxWhoseBytes)
 	}
 	if m.Netns != "" || m.Reason != "" || m.Inner != "" || m.Gateway != "" || m.Withdrawn || m.Machines != "" || m.Name != "" {
 		return Message{}, errors.New("a request carries only spawn_id and, for an admit, its reach and what the reach names")
@@ -396,7 +408,7 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" || m.Name != "" {
+	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" || m.Name != "" || m.Whose != "" {
 		return Message{}, fmt.Errorf("an answer naming spawn %q, not %q, or carrying more than it may", m.SpawnID, spawnID)
 	}
 	if (m.Inner != "") != (m.Gateway != "") || (m.Inner != "" && m.Type != TypeAdmitted) {
