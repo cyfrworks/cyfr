@@ -174,7 +174,7 @@ func withStackKeys(text string) (string, []envChange, error) {
 // keys minted, then the local head written.
 func newEnvFromTemplate(t *testing.T) (string, []envChange) {
 	t.Helper()
-	text, changes, _, err := newEnv(writeTemp(t, ".env.example", readShippedTemplate(t)), noDevices())
+	text, changes, _, err := newEnv(writeTemp(t, ".env.example", readShippedTemplate(t)), func(string) map[string]string { return noDevices() })
 	if err != nil {
 		t.Fatal(err)
 	}

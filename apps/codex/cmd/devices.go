@@ -107,7 +107,7 @@ func projectVolumes(ctx context.Context, project string) (bool, error) {
 		return false, err
 	}
 	if project == "" {
-		project = access.ProjectName(dir)
+		project = access.ProjectOf(dir)
 	}
 	e, err := openEngineAs(dir, project)
 	if err != nil {

@@ -461,11 +461,19 @@ func (u *updater) upOnRelease(offered bool) error {
 		return err
 	}
 	// The devices are this machine's as the update read them (u.devices),
-	// written under the stack's lock, as the switch writes them.
+	// written under the stack's lock, as the switch writes them, alongside
+	// COMPOSE_PROJECT_NAME where .env has not recorded it yet.
 	if values, err := access.ReadEnvValues(".env"); err == nil {
-		if set := deviceEdits(values, u.devices); len(set) > 0 {
+		set := deviceEdits(values, u.devices)
+		if values[access.ProjectNameVar] == "" && e.Project() != "" {
+			if set == nil {
+				set = map[string]string{}
+			}
+			set[access.ProjectNameVar] = e.Project()
+		}
+		if len(set) > 0 {
 			if err := access.EditEnvFile(".env", set, nil); err != nil {
-				return fmt.Errorf("Writing this machine's devices in .env failed (%v); nothing was started", err)
+				return fmt.Errorf("Writing this machine's settings in .env failed (%v); nothing was started", err)
 			}
 		}
 	}
@@ -1955,6 +1963,12 @@ func (u *updater) writeScaffold() error {
 			return fmt.Errorf("Naming release %s's AppArmor profile in .env failed (%v)", u.version, err)
 		}
 	}
+	if held[access.ProjectNameVar] == "" && u.engine.Project() != "" {
+		u.envChanged = true
+		if err := access.EditEnvFile(".env", map[string]string{access.ProjectNameVar: u.engine.Project()}, nil); err != nil {
+			return fmt.Errorf("Naming this folder's Compose project in .env failed (%v)", err)
+		}
+	}
 	// It names the devices as this machine had them when the update read
 	// them (u.devices), which the snapshot holds as they stood too.
 	if set := deviceEdits(held, u.devices); len(set) > 0 {
@@ -2274,7 +2288,7 @@ func (u *updater) removeContainers(to []byte, which string, besides ...string) e
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := u.engine.Project()
 	listed, err := u.dockerOutput(ctx, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's containers (%v)", u.command, err)
@@ -2315,7 +2329,7 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := u.engine.Project()
 	listed, err := u.dockerOutput(ctx, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's networks (%v)", u.command, err)

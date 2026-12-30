@@ -428,9 +428,9 @@ func TestSetupsWorkGetsNoSettingOfACYFR(t *testing.T) {
 	}
 }
 
-// A folder Docker can name no project after is refused by the first run before
-// anything is written, as every start would refuse it after.
-func TestInitRefusesAFolderDockerCannotName(t *testing.T) {
+// A folder whose basename has no alphanumeric characters sets up cleanly
+// because the first run mints a valid COMPOSE_PROJECT_NAME in .env.
+func TestInitSetsUpAFolderWhoseNameHasNoAlphanumerics(t *testing.T) {
 	template := readShippedTemplate(t)
 	dir := filepath.Join(t.TempDir(), "---")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -440,12 +440,15 @@ func TestInitRefusesAFolderDockerCannotName(t *testing.T) {
 	if err := os.WriteFile(".env.example", []byte(template), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := initProject(t.Context(), initOptions{noPull: true}, nil, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "needs a letter a to z or a digit") {
+	if err := initProject(t.Context(), initOptions{noPull: true}, nil, io.Discard, io.Discard); err != nil {
 		t.Fatalf("init answered %v", err)
 	}
-	if entries, err := os.ReadDir("."); err != nil || len(entries) != 1 {
-		t.Fatalf("it wrote %d entries (%v)", len(entries)-1, err)
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project := values[access.ProjectNameVar]; !access.ValidProjectName(project) {
+		t.Fatalf("%s = %q, want a valid Compose project name", access.ProjectNameVar, project)
 	}
 }
 

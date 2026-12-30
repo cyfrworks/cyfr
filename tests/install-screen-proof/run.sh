@@ -439,7 +439,7 @@ goes() {
 
   step "cyfr uninstall --yes takes CYFR and its program off the machine, and leaves the folder and the volumes as they are"
   left_as_it_is >"$GUEST_DIR/left-before.txt" || fail "what the uninstall leaves could not be read ($GUEST_DIR/root.txt)"
-  guest_root_out 'docker volume ls -q --filter label=com.docker.compose.project=cyfr | sort' >"$GUEST_DIR/stack-volumes.txt" ||
+  guest_root_out 'project=$(sed -n "s/^COMPOSE_PROJECT_NAME=//p" /home/proof/cyfr/.env 2>/dev/null || true); docker volume ls -q --filter "label=com.docker.compose.project=${project:-cyfr}" | sort' >"$GUEST_DIR/stack-volumes.txt" ||
     fail "the stack's volumes could not be listed ($GUEST_DIR/root.txt)"
   pane_step uninstall 'cyfr uninstall --yes' 600 "$SUDO_PROMPT" @password
   check "cyfr uninstall exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0

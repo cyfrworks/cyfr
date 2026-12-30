@@ -145,7 +145,7 @@ func headSelection(t *testing.T, s *updateScenario) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(composePrefixArgs(access.ProjectName(s.project), head), " ") + " "
+	return strings.Join(composePrefixArgs(access.ProjectOf(s.project), head), " ") + " "
 }
 
 // With the link on, `cyfr up` reads the link the endpoint holds under the

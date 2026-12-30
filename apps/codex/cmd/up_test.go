@@ -772,7 +772,7 @@ func (d *tailnetDocker) Run(ctx context.Context, c access.Call) (access.Result, 
 		status := fmt.Sprintf(`{"BackendState":"Running","Self":{"DNSName":%q,"ID":%q},"CertDomains":[%q]}`, d.node+".", d.id, d.node)
 		return access.Result{Stdout: []byte(status)}, nil
 	case c.Args[0] == "ps" && strings.Contains(line, "label=com.docker.compose.project="):
-		project := access.ProjectName(".")
+		project := access.ProjectOf(".")
 		return access.Result{Stdout: []byte(`{"name":"` + project + `-cyfr-1","service":"` + access.CyfrService + `","state":"running"}` + "\n" + `{"name":"` + project + `-tailscale-1","service":"tailscale","state":"running"}` + "\n")}, nil
 	case c.Args[0] == "inspect":
 		return access.Result{Stdout: []byte(`{"Status":"running","ExitCode":0,"Health":{"Status":"healthy"}}`)}, nil

@@ -288,9 +288,6 @@ func TestSetupsWorkRefusesBeforeItWrites(t *testing.T) {
 			p.answer("context.exit", "1")
 			return filepath.Join(filepath.Dir(p.project), "new")
 		}},
-		{"a name Docker cannot use", "needs a letter a to z or a digit", func(_ *testing.T, p workProject) string {
-			return filepath.Join(filepath.Dir(p.project), "---")
-		}},
 		{"the account's own folder", "set CYFR_FOLDER to a folder inside it, or remove it to use the folder ", func(t *testing.T, p workProject) string {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
@@ -363,9 +360,10 @@ func TestSetupsWorkRunsOneSetupAFolder(t *testing.T) {
 	}
 }
 
-// The folder keeps the name it was chosen by, through a link too: compose
-// names the project after it, which is what opens the folder later.
-func TestSetupsWorkNamesTheProjectAsTheFolderWasChosen(t *testing.T) {
+// Setup writes a folder-specific COMPOSE_PROJECT_NAME into .env and runs
+// compose under that name, through a link too: whatever opens the folder
+// later reads the same name from .env.
+func TestSetupsWorkUsesComposeProjectNameFromEnv(t *testing.T) {
 	p := newWorkProject(t)
 	chosen := filepath.Join(t.TempDir(), "chosen")
 	if err := os.Symlink(p.project, chosen); err != nil {
@@ -374,8 +372,12 @@ func TestSetupsWorkNamesTheProjectAsTheFolderWasChosen(t *testing.T) {
 	if _, err := p.run(t.Context(), chosen); err != nil {
 		t.Fatal(err)
 	}
-	if p.count("compose -p "+access.ProjectName(chosen)+" ") == 0 {
-		t.Fatalf("compose was not given the chosen name: %v", p.log())
+	project := access.ProjectOf(p.project)
+	if !strings.HasPrefix(project, "cyfr-") || access.ProjectOf(chosen) != project {
+		t.Fatalf("ProjectOf(project)=%q, ProjectOf(chosen)=%q; want matching cyfr-*", project, access.ProjectOf(chosen))
+	}
+	if p.count("compose -p "+project+" ") == 0 {
+		t.Fatalf("compose was not given .env's project name %q: %v", project, p.log())
 	}
 }
 

@@ -181,7 +181,8 @@ var refusalRows = map[string]refusalRow{
 	"compose_env_refused": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"key"}, Template: "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+			{Fixed: map[string]string{}, Slots: []string{"key"}, Template: "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+			{Fixed: map[string]string{"key": "COMPOSE_PROJECT_NAME", "why": "invalid"}, Slots: []string{}, Template: "`COMPOSE_PROJECT_NAME` in `.env` is not a valid Docker Compose project name (lowercase letters a to z, digits, `-` or `_`, starting with a letter or digit, written literally without `$`). Nothing started. Fix or remove that line, then run the command again."},
 			{Fixed: map[string]string{}, Slots: []string{"line"}, Template: "Line {line} of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again."},
 		},
 	},

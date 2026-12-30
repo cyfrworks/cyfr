@@ -331,15 +331,15 @@ func (s *uninstallScenario) images() []string {
 // volumeCall is the uninstall's one look at the stack's volumes, before
 // its plan is shown: the volumes are kept.
 func (s *uninstallScenario) volumeCall() string {
-	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(s.dir)
+	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectOf(s.dir)
 }
 
 // ownCalls are the docker calls the uninstall makes after the stop: its
 // networks, the tailnet join's among them, and images removed, its volumes
 // listed and kept.
 func (s *uninstallScenario) ownCalls() []string {
-	label := "label=com.docker.compose.project=" + access.ProjectName(s.dir)
-	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + access.ProjectName(s.dir), "network rm n1 n2 j1"}
+	label := "label=com.docker.compose.project=" + access.ProjectOf(s.dir)
+	calls := []string{"network ls -q --filter " + label, "network ls -q --filter label=com.cyfr.access.project=" + access.ProjectOf(s.dir), "network rm n1 n2 j1"}
 	for _, image := range s.images() {
 		calls = append(calls, "image rm "+image)
 	}

@@ -69,7 +69,7 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 func TestRestoreOfASnapshotOnTheDefaultNetworkRemovesTheProjectsOthers(t *testing.T) {
 	r := newRestoreScenario(t, withoutNetworks(t, shippedCompose(t)), nil, nil)
 	r.edit("docker-compose.yml", string(shippedCompose(t)))
-	project := access.ProjectName(r.project)
+	project := access.ProjectOf(r.project)
 	r.answerNetworks("netd default", "net9 locus")
 	r.answer("network-ours-net9.out", "ctrlocus\n")
 	r.answer("network-all-net9.out", "ctrlocus\n")
@@ -577,9 +577,11 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testing.T) {
 	compose := shippedCompose(t)
 	for name, edit := range map[string]func(env string) string{
-		"COMPOSE_FILE":                func(env string) string { return env + "COMPOSE_FILE=other.yml\n" },
-		"export COMPOSE_PROFILES":     func(env string) string { return env + "export COMPOSE_PROFILES=domain\n" },
-		"COMPOSE_PROJECT_NAME: other": func(env string) string { return env + "COMPOSE_PROJECT_NAME: other\n" },
+		"COMPOSE_FILE":                      func(env string) string { return env + "COMPOSE_FILE=other.yml\n" },
+		"export COMPOSE_PROFILES":           func(env string) string { return env + "export COMPOSE_PROFILES=domain\n" },
+		"COMPOSE_PROJECT_NAME bare":         func(env string) string { return env + "COMPOSE_PROJECT_NAME\n" },
+		"COMPOSE_PROJECT_NAME interpolated": func(env string) string { return env + "COMPOSE_PROJECT_NAME=$OTHER\n" },
+		"COMPOSE_PROJECT_NAME invalid":      func(env string) string { return env + "COMPOSE_PROJECT_NAME: Bad Name\n" },
 		"a public URL not the host's": func(env string) string {
 			return strings.Replace(env, "CYFR_PUBLIC_URL=https://cyfr.example.com\n", "CYFR_PUBLIC_URL=https://elsewhere.example.com\n", 1)
 		},

@@ -35,7 +35,7 @@ func olderFolder(t *testing.T) *updateScenario {
 		return releaseFiles{"docker-compose.yml": own, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	s.edit(".env.example", string(template))
-	env, _, _, err := newEnv(".env.example", noDevices())
+	env, _, _, err := newEnv(".env.example", func(string) map[string]string { return noDevices() })
 	if err != nil {
 		t.Fatal(err)
 	}

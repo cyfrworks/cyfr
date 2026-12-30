@@ -73,7 +73,7 @@ type stackEntry struct {
 // mounts the Locus service's kept-homes mount alone, at keptRoot, and one
 // given mounts of its own (call.mounts) those alone. Each of
 // call.env is set in the run's environment.
-func stackRunArgs(name string, c *stackConfig, call stackCall, program string, args ...string) []string {
+func stackRunArgs(name, project string, c *stackConfig, call stackCall, program string, args ...string) []string {
 	writable := call.writable
 	capabilities := []string{"DAC_READ_SEARCH"}
 	switch {
@@ -84,7 +84,7 @@ func stackRunArgs(name string, c *stackConfig, call stackCall, program string, a
 	}
 	run := access.ContainerRun("--rm", "--name", name)
 	if writable != nil {
-		run = append(run, "--label", restoreWriteLabel+"="+access.ProjectName("."))
+		run = append(run, "--label", restoreWriteLabel+"="+project)
 	}
 	run = append(run, "--pull", "never", "--network", "none", "--log-driver", "none",
 		"--user", "0:0", "--cap-drop", "ALL")
@@ -232,7 +232,13 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	pr, pw := io.Pipe()
 	ran := make(chan error, 1)
 	go func() {
-		err := u.dockerTo(ctx, name, stdin, pw, &cappedWriter{b: stderr, n: toolLinesCap}, stackRunArgs(name, u.config, call, program, args...)...)
+		project := ""
+		if u.engine != nil {
+			project = u.engine.Project()
+		} else {
+			project = access.ProjectOf(".")
+		}
+		err := u.dockerTo(ctx, name, stdin, pw, &cappedWriter{b: stderr, n: toolLinesCap}, stackRunArgs(name, project, u.config, call, program, args...)...)
 		if err != nil {
 			pw.CloseWithError(runFailed{err})
 		} else {

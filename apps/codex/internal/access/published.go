@@ -43,8 +43,12 @@ func PublishedBy(ctx context.Context, d Docker, dir, service string, port int) (
 		}
 		return string(res.Stdout), nil
 	}
+	project := ProjectOf(dir)
+	if project == "" {
+		return Published{}, false, nil
+	}
 	ids, err := ask("ps", "ps", "-q", "--no-trunc",
-		"--filter", "label="+labelProject+"="+ProjectName(dir),
+		"--filter", "label="+labelProject+"="+project,
 		"--filter", "label="+labelService+"="+service,
 		"--filter", "label="+labelOneoff+"=False",
 		"--filter", "status=running")

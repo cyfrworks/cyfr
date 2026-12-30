@@ -624,7 +624,8 @@ func (e *Engine) blocked(id, digest, op string) (Receipt, bool, error) {
 }
 
 // writeEnvKeys writes .env with the head keys want names, every other
-// line as it was.
+// line as it was, and pins COMPOSE_PROJECT_NAME to e.project when .env
+// has not recorded it yet.
 func (e *Engine) writeEnvKeys(want map[string]string) error {
 	path := e.envPath()
 	if target, err := filepath.EvalSymlinks(path); err == nil {
@@ -637,6 +638,12 @@ func (e *Engine) writeEnvKeys(want map[string]string) error {
 	edited, err := editHeadKeys(data, want)
 	if err != nil {
 		return err
+	}
+	if _, hasProject := readProjectName(edited); !hasProject && e.project != "" {
+		edited, err = editEnv(edited, map[string]string{ProjectNameVar: e.project}, nil)
+		if err != nil {
+			return err
+		}
 	}
 	return e.writeDurable(path, edited, e.envMode())
 }

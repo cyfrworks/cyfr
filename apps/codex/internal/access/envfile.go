@@ -17,14 +17,18 @@ import (
 	"strings"
 )
 
-// composeKey is the first name, in byte order, of the COMPOSE_* settings
-// .env names, which Docker Compose would read to choose the stack's
-// files, project or profiles, or "".
+// composeKey is the first name, in byte order, of the disallowed COMPOSE_*
+// settings .env names (every COMPOSE_* key except COMPOSE_PROJECT_NAME), which
+// Docker Compose would read to choose the stack's files or profiles, or "".
 // refusal is the refusal of a .env no cyfr command reads: one that sets a
-// COMPOSE_* variable, then one whose proxy trust is not its own word.
+// disallowed COMPOSE_* variable, an invalid or interpolated
+// COMPOSE_PROJECT_NAME, then one whose proxy trust is not its own word.
 func (d *dotenv) refusal() *Refusal {
 	if key := d.composeKey(); key != "" {
 		return Refuse("compose_env_refused", map[string]string{"key": key})
+	}
+	if d.invalidProjectName() {
+		return Refuse("compose_env_refused", map[string]string{"key": ProjectNameVar, "why": "invalid"})
 	}
 	if key := d.interpolatedTrust(); key != "" {
 		return Refuse("access_trust_interpolated", map[string]string{"key": key})
@@ -51,7 +55,7 @@ func (d *dotenv) interpolatedTrust() string {
 func (d *dotenv) composeKey() string {
 	var keys []string
 	for _, st := range d.statements {
-		if strings.HasPrefix(st.key, "COMPOSE_") {
+		if strings.HasPrefix(st.key, "COMPOSE_") && st.key != ProjectNameVar {
 			keys = append(keys, st.key)
 		}
 	}
@@ -60,6 +64,28 @@ func (d *dotenv) composeKey() string {
 		return ""
 	}
 	return keys[0]
+}
+
+// invalidProjectName reports whether .env names COMPOSE_PROJECT_NAME in a form
+// cyfr refuses: a bare name inherited from the environment, a value outside
+// single quotes containing `$`, or a non-empty value that is not a valid
+// Docker Compose project name.
+func (d *dotenv) invalidProjectName() bool {
+	seen := false
+	for _, st := range d.statements {
+		if st.key != ProjectNameVar {
+			continue
+		}
+		seen = true
+		if st.inherit || (st.quote != '\'' && strings.Contains(st.text, "$")) {
+			return true
+		}
+	}
+	if !seen {
+		return false
+	}
+	v := d.env[ProjectNameVar]
+	return v != "" && !ValidProjectName(v)
 }
 
 // headKeys are the access settings .env holds for a head, the ones a switch

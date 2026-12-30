@@ -63,7 +63,7 @@ At a terminal the script goes on to `cyfr up` by itself. Otherwise run it:
 cyfr up
 ```
 
-The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
+The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys and a `COMPOSE_PROJECT_NAME` of that folder's own (so containers, networks and volumes stay with the folder even if it is renamed or moved), pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
 
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 
@@ -254,7 +254,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a `CYFR_` line in `.env` that nothing reads, such as a misspelt one;
 - a keyring in `.env` (`CYFR_CRYPTO_KEYRING`): the keys are in `data/teller` and nowhere else;
 - no `CYFR_INSTANCE_ID`, the id of this CYFR, without which its database does not open. Each snapshot's `.env` has it;
-- a `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
+- a `COMPOSE_` line in `.env` other than `COMPOSE_PROJECT_NAME` (or an invalid `COMPOSE_PROJECT_NAME`), or a changed `docker-compose.yml` that publishes CYFR somewhere else;
 - a port that is no port, or a trust in more than one proxy;
 - an AppArmor profile this machine has not loaded, or a device in `.env` that it does not have. `cyfr update` corrects the devices;
 - a restore that was cut short. Run the same `cyfr restore` again;

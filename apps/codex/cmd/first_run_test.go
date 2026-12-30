@@ -736,17 +736,8 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 // with the networks the release's compose file fixes, though the folder
 // the first run would make does not exist yet.
 func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
-	network := func(project, name, subnet string) string {
-		return `{"Labels":{"com.docker.compose.project":"` + project + `","com.docker.compose.network":"` + name + `"},"IPAM":{"Config":[{"Subnet":"` + subnet + `"}]}}`
-	}
-	stack := func(s *updateScenario, project string) {
-		var ids, networks strings.Builder
-		for i, n := range anotherCYFRs {
-			fmt.Fprintf(&ids, "n%d\n", i)
-			fmt.Fprintln(&networks, network(project, n[0], n[1]))
-		}
-		s.answer("network-ls-com.docker.compose.network.out", ids.String())
-		s.answer("network-inspect.out", networks.String())
+	network := func(name, subnet string) string {
+		return `{"Labels":{"com.docker.compose.project":"cyfr-old","com.docker.compose.network":"` + name + `"},"IPAM":{"Config":[{"Subnet":"` + subnet + `"}]}}`
 	}
 	for _, args := range firstRuns {
 		for _, c := range []struct {
@@ -754,15 +745,14 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 			docker     func(s *updateScenario)
 		}{
 			{"another CYFR", "CYFR was not set up in {absent}: this computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/walk3", func(s *updateScenario) {
-				stack(s, "cyfr-old")
+				var ids, networks strings.Builder
+				for i, n := range anotherCYFRs {
+					fmt.Fprintf(&ids, "n%d\n", i)
+					fmt.Fprintln(&networks, network(n[0], n[1]))
+				}
+				s.answer("network-ls-com.docker.compose.network.out", ids.String())
+				s.answer("network-inspect.out", networks.String())
 				s.answer("working-dir.out", "/home/ada/walk3\n")
-			}},
-			{"another CYFR with the same folder name", "CYFR was not set up in {absent}: this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr", func(s *updateScenario) {
-				stack(s, "cyfr")
-				s.answer("working-dir.out", "/home/ada/cyfr\n")
-			}},
-			{"another stopped CYFR with the same folder name", "CYFR was not set up in {absent}: this computer already has a CYFR, stopped, which Docker names cyfr after its folder, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to that folder's full path", func(s *updateScenario) {
-				stack(s, "cyfr")
 			}},
 			{"Docker not answering", "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is the docker daemon running?), so CYFR was not set up in {absent}", func(s *updateScenario) {
 				s.answer("network-ls-com.docker.compose.network.err", "Cannot connect to the Docker daemon. Is the docker daemon running?\n")

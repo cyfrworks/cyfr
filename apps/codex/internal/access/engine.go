@@ -113,10 +113,12 @@ type Engine struct {
 }
 
 // Open opens the engine of the project at projectDir, running docker
-// through d, or through the system implementation when d is nil. A .env
-// compose cannot read, or one that sets any COMPOSE_* key, does not keep
-// it from opening, so recovery can still stop the stack; Start, Switch
-// and Join refuse it (compose_env_refused, naming the line or the key)
+// through d, or through the system implementation when d is nil. The Compose
+// project name is read from projectDir/.env (COMPOSE_PROJECT_NAME), falling
+// back to the folder's legacy name when .env lacks it. A .env compose cannot
+// read, or one that sets a disallowed COMPOSE_* key or invalid
+// COMPOSE_PROJECT_NAME, does not keep it from opening, so recovery can still
+// stop the stack; Start, Switch and Join refuse it (compose_env_refused)
 // before any docker call, and Resume stops and verifies without compose,
 // then refuses it.
 func Open(projectDir string, d Docker) (*Engine, error) {
@@ -124,7 +126,7 @@ func Open(projectDir string, d Docker) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("access: %w", err)
 	}
-	return OpenAs(dir, projectName(dir), d)
+	return OpenAs(dir, ProjectOf(dir), d)
 }
 
 // OpenAs is Open of the project named project in dir, an absolute path:
@@ -171,6 +173,9 @@ func (e *Engine) Lock(holder string) (unlock func(), err error) {
 	unlock, err = e.lockProject(holder)
 	return unlock, e.redactor().err(err)
 }
+
+// Project is the Docker Compose project name this engine operates on.
+func (e *Engine) Project() string { return e.project }
 
 // Docker is the engine's docker runner, for a command that holds the lock
 // and makes docker calls of its own (update's snapshot and pulls,
@@ -327,9 +332,10 @@ func (e *Engine) resumeRedacted(ctx context.Context, owing bool) ([]Receipt, err
 // Container is one container of the project, as docker reports it by the
 // project's compose label.
 type Container struct {
-	Service string
-	Name    string
-	State   string
+	Service    string
+	Name       string
+	State      string
+	workingDir string
 }
 
 // Running reports whether c runs, as the engine reads a container's state:

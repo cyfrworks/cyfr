@@ -24,7 +24,7 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	for _, c := range changes {
 		added = append(added, c.key)
 	}
-	want := []string{workerRootVar, appArmorEnv, instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar}
+	want := []string{workerRootVar, appArmorEnv, instanceIDVar, access.ProjectNameVar, link.KeyVar, link.PublicVar, link.SecretVar}
 	if !slices.Equal(added, want) {
 		t.Errorf("a new .env was given %v, want %v", added, want)
 	}
@@ -40,6 +40,9 @@ func TestANewEnvHasTheStacksKeysAndNoKeyring(t *testing.T) {
 	}
 	if id := values[instanceIDVar]; !regexp.MustCompile(`^[a-z2-7]{16}$`).MatchString(id) || id == others[instanceIDVar] {
 		t.Errorf("%s is %q, and %q in another .env; want 16 characters of [a-z2-7] of its own", instanceIDVar, id, others[instanceIDVar])
+	}
+	if project := values[access.ProjectNameVar]; !regexp.MustCompile(`^cyfr-[0-9a-f]{8}$`).MatchString(project) || project == others[access.ProjectNameVar] {
+		t.Errorf("%s is %q, and %q in another .env; want distinct cyfr-<8 hex> values", access.ProjectNameVar, project, others[access.ProjectNameVar])
 	}
 	if v, there := values[access.KeyringVar]; there {
 		t.Errorf("a new .env assigns %s=%q", access.KeyringVar, v)

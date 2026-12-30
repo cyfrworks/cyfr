@@ -1059,6 +1059,12 @@ project_new() {
   fi
   cli_ok init up --no-interactive --no-pull
   [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+  if ! update_case; then
+    [ -n "$(env_value COMPOSE_PROJECT_NAME)" ] || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
+    env_set COMPOSE_PROJECT_NAME "$RUN"
+  elif [ -n "$(env_value COMPOSE_PROJECT_NAME)" ]; then
+    env_set COMPOSE_PROJECT_NAME "$RUN"
+  fi
 
   if update_case; then
     mv "$WORK/docker-compose.yml.held" "$WORK/docker-compose.yml"

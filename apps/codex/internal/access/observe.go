@@ -57,9 +57,7 @@ func (c joinContainer) expiry() time.Time {
 	return t
 }
 
-// observe reads every container of this folder's project by its compose label,
-// skipping containers whose working directory names another folder that shares
-// the same Compose project name.
+// observe reads every container of the project by its compose label.
 func (e *Engine) observe(ctx context.Context) ([]Container, error) {
 	res, err := e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelProject + "=" + e.project, "--format", psFormat}, Deadline: probeDeadline})
 	if err != nil {
@@ -74,10 +72,7 @@ func (e *Engine) observe(ctx context.Context) ([]Container, error) {
 		if err := json.Unmarshal([]byte(line), &c); err != nil {
 			return nil, fmt.Errorf("docker ps answered %q: %w", line, err)
 		}
-		if c.Dir != "" && e.dir != "" && !sameFolder(c.Dir, e.dir) {
-			continue
-		}
-		out = append(out, Container{Service: c.Service, Name: c.Name, State: c.State})
+		out = append(out, Container{Service: c.Service, Name: c.Name, State: c.State, workingDir: c.Dir})
 	}
 	slices.SortFunc(out, func(a, b Container) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil

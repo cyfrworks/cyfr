@@ -287,7 +287,6 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 	if err := setupFolder(dir); err != nil {
 		return err
 	}
-	project := access.ProjectName(dir)
 	here := dockerAnswersHere(ctx)
 	if ctx.Err() != nil {
 		return errSetupCancelled
@@ -334,7 +333,7 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 		// the first run's printing is for a terminal, and its setup link for no
 		// pipe or log. What it warned is said if it wrote no .env.
 		var warned bytes.Buffer
-		err := initProject(ctx, initOptions{project: project}, step, io.Discard, &warned)
+		err := initProject(ctx, initOptions{}, step, io.Discard, &warned)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return errSetupCancelled
@@ -356,9 +355,7 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 		return err
 	}
 	step(setupStepStart)
-	// Compose names the project after the folder as it was chosen, through
-	// a link too: what opens the folder later looks for it by that name.
-	e, err := openEngineAs(entered, project)
+	e, err := openEngine(entered)
 	if err != nil {
 		return engineFailure(err)
 	}
@@ -387,10 +384,7 @@ func enteredPath() (string, error) {
 
 // setupFolder refuses a folder no CYFR is set up in, writing nothing.
 func setupFolder(dir string) error {
-	if err := refuseOwnFolder(dir, dir); err != nil {
-		return err
-	}
-	return projectNamed(dir)
+	return refuseOwnFolder(dir, dir)
 }
 
 // refuseOwnFolder refuses path, the folder named shown, where it is the

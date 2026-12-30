@@ -156,7 +156,7 @@ func TestComposeSettingsInEnvAreRefused(t *testing.T) {
 		if err := e.CheckStack(bg); refusalCode(err) != "compose_env_refused" {
 			t.Errorf("%q: CheckStack answered %v", line, err)
 		}
-		if !strings.Contains(r.Message(), "`.env` sets `"+want+"`") {
+		if !strings.Contains(r.Message(), "`"+want+"`") {
 			t.Errorf("the sentence reads %q", r.Message())
 		}
 		if calls := fake.calls(); len(calls) != 0 {
@@ -197,7 +197,7 @@ func TestCheckEnvFile(t *testing.T) {
 		name, extra, code, sentence string
 	}{
 		{"coherent", "", "", ""},
-		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
 		{"export form", "export COMPOSE_FILE=x.yml\nCYFR_BROWSER=sideways\n", "compose_env_refused", ""},
 		{"later assignment", "CYFR_BROWSER=sideways\n", "access_unknown_browser", "CYFR_BROWSER is `sideways`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."},
 		{"later assignment restores", "CYFR_BROWSER=sideways\nCYFR_BROWSER=none\n", "", ""},

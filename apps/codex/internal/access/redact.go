@@ -59,7 +59,10 @@ func (e *Engine) redactor() *redactor {
 func (e *Engine) publishedNames() []string { return publishedNames(e.dir) }
 
 func publishedNames(dir string) []string {
-	names := []string{projectName(dir)}
+	var names []string
+	if project := ProjectOf(dir); project != "" {
+		names = append(names, project)
+	}
 	files, _ := defaultFileSet(dir)
 	for _, f := range files {
 		data, err := os.ReadFile(filepath.Join(dir, f))
@@ -97,6 +100,7 @@ var plainSettings = map[string]func(value string) bool{
 	HTTPSPortVar:              func(v string) bool { return portOf(v) != "" },
 	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
 	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
+	ProjectNameVar:            ValidProjectName,
 }
 
 // fromRoot is the beginning of a path from the root of a disk, as either kind of

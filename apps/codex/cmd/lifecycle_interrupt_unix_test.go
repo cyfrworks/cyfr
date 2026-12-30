@@ -163,7 +163,7 @@ func TestUpdateOnASignalBeforeTheSwitchSwitchesNothing(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 			defer stop()
-			s.signalDuring(ctx, step+access.ProjectName(s.project))
+			s.signalDuring(ctx, step+access.ProjectOf(s.project))
 			out, err := s.run(ctx)
 			if ctx.Err() == nil {
 				t.Fatal("the signal never arrived")

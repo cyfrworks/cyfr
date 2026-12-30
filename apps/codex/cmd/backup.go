@@ -559,7 +559,7 @@ func (u *updater) readLinkRegion(dir string) (bool, error) {
 	ctx, cancel := u.detached(composeRunTimeout)
 	defer cancel()
 	listed, err := u.dockerOutput(ctx, "volume", "ls", "-q",
-		"--filter", "label=com.docker.compose.project="+access.ProjectName("."),
+		"--filter", "label=com.docker.compose.project="+u.engine.Project(),
 		"--filter", "label=com.docker.compose.volume="+linkStateVolume)
 	if err != nil {
 		return false, fmt.Errorf("docker could not list the volume the link keeps its relay region in (%v)", err)

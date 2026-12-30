@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -423,7 +424,11 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	// before the question is asked again first, since the folder may have
 	// changed until the lock was held, and certificates that are gone are put
 	// back, without which nothing of the stack is asked.
-	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func() error {
+	opened, err := restoreEngine(snap)
+	if err != nil {
+		return engineFailure(err)
+	}
+	e, unlock, receipts, err := lockOwing(ctx, opened, "restore", out, func() error {
 		if err := refused(); err != nil {
 			return err
 		}
@@ -467,11 +472,34 @@ const (
 // no person is refused first, the lock taken only to see that it is free.
 // The answer is one line read by ask, whose reader takes no more, so that
 // sudo has the password it asks for before the start.
+// restoreEngine opens the engine for this folder, keeping the target folder's
+// own Compose project name whenever .env exists and adopting the snapshot's
+// COMPOSE_PROJECT_NAME only when the target folder has no .env.
+func restoreEngine(snap *snapshotFiles) (stackEngine, error) {
+	if !fileExists(".env") {
+		if values, err := access.ReadEnvValues(snap.path(".env")); err == nil {
+			if project := values[access.ProjectNameVar]; access.ValidProjectName(project) {
+				if abs, err := filepath.Abs("."); err == nil {
+					return openEngineAs(abs, project)
+				}
+			}
+		}
+		if access.ProjectOf(".") == "" {
+			if abs, err := filepath.Abs("."); err == nil {
+				if project, err := access.NewProjectName(); err == nil {
+					return openEngineAs(abs, project)
+				}
+			}
+		}
+	}
+	return openEngine(".")
+}
+
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) error {
 	if !personAtTerminal() {
 		return nil
 	}
-	e, err := openEngine(".")
+	e, err := restoreEngine(snap)
 	if err != nil {
 		return engineFailure(err)
 	}
@@ -697,7 +725,7 @@ func (r *restorer) run() error {
 func (r *restorer) removeLeftWrites() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	names, err := r.dockerOutput(ctx, "ps", "-a", "--filter", "label="+restoreWriteLabel+"="+access.ProjectName("."), "--format", "{{.Names}}")
+	names, err := r.dockerOutput(ctx, "ps", "-a", "--filter", "label="+restoreWriteLabel+"="+r.engine.Project(), "--format", "{{.Names}}")
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not look for a container an earlier restore's write left (%v); nothing was changed", err)
 	}
@@ -934,16 +962,27 @@ func (r *restorer) restoreDevices() error {
 }
 
 // restoredEnv is the snapshot's .env with this machine's device settings
-// (restoreDevices), every other line as the snapshot holds it.
+// (restoreDevices) and this folder's COMPOSE_PROJECT_NAME (keeping the target
+// folder's own name, adopting the snapshot's only when the target had no
+// .env), every other line as the snapshot holds it.
 func (r *restorer) restoredEnv() ([]byte, error) {
 	env, err := os.ReadFile(r.snap.path(".env"))
 	if err != nil {
 		return nil, err
 	}
-	if len(r.devices) == 0 {
+	edits := maps.Clone(r.devices)
+	if values, err := access.EnvValues(env); err == nil {
+		if project := r.engine.Project(); project != "" && values[access.ProjectNameVar] != project {
+			if edits == nil {
+				edits = map[string]string{}
+			}
+			edits[access.ProjectNameVar] = project
+		}
+	}
+	if len(edits) == 0 {
 		return env, nil
 	}
-	out, err := access.EditEnv(env, r.devices, nil)
+	out, err := access.EditEnv(env, edits, nil)
 	return out, engineFailure(err)
 }
 
@@ -1031,7 +1070,13 @@ func (r *restorer) stagedComposeArgs(args ...string) ([]string, error) {
 	if main != "docker-compose.yml" {
 		return nil, fmt.Errorf("the project's compose file is %s, so docker compose would not load the docker-compose.yml cyfr restore puts back; rename it docker-compose.yml", main)
 	}
-	files := []string{"compose", "-p", access.ProjectName("."), "-f", stagedCompose}
+	project := ""
+	if r.engine != nil {
+		project = r.engine.Project()
+	} else {
+		project = access.ProjectOf(".")
+	}
+	files := []string{"compose", "-p", project, "-f", stagedCompose}
 	if override != "" {
 		files = append(files, "-f", override)
 	}

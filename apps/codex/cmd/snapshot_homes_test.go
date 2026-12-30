@@ -32,7 +32,7 @@ import (
 // the fake docker, where a run through the stack mounts it.
 func (s *updateScenario) addLocus() string {
 	s.t.Helper()
-	name := access.ProjectName(s.project) + "_homes"
+	name := access.ProjectOf(s.project) + "_homes"
 	s.addKept(map[string]any{"type": "volume", "source": "homes", "target": keptRoot, "volume": map[string]any{}}, name)
 	volume := filepath.Join(s.fake, "volumes", name)
 	if err := os.MkdirAll(volume, 0o755); err != nil {
@@ -140,10 +140,10 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 		t.Errorf("what was written since the snapshot is still there (%v)", err)
 	}
 	head := func(capabilities string) string {
-		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + access.ProjectName(r.project) +
+		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + access.ProjectOf(r.project) +
 			" --pull never --network none --log-driver none --user 0:0 --cap-drop ALL " + capabilities + " --security-opt no-new-privileges --read-only"
 	}
-	mount := " --mount type=volume,source=" + access.ProjectName(r.project) + "_homes,target=" + keptRoot + " " + readerImage
+	mount := " --mount type=volume,source=" + access.ProjectOf(r.project) + "_homes,target=" + keptRoot + " " + readerImage
 	want := []string{
 		head("--cap-add DAC_OVERRIDE") + " --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -delete",
 		head("--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID") + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
@@ -194,7 +194,7 @@ func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	head := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
-	mount := " --mount type=volume,source=" + access.ProjectName(s.project) + "_homes,target=" + keptRoot + ",readonly " + readerImage
+	mount := " --mount type=volume,source=" + access.ProjectOf(s.project) + "_homes,target=" + keptRoot + ",readonly " + readerImage
 	search := head + " -e LC_ALL=C --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -regextype posix-extended -regex .{" + strconv.Itoa(keptNameMax+len(keptRoot)) + ",} -printf %p\\0"
 	want := []string{
 		search,
@@ -267,7 +267,7 @@ func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
 	}
 	s.nothingStopped()
 	s.noBackups()
-	if err := os.Remove(filepath.Join(s.fake, "volumes", access.ProjectName(s.project)+"_homes", folder, "work", "past-the-limit-name")); err != nil {
+	if err := os.Remove(filepath.Join(s.fake, "volumes", access.ProjectOf(s.project)+"_homes", folder, "work", "past-the-limit-name")); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := s.backup(); err != nil {
@@ -353,7 +353,7 @@ func TestABackupRefusesAVolumeItCannotLookFor(t *testing.T) {
 	s.answer("volume.exit", "1")
 	s.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectOf(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
 		!strings.HasSuffix(err.Error(), "; nothing was stopped") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -375,7 +375,7 @@ func TestARestoreRefusesAVolumeItCannotLookFor(t *testing.T) {
 	r.answer("volume.exit", "1")
 	r.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(r.project)+"_homes, which holds the folders programs keep, is there") {
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectOf(r.project)+"_homes, which holds the folders programs keep, is there") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
@@ -442,7 +442,7 @@ func TestAKeptVolumeNotThereYetIsNeitherMeasuredNorMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.answer("volume.exit", "1")
-	s.answer("volume.err", "Error response from daemon: get "+access.ProjectName(s.project)+"_homes: no such volume\n")
+	s.answer("volume.err", "Error response from daemon: get "+access.ProjectOf(s.project)+"_homes: no such volume\n")
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}

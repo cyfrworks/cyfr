@@ -168,23 +168,6 @@ func okReceipt(op string) access.Receipt {
 	return access.Receipt{RequestID: strings.Repeat("0", 32), Op: op, State: "completed", Outcome: "ok"}
 }
 
-// composeKeyInEnv is the first COMPOSE_* name, in byte order, the dotenv
-// file at path assigns as the engine reads it, the one the engine's
-// Resume, starts, switches and joins refuse.
-func composeKeyInEnv(path string) string {
-	var keys []string
-	for name := range envAssignments(path) {
-		if strings.HasPrefix(name, "COMPOSE_") {
-			keys = append(keys, name)
-		}
-	}
-	slices.Sort(keys)
-	if len(keys) == 0 {
-		return ""
-	}
-	return keys[0]
-}
-
 // logLine writes an engine call to the fake docker's log, when a scenario
 // keeps one.
 func (s *fakeStack) logLine(format string, args ...any) {
@@ -266,11 +249,13 @@ func (e *fakeEngine) Resume(ctx context.Context) ([]access.Receipt, error) {
 }
 
 // composeRefusal is compose_env_refused for the project's .env when it
-// names a COMPOSE_* setting, as the engine refuses it before any docker
-// call of a resume, a start, a switch or a join.
+// names a disallowed COMPOSE_* setting or invalid COMPOSE_PROJECT_NAME, as
+// the engine refuses it before any docker call of a resume, a start, a switch
+// or a join.
 func (e *fakeEngine) composeRefusal() error {
-	if key := composeKeyInEnv(filepath.Join(e.dir, ".env")); key != "" {
-		return access.Refuse("compose_env_refused", map[string]string{"key": key})
+	var r *access.Refusal
+	if err := access.CheckEnvFile(filepath.Join(e.dir, ".env")); errors.As(err, &r) && r.Code == "compose_env_refused" {
+		return r
 	}
 	return nil
 }
@@ -354,12 +339,15 @@ func (e *fakeEngine) DeclaredProfiles(ctx context.Context) ([]string, error) {
 	return profiles, nil
 }
 
+// Project is compose's project of the engine.
+func (e *fakeEngine) Project() string { return e.name() }
+
 // name is compose's project of the engine.
 func (e *fakeEngine) name() string {
 	if e.project != "" {
 		return e.project
 	}
-	return access.ProjectName(e.dir)
+	return access.ProjectOf(e.dir)
 }
 
 // composePrefixArgs is the engine's compose selection for head h of the

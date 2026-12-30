@@ -34,6 +34,7 @@ import (
 // settings of .env.
 type stackEngine interface {
 	homeEngine
+	Project() string
 	Lock(holder string) (func(), error)
 	Resume(ctx context.Context) ([]access.Receipt, error)
 	ResumeOwing(ctx context.Context) ([]access.Receipt, error)
@@ -182,6 +183,10 @@ func openLockedOwing(ctx context.Context, command string, out io.Writer, first f
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
+	return lockOwing(ctx, e, command, out, first)
+}
+
+func lockOwing(ctx context.Context, e stackEngine, command string, out io.Writer, first func() error) (stackEngine, func(), []access.Receipt, error) {
 	resume := func(ctx context.Context) ([]access.Receipt, error) {
 		if err := first(); err != nil {
 			return nil, err

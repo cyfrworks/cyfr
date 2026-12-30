@@ -14,12 +14,12 @@ import (
 	"time"
 )
 
-func TestProjectNameIsComposesDefault(t *testing.T) {
+func TestLegacyProjectNameIsComposesDefault(t *testing.T) {
 	for dir, want := range map[string]string{
 		"/srv/home": "home", "/srv/My Home.v2": "myhomev2", "/srv/_cyfr-1": "cyfr-1", "/srv/--x_y": "x_y", "/srv/ÉtÉ": "t",
 	} {
-		if got := projectName(dir); got != want {
-			t.Errorf("projectName(%q) = %q, want %q", dir, got, want)
+		if got := legacyProjectName(dir); got != want {
+			t.Errorf("legacyProjectName(%q) = %q, want %q", dir, got, want)
 		}
 	}
 }
@@ -305,15 +305,15 @@ func TestStartWithinWaitsItsOwnHealth(t *testing.T) {
 	}
 }
 
-// ProjectName and DefaultFiles are the engine's own resolution, for the
+// ProjectOf and DefaultFiles are the engine's own resolution, for the
 // commands that need them.
-func TestProjectNameAndDefaultFiles(t *testing.T) {
+func TestProjectOfAndDefaultFiles(t *testing.T) {
 	h := newHome(t)
 	wd, _ := os.Getwd()
 	t.Cleanup(func() { os.Chdir(wd) })
 	os.Chdir(h.dir)
-	if got := ProjectName("."); got != "home" {
-		t.Errorf("ProjectName(.) = %q", got)
+	if got := ProjectOf("."); got != "home" {
+		t.Errorf("ProjectOf(.) = %q", got)
 	}
 	if main, override, err := DefaultFiles(h.dir); main != "docker-compose.yml" || override != "" || err != nil {
 		t.Errorf("DefaultFiles = %q, %q, %v", main, override, err)

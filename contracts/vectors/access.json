@@ -5750,12 +5750,27 @@
           "slots": [
             "key"
           ],
-          "template": "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER.",
+          "template": "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER.",
           "example": {
             "payload": {
               "key": "COMPOSE_PROFILES"
             },
-            "sentence": "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."
+            "sentence": "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."
+          }
+        },
+        {
+          "fixed": {
+            "key": "COMPOSE_PROJECT_NAME",
+            "why": "invalid"
+          },
+          "slots": [],
+          "template": "`COMPOSE_PROJECT_NAME` in `.env` is not a valid Docker Compose project name (lowercase letters a to z, digits, `-` or `_`, starting with a letter or digit, written literally without `$`). Nothing started. Fix or remove that line, then run the command again.",
+          "example": {
+            "payload": {
+              "key": "COMPOSE_PROJECT_NAME",
+              "why": "invalid"
+            },
+            "sentence": "`COMPOSE_PROJECT_NAME` in `.env` is not a valid Docker Compose project name (lowercase letters a to z, digits, `-` or `_`, starting with a letter or digit, written literally without `$`). Nothing started. Fix or remove that line, then run the command again."
           }
         },
         {

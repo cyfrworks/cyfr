@@ -172,6 +172,11 @@ func (k *envKeys) newHome(values map[string]string) error {
 			return err
 		}
 	}
+	if values[access.ProjectNameVar] == "" {
+		if err := k.mint(access.ProjectNameVar, access.NewProjectName); err != nil {
+			return err
+		}
+	}
 
 	// The tunnel key, minted once for a new .env: its private half and
 	// pre-shared key, which only the link service reads, and its public
@@ -195,17 +200,35 @@ func (k *envKeys) newHome(values map[string]string) error {
 }
 
 // ensureEnvFileKeys adds the stack keys the dotenv file at path lacks
-// (stackKeys) through the engine's editor (access.EditEnvFile), which keeps
-// the file's mode and every other line, only when something was added. A
-// refusal leaves the file as it was.
+// (stackKeys) and pins COMPOSE_PROJECT_NAME when missing, through the
+// engine's editor (access.EditEnvFile), which keeps the file's mode and every
+// other line, only when something was added. A refusal leaves the file as it
+// was.
 func ensureEnvFileKeys(path string) ([]envChange, error) {
 	values, err := access.ReadEnvValues(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, engineFailure(err))
 	}
 	add, changes, err := stackKeys(values, false)
-	if err != nil || len(changes) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	if values[access.ProjectNameVar] == "" {
+		dir := filepath.Dir(path)
+		if abs, err := filepath.Abs(path); err == nil {
+			dir = filepath.Dir(abs)
+		}
+		project := access.ProjectOf(dir)
+		if project == "" {
+			if project, err = access.NewProjectName(); err != nil {
+				return nil, fmt.Errorf("generate %s: %w", access.ProjectNameVar, err)
+			}
+		}
+		add[access.ProjectNameVar] = project
+		changes = append(changes, envChange{access.ProjectNameVar})
+	}
+	if len(changes) == 0 {
+		return nil, nil
 	}
 	if err := access.EditEnvFile(path, add, nil); err != nil {
 		return nil, fmt.Errorf("write %s: %w", path, err)
@@ -215,9 +238,10 @@ func ensureEnvFileKeys(path string) ([]envChange, error) {
 
 // newEnv is the .env the first run writes for a new home from the template at
 // path, through the engine's editor (access.EditEnv): the stack's keys
-// (stackKeys), the device settings as devices gives them (deviceEdits) and
-// the local head's access settings, every other line of the template kept.
-func newEnv(path string, devices map[string]string) ([]byte, []envChange, access.Derivation, error) {
+// (stackKeys), the device settings as devicesFor gives them for the project
+// name (deviceEdits) and the local head's access settings, every other line
+// of the template kept.
+func newEnv(path string, devicesFor func(project string) map[string]string) ([]byte, []envChange, access.Derivation, error) {
 	tmpl, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, access.Derivation{}, fmt.Errorf("Failed to read %s: %w", path, err)
@@ -231,7 +255,8 @@ func newEnv(path string, devices map[string]string) ([]byte, []envChange, access
 		return nil, nil, access.Derivation{}, err
 	}
 	set := maps.Clone(add)
-	maps.Copy(set, deviceEdits(values, devices))
+	project := cmp.Or(add[access.ProjectNameVar], values[access.ProjectNameVar])
+	maps.Copy(set, deviceEdits(values, devicesFor(project)))
 	maps.Copy(values, add)
 	d, err := localHead(values)
 	if err != nil {
@@ -404,10 +429,6 @@ type initOptions struct {
 	// enterprise is --enterprise, which sets nothing up (refuseEnterprise).
 	enterprise   bool
 	continuation continuation
-	// project is the compose project's name where the caller chose it,
-	// setup's work in a folder it entered; otherwise the working
-	// directory's name.
-	project string
 	// dir is CYFR's folder where it does not exist yet: initProject makes
 	// it and enters it just before its first write, and removes it again
 	// when it fails while the folder is still empty.
@@ -492,17 +513,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	releaseBuild := version.Version != "dev" && version.Version != ""
 
 	// What the first run cannot complete is refused before anything is
-	// written: a folder Docker cannot name the project after, which every
-	// start would refuse, and a .env every start refuses (envRefused).
-	if o.project == "" {
-		named := "."
-		if o.dir != "" {
-			named = o.dir
-		}
-		if err := projectNamed(named); err != nil {
-			return err
-		}
-	}
+	// written: a .env every start refuses (envRefused).
 	envExisted := o.dir == "" && fileExists(".env")
 	if envExisted {
 		if err := envRefused(".env"); err != nil {
@@ -532,7 +543,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 	// stack, by the networks the release's compose file fixes, the first
 	// run is refused before anything is written (access HeldBy).
 	if compose, ok := rel.File("docker-compose.yml"); ok {
-		if err := oneCYFR(ctx, o, compose); err != nil {
+		if err := oneCYFR(ctx, o, envExisted, compose); err != nil {
 			return err
 		}
 	}
@@ -591,7 +602,7 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 			return firstRunInterrupted()
 		}
 		begin(initStepSettings)
-		text, _, d, err := newEnv(".env.example", newDevices(ctx, o.project))
+		text, _, d, err := newEnv(".env.example", func(project string) map[string]string { return newDevices(ctx, project) })
 		if err != nil {
 			return err
 		}
@@ -646,9 +657,11 @@ func initProject(ctx context.Context, o initOptions, step func(name string), out
 
 // oneCYFR refuses a first run, before it writes anything, where this
 // computer already holds another CYFR, naming where, or where Docker
-// cannot be asked whether it does (access HeldBy). The project is the one
-// the first run would start, named after dir unless o names it.
-func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
+// cannot be asked whether it does (access HeldBy). When .env already exists,
+// its project name is checked so a running copy of the same project in
+// another folder is refused too; a fresh folder has no project name yet, so
+// any existing CYFR on this computer refuses it.
+func oneCYFR(ctx context.Context, o initOptions, envExisted bool, compose []byte) error {
 	dir := o.dir
 	if dir == "" {
 		var err error
@@ -656,7 +669,11 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so CYFR was not set up", err)
 		}
 	}
-	held, err := access.HeldBy(ctx, dir, cmp.Or(o.project, access.ProjectName(dir)), compose)
+	project := ""
+	if envExisted {
+		project = access.ProjectOf(dir)
+	}
+	held, err := access.HeldBy(ctx, dir, project, compose)
 	if err != nil {
 		return fmt.Errorf("%v, so CYFR was not set up in %s", err, dir)
 	}
@@ -664,18 +681,6 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 		return nil
 	}
 	return fmt.Errorf("CYFR was not set up in %s: %s", dir, held)
-}
-
-// projectNamed refuses a folder whose name leaves docker compose none for
-// the project (access.ProjectName).
-func projectNamed(dir string) error {
-	if access.ProjectName(dir) != "" {
-		return nil
-	}
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
-	}
-	return fmt.Errorf("CYFR cannot be set up in %s: Docker names it after the folder, whose name needs a letter a to z or a digit. Nothing was changed. Use a folder with another name", dir)
 }
 
 // envRefused refuses the existing .env at path where every command that

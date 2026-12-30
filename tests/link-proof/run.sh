@@ -372,6 +372,8 @@ cp "$ROOT/.env.example" "$WORK/.env.example"
 # The first run before the compose file is there writes .env with fresh keys.
 cyfr_cli up --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail "cyfr up's first run failed: $(tail -n 30 "$WORK/init.log")"
 [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
+[ -n "$(env_value COMPOSE_PROJECT_NAME)" ] || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
+env_set COMPOSE_PROJECT_NAME "$RUN"
 # docker-compose.yml as scripts/release/scaffold.sh lays it down: the seccomp
 # profiles beside it, no project name of a checkout's, Locus in no profile.
 python3 -I - "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml" "$PROOF_NET" <<'PY'

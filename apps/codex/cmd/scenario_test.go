@@ -314,7 +314,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	s.engine = useFakeEngine(t)
 	saved := profiles
 	t.Cleanup(func() { profiles = saved })
-	profiles = strings.Join(composePrefixArgs(access.ProjectName(s.project), scenarioHead), " ") + " "
+	profiles = strings.Join(composePrefixArgs(access.ProjectOf(s.project), scenarioHead), " ") + " "
 
 	config, _ := json.Marshal(scenarioConfig(s, env))
 	s.answer("config.out", string(config))
@@ -384,7 +384,7 @@ func (s *updateScenario) editCyfr(edit func(cyfr map[string]any)) {
 // it: a folder, which the stand-in's runs through the stack mount where a
 // call names the volume (parseStackRun).
 func (s *updateScenario) linkVolume() string {
-	return filepath.Join(s.fake, "volumes", access.ProjectName(s.project)+"_"+linkStateVolume)
+	return filepath.Join(s.fake, "volumes", access.ProjectOf(s.project)+"_"+linkStateVolume)
 }
 
 // linkRegion gives the scenario a link-state volume holding the link

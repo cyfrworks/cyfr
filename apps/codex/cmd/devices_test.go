@@ -82,7 +82,7 @@ func initDocker(t *testing.T, volumes string, exit int) func() []string {
 // volumesAsked is the one docker call the first run makes before it gives a new
 // project the devices: the volumes Docker holds of the project's name.
 func volumesAsked(dir string) string {
-	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(dir)
+	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectOf(dir)
 }
 
 // runInitHere runs the first run in the working directory and answers its

@@ -162,7 +162,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &uninstallPlan{dir: dir, alone: alone, project: access.ProjectName(dir), screen: !alone && screenInstalled(), cask: caskInstalled()}
+	p := &uninstallPlan{dir: dir, alone: alone, project: access.ProjectOf(dir), screen: !alone && screenInstalled(), cask: caskInstalled()}
 	// removable is the one rule every removal passes: what the project
 	// folder holds, or holds the target of, stays, and is named.
 	removable := func(path string) bool {

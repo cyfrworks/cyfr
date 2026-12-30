@@ -43,8 +43,8 @@ const (
 )
 
 // scenarioKeys are the keys the scenarios' home and its neighbours know each
-// other by.
-const scenarioKeys = "CYFR_LOCUS_RUNTIME_ROOT=0707070707070707070707070707070707070707070707070707070707070707\n"
+// other by, and the folder's Compose project name.
+const scenarioKeys = "CYFR_LOCUS_RUNTIME_ROOT=0707070707070707070707070707070707070707070707070707070707070707\nCOMPOSE_PROJECT_NAME=cyfr-scenario\n"
 
 // scenarioEnv is the .env of the scenarios' home: public at
 // cyfr.example.com.
@@ -127,7 +127,7 @@ const schemaAsk = access.Cyfrd + " " + testSchema
 // schemaRead is the docker calls the schema read makes: through the running
 // cyfrd, or offline from the image the compose file names.
 func (s *updateScenario) schemaRead(running bool) []string {
-	reads := []string{"ps -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) +
+	reads := []string{"ps -q --filter label=com.docker.compose.project=" + access.ProjectOf(s.project) +
 		" --filter label=com.docker.compose.service=cyfrd --filter label=com.docker.compose.oneoff=False --filter status=running"}
 	if running {
 		return append(reads, "exec c0ffee "+schemaAsk)
@@ -246,7 +246,7 @@ var shellLines = [][]string{{"setup-link", "--yes"}}
 
 // templateKeys are the settings the shipped template assigns empty for a first
 // run to write.
-var templateKeys = []string{instanceIDVar, link.KeyVar, link.PublicVar, link.SecretVar, workerRootVar, appArmorEnv}
+var templateKeys = []string{instanceIDVar, access.ProjectNameVar, link.KeyVar, link.PublicVar, link.SecretVar, workerRootVar, appArmorEnv}
 
 // homeAnswers is what the real engine's stand-ins answer a call that asks of
 // the home itself, ok false for every other: it is open, and its folders are

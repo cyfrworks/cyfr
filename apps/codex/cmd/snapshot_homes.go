@@ -22,8 +22,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/cyfr/codex/internal/access"
 )
 
 // The folders programs keep (a person's disk on the Locus service's
@@ -339,7 +337,7 @@ func (r *restorer) writeHomes() error {
 	if k.mount.Type == "volume" && !r.keptPresent {
 		ctx, cancel := r.detached(composeRunTimeout)
 		_, err = r.dockerOutput(ctx, "volume", "create",
-			"--label", "com.docker.compose.project="+access.ProjectName("."),
+			"--label", "com.docker.compose.project="+r.engine.Project(),
 			"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 		cancel()
 		if err != nil {

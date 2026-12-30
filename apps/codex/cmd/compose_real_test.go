@@ -274,7 +274,7 @@ func TestRestoreStagedReadSelectsAsTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &restorer{updater: updater{head: head}}
+	r := &restorer{updater: updater{engine: e, head: head}}
 	staged, err := r.stagedComposeArgs("ps")
 	if err != nil {
 		t.Fatal(err)
