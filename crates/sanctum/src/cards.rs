@@ -425,6 +425,14 @@ pub struct Confirmed<'x> {
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
+impl Confirmed<'_> {
+    /// Whether its person was shown each of `also` as it is here.
+    pub(crate) fn shows(&self, also: &[Also]) -> bool {
+        let mut also = also.iter();
+        also.all(|it| self.details.get(it.name) == Some(&it.value))
+    }
+}
+
 /// Who signed, and the digest of what: never what it said.
 impl fmt::Debug for Confirmed<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -571,7 +579,14 @@ pub(crate) type Called = BTreeMap<&'static str, String>;
 pub(crate) struct Also {
     pub(crate) name: &'static str,
     pub(crate) label: &'static str,
-    pub(crate) value: String,
+    pub(crate) value: Detail,
+}
+
+impl Also {
+    pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        let value = Detail::Text(value.into());
+        Self { name, label, value }
+    }
 }
 
 /// What its person is shown of a call of `decl` before they sign for it: the
@@ -602,7 +617,7 @@ pub(crate) fn preview(
         }
     }
     for Also { name, label, value } in also {
-        details.insert(name.to_owned(), Detail::Text(value));
+        details.insert(name.to_owned(), value);
         labels.push((name.to_owned(), label.to_owned()));
     }
     let resource = decl.resource.as_ref();

@@ -575,11 +575,7 @@ pub(crate) fn confirming(
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
     let name = Some(found.name).filter(|name| is_name(name));
-    let named = name.map(|value| Also {
-        name: "name",
-        label: "Name",
-        value,
-    });
+    let named = name.map(|name| Also::says("name", "Name", name));
     Ok(named.into_iter().collect())
 }
 

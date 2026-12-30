@@ -35,6 +35,7 @@ mod follow;
 mod gate;
 mod grants;
 mod handlers;
+mod instead;
 mod link;
 mod live;
 #[path = "gen.rs"]

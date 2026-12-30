@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{Lane, SecurityCap, Store, StoreError, Tx, WallTime};
 use prima::b64;
-use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -36,6 +35,7 @@ use crate::custody::{
 use crate::entropy;
 use crate::gate::{Basis, Caller};
 use crate::handlers::{BINDING, read};
+use crate::instead::{STAYS, instead};
 use crate::live::whose;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
 use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
@@ -541,10 +541,46 @@ fn through(
     })
 }
 
-/// What a confirmation of `decl` shows its person of the client they connect
-/// an account through: where they sign in, where the account's tokens go, who
-/// said so, and which client it is bound to. Fails for what is refused however
-/// it is signed. Any other operation shows nothing of this.
+/// What its person is shown of the account that `args` ask for through
+/// `client`: where they sign in, where its tokens come from, who said so, what
+/// stands there now that it takes the place of, and which client it is bound
+/// to.
+fn shown(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    args: &VaultAuthorizeArgs,
+    client: &Through,
+) -> Result<Vec<Also>, Refusal> {
+    let by = if client.athanor == athanor {
+        "You"
+    } else {
+        "An administrator of this CYFR"
+    };
+    let tokens = client.oauth.token_endpoint.as_str();
+    let mut shown = vec![
+        Also::says("sign_in_url", "You sign in at", client.sign_in_url.as_str()),
+        Also::says("exchange_url", "Its tokens come from", tokens),
+        Also::says("set_by", "Who set those two addresses", by),
+    ];
+    if let Some(held) = rows.entry(args.entry)? {
+        let now = EntryRow {
+            name: args.name.clone(),
+            provider: Some(client.provider.clone()),
+            destination: args.destination.clone(),
+            oauth: Some(client.oauth.clone()),
+            scopes: each_once(args.scopes.clone().unwrap_or_default()),
+            state: EntryState::Live,
+            ..held.clone()
+        };
+        shown.extend(instead(rows, Some(&held), &now, STAYS)?);
+    }
+    shown.push(Also::says(BINDING, "Bound as", client.bound()));
+    Ok(shown)
+}
+
+/// What a confirmation of `decl` shows its person of the account they connect
+/// (`shown`). Fails for what is refused however it is signed. Any other
+/// operation shows nothing of this.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
@@ -554,40 +590,22 @@ pub(crate) fn confirming(
     if decl.name != VaultAuthorize::NAME {
         return Ok(Vec::new());
     }
-    let client = through(rows, athanor, &read(asked)?).map_err(|why| why.at(Stage::Fresh))?;
-    let by = if client.athanor == athanor {
-        "You"
-    } else {
-        "An administrator of this CYFR"
-    };
-    let also = |name, label, value: &str| Also {
-        name,
-        label,
-        value: value.to_owned(),
-    };
-    Ok(vec![
-        also("sign_in_url", "You sign in at", &client.sign_in_url),
-        also(
-            "exchange_url",
-            "Its tokens come from",
-            &client.oauth.token_endpoint,
-        ),
-        also("set_by", "Who set those two addresses", by),
-        also(BINDING, "Bound as", &client.bound()),
-    ])
+    let args = read(asked)?;
+    let client = through(rows, athanor, &args).map_err(|why| why.at(Stage::Fresh))?;
+    shown(rows, athanor, &args, &client)
 }
 
 /// What `call` asks for, if everything about it may be so in `tx`, the page
-/// its person signs in at, and what their confirmation has to be bound to.
+/// its person signs in at, and what their confirmation has to show.
 fn asked<'x>(
     core: &Core,
     tx: &impl Tx<'x>,
     call: &Admitted<VaultAuthorize>,
-) -> Result<(AthanorId, AskedGrant, String, String), Refusal> {
+) -> Result<(AthanorId, AskedGrant, String, Vec<Also>), Refusal> {
     let athanor = call.enter(tx)?.athanor();
     let (rows, args) = (core.rows(tx), call.args());
     let client = through(&rows, athanor, args)?;
-    let bound = client.bound();
+    let shows = shown(&rows, athanor, args, &client)?;
     // Back to where they are signed in, which is where they are known.
     let session = call.session().ok_or(NO_SESSION)?;
     let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
@@ -603,7 +621,7 @@ fn asked<'x>(
         scopes: args.scopes.clone().unwrap_or_default(),
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
     };
-    Ok((athanor, asked, client.sign_in_url, bound))
+    Ok((athanor, asked, client.sign_in_url, shows))
 }
 
 /// Begins the grant `call` asks for: its person is to go to the address this
@@ -632,14 +650,14 @@ pub(crate) async fn begin(
     let begun = core.store.write(Lane::Normal, {
         let core = core.clone();
         move |tx| {
-            let (athanor, asked, _, bound) = asked(&core, tx, &call)?;
+            let (athanor, asked, _, shows) = asked(&core, tx, &call)?;
             if asked != before {
                 return Err(CLIENT_CHANGED);
             }
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it.
             let signed = call.consume_confirmation(tx)?;
-            if signed.details.get(BINDING) != Some(&Detail::Text(bound)) {
+            if !signed.shows(&shows) {
                 return Err(CLIENT_CHANGED);
             }
             let (rows, now) = (core.rows_mut(tx), tx.now().0);

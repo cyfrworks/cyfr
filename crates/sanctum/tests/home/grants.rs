@@ -829,6 +829,43 @@ async fn an_account_is_connected_through_the_client_its_person_was_shown() {
     assert_eq!(why(changed.await), refused);
 }
 
+/// Whoever connects an account again is shown what stands there now, which
+/// stays until they are back from its provider, and each thing that will be
+/// otherwise: the client it is renewed through and what it may do among them.
+#[tokio::test]
+async fn an_account_connected_again_shows_what_stands_there_now() {
+    let home = home();
+    let me = home.connected(None).await;
+    let says = async |args: Value| {
+        let card = asked(home.authorize(&me, raw(args)).await);
+        of_before(home.card(&me, card).await.facts)
+    };
+    let name = home.whole(&me, ACCOUNT).await["name"].take();
+    let stays = format!(
+        "{}. It stays as it is until you have signed in.",
+        name.as_str().unwrap()
+    );
+    let stays = ("Takes the place of".to_owned(), stays);
+    let same = an_account(ACCOUNT, 2);
+    assert_eq!(says(same.clone()).await, [stays.clone()]);
+
+    let mut client = a_client(2);
+    client["client"]["id"] = json!("client-2");
+    home.stores(&me, client).await;
+    let mut other = same;
+    let hosts = other["destination"]["hosts"].take();
+    other["destination"]["hosts"] = json!(["elsewhere.example"]);
+    other["scopes"] = json!(["mail.read"]);
+    let of = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+    let expected = [
+        stays,
+        of("Until now: client", "client-1"),
+        of("Until now: sent to", hosts[0].as_str().unwrap()),
+        of("Until now: what it asked for", "mail.read, mail.send"),
+    ];
+    assert_eq!(says(other).await, expected);
+}
+
 /// What is signed is for the one client that was shown. Another that says the
 /// same addresses and is another administrator's is not it, though it is the
 /// one used first by then.

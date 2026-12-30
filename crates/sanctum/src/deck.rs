@@ -888,7 +888,7 @@ pub(crate) fn fresh(
     };
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
-    let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
+    let mut also = crate::handlers::shown_too(core, &rows, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
     also.extend(through);
@@ -1645,11 +1645,10 @@ fn broadening(
     let id = asked.get("answer").and_then(json::Value::as_text);
     let answer = narrow(rows, found.athanor, id.unwrap_or_default(), now)
         .map_err(|why| why.at(Stage::Fresh))?;
-    let also = |name, label, value| Also { name, label, value };
     Ok(vec![
-        also("allows", "Always allows", answer.about),
-        also("until_now", "Until now for", answer.named),
-        also("from_now", "From now on for", ANYONE.to_owned()),
+        Also::says("allows", "Always allows", answer.about),
+        Also::says("until_now", "Until now for", answer.named),
+        Also::says("from_now", "From now on for", ANYONE),
     ])
 }
 
